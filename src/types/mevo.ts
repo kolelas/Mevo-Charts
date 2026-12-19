@@ -196,12 +196,23 @@ export interface ProposedAction {
   ticket?: string;
 }
 
+export interface ConnectedAiModel {
+  id: string;
+  label: string;
+  shortLabel: string;
+  provider: string;
+  tier: 'reasoning' | 'balanced' | 'fast';
+  badge: string;
+  description: string;
+  connected: boolean;
+}
+
 export interface AiMessage {
   id: string;
   role: 'user' | 'assistant';
   text: string;
   timestamp: string;
-  status: 'complete' | 'interrupted';
+  status: 'complete' | 'interrupted' | 'error';
   streaming?: boolean;
   toolUsed?: string | null;
   isContext?: boolean;
@@ -224,4 +235,5 @@ export interface AiAttachment {
   name: string;
   size: number;
   chars: number;
+  content?: string;
 }

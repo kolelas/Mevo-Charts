@@ -439,6 +439,7 @@ export default function App() {
         bottomCollapsed={bottomCollapsed}
         rightCollapsed={rightCollapsed}
         aiOpen={aiOpen}
+        insertOpen={insertOpen}
         insertBtnRef={insertBtnRef}
         onSymbolChange={handleSymbolChange}
         onToggleInsert={() => setInsertOpen((v) => !v)}

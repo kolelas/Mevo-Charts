@@ -1,7 +1,7 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { calcATR, calcEMA, calcRSI } from '../engine/indicators';
 import { fmtPx, instOf, INSTRUMENTS, MarketDataAdapter } from '../engine/marketData';
-import type { AiAttachment, AiConversation, AiMessage, Bar, ChartConfig, RightTab } from '../types/mevo';
+import type { AiAttachment, AiConversation, AiMessage, Bar, ChartConfig, ConnectedAiModel, RightTab } from '../types/mevo';
 
 interface MevoAiDrawerProps {
   open: boolean;
@@ -75,6 +75,19 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [attachment, setAttachment] = useState<AiAttachment | null>(null);
   const [inputVal, setInputVal] = useState('');
+  const [showMoreChips, setShowMoreChips] = useState(false);
+  const [modeOpen, setModeOpen] = useState(false);
+  const [connectedModels, setConnectedModels] = useState<ConnectedAiModel[]>([]);
+  const [modelsLoading, setModelsLoading] = useState(false);
+  const [modelsError, setModelsError] = useState<string | null>(null);
+  const [selectedModelId, setSelectedModelId] = useState<string>(() => {
+    try {
+      return localStorage.getItem('mevo_ai_model') || 'auto';
+    } catch {
+      return 'auto';
+    }
+  });
+  const [listening, setListening] = useState(false);
 
   const [conversations, setConversations] = useState<AiConversation[]>(() => {
     try {
@@ -104,12 +117,62 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
   });
   const [activeConvId, setActiveConvId] = useState<string | null>(() => conversations[0]?.id || null);
 
-  const streamTimerRef = useRef<number | null>(null);
+  const abortControllerRef = useRef<AbortController | null>(null);
   const lastCtxKeyRef = useRef<string>('');
   const msgEndRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const modeAnchorRef = useRef<HTMLDivElement>(null);
 
   const activeConv = conversations.find((c) => c.id === activeConvId) || conversations[0];
+
+  const fetchConnectedModels = async (refresh = false) => {
+    setModelsLoading(true);
+    try {
+      const res = await fetch(`/api/ai/models${refresh ? '?refresh=1' : ''}`);
+      const data = (await res.json()) as {
+        models?: ConnectedAiModel[];
+        error?: string | null;
+      };
+      const list = Array.isArray(data.models) ? data.models.filter((m) => m.connected) : [];
+      setConnectedModels(list);
+      setModelsError(data.error || null);
+      setSelectedModelId((prev) => {
+        if (prev === 'auto') return 'auto';
+        return list.some((m) => m.id === prev) ? prev : 'auto';
+      });
+    } catch {
+      setConnectedModels([]);
+      setModelsError('Unable to reach AI model registry on server.');
+    } finally {
+      setModelsLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (open) {
+      void fetchConnectedModels(false);
+    }
+  }, [open]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('mevo_ai_model', selectedModelId);
+    } catch {
+      // ignore
+    }
+  }, [selectedModelId]);
+
+  useEffect(() => {
+    if (!modeOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (modeAnchorRef.current && !modeAnchorRef.current.contains(e.target as Node)) {
+        setModeOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onDown);
+    return () => document.removeEventListener('mousedown', onDown);
+  }, [modeOpen]);
 
   useEffect(() => {
     try {
@@ -174,9 +237,9 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
   }, [chart.symbol, chart.tf, rightTab, open, autoSync, authed]);
 
   const stopStream = () => {
-    if (streamTimerRef.current) {
-      window.clearInterval(streamTimerRef.current);
-      streamTimerRef.current = null;
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+      abortControllerRef.current = null;
     }
     setStreaming(false);
     if (!activeConv) return;
@@ -184,17 +247,27 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
       prev.map((c) => {
         if (c.id !== activeConv.id) return c;
         const msgs = c.messages.map((m, idx) =>
-          idx === c.messages.length - 1 && m.streaming ? { ...m, streaming: false, status: 'interrupted' as const } : m
+          idx === c.messages.length - 1 && m.streaming
+            ? { ...m, streaming: false, toolUsed: null, status: 'interrupted' as const }
+            : m
         );
         return { ...c, messages: msgs };
       })
     );
   };
 
-  const buildReply = (q: string) => {
+  const buildChartTelemetry = (): string => {
+    const meta = adapter.getMeta(chart.symbol);
+    const activeInds =
+      chart.indicators
+        .filter((i) => i.visible)
+        .map((i) => `${i.id.toUpperCase()}(${i.period || 'auto'})`)
+        .join(', ') || 'None';
+
     if (!bars.length) {
-      return `No market data is currently available for ${chart.symbol} (${chart.tf}) from the active adapter. I cannot evaluate prices, indicators, or structure until a feed or CSV is loaded.`;
+      return `Symbol: ${chart.symbol} | Timeframe: ${chart.tf} | Chart Mode: ${chart.type} | Dock Tab: ${rightTab} | Feed Status: ${meta.status} (DISCONNECTED / NO OHLC BARS AVAILABLE) | Active Indicators: ${activeInds}`;
     }
+
     const closes = bars.map((b) => b.c);
     const last = bars[bars.length - 1];
     const slice30 = bars.slice(-30);
@@ -240,46 +313,25 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
     });
     const pocIdx = vp.indexOf(Math.max(...vp));
     const pocPx = lo40 + ((pocIdx + 0.5) / bins) * (hi40 - lo40);
+    const bullBars40 = win40.filter((b) => b.c >= b.o).length;
 
-    const ql = q.toLowerCase();
-    const attNote = attachment
-      ? `\n\n**Attached Context (${attachment.name}):** Loaded ${attachment.chars.toLocaleString()} characters into local prompt buffer.`
-      : '';
-
-    if (ql.includes('strategy') || ql.includes('blueprint')) {
-      const bullBias = last.c >= (ema20 ?? last.c);
-      const entry = bullBias ? Math.max(pocPx, ema20 ?? pocPx) : Math.min(pocPx, ema20 ?? pocPx);
-      const stop = bullBias ? entry - (atr14 || 0) * 1.5 : entry + (atr14 || 0) * 1.5;
-      const tp = bullBias ? entry + (atr14 || 0) * 3.0 : entry - (atr14 || 0) * 3.0;
-      return `**Observed Market Data (${chart.symbol} ${chart.tf}):** Close ${fmtPx(last.c, chart.symbol)}, EMA20 ${fmtPx(ema20, chart.symbol)}, EMA50 ${fmtPx(ema50, chart.symbol)}, ATR(14) ${fmtPx(atr14, chart.symbol)}, POC ${fmtPx(pocPx, chart.symbol)}, 20-Bar CVD ${cvd20 >= 0 ? '+' : ''}${cvd20}.\n\n**Strategy Blueprint (Research / Paper Sim Only):**\n- **Regime Filter:** ${bullBias ? 'Long bias while close > EMA20' : 'Short bias while close < EMA20'} (${bos})\n- **Reference Entry Zone:** ${fmtPx(entry, chart.symbol)}\n- **Volatility Invalidation (1.5× ATR):** ${fmtPx(stop, chart.symbol)}\n- **Target Projection (3.0× ATR, 2R):** ${fmtPx(tp, chart.symbol)}\n- **Note:** Validate out-of-sample with fees & slippage before any live research conclusion.${attNote}`;
-    }
-
-    if (ql.includes('build indicator') || ql.includes('custom indicator') || ql.includes('code')) {
-      return `**Indicator Spec (EMA Ribbon + ATR Volatility Band):**\n- Inputs: fast=20, slow=50, atrLen=14, mult=1.5\n- Signal: Trend state EMA(fast) > EMA(slow); upper/lower envelopes EMA(fast) ± mult * ATR(atrLen)\n- Pine-style snippet: emaF = ta.ema(close, 20); band = ta.atr(14) * 1.5; plot(emaF + band);\n- Current chart reading: EMA20 = ${fmtPx(ema20, chart.symbol)}, Upper Band ≈ ${fmtPx((ema20 ?? last.c) + (atr14 || 0) * 1.5, chart.symbol)}.\n\nUse **Indicators → Templates** to apply live overlays directly onto ${chart.symbol}.${attNote}`;
-    }
-
-    const instText = `**${chart.symbol} (${chart.tf}) Institutional Scan:**\n**Structure:** ${bos}. 40-bar range ${fmtPx(lo40, chart.symbol)} – ${fmtPx(hi40, chart.symbol)}.\n**Order Flow (Sim):** 20-bar CVD ${cvd20 >= 0 ? '+' : ''}${cvd20} · Approx POC ${fmtPx(pocPx, chart.symbol)}.\n**Quant / Risk:** ATR(14) ${fmtPx(atr14, chart.symbol)} · Bar σ ${sigma.toFixed(2)}% · RSI(14) ${rsi14 != null ? rsi14.toFixed(1) : 'N/A'}.`;
-    if (ql.includes('scan') || ql.includes('structure')) {
-      return instText + attNote;
-    }
-
-    const dataMsg = `${chart.symbol} (${chart.tf}, ${adapter.getMeta(chart.symbol).status}): Last close ${fmtPx(last.c, chart.symbol)}, 30-bar range ${fmtPx(lo30, chart.symbol)} – ${fmtPx(hi30, chart.symbol)} (${rngPct.toFixed(2)}%), EMA(20) ${fmtPx(ema20, chart.symbol)}, RSI(14) ${rsi14 != null ? rsi14.toFixed(1) : 'N/A'}, Last vol ${last.v.toLocaleString()} vs 30-bar avg ${Math.round(avgVol).toLocaleString()}.`;
-    const pos = ((last.c - lo30) / (hi30 - lo30 || 1)) * 100;
-    const interp = ql.includes('indicator')
-      ? `Price is ${last.c >= (ema20 ?? last.c) ? 'above' : 'below'} the 20-period EMA, consistent with ${last.c >= (ema20 ?? last.c) ? 'upward' : 'downward'} short-term drift. RSI(14) at ${rsi14?.toFixed(1)} sits in the ${rsi14 != null && rsi14 > 70 ? 'elevated (>70)' : rsi14 != null && rsi14 < 30 ? 'compressed (<30)' : 'neutral (30–70)'} band.`
-      : ql.includes('vol')
-        ? `Last bar volume is ${last.v > avgVol * 1.25 ? 'notably above' : last.v < avgVol * 0.75 ? 'below' : 'near'} the 30-bar average. Recent 30-bar span of ${rngPct.toFixed(2)}% characterizes current range volatility.`
-        : `Within the last 30 bars, price sits at the ${pos.toFixed(0)}th percentile of the observed range (${pos > 70 ? 'near upper resistance' : pos < 30 ? 'near lower support' : 'mid-range consolidation'}). Educational note only—verify against your own execution rules.`;
-
-    return `**Observed Market Data:** ${dataMsg}\n\n${instText}\n\n**Analytical Interpretation:** ${interp}${attNote}`;
+    return [
+      `Symbol: ${chart.symbol} (${instOf(chart.symbol).name}) | Timeframe: ${chart.tf} | Chart Mode: ${chart.type} | Dock Tab: ${rightTab}`,
+      `Feed: ${meta.provider} (${meta.status}) | Bars Loaded: ${bars.length} | Active Indicators: ${activeInds}`,
+      `Last Bar OHLCV: O=${fmtPx(last.o, chart.symbol)} H=${fmtPx(last.h, chart.symbol)} L=${fmtPx(last.l, chart.symbol)} C=${fmtPx(last.c, chart.symbol)} Vol=${last.v.toLocaleString()} (30-bar avg ${Math.round(avgVol).toLocaleString()})`,
+      `Indicators: EMA20=${fmtPx(ema20, chart.symbol)}, EMA50=${fmtPx(ema50, chart.symbol)}, RSI14=${rsi14 != null ? rsi14.toFixed(1) : 'N/A'}, ATR14=${fmtPx(atr14, chart.symbol)}`,
+      `30-Bar Range: ${fmtPx(lo30, chart.symbol)} – ${fmtPx(hi30, chart.symbol)} (${rngPct.toFixed(2)}%)`,
+      `40-Bar Structure: ${bos} | Range: ${fmtPx(lo40, chart.symbol)} – ${fmtPx(hi40, chart.symbol)} | Bull Bars: ${bullBars40}/${win40.length}`,
+      `Order Flow & Risk: 20-Bar CVD=${cvd20 >= 0 ? '+' : ''}${cvd20} | POC=${fmtPx(pocPx, chart.symbol)} | Bar Sigma=${sigma.toFixed(2)}%`,
+    ].join('\n');
   };
 
-  const sendPrompt = (promptText: string) => {
+  const sendPrompt = async (promptText: string) => {
     const q = promptText.trim();
     if (!q || streaming || !activeConv) return;
+
     const targetConvId = activeConv.id;
     const ts = new Date().toISOString().slice(11, 16);
-    const fullReply = buildReply(q);
     const wantsAction = /alert|notify|propose|watch/i.test(q) && bars.length > 0;
     const lb = bars[bars.length - 1];
     const proposedAction = wantsAction
@@ -293,14 +345,22 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
         }
       : null;
 
+    const currentAttachment = attachment;
+    const priorHistory = activeConv.messages
+      .filter((m) => !m.isContext && !m.id.startsWith('welcome') && m.status !== 'error' && m.text.trim().length > 0)
+      .slice(-8)
+      .map((m) => ({ role: m.role, text: m.text }));
+
     const uMsg: AiMessage = {
       id: 'u_' + Date.now(),
       role: 'user',
-      text: q + (attachment ? ` [Attached: ${attachment.name}]` : ''),
+      text: q + (currentAttachment ? ` [Attached: ${currentAttachment.name}]` : ''),
       timestamp: ts,
       status: 'complete',
     };
     const aMsgId = 'a_' + (Date.now() + 1);
+    const requestedModel = selectedModelId || 'auto';
+
     const aMsg: AiMessage = {
       id: aMsgId,
       role: 'assistant',
@@ -314,6 +374,7 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
 
     setAttachment(null);
     setInputVal('');
+    if (textareaRef.current) textareaRef.current.style.height = '7rem';
     setStreaming(true);
     setConversations((prev) =>
       prev.map((c) =>
@@ -321,49 +382,138 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
       )
     );
 
-    const words = fullReply.split(' ');
-    let wi = 0;
-    streamTimerRef.current = window.setInterval(() => {
-      if (wi < words.length) {
-        const nextWord = words[wi++];
-        setConversations((prev) =>
-          prev.map((c) =>
-            c.id === targetConvId
-              ? {
-                  ...c,
-                  messages: c.messages.map((m) =>
-                    m.id === aMsgId
-                      ? {
-                          ...m,
-                          text: m.text + (wi === 1 ? '' : ' ') + nextWord,
-                          toolUsed: wi > 3 ? null : m.toolUsed,
-                        }
-                      : m
-                  ),
-                }
-              : c
-          )
-        );
-      } else {
-        if (streamTimerRef.current) {
-          window.clearInterval(streamTimerRef.current);
-          streamTimerRef.current = null;
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+
+    const updateAssistantMsg = (updater: (m: AiMessage) => AiMessage) => {
+      setConversations((prev) =>
+        prev.map((c) =>
+          c.id === targetConvId
+            ? {
+                ...c,
+                messages: c.messages.map((m) => (m.id === aMsgId ? updater(m) : m)),
+              }
+            : c
+        )
+      );
+    };
+
+    try {
+      const response = await fetch('/api/ai/chat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        signal: controller.signal,
+        body: JSON.stringify({
+          prompt: q,
+          requestedModel,
+          history: priorHistory,
+          chartContext: buildChartTelemetry(),
+          attachmentText: currentAttachment?.content || '',
+        }),
+      });
+
+      if (!response.ok || !response.body) {
+        let errText = `AI service returned HTTP ${response.status}.`;
+        try {
+          const errJson = (await response.json()) as { error?: string };
+          if (errJson.error) errText = errJson.error;
+        } catch {
+          // ignore parse failure
         }
+        updateAssistantMsg((m) => ({
+          ...m,
+          text: errText,
+          streaming: false,
+          toolUsed: null,
+          status: 'error',
+        }));
         setStreaming(false);
-        setConversations((prev) =>
-          prev.map((c) =>
-            c.id === targetConvId
-              ? {
-                  ...c,
-                  messages: c.messages.map((m) =>
-                    m.id === aMsgId ? { ...m, streaming: false, toolUsed: null } : m
-                  ),
-                }
-              : c
-          )
-        );
+        abortControllerRef.current = null;
+        return;
       }
-    }, 28);
+
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const events = buffer.split('\n\n');
+        buffer = events.pop() || '';
+
+        for (const chunk of events) {
+          const lines = chunk.split('\n');
+          for (const line of lines) {
+            if (!line.startsWith('data: ')) continue;
+            const rawJson = line.slice(6).trim();
+            if (!rawJson) continue;
+            try {
+              const evt = JSON.parse(rawJson) as {
+                type?: string;
+                text?: string;
+                message?: string;
+              };
+              if (evt.type === 'delta' && evt.text) {
+                updateAssistantMsg((m) => ({
+                  ...m,
+                  text: m.text + evt.text,
+                  toolUsed: null,
+                }));
+              } else if (evt.type === 'error') {
+                updateAssistantMsg((m) => ({
+                  ...m,
+                  text: m.text
+                    ? `${m.text}\n\n**Error:** ${evt.message || 'Stream interrupted.'}`
+                    : evt.message || 'AI request failed.',
+                  streaming: false,
+                  toolUsed: null,
+                  status: 'error',
+                }));
+              } else if (evt.type === 'done') {
+                updateAssistantMsg((m) => ({
+                  ...m,
+                  streaming: false,
+                  toolUsed: null,
+                }));
+              }
+            } catch {
+              // ignore malformed SSE chunk
+            }
+          }
+        }
+      }
+
+      updateAssistantMsg((m) => ({
+        ...m,
+        streaming: false,
+        toolUsed: null,
+      }));
+    } catch (err) {
+      if ((err as Error)?.name === 'AbortError') {
+        updateAssistantMsg((m) => ({
+          ...m,
+          streaming: false,
+          toolUsed: null,
+          status: 'interrupted',
+        }));
+      } else {
+        updateAssistantMsg((m) => ({
+          ...m,
+          text:
+            err instanceof Error
+              ? err.message
+              : 'Network error while communicating with MEVO AI server.',
+          streaming: false,
+          toolUsed: null,
+          status: 'error',
+        }));
+      }
+    } finally {
+      setStreaming(false);
+      abortControllerRef.current = null;
+    }
   };
 
   useEffect(() => {
@@ -395,13 +545,201 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
     setHistoryOpen(false);
   };
 
-  const chips = [
-    `Full ${chart.symbol} structure scan`,
-    `Build ${chart.symbol} strategy blueprint`,
-    `Build indicator spec`,
-    `Volatility & volume`,
-    `Propose ${chart.symbol} alert`,
-  ];
+  const lastAssistantMsg = useMemo(() => {
+    const msgs = activeConv?.messages || [];
+    for (let i = msgs.length - 1; i >= 0; i--) {
+      if (msgs[i].role === 'assistant' && !msgs[i].streaming) return msgs[i];
+    }
+    return null;
+  }, [activeConv?.messages]);
+
+  const { primaryChips, extraChips } = useMemo(() => {
+    const sym = chart.symbol;
+    const tf = chart.tf;
+    const modeLabelMap: Record<ChartConfig['type'], string> = {
+      candle: 'Candlestick',
+      hollow: 'Hollow Candle',
+      ohlc: 'OHLC Bar',
+      line: 'Line',
+      area: 'Area',
+      baseline: 'Baseline',
+      heikin: 'Heikin-Ashi',
+      renko: 'Renko',
+      range: 'Range Bar',
+    };
+    const modeLabel = modeLabelMap[chart.type] || chart.type;
+    const visibleInds = chart.indicators.filter((i) => i.visible);
+    const topInd = visibleInds[0];
+    const replyLower = (lastAssistantMsg?.text || '').toLowerCase();
+    const isInitialWelcome = !lastAssistantMsg || lastAssistantMsg.id.startsWith('welcome');
+
+    const modeChip = (() => {
+      if (chart.type === 'heikin') {
+        return {
+          label: `${sym} ${tf} Heikin trend flip`,
+          prompt: `Analyze ${sym} (${tf}) in Heikin-Ashi mode: identify momentum continuation vs reversal wicks.`,
+        };
+      }
+      if (chart.type === 'renko') {
+        return {
+          label: `${sym} Renko brick structure`,
+          prompt: `Analyze ${sym} (${tf}) Renko brick structure: filter noise and map key structural pivots.`,
+        };
+      }
+      if (chart.type === 'range') {
+        return {
+          label: `${sym} ${tf} range breakouts`,
+          prompt: `Evaluate ${sym} (${tf}) Range Bar compression and breakout expansion thresholds.`,
+        };
+      }
+      if (chart.type === 'baseline') {
+        return {
+          label: `${sym} ${tf} baseline regime`,
+          prompt: `Check ${sym} (${tf}) Baseline deviation above/below reference equilibrium.`,
+        };
+      }
+      if (chart.type === 'line' || chart.type === 'area') {
+        return {
+          label: `${sym} ${tf} ${modeLabel} slope`,
+          prompt: `Assess ${sym} (${tf}) ${modeLabel} closing slope, EMA20 alignment, and regime drift.`,
+        };
+      }
+      return {
+        label: `${sym} ${tf} MTF structure`,
+        prompt: `Mark multi-timeframe structure on ${sym} (${tf} · ${modeLabel} mode): swing highs, BOS, and POC.`,
+      };
+    })();
+
+    const responseChip = (() => {
+      if (lastAssistantMsg?.proposedAction?.status === 'Pending Approval') {
+        return {
+          label: `Verify ${sym} alert trigger`,
+          prompt: `Verify risk/reward around the proposed ${sym} (${tf}) alert level at ${fmtPx(lastAssistantMsg.proposedAction.price, sym)}.`,
+        };
+      }
+      if (!isInitialWelcome && (replyLower.includes('no market data') || replyLower.includes('disconnected'))) {
+        return {
+          label: `Diagnose ${sym} feed`,
+          prompt: `Summarize ${sym} (${tf}) adapter status and what data is needed to resume analysis.`,
+        };
+      }
+      if (!isInitialWelcome && (replyLower.includes('strategy') || replyLower.includes('backtest') || replyLower.includes('target projection'))) {
+        return {
+          label: `Stress-test ${tf} ATR stop`,
+          prompt: `Stress-test the ${sym} (${tf}) 1.5x ATR invalidation stop and 2R target against recent bar volatility.`,
+        };
+      }
+      if (!isInitialWelcome && (replyLower.includes('bos') || replyLower.includes('swing') || replyLower.includes('poc'))) {
+        return {
+          label: `Trace ${sym} POC & delta`,
+          prompt: `Inspect ${sym} (${tf}) Point of Control reaction and 20-bar CVD order flow confirmation.`,
+        };
+      }
+      if (!isInitialWelcome && (replyLower.includes('ema') || replyLower.includes('rsi') || replyLower.includes('atr'))) {
+        return {
+          label: `Build ${sym} ${tf} trade plan`,
+          prompt: `Build a structured ${sym} (${tf}) strategy blueprint from the latest EMA/RSI/ATR readings.`,
+        };
+      }
+      if (rightTab === 'footprint') {
+        return {
+          label: `${sym} footprint delta`,
+          prompt: `Analyze ${sym} (${tf}) CVD delta imbalances and volume POC positioning.`,
+        };
+      }
+      if (rightTab === 'book') {
+        return {
+          label: `${sym} L2 liquidity scan`,
+          prompt: `Scan ${sym} (${tf}) liquidity zones, spread behavior, and near-term structural levels.`,
+        };
+      }
+      if (rightTab === 'journal') {
+        return {
+          label: `Size ${sym} ATR risk`,
+          prompt: `Calculate ATR(14)-based stop distance and position risk guidelines for ${sym} (${tf}).`,
+        };
+      }
+      return {
+        label: topInd ? `Check ${topInd.id.toUpperCase()} · ${sym}` : `Check ${sym} EMA alignment`,
+        prompt: `Check indicator alignment (${visibleInds.map((i) => i.id.toUpperCase()).join(', ') || 'EMA20/RSI14'}) on ${sym} (${tf}).`,
+      };
+    })();
+
+    const primary = [
+      {
+        label: 'Backtest',
+        prompt: `Backtest ${sym} (${tf}, ${modeLabel} mode) strategy rules with ATR stop, 2R target, and lookback alignment.`,
+        featured: true,
+      },
+      { ...modeChip, featured: false },
+      { ...responseChip, featured: false },
+    ];
+
+    const extra = [
+      {
+        label: `${tf} volatility & volume`,
+        prompt: `Volatility & volume regime analysis for ${sym} (${tf} · ${modeLabel}).`,
+      },
+      {
+        label: `Propose ${sym} ${tf} alert`,
+        prompt: `Propose ${sym} alert level above recent close on ${tf}.`,
+      },
+    ];
+
+    return { primaryChips: primary, extraChips: extra };
+  }, [chart.symbol, chart.tf, chart.type, chart.indicators, rightTab, lastAssistantMsg]);
+
+  const handleMicToggle = () => {
+    const win = window as unknown as {
+      SpeechRecognition?: new () => {
+        lang: string;
+        interimResults: boolean;
+        onresult: ((e: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
+        onerror: (() => void) | null;
+        onend: (() => void) | null;
+        start: () => void;
+      };
+      webkitSpeechRecognition?: new () => {
+        lang: string;
+        interimResults: boolean;
+        onresult: ((e: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
+        onerror: (() => void) | null;
+        onend: (() => void) | null;
+        start: () => void;
+      };
+    };
+    const SR = win.SpeechRecognition || win.webkitSpeechRecognition;
+    if (!SR) {
+      onToast('Voice dictation unavailable in this browser — type in Reply to Quant');
+      textareaRef.current?.focus();
+      return;
+    }
+    try {
+      const rec = new SR();
+      rec.lang = 'en-US';
+      rec.interimResults = false;
+      setListening(true);
+      rec.onresult = (e) => {
+        const transcript = e.results?.[0]?.[0]?.transcript || '';
+        if (transcript) {
+          setInputVal((prev) => (prev ? `${prev} ${transcript}` : transcript));
+          requestAnimationFrame(() => {
+            const el = textareaRef.current;
+            if (el) {
+              el.style.height = 'auto';
+              el.style.height = `${Math.min(256, Math.max(112, el.scrollHeight))}px`;
+            }
+          });
+        }
+      };
+      rec.onerror = () => setListening(false);
+      rec.onend = () => setListening(false);
+      rec.start();
+    } catch {
+      setListening(false);
+      textareaRef.current?.focus();
+    }
+  };
 
   const filteredHistory = conversations.filter(
     (x) =>
@@ -432,8 +770,12 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
                   ✦
                 </span>
                 <span>MEVO AI</span>
-                <span className="mai-health" title="Backend connection status">
-                  {authed ? '● Operator (Sim)' : '● Local Mode'}
+                <span className="mai-health" title="Connected AI Engine status">
+                  {connectedModels.length > 0
+                    ? `● ${connectedModels.length} AI Connected`
+                    : modelsLoading
+                      ? '● Probing AI…'
+                      : '● AI Offline'}
                 </span>
               </div>
               <div style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
@@ -483,8 +825,10 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
           <div className="mai-auth-banner">
             <span>
               {authed
-                ? `Signed in (${role === 'operator' ? 'Operator Sim' : 'Read-Only Analyst'}) — local browser state.`
-                : 'Public Mode — local browser demo (no private /api/mevo backend).'}
+                ? `Signed in (${role === 'operator' ? 'Operator Sim' : 'Read-Only Analyst'}) — ${connectedModels.length} AI model${connectedModels.length === 1 ? '' : 's'} connected.`
+                : connectedModels.length > 0
+                  ? `Connected to ${connectedModels.length} server AI model${connectedModels.length === 1 ? '' : 's'} (${selectedModelId === 'auto' ? 'Auto · best model for task' : connectedModels.find((m) => m.id === selectedModelId)?.shortLabel || selectedModelId}).`
+                  : modelsError || 'Public Mode — connect GEMINI_API_KEY in Settings > Secrets for live AI.'}
             </span>
             {authed && (
               <button
@@ -512,11 +856,17 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
                           · <strong>Stopped</strong>
                         </>
                       )}
+                      {m.status === 'error' && (
+                        <>
+                          {' '}
+                          · <strong style={{ color: 'var(--bear)' }}>Error</strong>
+                        </>
+                      )}
                     </span>
                   </div>
                   {m.toolUsed && (
                     <>
-                      <div className="mai-tool-pill">⚙ querying {m.toolUsed}…</div>
+                      <div className="mai-tool-pill">⚙ {m.toolUsed}…</div>
                       <br />
                     </>
                   )}
@@ -718,85 +1068,279 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
             </div>
           )}
 
-          <div className="mai-chips">
-            {chips.map((ch) => (
-              <button key={ch} className="mai-chip" onClick={() => sendPrompt(ch)}>
-                {ch}
-              </button>
-            ))}
-          </div>
-
-          <div className="mai-composer">
-            <div className="mai-comp-row">
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept=".csv,.json,.txt,.log,.pdf"
-                style={{ display: 'none' }}
-                onChange={(e) => {
-                  const f = e.target.files?.[0];
-                  if (!f) return;
-                  if (f.size > 5 * 1024 * 1024) {
-                    onToast('File exceeds 5 MB limit');
-                    return;
-                  }
-                  const reader = new FileReader();
-                  reader.onload = (ev) => {
-                    setAttachment({ name: f.name, size: f.size, chars: String(ev.target?.result || '').length });
-                    onToast(`Attached ${f.name}`);
-                  };
-                  reader.readAsText(f);
-                  e.target.value = '';
-                }}
-              />
+          <div className="mai-composer-shell">
+            <div className="mai-qchips">
+              {primaryChips.map((ch) => (
+                <button
+                  key={ch.label}
+                  className={`mai-qchip ${ch.featured ? 'featured' : ''}`}
+                  onClick={() => sendPrompt(ch.prompt)}
+                  title={ch.prompt}
+                >
+                  {ch.featured && <span className="mai-neon-dot" aria-hidden="true" />}
+                  <span>{ch.label}</span>
+                </button>
+              ))}
+              {showMoreChips &&
+                extraChips.map((ch) => (
+                  <button
+                    key={ch.label}
+                    className="mai-qchip"
+                    onClick={() => sendPrompt(ch.prompt)}
+                    title={ch.prompt}
+                  >
+                    <span>{ch.label}</span>
+                  </button>
+                ))}
               <button
-                onClick={() => {
-                  if (authed && role === 'analyst') {
-                    onToast('Uploads disabled in Read-Only Analyst role');
-                    return;
-                  }
-                  fileInputRef.current?.click();
-                }}
-                disabled={authed && role !== 'operator'}
-                title="Attach .csv, .json, .txt, .log, .pdf (max 5 MB)"
-                style={{
-                  height: 40,
-                  padding: '0 11px',
-                  border: '1px solid rgba(96,165,250,0.25)',
-                  borderRadius: 6,
-                  fontSize: 14,
-                  opacity: authed && role !== 'operator' ? 0.45 : 1,
-                }}
+                className="mai-qchip more"
+                onClick={() => setShowMoreChips((v) => !v)}
               >
-                📎
+                {showMoreChips ? 'Less ⌃' : `+${extraChips.length} more ⌄`}
               </button>
-              <textarea
-                rows={3}
-                value={inputVal}
-                onChange={(e) => setInputVal(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' && !e.shiftKey) {
-                    e.preventDefault();
-                    sendPrompt(inputVal);
-                  }
-                }}
-                placeholder="Ask MEVO AI about visible price action, indicators, or structure…"
-              />
-              {!streaming ? (
-                <button className="mai-send" onClick={() => sendPrompt(inputVal)}>
-                  Send
-                </button>
-              ) : (
-                <button className="mai-stop" onClick={stopStream}>
-                  ■ Stop
-                </button>
-              )}
             </div>
-            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 9.5, color: 'var(--text-muted)' }}>
-              <span>Enter to send · Shift+Enter newline · Esc closes</span>
-              <span>
-                {conversations.length} saved thread{conversations.length === 1 ? '' : 's'}
-              </span>
+
+            <div className="mai-card-stack">
+              <div className="mai-card-subbar">
+                <button
+                  className="mai-subbar-btn"
+                  onClick={() => {
+                    createNewConversation();
+                    setModeOpen(false);
+                    textareaRef.current?.focus();
+                  }}
+                >
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M12 20h9" />
+                    <path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z" />
+                  </svg>
+                  <span>New chat</span>
+                </button>
+                <button
+                  className="mai-subbar-btn test-strategy"
+                  onClick={() => {
+                    setModeOpen(false);
+                    sendPrompt(
+                      `Test strategy on ${chart.symbol} (${chart.tf}, ${chart.type} mode): evaluate bias, ATR stop, 2R target, and lookback alignment.`
+                    );
+                  }}
+                  title={`Run strategy diagnostics on ${chart.symbol} (${chart.tf})`}
+                >
+                  <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
+                    <polygon points="6 3 20 12 6 21 6 3" />
+                  </svg>
+                  <span>Test strategy</span>
+                </button>
+              </div>
+
+              <div className="mai-quant-card">
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept=".csv,.json,.txt,.log,.pdf"
+                  style={{ display: 'none' }}
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (!f) return;
+                    if (f.size > 5 * 1024 * 1024) {
+                      onToast('File exceeds 5 MB limit');
+                      return;
+                    }
+                    const reader = new FileReader();
+                    reader.onload = (ev) => {
+                      const raw = String(ev.target?.result || '');
+                      setAttachment({ name: f.name, size: f.size, chars: raw.length, content: raw.slice(0, 6000) });
+                      onToast(`Attached ${f.name}`);
+                    };
+                    reader.readAsText(f);
+                    e.target.value = '';
+                  }}
+                />
+                <textarea
+                  ref={textareaRef}
+                  className="quant-composer-textarea resize-y min-h-28 max-h-64"
+                  rows={4}
+                  value={inputVal}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setInputVal(val);
+                    const el = e.currentTarget;
+                    el.style.height = 'auto';
+                    const next = Math.min(256, Math.max(112, el.scrollHeight));
+                    el.style.height = `${next}px`;
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && !e.shiftKey) {
+                      e.preventDefault();
+                      sendPrompt(inputVal);
+                    }
+                  }}
+                  placeholder="Reply to Quant"
+                />
+
+                <div className="mai-quant-footer">
+                  <div className="mai-quant-left" ref={modeAnchorRef}>
+                    {modeOpen && (
+                      <div className="mai-mode-pop" role="listbox" aria-label="Connected AI Models">
+                        <div className="mai-model-hdr">
+                          <span>
+                            CONNECTED MODELS ({connectedModels.length})
+                          </span>
+                          <button
+                            onClick={() => void fetchConnectedModels(true)}
+                            style={{ padding: '1px 5px', fontSize: 9.5, fontFamily: 'var(--font-mono)' }}
+                            title="Refresh connected AI models"
+                          >
+                            {modelsLoading ? '…' : '↻ Refresh'}
+                          </button>
+                        </div>
+
+                        <button
+                          className={`mai-model-row ${selectedModelId === 'auto' ? 'active' : ''}`}
+                          onClick={() => {
+                            setSelectedModelId('auto');
+                            setModeOpen(false);
+                          }}
+                        >
+                          <div style={{ display: 'flex', alignItems: 'flex-start', gap: 7, minWidth: 0 }}>
+                            <span className="mai-model-dot auto" />
+                            <div style={{ minWidth: 0 }}>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                                <strong style={{ fontSize: 11 }}>Auto</strong>
+                                <span className="mai-model-badge">TASK ROUTER</span>
+                              </div>
+                              <div style={{ fontSize: 9.5, color: 'var(--text-secondary)', lineHeight: 1.35, marginTop: 1 }}>
+                                Chooses the best model for the current task
+                              </div>
+                            </div>
+                          </div>
+                          {selectedModelId === 'auto' && <span style={{ color: 'var(--brass-bright)', fontWeight: 700 }}>✓</span>}
+                        </button>
+
+                        {connectedModels.length > 0 ? (
+                          connectedModels.map((model) => (
+                            <button
+                              key={model.id}
+                              className={`mai-model-row ${selectedModelId === model.id ? 'active' : ''}`}
+                              onClick={() => {
+                                setSelectedModelId(model.id);
+                                setModeOpen(false);
+                              }}
+                            >
+                              <div style={{ display: 'flex', alignItems: 'flex-start', gap: 7, minWidth: 0 }}>
+                                <span className="mai-model-dot" />
+                                <div style={{ minWidth: 0 }}>
+                                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                                    <strong style={{ fontSize: 11 }}>{model.label}</strong>
+                                    <span className="mai-model-badge">{model.badge}</span>
+                                  </div>
+                                  <div style={{ fontSize: 9.5, color: 'var(--text-secondary)', lineHeight: 1.35, marginTop: 1 }}>
+                                    {model.description}
+                                  </div>
+                                </div>
+                              </div>
+                              {selectedModelId === model.id && (
+                                <span style={{ color: 'var(--brass-bright)', fontWeight: 700 }}>✓</span>
+                              )}
+                            </button>
+                          ))
+                        ) : (
+                          <div className="mai-model-empty">
+                            {modelsLoading
+                              ? 'Checking server AI model connections…'
+                              : modelsError || 'No connected AI models found on the server.'}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                    <button
+                      className="mai-icon-sq"
+                      onClick={() => {
+                        if (authed && role === 'analyst') {
+                          onToast('Uploads disabled in Read-Only Analyst role');
+                          return;
+                        }
+                        fileInputRef.current?.click();
+                      }}
+                      disabled={authed && role !== 'operator'}
+                      title="Attach .csv, .json, .txt, .log, .pdf (max 5 MB)"
+                      style={{ opacity: authed && role !== 'operator' ? 0.45 : 1 }}
+                    >
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+                        <path d="M12 5v14M5 12h14" />
+                      </svg>
+                    </button>
+
+                    <button
+                      className="mai-auto-btn"
+                      onClick={() => setModeOpen((v) => !v)}
+                      title={
+                        selectedModelId === 'auto'
+                          ? 'Auto — AI chooses the best model for the current task'
+                          : `Active model: ${connectedModels.find((m) => m.id === selectedModelId)?.label || selectedModelId}`
+                      }
+                    >
+                      <span
+                        className={`mai-model-dot ${
+                          connectedModels.length === 0 ? 'off' : selectedModelId === 'auto' ? 'auto' : ''
+                        }`}
+                        style={{ marginTop: 0 }}
+                      />
+                      <span>
+                        {selectedModelId === 'auto'
+                          ? 'Auto'
+                          : connectedModels.find((m) => m.id === selectedModelId)?.shortLabel || selectedModelId}
+                      </span>
+                      <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                        <path d="m6 9 6 6 6-6" />
+                      </svg>
+                    </button>
+                  </div>
+
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+                    {streaming ? (
+                      <button className="mai-stop-sq" onClick={stopStream} title="Stop generation">
+                        <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor">
+                          <rect x="6" y="6" width="12" height="12" rx="2" />
+                        </svg>
+                      </button>
+                    ) : inputVal.trim().length > 0 ? (
+                      <>
+                        <button
+                          className={`mai-mic-btn ${listening ? 'listening' : ''}`}
+                          onClick={handleMicToggle}
+                          title="Voice Dictation"
+                        >
+                          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                            <rect x="9" y="3" width="6" height="11" rx="3" />
+                            <path d="M5 11a7 7 0 0 0 14 0M12 18v3M8 21h8" />
+                          </svg>
+                        </button>
+                        <button
+                          className="mai-send-arrow"
+                          onClick={() => sendPrompt(inputVal)}
+                          title="Send (Enter)"
+                        >
+                          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round">
+                            <path d="M12 19V5M5 12l7-7 7 7" />
+                          </svg>
+                        </button>
+                      </>
+                    ) : (
+                      <button
+                        className={`mai-mic-btn ${listening ? 'listening' : ''}`}
+                        onClick={handleMicToggle}
+                        title="Voice Dictation"
+                      >
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                          <rect x="9" y="3" width="6" height="11" rx="3" />
+                          <path d="M5 11a7 7 0 0 0 14 0M12 18v3M8 21h8" />
+                        </svg>
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
             </div>
           </div>
 
@@ -915,7 +1459,7 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
 
       {!open && minimized && (
         <button className="mai-dock-pill" onClick={onRestore} title="Restore MEVO AI Copilot">
-          <span style={{ display: 'inline-block', width: 8, height: 8, borderRadius: '50%', background: '#60A5FA' }} />
+          <span className="mai-dock-dot" />
           <span>MEVO AI</span>
         </button>
       )}

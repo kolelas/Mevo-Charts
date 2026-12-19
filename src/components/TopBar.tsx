@@ -8,6 +8,7 @@ interface TopBarProps {
   bottomCollapsed: boolean;
   rightCollapsed: boolean;
   aiOpen: boolean;
+  insertOpen?: boolean;
   insertBtnRef: React.RefObject<HTMLButtonElement | null>;
   onSymbolChange: (sym: string) => void;
   onToggleInsert: () => void;
@@ -29,6 +30,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   bottomCollapsed,
   rightCollapsed,
   aiOpen,
+  insertOpen = false,
   insertBtnRef,
   onSymbolChange,
   onToggleInsert,
@@ -69,7 +71,7 @@ export const TopBar: React.FC<TopBarProps> = ({
         <div className="divider-v" />
         <button
           ref={insertBtnRef}
-          className="btn-insert"
+          className={`btn-insert ${insertOpen ? 'active' : ''}`}
           onClick={onToggleInsert}
           title="Insert / Split / Load Chart (Alt+I)"
         >
