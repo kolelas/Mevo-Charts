@@ -1,24 +1,27 @@
 import React, { useEffect, useState } from 'react';
 import { instOf, INSTRUMENTS } from '../engine/marketData';
-import type { LayoutCount, SavedWorkspace } from '../types/mevo';
+import type { LayoutCount, SavedWorkspace, WorkspaceRecord } from '../types/mevo';
 
 interface InsertPopoverProps {
   open: boolean;
   anchorRect: DOMRect | null;
-  savedWorkspaces: SavedWorkspace[];
+  savedWorkspaces: Array<SavedWorkspace | WorkspaceRecord>;
+  activeWorkspaceId?: string | null;
   onClose: () => void;
   onSelectLayout: (n: LayoutCount) => void;
   onAddChart: () => void;
   onDuplicateChart: () => void;
   onOpenCompare: () => void;
   onSplitWorkspace: () => void;
-  onLoadWorkspace: (ws: SavedWorkspace) => void;
+  onLoadWorkspace: (ws: SavedWorkspace | WorkspaceRecord) => void;
+  onManageWorkspaces?: () => void;
 }
 
 export const InsertPopover: React.FC<InsertPopoverProps> = ({
   open,
   anchorRect,
   savedWorkspaces,
+  activeWorkspaceId,
   onClose,
   onSelectLayout,
   onAddChart,
@@ -26,6 +29,7 @@ export const InsertPopover: React.FC<InsertPopoverProps> = ({
   onOpenCompare,
   onSplitWorkspace,
   onLoadWorkspace,
+  onManageWorkspaces,
 }) => {
   if (!open || !anchorRect) return null;
   const left = Math.min(window.innerWidth - 260, anchorRect.left);
@@ -94,20 +98,39 @@ export const InsertPopover: React.FC<InsertPopoverProps> = ({
         <span className="muted">◫</span>
       </button>
       <div className="pop-sep" />
-      <div className="pop-hdr">Saved Workspaces</div>
-      {savedWorkspaces.map((w, i) => (
-        <button
-          key={i}
-          className="pop-item"
-          onClick={() => {
-            onLoadWorkspace(w);
-            onClose();
-          }}
-        >
-          <span>{w.name}</span>
-          <span className="mono muted">{w.layout}×</span>
-        </button>
-      ))}
+      <div className="pop-hdr" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+        <span>Saved Workspaces</span>
+        {onManageWorkspaces && (
+          <button
+            style={{ fontSize: 9.5, padding: '1px 5px', color: 'var(--brass-bright)' }}
+            onClick={() => {
+              onManageWorkspaces();
+              onClose();
+            }}
+          >
+            Manage…
+          </button>
+        )}
+      </div>
+      {savedWorkspaces.map((w, i) => {
+        const isActive = Boolean(activeWorkspaceId && w.id && w.id === activeWorkspaceId);
+        return (
+          <button
+            key={w.id || i}
+            className="pop-item"
+            onClick={() => {
+              onLoadWorkspace(w);
+              onClose();
+            }}
+          >
+            <span style={{ color: isActive ? 'var(--brass-bright)' : undefined }}>
+              {isActive ? '● ' : ''}
+              {w.name}
+            </span>
+            <span className="mono muted">{w.layout}×</span>
+          </button>
+        );
+      })}
     </div>
   );
 };
@@ -324,6 +347,251 @@ export const ShortcutsModal: React.FC<{ open: boolean; onClose: () => void }> = 
               <span>Toggle Shortcuts</span>
               <span>?</span>
             </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+interface WorkspaceManagerModalProps {
+  open: boolean;
+  workspaces: WorkspaceRecord[];
+  activeWorkspaceId: string | null;
+  restoreLastWorkspace: boolean;
+  storageWarning: string | null;
+  onClose: () => void;
+  onLoad: (ws: WorkspaceRecord) => void;
+  onSaveCurrentToActive: () => void;
+  onSaveAsNew: (name: string) => void;
+  onCreateNew: (name: string) => void;
+  onRename: (id: string, name: string) => void;
+  onDuplicate: (id: string) => void;
+  onDelete: (id: string) => void;
+  onToggleRestoreLast: (enabled: boolean) => void;
+}
+
+export const WorkspaceManagerModal: React.FC<WorkspaceManagerModalProps> = ({
+  open,
+  workspaces,
+  activeWorkspaceId,
+  restoreLastWorkspace,
+  storageWarning,
+  onClose,
+  onLoad,
+  onSaveCurrentToActive,
+  onSaveAsNew,
+  onCreateNew,
+  onRename,
+  onDuplicate,
+  onDelete,
+  onToggleRestoreLast,
+}) => {
+  const [newName, setNewName] = useState('');
+  const [renamingId, setRenamingId] = useState<string | null>(null);
+  const [renameVal, setRenameVal] = useState('');
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+
+  if (!open) return null;
+
+  const activeWs = workspaces.find((w) => w.id === activeWorkspaceId) || null;
+
+  return (
+    <div
+      className="modal-bg"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div className="modal" style={{ maxWidth: 640, maxHeight: '80vh' }}>
+        <div className="modal-hdr">
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <h3>Workspace Manager</h3>
+            <span className="muted mono" style={{ fontSize: 9.5 }}>
+              {workspaces.length} saved · v2 schema
+            </span>
+          </div>
+          <button onClick={onClose}>✕</button>
+        </div>
+
+        {storageWarning && (
+          <div
+            style={{
+              padding: '6px 14px',
+              background: 'rgba(226,168,86,0.14)',
+              borderBottom: '1px solid rgba(226,168,86,0.35)',
+              color: 'var(--warn)',
+              fontSize: 10.5,
+            }}
+          >
+            Storage notice: {storageWarning}
+          </div>
+        )}
+
+        <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          <div className="p-card" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+              <span style={{ fontSize: 10.5, color: 'var(--text-secondary)' }}>
+                Active:{' '}
+                <strong style={{ color: 'var(--text-primary)' }}>
+                  {activeWs ? activeWs.name : 'Unsaved session'}
+                </strong>
+              </span>
+              <div style={{ display: 'flex', gap: 6 }}>
+                {activeWs && (
+                  <button
+                    className="btn-insert"
+                    style={{ fontSize: 10.5, padding: '3px 9px' }}
+                    onClick={onSaveCurrentToActive}
+                  >
+                    Update Active
+                  </button>
+                )}
+                <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 10, color: 'var(--text-secondary)' }}>
+                  <input
+                    type="checkbox"
+                    checked={restoreLastWorkspace}
+                    onChange={(e) => onToggleRestoreLast(e.target.checked)}
+                  />
+                  Auto-restore on refresh
+                </label>
+              </div>
+            </div>
+
+            <div style={{ display: 'flex', gap: 6 }}>
+              <input
+                value={newName}
+                onChange={(e) => setNewName(e.target.value)}
+                placeholder="New workspace name (e.g. BTC Scalping Desk)"
+                style={{ flex: 1 }}
+              />
+              <button
+                style={{ border: '1px solid var(--border-strong)' }}
+                onClick={() => {
+                  const label = newName.trim() || `Workspace ${workspaces.length + 1}`;
+                  onSaveAsNew(label);
+                  setNewName('');
+                }}
+              >
+                Save As New
+              </button>
+              <button
+                style={{ border: '1px solid var(--border)' }}
+                onClick={() => {
+                  const label = newName.trim() || `Fresh Desk ${workspaces.length + 1}`;
+                  onCreateNew(label);
+                  setNewName('');
+                }}
+              >
+                Create Blank
+              </button>
+            </div>
+          </div>
+
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+            {workspaces.map((ws) => {
+              const isActive = ws.id === activeWorkspaceId;
+              const isRenaming = renamingId === ws.id;
+              const isConfirmDel = confirmDeleteId === ws.id;
+              return (
+                <div
+                  key={ws.id}
+                  className="p-card"
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 8,
+                    borderColor: isActive ? 'rgba(96,165,250,0.45)' : undefined,
+                  }}
+                >
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 3, minWidth: 0, flex: 1 }}>
+                    {isRenaming ? (
+                      <div style={{ display: 'flex', gap: 4 }}>
+                        <input
+                          value={renameVal}
+                          onChange={(e) => setRenameVal(e.target.value)}
+                          style={{ flex: 1 }}
+                          autoFocus
+                        />
+                        <button
+                          style={{ border: '1px solid var(--border-strong)' }}
+                          onClick={() => {
+                            if (renameVal.trim()) onRename(ws.id, renameVal.trim());
+                            setRenamingId(null);
+                          }}
+                        >
+                          Save
+                        </button>
+                        <button onClick={() => setRenamingId(null)}>Cancel</button>
+                      </div>
+                    ) : (
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                        <span style={{ fontWeight: 600, fontSize: 11.5, color: isActive ? 'var(--brass-bright)' : 'var(--text-primary)' }}>
+                          {isActive ? '● ' : ''}
+                          {ws.name}
+                        </span>
+                        <span className="mono muted" style={{ fontSize: 9.5 }}>
+                          {ws.layout}× · {ws.charts.slice(0, ws.layout).map((c) => `${c.symbol}:${c.tf}`).join(', ')}
+                        </span>
+                      </div>
+                    )}
+                    <span className="mono muted" style={{ fontSize: 9 }}>
+                      Updated {ws.updatedAt ? new Date(ws.updatedAt).toLocaleString() : '—'} ·{' '}
+                      {ws.charts.reduce((n, c) => n + c.indicators.length, 0)} ind ·{' '}
+                      {ws.charts.reduce((n, c) => n + c.drawings.length, 0)} draw
+                    </span>
+                  </div>
+
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
+                    {!isConfirmDel ? (
+                      <>
+                        <button
+                          style={{ border: '1px solid var(--border-strong)' }}
+                          onClick={() => {
+                            onLoad(ws);
+                            onClose();
+                          }}
+                        >
+                          Load
+                        </button>
+                        <button
+                          onClick={() => {
+                            setRenamingId(ws.id);
+                            setRenameVal(ws.name);
+                          }}
+                        >
+                          Rename
+                        </button>
+                        <button onClick={() => onDuplicate(ws.id)}>Dup</button>
+                        {workspaces.length > 1 && (
+                          <button
+                            style={{ color: 'var(--bear)' }}
+                            onClick={() => setConfirmDeleteId(ws.id)}
+                          >
+                            Del
+                          </button>
+                        )}
+                      </>
+                    ) : (
+                      <>
+                        <span style={{ fontSize: 9.5, color: 'var(--bear)' }}>Delete?</span>
+                        <button
+                          style={{ border: '1px solid var(--bear)', color: 'var(--bear)' }}
+                          onClick={() => {
+                            onDelete(ws.id);
+                            setConfirmDeleteId(null);
+                          }}
+                        >
+                          Confirm
+                        </button>
+                        <button onClick={() => setConfirmDeleteId(null)}>Cancel</button>
+                      </>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
           </div>
         </div>
       </div>

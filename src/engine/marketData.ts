@@ -2,11 +2,15 @@ import type {
   AdapterMeta,
   Bar,
   ContinuousContractType,
+  DataProvenanceKind,
   FeedMode,
   FootprintLevel,
   Instrument,
+  MarketDataProviderCapabilities,
+  MarketDataProviderId,
   MarketType,
   OrderBook,
+  ProviderDescriptor,
   SeriesType,
   SymbolMetadata,
   TapeEntry,
@@ -23,6 +27,7 @@ import {
   type IBinanceMarketAdapter,
 } from './binanceAdapters';
 import { applyLiveBarUpdate, BinanceWsStreamClient } from './binanceWs';
+import { createDefaultProviderRegistry, type ProviderRegistry } from './providers';
 import { getBaseSourceTimeframe, normalizeTimeframe, resampleBars, TF_MS } from './timeframes';
 
 export { TF_MS };
@@ -190,6 +195,7 @@ export class MarketDataAdapter {
   readonly spotAdapter = new BinanceSpotAdapter();
   readonly usdmAdapter = new BinanceUsdmAdapter();
   readonly coinmAdapter = new BinanceCoinmAdapter();
+  readonly providerRegistry: ProviderRegistry;
 
   private symbolCatalog: Record<BinanceMarket, SymbolMetadata[]> = {
     spot: DEFAULT_BINANCE_SYMBOLS.spot.slice(),
@@ -219,6 +225,26 @@ export class MarketDataAdapter {
     for (const list of Object.values(DEFAULT_BINANCE_SYMBOLS)) {
       list.forEach((s) => registerSymbolPrecision(s.symbol, s.pricePrecision));
     }
+    this.providerRegistry = createDefaultProviderRegistry({
+      spotAdapter: this.spotAdapter,
+      usdmAdapter: this.usdmAdapter,
+      coinmAdapter: this.coinmAdapter,
+      getCustomSeries: (symbol) => this.customSeries[symbol],
+      listSyntheticSymbols: () => this.getSymbolCatalog('synthetic'),
+      generateSyntheticBars: (symbol, tf, count) => this.generateSyntheticBars(symbol, tf, count),
+    });
+  }
+
+  getProviderCapabilities(idOrMarket: MarketDataProviderId | MarketType): MarketDataProviderCapabilities | null {
+    return this.providerRegistry.getCapabilities(idOrMarket);
+  }
+
+  getProviderDescriptors(): ProviderDescriptor[] {
+    return this.providerRegistry.list();
+  }
+
+  resolveProvenance(bars: Bar[], fallback: DataProvenanceKind = 'unavailable'): DataProvenanceKind {
+    return this.providerRegistry.resolveProvenance(bars, fallback);
   }
 
   subscribeUpdates(fn: () => void): () => void {

@@ -4,8 +4,9 @@ import { ChartGrid } from './components/ChartGrid';
 import { IndicatorModal } from './components/IndicatorModal';
 import { LeftRail } from './components/LeftRail';
 import { MevoAiDrawer } from './components/MevoAiDrawer';
-import { AlertModal, CompareModal, InsertPopover, ShortcutsModal } from './components/Modals';
+import { AlertModal, CompareModal, InsertPopover, ShortcutsModal, WorkspaceManagerModal } from './components/Modals';
 import { RightDock } from './components/RightDock';
+import { SettingsModal } from './components/SettingsModal';
 import { SubBar } from './components/SubBar';
 import { SymbolSelectorModal } from './components/SymbolSelectorModal';
 import { TopBar } from './components/TopBar';
@@ -17,6 +18,23 @@ import {
   seriesKeyOf,
   SYNTHETIC_INSTRUMENTS,
 } from './engine/marketData';
+import { evictChartPerformanceState, perfDiagnostics } from './engine/perfCache';
+import { marketTypeToProviderId, providerIdToMarketType } from './engine/providers';
+import {
+  createWorkspaceRecord,
+  deserializeChartConfig,
+  duplicateWorkspaceRecord,
+  LocalStorageSettingsRepository,
+  LocalStorageWorkspaceRepository,
+  renameWorkspaceRecord,
+  resolveChartPreferences,
+  updateWorkspaceRecord,
+} from './engine/storage';
+import {
+  anchorDrawingWithTimestamps,
+  computeSyncedRangeForChart,
+  sanitizeSharedCrosshair,
+} from './engine/sync';
 import { isTimeframeSupportedOnMarket, normalizeTimeframe } from './engine/timeframes';
 import type {
   AlertItem,
@@ -30,12 +48,16 @@ import type {
   FeedMode,
   LayoutCount,
   MarketType,
+  MevoSettings,
   PaperTrade,
   RightTab,
   SavedWorkspace,
   SeriesType,
+  SharedCrosshairState,
   SyncState,
   Timeframe,
+  VisibleTimeRange,
+  WorkspaceRecord,
 } from './types/mevo';
 
 function makeChart(
@@ -49,17 +71,20 @@ function makeChart(
     id: 'c_' + Math.random().toString(36).slice(2, 8),
     symbol,
     tf: isTimeframeSupportedOnMarket(safeTf, marketType) ? safeTf : '1m',
+    providerId: extra.providerId || marketTypeToProviderId(marketType),
     marketType,
     seriesType: extra.seriesType || 'kline',
     contractType: extra.contractType || 'PERPETUAL',
     pair: extra.pair || symbol,
     type: extra.type || 'candle',
-    logScale: false,
-    autoScale: true,
-    viewCount: 140,
-    offset: 0,
-    compareSym: null,
+    logScale: extra.logScale ?? false,
+    autoScale: extra.autoScale ?? true,
+    scaleMult: extra.scaleMult ?? 1,
+    viewCount: extra.viewCount ?? 140,
+    offset: extra.offset ?? 0,
+    compareSym: extra.compareSym ?? null,
     showStructure: extra.showStructure ?? false,
+    ...(extra.appearance ? { appearance: extra.appearance } : {}),
     indicators: extra.indicators || [
       { uid: 'i1', id: 'ema', period: 20, color: '#2563EB', width: 1.4, visible: true },
       { uid: 'i2', id: 'vwap', period: 0, color: '#60A5FA', width: 1.2, visible: true },
@@ -113,42 +138,117 @@ function mapSymbolForMarket(sym: string, targetMarket: MarketType): {
 }
 
 export default function App() {
-  const adapterRef = useRef<MarketDataAdapter>(new MarketDataAdapter('binance-spot'));
+  const settingsRepoRef = useRef(new LocalStorageSettingsRepository());
+  const workspaceRepoRef = useRef(new LocalStorageWorkspaceRepository());
+
+  const initialBootRef = useRef<{
+    settings: MevoSettings;
+    workspaces: WorkspaceRecord[];
+    activeWorkspaceId: string | null;
+    restoredWs: WorkspaceRecord | null;
+    storageWarning: string | null;
+  } | null>(null);
+
+  if (!initialBootRef.current) {
+    const sRes = settingsRepoRef.current.load();
+    const wRes = workspaceRepoRef.current.loadState();
+    const settings = sRes.data!;
+    const workspaces = wRes.data!.workspaces;
+    const activeWorkspaceId = wRes.data!.activeWorkspaceId;
+    const targetRestoreId = settings.general.restoreLastWorkspace
+      ? activeWorkspaceId
+      : settings.general.defaultWorkspaceId;
+    const restoredWs = targetRestoreId
+      ? workspaces.find((w) => w.id === targetRestoreId) || null
+      : null;
+    const warning = sRes.error || wRes.error || null;
+    initialBootRef.current = {
+      settings,
+      workspaces,
+      activeWorkspaceId: restoredWs?.id ?? activeWorkspaceId,
+      restoredWs,
+      storageWarning: warning,
+    };
+  }
+
+  const boot = initialBootRef.current;
+  const initialFeedMode: FeedMode = boot.restoredWs?.feedMode || (
+    boot.settings.general.defaultProviderId === 'binance-usdm'
+      ? 'binance-usdm'
+      : boot.settings.general.defaultProviderId === 'binance-coinm'
+        ? 'binance-coinm'
+        : boot.settings.general.defaultProviderId === 'synthetic-demo'
+          ? 'synthetic'
+          : 'binance-spot'
+  );
+
+  const adapterRef = useRef<MarketDataAdapter>(new MarketDataAdapter(initialFeedMode));
   const adapter = adapterRef.current;
 
-  const [feedMode, setFeedMode] = useState<FeedMode>('binance-spot');
+  const [settings, setSettings] = useState<MevoSettings>(boot.settings);
+  const [storageWarning, setStorageWarning] = useState<string | null>(boot.storageWarning);
+  const [feedMode, setFeedMode] = useState<FeedMode>(initialFeedMode);
   const [dataRevision, setDataRevision] = useState(0);
 
-  const [layout, setLayout] = useState<LayoutCount>(1);
-  const [charts, setCharts] = useState<ChartConfig[]>(() => [
-    makeChart('BTCUSDT', '1h', {
-      marketType: 'spot',
-      pair: 'BTCUSDT',
-      seriesType: 'kline',
-      contractType: 'PERPETUAL',
-    }),
-  ]);
-  const [focusedIdx, setFocusedIdx] = useState<number>(0);
+  const [layout, setLayout] = useState<LayoutCount>(
+    boot.restoredWs?.layout ?? boot.settings.interface.preferredStartupLayout
+  );
+  const [charts, setCharts] = useState<ChartConfig[]>(() => {
+    if (boot.restoredWs && boot.restoredWs.charts.length > 0) {
+      return boot.restoredWs.charts.map(deserializeChartConfig);
+    }
+    const mkt = providerIdToMarketType(boot.settings.general.defaultProviderId);
+    const defSym = boot.settings.general.defaultSymbol || defaultSymbolForMarket(mkt).symbol;
+    return [
+      makeChart(defSym, boot.settings.general.defaultTimeframe, {
+        providerId: boot.settings.general.defaultProviderId,
+        marketType: mkt,
+        pair: defSym,
+        seriesType: 'kline',
+        contractType: 'PERPETUAL',
+        type: boot.settings.general.defaultChartType,
+        logScale: boot.settings.behaviour.defaultLogScale,
+        autoScale: boot.settings.behaviour.defaultAutoScale,
+        viewCount: boot.settings.behaviour.defaultViewCount,
+        showStructure: boot.settings.behaviour.defaultShowStructure,
+      }),
+    ];
+  });
+  const [focusedIdx, setFocusedIdx] = useState<number>(boot.restoredWs?.focusedIdx ?? 0);
 
   const [tool, setTool] = useState<DrawingTool>('cursor');
-  const [showDrawings, setShowDrawings] = useState<boolean>(true);
-  const [showVP, setShowVP] = useState<boolean>(true);
-  const [showSessions, setShowSessions] = useState<boolean>(true);
-  const [sync, setSync] = useState<SyncState>({
-    crosshair: true,
-    symbol: false,
-    timeframe: false,
-    range: false,
-    drawings: false,
-  });
-  const [sharedCrosshair, setSharedCrosshair] = useState<{ ratio: number } | null>(null);
+  const [showDrawings, setShowDrawings] = useState<boolean>(
+    boot.restoredWs?.display.showDrawings ?? boot.settings.behaviour.defaultShowDrawings
+  );
+  const [showVP, setShowVP] = useState<boolean>(
+    boot.restoredWs?.display.showVP ?? boot.settings.behaviour.defaultShowVP
+  );
+  const [showSessions, setShowSessions] = useState<boolean>(
+    boot.restoredWs?.display.showSessions ?? boot.settings.behaviour.defaultShowSessions
+  );
+  const [sync, setSync] = useState<SyncState>(
+    boot.restoredWs?.sync ?? { ...boot.settings.behaviour.defaultSync }
+  );
+  const [sharedCrosshair, setSharedCrosshair] = useState<SharedCrosshairState | null>(null);
 
-  const [rightTab, setRightTab] = useState<RightTab>('scanner');
-  const [bottomTab, setBottomTab] = useState<BottomTab>('depth');
-  const [rightCollapsed, setRightCollapsed] = useState(false);
-  const [bottomCollapsed, setBottomCollapsed] = useState(false);
-  const [rightWidth, setRightWidth] = useState(330);
-  const [bottomHeight, setBottomHeight] = useState(195);
+  const [rightTab, setRightTab] = useState<RightTab>(
+    boot.restoredWs?.dock.rightTab ?? boot.settings.interface.defaultRightTab
+  );
+  const [bottomTab, setBottomTab] = useState<BottomTab>(
+    boot.restoredWs?.dock.bottomTab ?? boot.settings.interface.defaultBottomTab
+  );
+  const [rightCollapsed, setRightCollapsed] = useState(
+    boot.restoredWs?.dock.rightCollapsed ?? boot.settings.interface.defaultRightCollapsed
+  );
+  const [bottomCollapsed, setBottomCollapsed] = useState(
+    boot.restoredWs?.dock.bottomCollapsed ?? boot.settings.interface.defaultBottomCollapsed
+  );
+  const [rightWidth, setRightWidth] = useState(
+    boot.restoredWs?.dock.rightWidth ?? boot.settings.interface.defaultRightWidth
+  );
+  const [bottomHeight, setBottomHeight] = useState(
+    boot.restoredWs?.dock.bottomHeight ?? boot.settings.interface.defaultBottomHeight
+  );
 
   const [replay, setReplay] = useState<{ active: boolean; playing: boolean; idx: number; speed: number }>({
     active: false,
@@ -182,18 +282,8 @@ export default function App() {
     'Session plan: Monitor BTCUSDT UTC Session VWAP, POC value area, and confirmed BOS structure across Spot & USD-M perpetuals.'
   );
 
-  const [savedWorkspaces, setSavedWorkspaces] = useState<SavedWorkspace[]>(() => {
-    try {
-      const saved = JSON.parse(localStorage.getItem('mevo_ws') || 'null');
-      if (Array.isArray(saved) && saved.length) return saved;
-    } catch {
-      // ignore
-    }
-    return [
-      { name: 'Binance Spot Majors (2-Split)', layout: 2, syms: ['BTCUSDT', 'ETHUSDT'] },
-      { name: 'Binance 4-Grid Desk', layout: 4, syms: ['BTCUSDT', 'ETHUSDT', 'SOLUSDT', 'BNBUSDT'] },
-    ];
-  });
+  const [savedWorkspaces, setSavedWorkspaces] = useState<WorkspaceRecord[]>(boot.workspaces);
+  const [activeWorkspaceId, setActiveWorkspaceId] = useState<string | null>(boot.activeWorkspaceId);
 
   const [insertOpen, setInsertOpen] = useState(false);
   const [symbolModalOpen, setSymbolModalOpen] = useState(false);
@@ -201,6 +291,8 @@ export default function App() {
   const [alertOpen, setAlertOpen] = useState(false);
   const [compareOpen, setCompareOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [wsManagerOpen, setWsManagerOpen] = useState(false);
 
   const [aiOpen, setAiOpen] = useState(false);
   const [aiMinimized, setAiMinimized] = useState(false);
@@ -225,6 +317,44 @@ export default function App() {
   const safeFocusedIdx = focusedIdx < layout ? focusedIdx : 0;
   const activeChart = charts[safeFocusedIdx] || charts[0];
   const activeMarket: MarketType = activeChart.marketType || feedModeToMarketType(feedMode);
+
+  // Persist settings changes safely
+  const handleUpdateSettings = useCallback((next: MevoSettings) => {
+    setSettings(next);
+    const res = settingsRepoRef.current.save(next);
+    if (!res.ok && res.error) {
+      setStorageWarning(res.error);
+      showToast(`Settings saved in session only: ${res.error}`);
+    } else {
+      setStorageWarning(null);
+    }
+  }, [showToast]);
+
+  // Helper to persist workspace store safely
+  const persistWorkspaceStore = useCallback(
+    (nextWorkspaces: WorkspaceRecord[], nextActiveId: string | null) => {
+      const res = workspaceRepoRef.current.saveState({
+        schemaVersion: 2,
+        activeWorkspaceId: nextActiveId,
+        workspaces: nextWorkspaces,
+      });
+      if (!res.ok && res.error) {
+        setStorageWarning(res.error);
+        showToast(`Workspace storage error: ${res.error}`);
+      } else {
+        setStorageWarning(null);
+      }
+    },
+    [showToast]
+  );
+
+  // Expose lightweight dev-mode performance diagnostics snapshot
+  useEffect(() => {
+    if (typeof window !== 'undefined') {
+      (window as unknown as Record<string, unknown>).__MEVO_PERF__ = () =>
+        perfDiagnostics.getSnapshot();
+    }
+  }, []);
 
   // Subscribe to Binance REST + Archive + WebSocket state updates
   useEffect(() => {
@@ -272,6 +402,7 @@ export default function App() {
 
     visibleCharts.forEach((c) => {
       if (c.marketType === 'synthetic' || c.marketType === 'csv') return;
+      const includeArchive = settings.data.historyLoadDepth !== 'rest-only';
       const mainSpec = {
         symbol: c.symbol,
         tf: c.tf,
@@ -279,7 +410,7 @@ export default function App() {
         seriesType: c.seriesType,
         contractType: c.contractType,
         pair: c.pair,
-        includeArchive: true,
+        includeArchive,
       };
       required.push(mainSpec);
       loadSpecs.push(mainSpec);
@@ -296,11 +427,12 @@ export default function App() {
       }
     });
 
-    adapter.reconcileSubscriptions(required);
+    const subRes = adapter.reconcileSubscriptions(required);
+    perfDiagnostics.setCounts(visibleCharts.length, subRes.activeKeys.length);
     loadSpecs.forEach((spec) => {
       void adapter.ensureSeriesLoaded(spec);
     });
-  }, [adapter, feedMode, visibleSeriesSignature, layout]);
+  }, [adapter, feedMode, visibleSeriesSignature, layout, settings.data.historyLoadDepth]);
 
   const getDisplayBars = useCallback(
     (chart: ChartConfig): Bar[] => {
@@ -456,6 +588,8 @@ export default function App() {
         setAlertOpen(false);
         setCompareOpen(false);
         setShortcutsOpen(false);
+        setSettingsOpen(false);
+        setWsManagerOpen(false);
       } else if (e.altKey && e.key.toLowerCase() === 'i') {
         e.preventDefault();
         setInsertOpen((v) => !v);
@@ -556,11 +690,17 @@ export default function App() {
 
   const handleCloseChart = (idx: number) => {
     if (layout <= 1) return;
+    const removedId = charts[idx]?.id;
+    if (removedId) {
+      evictChartPerformanceState(removedId);
+    }
     setCharts((prev) => {
       const next = prev.filter((_, i) => i !== idx);
       const sizes: LayoutCount[] = [8, 6, 4, 2, 1];
       const nl = sizes.find((s) => s <= next.length) || 1;
       setLayout(nl);
+      const nextIds = next.slice(0, nl).map((c) => c.id);
+      setSharedCrosshair((cur) => sanitizeSharedCrosshair(cur, nextIds));
       return next;
     });
     setFocusedIdx(Math.max(0, idx - 1));
@@ -648,11 +788,26 @@ export default function App() {
   };
 
   const handlePanZoom = useCallback(
-    (idx: number, updates: Partial<ChartConfig>, applySyncRange = false) => {
+    (
+      idx: number,
+      updates: Partial<ChartConfig>,
+      applySyncRange = false,
+      visibleRange?: VisibleTimeRange | null
+    ) => {
       setCharts((prev) =>
         prev.map((c, i) => {
           if (!applySyncRange && i !== idx) return c;
-          if (updates.offset != null && applySyncRange && i !== idx) {
+          if (i === idx) {
+            return { ...c, ...updates };
+          }
+          if (visibleRange) {
+            const targetBars = getDisplayBars(c);
+            const mapped = computeSyncedRangeForChart(targetBars, visibleRange);
+            if (!mapped) return c;
+            if (mapped.viewCount === c.viewCount && mapped.offset === c.offset) return c;
+            return { ...c, viewCount: mapped.viewCount, offset: mapped.offset };
+          }
+          if (updates.offset != null) {
             const maxOff = Math.max(0, getDisplayBars(c).length - 15);
             return { ...c, ...updates, offset: Math.max(0, Math.min(maxOff, updates.offset)) };
           }
@@ -671,11 +826,14 @@ export default function App() {
 
   const handleAddDrawing = useCallback(
     (idx: number, d: DrawingObject, resetTool: boolean) => {
-      const targetSym = charts[idx]?.symbol;
+      const sourceChart = charts[idx];
+      const sourceBars = sourceChart ? getDisplayBars(sourceChart) : [];
+      const anchored = anchorDrawingWithTimestamps(d, sourceBars);
+      const targetSym = sourceChart?.symbol;
       setCharts((prev) =>
         prev.map((c, i) => {
           if (sync.drawings ? c.symbol === targetSym : i === idx) {
-            return { ...c, drawings: [...c.drawings, { ...d }] };
+            return { ...c, drawings: [...c.drawings, { ...anchored }] };
           }
           return c;
         })
@@ -683,7 +841,7 @@ export default function App() {
       if (resetTool) setTool('cursor');
       showToast(`Added ${d.tool.toUpperCase()} drawing`);
     },
-    [charts, sync.drawings, showToast]
+    [charts, getDisplayBars, sync.drawings, showToast]
   );
 
   const handleRequestMoreHistory = useCallback(
@@ -796,23 +954,164 @@ export default function App() {
     showToast(`Switched feed to ${labelMap[nextMode]}`);
   };
 
-  const handleSaveWorkspace = () => {
-    const name = `Workspace (${layout}× ${activeChart.symbol})`;
-    const ws: SavedWorkspace = {
-      name,
-      layout,
-      syms: charts.slice(0, layout).map((c) => c.symbol),
-    };
-    setSavedWorkspaces((prev) => {
-      const next = [ws, ...prev];
-      try {
-        localStorage.setItem('mevo_ws', JSON.stringify(next));
-      } catch {
-        // ignore
+  const buildCurrentSnapshot = (name: string) => ({
+    name,
+    layout,
+    focusedIdx: safeFocusedIdx,
+    feedMode,
+    charts,
+    sync,
+    display: { showDrawings, showVP, showSessions },
+    dock: {
+      rightCollapsed,
+      bottomCollapsed,
+      rightTab,
+      bottomTab,
+      rightWidth,
+      bottomHeight,
+    },
+  });
+
+  const handleLoadWorkspace = (ws: SavedWorkspace | WorkspaceRecord) => {
+    setSharedCrosshair(null);
+    if ('charts' in ws && Array.isArray(ws.charts) && ws.charts.length > 0) {
+      if (ws.feedMode !== feedMode) {
+        if (ws.feedMode === 'disconnected' || ws.feedMode === 'synthetic') {
+          adapter.stopAllStreams();
+        }
+        adapter.mode = ws.feedMode;
+        setFeedMode(ws.feedMode);
       }
-      return next;
-    });
+      setCharts(ws.charts.map(deserializeChartConfig));
+      setLayout(ws.layout);
+      setFocusedIdx(Math.min(ws.focusedIdx || 0, Math.max(0, ws.layout - 1)));
+      setSync({ ...ws.sync });
+      setShowDrawings(ws.display.showDrawings);
+      setShowVP(ws.display.showVP);
+      setShowSessions(ws.display.showSessions);
+      setRightCollapsed(ws.dock.rightCollapsed);
+      setBottomCollapsed(ws.dock.bottomCollapsed);
+      setRightTab(ws.dock.rightTab);
+      setBottomTab(ws.dock.bottomTab);
+      setRightWidth(ws.dock.rightWidth);
+      setBottomHeight(ws.dock.bottomHeight);
+      setActiveWorkspaceId(ws.id);
+      persistWorkspaceStore(savedWorkspaces, ws.id);
+      showToast(`Loaded "${ws.name}"`);
+      return;
+    }
+
+    const mkt = feedModeToMarketType(feedMode);
+    setCharts(
+      ws.syms.map((s) =>
+        makeChart(s, settings.general.defaultTimeframe, {
+          marketType: mkt,
+          pair: s.replace(/_PERP$|_\d+$/, ''),
+        })
+      )
+    );
+    setLayout(ws.layout);
+    setFocusedIdx(0);
+    if (ws.id) {
+      setActiveWorkspaceId(ws.id);
+      persistWorkspaceStore(savedWorkspaces, ws.id);
+    }
+    showToast(`Loaded "${ws.name}"`);
+  };
+
+  const handleSaveWorkspace = () => {
+    const activeExisting = savedWorkspaces.find((w) => w.id === activeWorkspaceId);
+    if (activeExisting) {
+      const updated = updateWorkspaceRecord(activeExisting, buildCurrentSnapshot(activeExisting.name));
+      const next = savedWorkspaces.map((w) => (w.id === updated.id ? updated : w));
+      setSavedWorkspaces(next);
+      persistWorkspaceStore(next, updated.id);
+      showToast(`Updated "${updated.name}"`);
+      return;
+    }
+    const name = `Workspace (${layout}× ${activeChart.symbol})`;
+    const ws = createWorkspaceRecord(buildCurrentSnapshot(name));
+    const next = [ws, ...savedWorkspaces];
+    setSavedWorkspaces(next);
+    setActiveWorkspaceId(ws.id);
+    persistWorkspaceStore(next, ws.id);
     showToast(`Saved "${name}"`);
+  };
+
+  const handleSaveAsWorkspace = (name: string) => {
+    const ws = createWorkspaceRecord(buildCurrentSnapshot(name));
+    const next = [ws, ...savedWorkspaces];
+    setSavedWorkspaces(next);
+    setActiveWorkspaceId(ws.id);
+    persistWorkspaceStore(next, ws.id);
+    showToast(`Saved workspace "${ws.name}"`);
+  };
+
+  const handleCreateBlankWorkspace = (name: string) => {
+    const mkt = providerIdToMarketType(settings.general.defaultProviderId);
+    const sym = settings.general.defaultSymbol || defaultSymbolForMarket(mkt).symbol;
+    const blankChart = makeChart(sym, settings.general.defaultTimeframe, {
+      providerId: settings.general.defaultProviderId,
+      marketType: mkt,
+      pair: sym,
+      type: settings.general.defaultChartType,
+      autoScale: settings.behaviour.defaultAutoScale,
+      logScale: settings.behaviour.defaultLogScale,
+      viewCount: settings.behaviour.defaultViewCount,
+      showStructure: settings.behaviour.defaultShowStructure,
+    });
+    const ws = createWorkspaceRecord({
+      name,
+      layout: settings.interface.preferredStartupLayout,
+      focusedIdx: 0,
+      feedMode: mkt === 'usdm' ? 'binance-usdm' : mkt === 'coinm' ? 'binance-coinm' : mkt === 'synthetic' ? 'synthetic' : 'binance-spot',
+      charts: [blankChart],
+      sync: { ...settings.behaviour.defaultSync },
+      display: {
+        showDrawings: settings.behaviour.defaultShowDrawings,
+        showVP: settings.behaviour.defaultShowVP,
+        showSessions: settings.behaviour.defaultShowSessions,
+      },
+      dock: {
+        rightCollapsed: settings.interface.defaultRightCollapsed,
+        bottomCollapsed: settings.interface.defaultBottomCollapsed,
+        rightTab: settings.interface.defaultRightTab,
+        bottomTab: settings.interface.defaultBottomTab,
+        rightWidth: settings.interface.defaultRightWidth,
+        bottomHeight: settings.interface.defaultBottomHeight,
+      },
+    });
+    const next = [ws, ...savedWorkspaces];
+    setSavedWorkspaces(next);
+    handleLoadWorkspace(ws);
+    persistWorkspaceStore(next, ws.id);
+  };
+
+  const handleRenameWorkspace = (id: string, name: string) => {
+    const next = savedWorkspaces.map((w) => (w.id === id ? renameWorkspaceRecord(w, name) : w));
+    setSavedWorkspaces(next);
+    persistWorkspaceStore(next, activeWorkspaceId);
+    showToast(`Renamed workspace to "${name}"`);
+  };
+
+  const handleDuplicateWorkspace = (id: string) => {
+    const src = savedWorkspaces.find((w) => w.id === id);
+    if (!src) return;
+    const dup = duplicateWorkspaceRecord(src);
+    const next = [dup, ...savedWorkspaces];
+    setSavedWorkspaces(next);
+    persistWorkspaceStore(next, activeWorkspaceId);
+    showToast(`Duplicated "${src.name}"`);
+  };
+
+  const handleDeleteWorkspace = (id: string) => {
+    if (savedWorkspaces.length <= 1) return;
+    const next = savedWorkspaces.filter((w) => w.id !== id);
+    const nextActive = activeWorkspaceId === id ? next[0]?.id ?? null : activeWorkspaceId;
+    setSavedWorkspaces(next);
+    setActiveWorkspaceId(nextActive);
+    persistWorkspaceStore(next, nextActive);
+    showToast('Workspace deleted');
   };
 
   const handleSnapshot = () => {
@@ -867,6 +1166,8 @@ export default function App() {
         }}
         onImportFile={handleImportFile}
         onSaveWorkspace={handleSaveWorkspace}
+        onOpenWorkspaces={() => setWsManagerOpen(true)}
+        onOpenSettings={() => setSettingsOpen(true)}
         onOpenShortcuts={() => setShortcutsOpen(true)}
         onToggleBottom={() => setBottomCollapsed((v) => !v)}
         onToggleAi={() => {
@@ -964,6 +1265,10 @@ export default function App() {
             showDrawings={showDrawings}
             showVP={showVP}
             showSessions={showSessions}
+            appearance={resolveChartPreferences(settings, { showDrawings, showVP, showSessions }).appearance}
+            showDataFreshness={settings.data.showDataFreshness}
+            showDataQualityFlags={settings.data.showDataQualityFlags}
+            preferredResamplingLabel={settings.data.preferredResamplingLabel}
             sync={sync}
             sharedCrosshair={sharedCrosshair}
             renderNonce={dataRevision}
@@ -1167,26 +1472,15 @@ export default function App() {
         open={insertOpen}
         anchorRect={insertBtnRef.current?.getBoundingClientRect() || null}
         savedWorkspaces={savedWorkspaces}
+        activeWorkspaceId={activeWorkspaceId}
         onClose={() => setInsertOpen(false)}
         onSelectLayout={handleLayoutChange}
         onAddChart={handleAddChart}
         onDuplicateChart={() => handleDuplicateChart(safeFocusedIdx)}
         onOpenCompare={() => setCompareOpen(true)}
         onSplitWorkspace={() => handleLayoutChange(2)}
-        onLoadWorkspace={(ws) => {
-          const mkt = feedModeToMarketType(feedMode);
-          setCharts(
-            ws.syms.map((s) =>
-              makeChart(s, '1h', {
-                marketType: mkt,
-                pair: s.replace(/_PERP$|_\d+$/, ''),
-              })
-            )
-          );
-          setLayout(ws.layout);
-          setFocusedIdx(0);
-          showToast(`Loaded "${ws.name}"`);
-        }}
+        onLoadWorkspace={handleLoadWorkspace}
+        onManageWorkspaces={() => setWsManagerOpen(true)}
       />
 
       <SymbolSelectorModal
@@ -1321,6 +1615,37 @@ export default function App() {
       />
 
       <ShortcutsModal open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
+
+      <WorkspaceManagerModal
+        open={wsManagerOpen}
+        workspaces={savedWorkspaces}
+        activeWorkspaceId={activeWorkspaceId}
+        restoreLastWorkspace={settings.general.restoreLastWorkspace}
+        storageWarning={storageWarning}
+        onClose={() => setWsManagerOpen(false)}
+        onLoad={handleLoadWorkspace}
+        onSaveCurrentToActive={handleSaveWorkspace}
+        onSaveAsNew={handleSaveAsWorkspace}
+        onCreateNew={handleCreateBlankWorkspace}
+        onRename={handleRenameWorkspace}
+        onDuplicate={handleDuplicateWorkspace}
+        onDelete={handleDeleteWorkspace}
+        onToggleRestoreLast={(enabled) =>
+          handleUpdateSettings({
+            ...settings,
+            general: { ...settings.general, restoreLastWorkspace: enabled },
+          })
+        }
+      />
+
+      <SettingsModal
+        open={settingsOpen}
+        settings={settings}
+        workspaces={savedWorkspaces}
+        storageWarning={storageWarning}
+        onClose={() => setSettingsOpen(false)}
+        onUpdateSettings={handleUpdateSettings}
+      />
 
       {toastMsg && <div className="mevo-toast">{toastMsg}</div>}
     </div>

@@ -242,6 +242,9 @@ export interface DrawingObject {
   p1: number;
   i2: number;
   p2: number;
+  t1?: number;
+  t2?: number;
+  visible?: boolean;
   color?: string;
   text?: string;
 }
@@ -262,10 +265,21 @@ export interface ChartGeometry {
   pxToY: (y: number) => number;
 }
 
+export interface ChartAppearancePrefs {
+  bullColor: string;
+  bearColor: string;
+  bgColor: string;
+  showGrid: boolean;
+  priceDecimalsMode: 'auto' | 'fixed2' | 'fixed4' | 'fixed6';
+  showTimeAxis: boolean;
+  showMarkers: boolean;
+}
+
 export interface ChartConfig {
   id: string;
   symbol: string;
   tf: Timeframe;
+  providerId?: MarketDataProviderId;
   marketType?: MarketType;
   seriesType?: SeriesType;
   contractType?: ContinuousContractType;
@@ -278,6 +292,7 @@ export interface ChartConfig {
   offset: number;
   compareSym: string | null;
   showStructure?: boolean;
+  appearance?: Partial<ChartAppearancePrefs>;
   indicators: IndicatorConfig[];
   drawings: DrawingObject[];
   tempDraw: DrawingObject | null;
@@ -307,6 +322,7 @@ export interface PaperTrade {
 }
 
 export interface SavedWorkspace {
+  id?: string;
   name: string;
   layout: LayoutCount;
   syms: string[];
@@ -318,6 +334,250 @@ export interface SyncState {
   timeframe: boolean;
   range: boolean;
   drawings: boolean;
+}
+
+export type MarketDataProviderId =
+  | 'binance-spot'
+  | 'binance-usdm'
+  | 'binance-coinm'
+  | 'local-csv'
+  | 'synthetic-demo';
+
+export type DataProvenanceKind =
+  | 'exchange-observed'
+  | 'imported-historical'
+  | 'derived-resampled'
+  | 'calculated'
+  | 'estimated'
+  | 'synthetic-research'
+  | 'unavailable';
+
+export interface MarketDataProviderCapabilities {
+  providerId: MarketDataProviderId;
+  label: string;
+  exchangeLabel: string;
+  marketType: MarketType;
+  assetClasses: Array<'Crypto' | 'Commodities' | 'FX' | 'Indices' | 'Equities'>;
+  isLive: boolean;
+  isImplemented: boolean;
+  supportsHistoricalOhlcv: boolean;
+  supportsIncrementalBackfill: boolean;
+  supportsLiveStream: boolean;
+  supportsOrderBookL2: boolean;
+  supportsRecentTrades: boolean;
+  supportsVerifiedTakerVolume: boolean;
+  supportsContinuousContracts: boolean;
+  supportsSubMinute1s: boolean;
+  supportedNativeTimeframes: Timeframe[];
+  supportedResampledTimeframes: Timeframe[];
+  volumeUnit: string;
+  provenanceDefault: DataProvenanceKind;
+  limitations: string[];
+}
+
+export interface ProviderDescriptor {
+  id: MarketDataProviderId;
+  name: string;
+  marketType: MarketType;
+  capabilities: MarketDataProviderCapabilities;
+}
+
+export interface ProviderSeriesRequest {
+  symbol: string;
+  tf: Timeframe;
+  pair?: string;
+  seriesType?: SeriesType;
+  contractType?: ContinuousContractType;
+  limit?: number;
+  beforeTimestamp?: number;
+  includeArchive?: boolean;
+  signal?: AbortSignal;
+}
+
+export interface ProviderSeriesResponse {
+  providerId: MarketDataProviderId;
+  provenance: DataProvenanceKind;
+  bars: Bar[];
+  baseBars: Bar[];
+  baseInterval: Timeframe;
+  layersUsed: string[];
+  hasMoreHistory: boolean;
+  rateLimitNote: string | null;
+  fetchedAtMs: number;
+}
+
+export interface MarketDataProvider {
+  readonly descriptor: ProviderDescriptor;
+  getCapabilities(): MarketDataProviderCapabilities;
+  isTimeframeSupported(tf: Timeframe): boolean;
+  listSymbols(force?: boolean, signal?: AbortSignal): Promise<SymbolMetadata[]>;
+  fetchHistorical(req: ProviderSeriesRequest): Promise<ProviderSeriesResponse>;
+  fetchBackfill(existingBaseBars: Bar[], req: ProviderSeriesRequest & { beforeTimestamp: number }): Promise<ProviderSeriesResponse>;
+  fetchOrderBook?(symbol: string, limit?: number, signal?: AbortSignal): Promise<OrderBook | null>;
+  fetchRecentTrades?(symbol: string, limit?: number, signal?: AbortSignal): Promise<TapeEntry[] | null>;
+  fetchTickers24h?(force?: boolean, signal?: AbortSignal): Promise<{ updatedAt: number; tickers: Ticker24h[] }>;
+  buildStreamTopic?(req: Pick<ProviderSeriesRequest, 'symbol' | 'tf' | 'pair' | 'seriesType' | 'contractType'>): string | null;
+  resolveProvenance(bars: Bar[]): DataProvenanceKind;
+}
+
+export interface SharedCrosshairState {
+  ts: number;
+  sourceChartId?: string;
+  sourceIdx?: number;
+  ratio?: number;
+}
+
+export interface VisibleTimeRange {
+  startTs: number;
+  endTs: number;
+}
+
+export interface SerializedChartConfig {
+  id: string;
+  symbol: string;
+  tf: Timeframe;
+  providerId?: MarketDataProviderId;
+  marketType: MarketType;
+  seriesType: SeriesType;
+  contractType: ContinuousContractType;
+  pair: string;
+  type: ChartType;
+  logScale: boolean;
+  autoScale: boolean;
+  scaleMult: number;
+  viewCount: number;
+  offset: number;
+  compareSym: string | null;
+  showStructure: boolean;
+  appearance?: Partial<ChartAppearancePrefs>;
+  indicators: IndicatorConfig[];
+  drawings: DrawingObject[];
+}
+
+export interface WorkspaceDisplayPrefs {
+  showDrawings: boolean;
+  showVP: boolean;
+  showSessions: boolean;
+}
+
+export interface WorkspaceDockPrefs {
+  rightCollapsed: boolean;
+  bottomCollapsed: boolean;
+  rightTab: RightTab;
+  bottomTab: BottomTab;
+  rightWidth: number;
+  bottomHeight: number;
+}
+
+export interface WorkspaceRecord {
+  id: string;
+  name: string;
+  schemaVersion: 2;
+  createdAt: string;
+  updatedAt: string;
+  layout: LayoutCount;
+  focusedIdx: number;
+  feedMode: FeedMode;
+  charts: SerializedChartConfig[];
+  sync: SyncState;
+  display: WorkspaceDisplayPrefs;
+  dock: WorkspaceDockPrefs;
+  appearanceOverrides?: Partial<ChartAppearancePrefs>;
+  /** Backwards compatibility summary list */
+  syms: string[];
+}
+
+export interface WorkspaceStorePayload {
+  schemaVersion: 2;
+  activeWorkspaceId: string | null;
+  workspaces: WorkspaceRecord[];
+}
+
+export type SettingsCategory = 'general' | 'appearance' | 'behaviour' | 'data' | 'interface';
+
+export interface MevoGeneralSettings {
+  defaultProviderId: MarketDataProviderId;
+  defaultSymbol: string;
+  defaultTimeframe: Timeframe;
+  defaultChartType: ChartType;
+  defaultWorkspaceId: string | null;
+  restoreLastWorkspace: boolean;
+}
+
+export interface MevoBehaviourSettings {
+  defaultAutoScale: boolean;
+  defaultLogScale: boolean;
+  defaultViewCount: number;
+  defaultShowVP: boolean;
+  defaultShowSessions: boolean;
+  defaultShowStructure: boolean;
+  defaultShowDrawings: boolean;
+  defaultSync: SyncState;
+}
+
+export interface MevoDataSettings {
+  historyLoadDepth: 'standard' | 'deep-archive' | 'rest-only';
+  showDataFreshness: boolean;
+  showDataQualityFlags: boolean;
+  preferredResamplingLabel: boolean;
+}
+
+export interface MevoInterfaceSettings {
+  defaultRightCollapsed: boolean;
+  defaultBottomCollapsed: boolean;
+  defaultRightTab: RightTab;
+  defaultBottomTab: BottomTab;
+  defaultRightWidth: number;
+  defaultBottomHeight: number;
+  preferredStartupLayout: LayoutCount;
+}
+
+export interface MevoSettings {
+  schemaVersion: 1;
+  general: MevoGeneralSettings;
+  appearance: ChartAppearancePrefs;
+  behaviour: MevoBehaviourSettings;
+  data: MevoDataSettings;
+  interface: MevoInterfaceSettings;
+}
+
+export interface ResolvedChartPreferences {
+  appearance: ChartAppearancePrefs;
+  autoScale: boolean;
+  logScale: boolean;
+  viewCount: number;
+  showVP: boolean;
+  showSessions: boolean;
+  showStructure: boolean;
+  showDrawings: boolean;
+  showDataFreshness: boolean;
+  showDataQualityFlags: boolean;
+  preferredResamplingLabel: boolean;
+}
+
+export interface ChartPerfEntry {
+  chartId: string;
+  lastRenderMs: number;
+  avgRenderMs: number;
+  lastIndicatorMs: number;
+  cacheHits: number;
+  cacheMisses: number;
+  barCount: number;
+  renderCount: number;
+  updatedAtMs: number;
+}
+
+export interface PerfDiagnosticsSnapshot {
+  visibleChartCount: number;
+  subscriptionCount: number;
+  totalLastRenderMs: number;
+  totalIndicatorMs: number;
+  rafScheduledCount: number;
+  rafExecutedCount: number;
+  cacheEntries: number;
+  cacheHitsTotal: number;
+  cacheMissesTotal: number;
+  charts: Record<string, ChartPerfEntry>;
 }
 
 export interface ProposedAction {

@@ -20,6 +20,8 @@ interface TopBarProps {
   onToggleReplay: () => void;
   onImportFile: (file: File) => void;
   onSaveWorkspace: () => void;
+  onOpenWorkspaces?: () => void;
+  onOpenSettings?: () => void;
   onOpenShortcuts: () => void;
   onToggleBottom: () => void;
   onToggleAi: () => void;
@@ -45,6 +47,8 @@ export const TopBar: React.FC<TopBarProps> = ({
   onToggleReplay,
   onImportFile,
   onSaveWorkspace,
+  onOpenWorkspaces,
+  onOpenSettings,
   onOpenShortcuts,
   onToggleBottom,
   onToggleAi,
@@ -158,9 +162,19 @@ export const TopBar: React.FC<TopBarProps> = ({
             <option value="disconnected">FEED DISCONNECTED · N/A</option>
           </select>
         </div>
-        <button onClick={onSaveWorkspace} title="Save Workspace Layout">
+        <button onClick={onSaveWorkspace} title="Save Current Workspace State">
           Save WS
         </button>
+        {onOpenWorkspaces && (
+          <button onClick={onOpenWorkspaces} title="Manage Saved Workspaces">
+            Workspaces
+          </button>
+        )}
+        {onOpenSettings && (
+          <button onClick={onOpenSettings} title="MEVO Settings & Preferences">
+            ⚙
+          </button>
+        )}
         <button onClick={onOpenShortcuts} title="Keyboard Shortcuts">
           ?
         </button>

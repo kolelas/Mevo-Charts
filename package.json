@@ -10,7 +10,7 @@
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
-    "test": "tsx --test tests/binancePipeline.test.ts tests/timeframesAndIndicators.test.ts tests/quantAndAntiRepaint.test.ts tests/benchmarksAndModules.test.ts tests/serverSecurityAndAi.test.ts tests/quantCorrectness.test.ts"
+    "test": "tsx --test tests/binancePipeline.test.ts tests/timeframesAndIndicators.test.ts tests/quantAndAntiRepaint.test.ts tests/benchmarksAndModules.test.ts tests/serverSecurityAndAi.test.ts tests/quantCorrectness.test.ts tests/batch1Architecture.test.ts"
   },
   "dependencies": {
     "@google/genai": "2.32.0",
