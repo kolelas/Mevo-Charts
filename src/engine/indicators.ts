@@ -1074,12 +1074,107 @@ export function calcTpoMarketProfile(
   const { sessionStartMs, sessionEndMs, tzAbbrev } = bounds;
   const sessionLabel = `${String(sessionStartHour).padStart(2, '0')}:${String(sessionStartMinute).padStart(2, '0')} ${tzAbbrev}`;
 
-  const sessionBars = bars.filter((b) => b.t >= sessionStartMs && b.t < sessionEndMs);
-  if (sessionBars.length < 2) return null;
+  // Validate, align, and deterministically deduplicate session bars BEFORE any
+  // price-range (lo/hi), distribution, Initial Balance, or AMT calculation.
+  //
+  // Conservative deduplication policy:
+  // - Identical OHLCV records at the same timestamp consolidate to one bar while
+  //   conservatively preserving incomplete/data-quality flags (any incomplete or
+  //   unclosed copy marks the consolidated bar incomplete/unclosed).
+  // - Conflicting OHLCV records at the same timestamp exclude the entire timestamp
+  //   group from ALL profile calculations rather than guessing first/last.
+  const ibMisalignedCounts: [number, number] = [0, 0];
+  let otherMisalignedCount = 0;
+  const alignedGroups = new Map<number, Bar[]>();
+
+  for (const b of bars) {
+    if (
+      !Number.isFinite(b.t) ||
+      b.t < sessionStartMs ||
+      b.t >= sessionEndMs ||
+      !Number.isFinite(b.o) ||
+      !Number.isFinite(b.h) ||
+      !Number.isFinite(b.l) ||
+      !Number.isFinite(b.c) ||
+      !Number.isFinite(b.v) ||
+      b.h < b.l
+    ) {
+      continue;
+    }
+
+    const elapsedMs = b.t - sessionStartMs;
+    const isAligned =
+      Number.isInteger(elapsedMs) &&
+      elapsedMs >= 0 &&
+      elapsedMs % sourceBarStepMs === 0;
+
+    if (!isAligned) {
+      const rawBracket = Math.floor(elapsedMs / 1_800_000);
+      if (rawBracket === 0 || rawBracket === 1) {
+        ibMisalignedCounts[rawBracket]++;
+      } else {
+        otherMisalignedCount++;
+      }
+      continue;
+    }
+
+    const group = alignedGroups.get(b.t);
+    if (group) {
+      group.push(b);
+    } else {
+      alignedGroups.set(b.t, [b]);
+    }
+  }
+
+  let conflictingDupTimestamps = 0;
+  let ibConflictingDupCount = 0;
+  const validBars: Bar[] = [];
+
+  for (const [ts, group] of alignedGroups.entries()) {
+    if (group.length === 1) {
+      validBars.push(group[0]);
+      continue;
+    }
+
+    const ref = group[0];
+    let hasConflict = false;
+    for (let i = 1; i < group.length; i++) {
+      const cand = group[i];
+      if (
+        cand.o !== ref.o ||
+        cand.h !== ref.h ||
+        cand.l !== ref.l ||
+        cand.c !== ref.c ||
+        cand.v !== ref.v
+      ) {
+        hasConflict = true;
+        break;
+      }
+    }
+
+    if (hasConflict) {
+      conflictingDupTimestamps++;
+      const bracket = Math.floor((ts - sessionStartMs) / 1_800_000);
+      if (bracket === 0 || bracket === 1) {
+        ibConflictingDupCount++;
+      }
+      continue;
+    }
+
+    validBars.push({
+      ...ref,
+      hasMissingBaseBars: group.some((x) => Boolean(x.hasMissingBaseBars)),
+      isIncomplete: group.some((x) => Boolean(x.isIncomplete)),
+      isClosed: group.every((x) => x.isClosed !== false),
+    });
+  }
+
+  validBars.sort((a, b) => a.t - b.t);
+  if (validBars.length < 2) return null;
 
   let lo = Infinity;
   let hi = -Infinity;
-  for (const b of sessionBars) {
+  for (const b of validBars) {
     if (b.l < lo) lo = b.l;
     if (b.h > hi) hi = b.h;
   }
@@ -1089,33 +1184,19 @@ export function calcTpoMarketProfile(
   const expectedBarsPerBracket = Math.max(1, Math.round(1_800_000 / sourceBarStepMs));
   const ibSlotSets: [Set<number>, Set<number>] = [new Set<number>(), new Set<number>()];
   const ibIncompleteFlags: [boolean, boolean] = [false, false];
-  const ibMisalignedCounts: [number, number] = [0, 0];
 
   const binSize = (hi - lo) / numBins;
   const binTpoSets: Array<Set<number>> = Array.from({ length: numBins }, () => new Set<number>());
   const bracketHighs = new Map<number, number>();
   const bracketLows = new Map<number, number>();
 
-  for (const b of sessionBars) {
+  for (const b of validBars) {
     const elapsedMs = b.t - sessionStartMs;
-    if (!Number.isFinite(elapsedMs) || elapsedMs < 0) continue;
     const bracket = Math.floor(elapsedMs / 1_800_000);
     if (bracket < 0) continue;
 
     if (bracket === 0 || bracket === 1) {
       const bracketOffsetMs = elapsedMs - bracket * 1_800_000;
-      const isAligned =
-        Number.isInteger(bracketOffsetMs) &&
-        bracketOffsetMs >= 0 &&
-        bracketOffsetMs < 1_800_000 &&
-        bracketOffsetMs % sourceBarStepMs === 0;
-
-      if (!isAligned) {
-        // Reject misaligned candles from Initial Balance coverage and range
-        ibMisalignedCounts[bracket]++;
-        continue;
-      }
-
       if (b.hasMissingBaseBars || b.isIncomplete || b.isClosed === false) {
         ibIncompleteFlags[bracket] = true;
       } else {
@@ -1203,13 +1284,37 @@ export function calcTpoMarketProfile(
     }
   }
 
-  const lastC = sessionBars[sessionBars.length - 1].c;
+  const lastC = validBars[validBars.length - 1].c;
   const amtState: TpoProfileResult['amtState'] =
     lastC > tpoVah && extUp
       ? 'IMBALANCED_TREND_UP'
       : lastC < tpoVal && extDown
         ? 'IMBALANCED_TREND_DOWN'
         : 'BALANCED_ROTATION';
+
+  const totalMisaligned = ibMisalignedCounts[0] + ibMisalignedCounts[1] + otherMisalignedCount;
+  const exclusionNotes: string[] = [];
+  if (totalMisaligned > 0) {
+    exclusionNotes.push(`excluded ${totalMisaligned} misaligned bar${totalMisaligned === 1 ? '' : 's'}`);
+  }
+  if (conflictingDupTimestamps > 0) {
+    exclusionNotes.push(
+      `excluded ${conflictingDupTimestamps} conflicting duplicate timestamp${conflictingDupTimestamps === 1 ? '' : 's'}${ibConflictingDupCount > 0 ? ` (${ibConflictingDupCount} in IB)` : ''}`
+    );
+  }
+
+  const note =
+    status === 'PARTIAL_IB'
+      ? (() => {
+          const extras: string[] = [];
+          if (ibIncompleteFlags[0]) extras.push('incomplete bar in bracket 0');
+          if (ibIncompleteFlags[1]) extras.push('incomplete bar in bracket 1');
+          extras.push(...exclusionNotes);
+          return `Partial Initial Balance (Bracket 0: ${b0Present}/${expectedBarsPerBracket}, Bracket 1: ${b1Present}/${expectedBarsPerBracket} source bars; missing ${missingIbBarCount}${extras.length ? `, ${extras.join(', ')}` : ''}) anchored at ${sessionLabel}.`;
+        })()
+      : exclusionNotes.length > 0
+        ? `Complete Initial Balance anchored at ${sessionLabel}; ${exclusionNotes.join(', ')}.`
+        : undefined;
 
   return {
     sessionStartMs,
@@ -1225,17 +1330,7 @@ export function calcTpoMarketProfile(
     ibBracket1Coverage: { present: b1Present, expected: expectedBarsPerBracket, complete: b1Complete },
     missingIbBarCount,
     status,
-    note:
-      status === 'PARTIAL_IB'
-        ? (() => {
-            const extras: string[] = [];
-            if (ibIncompleteFlags[0]) extras.push('incomplete bar in bracket 0');
-            if (ibIncompleteFlags[1]) extras.push('incomplete bar in bracket 1');
-            const totalMisaligned = ibMisalignedCounts[0] + ibMisalignedCounts[1];
-            if (totalMisaligned > 0) extras.push(`excluded ${totalMisaligned} misaligned bar${totalMisaligned === 1 ? '' : 's'}`);
-            return `Partial Initial Balance (Bracket 0: ${b0Present}/${expectedBarsPerBracket}, Bracket 1: ${b1Present}/${expectedBarsPerBracket} source bars; missing ${missingIbBarCount}${extras.length ? `, ${extras.join(', ')}` : ''}) anchored at ${sessionLabel}.`;
-          })()
-        : undefined,
+    note,
     ibHigh,
     ibLow,
     tpoPoc,

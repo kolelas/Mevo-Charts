@@ -6,11 +6,13 @@ import { fileURLToPath } from 'url';
 import { GoogleGenAI } from '@google/genai';
 import { createAiChatHandler } from './server/aiChatHandler.js';
 import {
-  probeSupportedGeminiModels,
+  createModelDiscoveryCache,
   type ConnectedAiModel,
+  type ModelDiscoveryResult,
 } from './server/aiModels.js';
 import { createBinanceRouter } from './server/binanceProxy.js';
 import {
+  bindClientDisconnect,
   ConcurrencyGuard,
   createRateLimitMiddleware,
 } from './server/requestProtection.js';
@@ -20,7 +22,6 @@ export type { ConnectedAiModel };
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-let cachedProbe: { ts: number; models: ConnectedAiModel[]; error: string | null } | null = null;
 const PROBE_TTL_MS = 45_000;
 
 function createGeminiClient(): GoogleGenAI | null {
@@ -32,18 +33,16 @@ function createGeminiClient(): GoogleGenAI | null {
   });
 }
 
-async function discoverConnectedModels(force = false): Promise<{
-  models: ConnectedAiModel[];
-  error: string | null;
-}> {
-  if (!force && cachedProbe && Date.now() - cachedProbe.ts < PROBE_TTL_MS) {
-    return { models: cachedProbe.models, error: cachedProbe.error };
-  }
+const modelDiscoveryCache = createModelDiscoveryCache({
+  createClient: createGeminiClient,
+  ttlMs: PROBE_TTL_MS,
+});
 
-  const ai = createGeminiClient();
-  const result = await probeSupportedGeminiModels(ai);
-  cachedProbe = { ts: Date.now(), ...result };
-  return result;
+async function discoverConnectedModels(
+  force = false,
+  signal?: AbortSignal
+): Promise<ModelDiscoveryResult> {
+  return modelDiscoveryCache.discover(force, signal);
 }
 
 function formatErrorMessage(err: unknown): { status: number; message: string } {
@@ -119,12 +118,21 @@ async function startServer() {
 
   app.get('/api/ai/models', aiModelsLimiter, async (req: Request, res: Response) => {
     const force = req.query.refresh === '1';
-    const { models, error } = await discoverConnectedModels(force);
-    res.json({
-      autoSupported: true,
-      models,
-      error,
-    });
+    const controller = new AbortController();
+    const unbind = bindClientDisconnect(res, controller);
+    try {
+      const { models, error, aborted } = await discoverConnectedModels(force, controller.signal);
+      if (aborted || controller.signal.aborted || res.writableEnded) {
+        return;
+      }
+      res.json({
+        autoSupported: true,
+        models,
+        error,
+      });
+    } finally {
+      unbind();
+    }
   });
 
   // Live Economic Calendar + Binance USD-M Funding Schedule (30m cache for macro events, 15s for funding)

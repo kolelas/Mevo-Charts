@@ -872,10 +872,10 @@ describe('Outstanding Defect Priority 1: TPO Initial Balance timestamp alignment
   it('ensures duplicate timestamps and missing candles cannot inflate IB coverage to COMPLETE', () => {
     const s = Date.UTC(2025, 0, 10, 0, 0, 0);
 
-    // 6 bars in bracket 0, but slot 0 duplicated and slot 5 (00:25) missing
+    // 6 bars in bracket 0, but slot 0 duplicated (identical OHLCV) and slot 5 (00:25) missing
     const dupB0 = [
       makeBar(s + 0 * 300_000, 100, 102, 99, 101, 10),
-      makeBar(s + 0 * 300_000, 100, 103, 98, 102, 10),
+      makeBar(s + 0 * 300_000, 100, 102, 99, 101, 10),
       makeBar(s + 1 * 300_000, 101, 103, 100, 102, 10),
       makeBar(s + 2 * 300_000, 102, 104, 101, 103, 10),
       makeBar(s + 3 * 300_000, 103, 105, 102, 104, 10),
@@ -1013,6 +1013,190 @@ describe('Outstanding Defect Priority 1: TPO Initial Balance timestamp alignment
     assert.deepEqual(nyMisaligned.ibBracket1Coverage, { present: 2, expected: 2, complete: true });
     assert.equal(nyMisaligned.ibHigh, 107);
     assert.equal(nyMisaligned.ibLow, 101);
+  });
+});
+
+describe('Final Mandate Priority 1: Misaligned candles must not distort TPO profile', () => {
+  it('excludes extreme misaligned candles in bracket 0, bracket 1, and post-IB from POC/VAH/VAL/IB/rangeExtension/amtState', () => {
+    const s = Date.UTC(2025, 0, 12, 0, 0, 0);
+    // Clean aligned 15m baseline: bracket 0 (slots 0,1), bracket 1 (slots 2,3), bracket 2 (slots 4,5)
+    const baselineBars = [
+      makeBar(s + 0 * 900_000, 100, 102, 99, 101, 10),
+      makeBar(s + 1 * 900_000, 101, 104, 100, 103, 10),
+      makeBar(s + 2 * 900_000, 103, 105, 101, 104, 10),
+      makeBar(s + 3 * 900_000, 104, 106, 102, 105, 10),
+      makeBar(s + 4 * 900_000, 105, 108, 104, 107, 10),
+      makeBar(s + 5 * 900_000, 107, 109, 106, 108.5, 10),
+    ];
+    const baseline = calcTpoMarketProfile(baselineBars, 24, { expectedStepMs: 900_000 })!;
+    assert.equal(baseline.status, 'COMPLETE');
+
+    // Extreme misaligned bar in bracket 0 (00:07:00)
+    const withMisB0 = [
+      ...baselineBars,
+      makeBar(s + 7 * 60_000, 100, 10_000, 0.01, 5000, 999),
+    ];
+    const resB0 = calcTpoMarketProfile(withMisB0, 24, { expectedStepMs: 900_000 })!;
+    assert.equal(resB0.tpoPoc, baseline.tpoPoc);
+    assert.equal(resB0.tpoVah, baseline.tpoVah);
+    assert.equal(resB0.tpoVal, baseline.tpoVal);
+    assert.equal(resB0.ibHigh, baseline.ibHigh);
+    assert.equal(resB0.ibLow, baseline.ibLow);
+    assert.equal(resB0.rangeExtension, baseline.rangeExtension);
+    assert.equal(resB0.amtState, baseline.amtState);
+    assert.ok(resB0.note?.includes('1 misaligned bar'));
+
+    // Extreme misaligned bar in bracket 1 (00:37:00)
+    const withMisB1 = [
+      ...baselineBars,
+      makeBar(s + 37 * 60_000, 100, 20_000, 0.005, 0.01, 999),
+    ];
+    const resB1 = calcTpoMarketProfile(withMisB1, 24, { expectedStepMs: 900_000 })!;
+    assert.equal(resB1.tpoPoc, baseline.tpoPoc);
+    assert.equal(resB1.tpoVah, baseline.tpoVah);
+    assert.equal(resB1.tpoVal, baseline.tpoVal);
+    assert.equal(resB1.ibHigh, baseline.ibHigh);
+    assert.equal(resB1.ibLow, baseline.ibLow);
+    assert.equal(resB1.rangeExtension, baseline.rangeExtension);
+    assert.equal(resB1.amtState, baseline.amtState);
+
+    // Extreme misaligned bar AFTER Initial Balance (01:22:00, bracket 2)
+    // Placed at end of array to also ensure it cannot hijack lastC/amtState!
+    const withMisPost = [
+      ...baselineBars,
+      makeBar(s + 82 * 60_000, 100, 50_000, 0.001, 0.002, 5000),
+    ];
+    const resPost = calcTpoMarketProfile(withMisPost, 24, { expectedStepMs: 900_000 })!;
+    assert.equal(resPost.status, 'COMPLETE');
+    assert.equal(resPost.tpoPoc, baseline.tpoPoc);
+    assert.equal(resPost.tpoVah, baseline.tpoVah);
+    assert.equal(resPost.tpoVal, baseline.tpoVal);
+    assert.equal(resPost.ibHigh, baseline.ibHigh);
+    assert.equal(resPost.ibLow, baseline.ibLow);
+    assert.equal(resPost.rangeExtension, baseline.rangeExtension);
+    assert.equal(resPost.amtState, baseline.amtState);
+    assert.ok(resPost.note?.includes('1 misaligned bar'));
+
+    // Too few valid candles after excluding misaligned bars => returns null
+    const tooFew = [
+      makeBar(s + 0 * 900_000, 100, 102, 99, 101, 10),
+      makeBar(s + 7 * 60_000, 100, 10_000, 1, 500, 10),
+      makeBar(s + 38 * 60_000, 100, 10_000, 1, 500, 10),
+    ];
+    assert.equal(calcTpoMarketProfile(tooFew, 24, { expectedStepMs: 900_000 }), null);
+  });
+});
+
+describe('Final Mandate Priority 2: Deterministic duplicate & conflict handling in TPO profile', () => {
+  it('consolidates identical duplicate OHLCV records conservatively without inflating coverage', () => {
+    const s = Date.UTC(2025, 0, 12, 0, 0, 0);
+    const baselineBars = [
+      makeBar(s + 0 * 900_000, 100, 102, 99, 101, 10),
+      makeBar(s + 1 * 900_000, 101, 104, 100, 103, 10),
+      makeBar(s + 2 * 900_000, 103, 105, 101, 104, 10),
+      makeBar(s + 3 * 900_000, 104, 106, 102, 105, 10),
+      makeBar(s + 4 * 900_000, 105, 108, 104, 107, 10),
+    ];
+    const baseline = calcTpoMarketProfile(baselineBars, 24, { expectedStepMs: 900_000 })!;
+
+    // Identical duplicate of slot 0 => exact same profile & counts
+    const withIdenticalDup = [
+      makeBar(s + 0 * 900_000, 100, 102, 99, 101, 10),
+      ...baselineBars,
+    ];
+    const rIdent = calcTpoMarketProfile(withIdenticalDup, 24, { expectedStepMs: 900_000 })!;
+    assert.equal(rIdent.status, 'COMPLETE');
+    assert.deepEqual(rIdent.ibBracket0Coverage, { present: 2, expected: 2, complete: true });
+    assert.deepEqual(rIdent.ibBracket1Coverage, { present: 2, expected: 2, complete: true });
+    assert.equal(rIdent.ibHigh, baseline.ibHigh);
+    assert.equal(rIdent.ibLow, baseline.ibLow);
+    assert.equal(rIdent.tpoPoc, baseline.tpoPoc);
+    assert.equal(rIdent.tpoVah, baseline.tpoVah);
+    assert.equal(rIdent.tpoVal, baseline.tpoVal);
+
+    // Duplicate timestamp with one complete and one incomplete copy => conservatively preserves incomplete flag
+    const withIncompleteDup = [
+      makeBar(s + 0 * 900_000, 100, 102, 99, 101, 10, { isClosed: true }),
+      makeBar(s + 0 * 900_000, 100, 102, 99, 101, 10, { isClosed: false, hasMissingBaseBars: true }),
+      ...baselineBars.slice(1),
+    ];
+    const rIncDup = calcTpoMarketProfile(withIncompleteDup, 24, { expectedStepMs: 900_000 })!;
+    assert.equal(rIncDup.status, 'PARTIAL_IB');
+    assert.equal(rIncDup.ibBracket0Coverage?.complete, false);
+    assert.equal(rIncDup.ibBracket1Coverage?.complete, true);
+    assert.ok(rIncDup.note?.includes('incomplete bar in bracket 0'));
+
+    // Duplicate slot 0 cannot compensate for missing slot 1
+    const dupCannotFillMissing = [
+      makeBar(s + 0 * 900_000, 100, 102, 99, 101, 10),
+      makeBar(s + 0 * 900_000, 100, 102, 99, 101, 10),
+      makeBar(s + 2 * 900_000, 103, 105, 101, 104, 10),
+      makeBar(s + 3 * 900_000, 104, 106, 102, 105, 10),
+    ];
+    const rNoInflate = calcTpoMarketProfile(dupCannotFillMissing, 24, { expectedStepMs: 900_000 })!;
+    assert.equal(rNoInflate.status, 'PARTIAL_IB');
+    assert.deepEqual(rNoInflate.ibBracket0Coverage, { present: 1, expected: 2, complete: false });
+    assert.equal(rNoInflate.missingIbBarCount, 1);
+  });
+
+  it('excludes entire conflicting duplicate timestamp group (different H/L/O/C/V) from ALL profile calculations', () => {
+    const s = Date.UTC(2025, 0, 12, 0, 0, 0);
+    // Clean baseline WITHOUT slot 0 (s + 0)
+    const withoutSlot0 = [
+      makeBar(s + 1 * 900_000, 101, 104, 100, 103, 10),
+      makeBar(s + 2 * 900_000, 103, 105, 101, 104, 10),
+      makeBar(s + 3 * 900_000, 104, 106, 102, 105, 10),
+      makeBar(s + 4 * 900_000, 105, 108, 104, 107, 10),
+    ];
+    const expectedExcluded = calcTpoMarketProfile(withoutSlot0, 24, { expectedStepMs: 900_000 })!;
+
+    // Inject conflicting OHLCV variants at slot 0 — first OR last would corrupt IB & POC/VA
+    const conflicts: Array<[string, Bar, Bar]> = [
+      [
+        'different high',
+        makeBar(s + 0, 100, 500, 99, 101, 10),
+        makeBar(s + 0, 100, 999, 99, 101, 10),
+      ],
+      [
+        'different low',
+        makeBar(s + 0, 100, 102, 50, 101, 10),
+        makeBar(s + 0, 100, 102, 10, 101, 10),
+      ],
+      [
+        'different open',
+        makeBar(s + 0, 99.5, 102, 99, 101, 10),
+        makeBar(s + 0, 100.5, 102, 99, 101, 10),
+      ],
+      [
+        'different close',
+        makeBar(s + 0, 100, 102, 99, 100.5, 10),
+        makeBar(s + 0, 100, 102, 99, 101.5, 10),
+      ],
+      [
+        'different volume',
+        makeBar(s + 0, 100, 102, 99, 101, 10),
+        makeBar(s + 0, 100, 102, 99, 101, 99),
+      ],
+    ];
+
+    for (const [label, a, b] of conflicts) {
+      const res = calcTpoMarketProfile([a, b, ...withoutSlot0], 24, { expectedStepMs: 900_000 })!;
+      assert.equal(res.status, 'PARTIAL_IB', `${label}: must be PARTIAL_IB`);
+      assert.deepEqual(res.ibBracket0Coverage, { present: 1, expected: 2, complete: false }, `${label}: slot 0 must be excluded`);
+      assert.deepEqual(res.ibBracket1Coverage, { present: 2, expected: 2, complete: true }, `${label}: bracket 1 unaffected`);
+      assert.equal(res.missingIbBarCount, 1, `${label}: missing count must be 1`);
+      assert.equal(res.ibHigh, expectedExcluded.ibHigh, `${label}: ibHigh must match baseline without conflicting ts`);
+      assert.equal(res.ibLow, expectedExcluded.ibLow, `${label}: ibLow must match baseline without conflicting ts`);
+      assert.equal(res.tpoPoc, expectedExcluded.tpoPoc, `${label}: tpoPoc must match baseline without conflicting ts`);
+      assert.equal(res.tpoVah, expectedExcluded.tpoVah, `${label}: tpoVah must match baseline without conflicting ts`);
+      assert.equal(res.tpoVal, expectedExcluded.tpoVal, `${label}: tpoVal must match baseline without conflicting ts`);
+      assert.ok(res.note?.includes('conflicting duplicate'), `${label}: note must disclose conflicting duplicate`);
+    }
+
+    // Reversed input order produces identical deterministic result
+    const resOrder1 = calcTpoMarketProfile([conflicts[0][1], conflicts[0][2], ...withoutSlot0], 24, { expectedStepMs: 900_000 })!;
+    const resOrder2 = calcTpoMarketProfile([conflicts[0][2], conflicts[0][1], ...withoutSlot0], 24, { expectedStepMs: 900_000 })!;
+    assert.deepEqual(resOrder1, resOrder2);
   });
 });
 

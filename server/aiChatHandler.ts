@@ -40,8 +40,9 @@ export interface GeminiInteractionsClientLike {
 export interface AiChatHandlerDeps {
   createGeminiClient: () => GeminiInteractionsClientLike | null;
   discoverConnectedModels: (
-    force?: boolean
-  ) => Promise<{ models: ConnectedAiModel[]; error: string | null }>;
+    force?: boolean,
+    signal?: AbortSignal
+  ) => Promise<{ models: ConnectedAiModel[]; error: string | null; aborted?: boolean }>;
   concurrencyGuard: ConcurrencyGuard;
   formatErrorMessage: (err: unknown) => { status: number; message: string };
   slotWaitMs?: number;
@@ -94,7 +95,7 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
       });
 
       if (!releaseSlot) {
-        if (timedOut && !res.writableEnded) {
+        if (timedOut && !clientDisconnected && !res.writableEnded) {
           res.status(504).json({ error: 'AI request timed out while waiting for an available slot.' });
           return;
         }
@@ -108,7 +109,7 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
       }
 
       if (controller.signal.aborted) {
-        if (timedOut && !res.writableEnded) {
+        if (timedOut && !clientDisconnected && !res.writableEnded) {
           res.status(504).json({ error: 'AI request timed out before generation started.' });
         }
         return;
@@ -122,14 +123,15 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
         return;
       }
 
-      const { models, error: probeError } = await deps.discoverConnectedModels(false);
-      if (controller.signal.aborted) {
-        if (timedOut && !res.writableEnded) {
+      const discovery = await deps.discoverConnectedModels(false, controller.signal);
+      if (controller.signal.aborted || discovery.aborted) {
+        if (timedOut && !clientDisconnected && !res.writableEnded) {
           res.status(504).json({ error: 'AI request timed out during model discovery.' });
         }
         return;
       }
 
+      const { models, error: probeError } = discovery;
       const verifiedModels = models.filter((m) => m.connected);
       if (!verifiedModels.length) {
         res.status(503).json({
@@ -163,7 +165,7 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
       }
 
       if (controller.signal.aborted) {
-        if (timedOut && !res.writableEnded) {
+        if (timedOut && !clientDisconnected && !res.writableEnded) {
           res.status(504).json({ error: 'AI request timed out before generation started.' });
         }
         return;

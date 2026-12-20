@@ -65,18 +65,35 @@ export const BLOCKED_OR_DEPRECATED = new Set([
 
 export interface ModelListClient {
   models: {
-    list: (args: { config: { pageSize: number } }) => Promise<AsyncIterable<{ name?: string }>>;
+    list: (args: {
+      config: { pageSize: number; abortSignal?: AbortSignal };
+    }) => Promise<AsyncIterable<{ name?: string }>>;
   };
+}
+
+export interface ModelDiscoveryResult {
+  models: ConnectedAiModel[];
+  error: string | null;
+  aborted?: boolean;
+}
+
+function isAbortLikeError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const name = (err as { name?: unknown }).name;
+  return name === 'AbortError' || name === 'TimeoutError';
 }
 
 /**
  * Verifies which supported MEVO models are actually reported by the Gemini API.
  * Never marks unmatched or missing models as connected.
+ * Propagates `signal` to `client.models.list({ config: { pageSize, abortSignal } })`
+ * and stops paginated iteration immediately if aborted.
  */
 export async function probeSupportedGeminiModels(
   client: ModelListClient | null,
-  maxInspect = 120
-): Promise<{ models: ConnectedAiModel[]; error: string | null }> {
+  maxInspect = 120,
+  signal?: AbortSignal
+): Promise<ModelDiscoveryResult> {
   if (!client) {
     return {
       models: [],
@@ -84,16 +101,40 @@ export async function probeSupportedGeminiModels(
     };
   }
 
+  if (signal?.aborted) {
+    return {
+      models: [],
+      error: 'Model discovery aborted.',
+      aborted: true,
+    };
+  }
+
   try {
     const discoveredIds = new Set<string>();
-    const pager = await client.models.list({ config: { pageSize: 50 } });
+    const pager = await client.models.list({
+      config: {
+        pageSize: 50,
+        ...(signal ? { abortSignal: signal } : {}),
+      },
+    });
+    if (signal?.aborted) {
+      return { models: [], error: 'Model discovery aborted.', aborted: true };
+    }
+
     let count = 0;
     for await (const m of pager) {
+      if (signal?.aborted) {
+        return { models: [], error: 'Model discovery aborted.', aborted: true };
+      }
       const rawName = (m.name || '').replace(/^models\//, '').trim();
       if (rawName && !BLOCKED_OR_DEPRECATED.has(rawName)) {
         discoveredIds.add(rawName);
       }
       if (++count >= maxInspect) break;
+    }
+
+    if (signal?.aborted) {
+      return { models: [], error: 'Model discovery aborted.', aborted: true };
     }
 
     if (discoveredIds.size === 0) {
@@ -118,8 +159,57 @@ export async function probeSupportedGeminiModels(
     return { models: verified, error: null };
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'Unable to query connected AI models.';
+    if (signal?.aborted || isAbortLikeError(err)) {
+      return { models: [], error: msg, aborted: true };
+    }
     return { models: [], error: msg };
   }
+}
+
+export interface ModelDiscoveryCacheOptions {
+  createClient: () => ModelListClient | null;
+  ttlMs?: number;
+  maxInspect?: number;
+  now?: () => number;
+}
+
+export interface ModelDiscoveryCache {
+  discover: (force?: boolean, signal?: AbortSignal) => Promise<ModelDiscoveryResult>;
+  getSnapshot: () => { ts: number; models: ConnectedAiModel[]; error: string | null } | null;
+}
+
+/**
+ * Caches Gemini model discovery results for `ttlMs`, ensuring aborted or timed-out
+ * discovery requests never poison or overwrite the cache.
+ */
+export function createModelDiscoveryCache(options: ModelDiscoveryCacheOptions): ModelDiscoveryCache {
+  const ttlMs = options.ttlMs ?? 45_000;
+  const maxInspect = options.maxInspect ?? 120;
+  const nowFn = options.now ?? (() => Date.now());
+  let cached: { ts: number; models: ConnectedAiModel[]; error: string | null } | null = null;
+
+  return {
+    async discover(force = false, signal?: AbortSignal): Promise<ModelDiscoveryResult> {
+      if (signal?.aborted) {
+        return { models: [], error: 'Model discovery aborted.', aborted: true };
+      }
+      if (!force && cached && nowFn() - cached.ts < ttlMs) {
+        return { models: cached.models, error: cached.error };
+      }
+
+      const client = options.createClient();
+      const result = await probeSupportedGeminiModels(client, maxInspect, signal);
+
+      if (!result.aborted && !signal?.aborted) {
+        cached = { ts: nowFn(), models: result.models, error: result.error };
+      }
+
+      return result;
+    },
+    getSnapshot() {
+      return cached ? { ts: cached.ts, models: [...cached.models], error: cached.error } : null;
+    },
+  };
 }
 
 export function selectOptimumModel(

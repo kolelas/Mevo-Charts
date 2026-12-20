@@ -1096,4 +1096,403 @@ describe('Outstanding Defect Priority 2: Real @google/genai SDK HTTP/SSE cancell
   });
 });
 
+describe('Final Mandate Priority 4: Real @google/genai SDK model discovery cancellation & cache safety', () => {
+  class DiscoveryMockRes extends EventEmitter {
+    statusCode = 200;
+    headersSent = false;
+    writableEnded = false;
+    headers = new Map<string, string>();
+    chunks: string[] = [];
+    jsonBody: unknown = undefined;
+
+    setHeader(k: string, v: string) {
+      this.headers.set(k.toLowerCase(), v);
+      return this;
+    }
+    status(code: number) {
+      this.statusCode = code;
+      return this;
+    }
+    json(body: unknown) {
+      this.headersSent = true;
+      this.jsonBody = body;
+      this.writableEnded = true;
+      return this;
+    }
+    write(chunk: string) {
+      this.headersSent = true;
+      this.chunks.push(chunk);
+      return true;
+    }
+    end() {
+      this.writableEnded = true;
+      return this;
+    }
+    disconnectClient() {
+      this.emit('close');
+    }
+  }
+
+  async function startLocalDiscoveryServer(
+    behavior: 'stall' | 'normal' | 'paginate-then-stall' | 'stall-then-normal'
+  ) {
+    const http = await import('node:http');
+    let discoveryRequests = 0;
+    let generationRequests = 0;
+    let closedDiscoveryCount = 0;
+    let page2OpenedCount = 0;
+    let page2ClosedCount = 0;
+    let firstDiscoveryStartedResolve: (() => void) | null = null;
+    const firstDiscoveryStarted = new Promise<void>((resolve) => {
+      firstDiscoveryStartedResolve = resolve;
+    });
+    const openTimers = new Set<ReturnType<typeof setTimeout>>();
+    const activeResponses = new Set<import('node:http').ServerResponse>();
+    const waiters: Array<() => void> = [];
+    const notify = () => {
+      const pending = waiters.splice(0);
+      for (const fn of pending) fn();
+    };
+
+    const waitFor = (predicate: () => boolean, timeoutMs = 2_500) =>
+      new Promise<boolean>((resolve) => {
+        if (predicate()) {
+          resolve(true);
+          return;
+        }
+        const timer = setTimeout(() => resolve(false), timeoutMs);
+        const check = () => {
+          if (predicate()) {
+            clearTimeout(timer);
+            resolve(true);
+          } else {
+            waiters.push(check);
+          }
+        };
+        waiters.push(check);
+      });
+
+    const server = http.createServer((req, res) => {
+      const url = new URL(req.url || '/', 'http://127.0.0.1');
+      if (url.pathname.includes('/interactions')) {
+        generationRequests++;
+        req.resume();
+        req.on('end', () => {
+          res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8' });
+          res.write(
+            `data: ${JSON.stringify({ event_type: 'step.delta', delta: { type: 'text', text: 'ok' } })}\n\n`
+          );
+          res.write('data: [DONE]\n\n');
+          res.end();
+        });
+        return;
+      }
+
+      if (url.pathname.endsWith('/models')) {
+        discoveryRequests++;
+        const reqNum = discoveryRequests;
+        const pageToken = url.searchParams.get('pageToken');
+        const isPage2 = Boolean(pageToken);
+        if (isPage2) page2OpenedCount++;
+
+        activeResponses.add(res);
+        let cleaned = false;
+        const markClosed = () => {
+          if (cleaned) return;
+          cleaned = true;
+          activeResponses.delete(res);
+          closedDiscoveryCount++;
+          if (isPage2) page2ClosedCount++;
+          notify();
+        };
+        req.on('aborted', markClosed);
+        res.on('close', markClosed);
+
+        req.resume();
+        req.on('end', () => {
+          if (reqNum === 1 && firstDiscoveryStartedResolve) {
+            firstDiscoveryStartedResolve();
+            firstDiscoveryStartedResolve = null;
+          }
+
+          if (behavior === 'stall' || (behavior === 'stall-then-normal' && reqNum === 1)) {
+            const t = setTimeout(() => {
+              openTimers.delete(t);
+              if (!res.writableEnded) res.end();
+            }, 15_000);
+            t.unref();
+            openTimers.add(t);
+            return;
+          }
+
+          if (behavior === 'paginate-then-stall') {
+            if (!isPage2) {
+              res.writeHead(200, { 'Content-Type': 'application/json' });
+              res.end(
+                JSON.stringify({
+                  models: [{ name: 'models/gemini-helium' }],
+                  nextPageToken: 'page-2-token',
+                })
+              );
+              return;
+            }
+            const t = setTimeout(() => {
+              openTimers.delete(t);
+              if (!res.writableEnded) res.end();
+            }, 15_000);
+            t.unref();
+            openTimers.add(t);
+            return;
+          }
+
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(
+            JSON.stringify({
+              models: [
+                { name: 'models/gemini-4-hydrogen' },
+                { name: 'models/gemini-helium' },
+                { name: 'models/gemini-3.5-flash-lite' },
+              ],
+            })
+          );
+        });
+        return;
+      }
+
+      res.writeHead(404);
+      res.end('not found');
+    });
+
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+    const addr = server.address();
+    if (!addr || typeof addr === 'string') throw new Error('Expected TCP address');
+    const baseUrl = `http://127.0.0.1:${addr.port}`;
+
+    const close = async () => {
+      for (const t of openTimers) clearTimeout(t);
+      openTimers.clear();
+      for (const r of activeResponses) r.destroy();
+      activeResponses.clear();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    };
+
+    return {
+      baseUrl,
+      firstDiscoveryStarted,
+      getDiscoveryRequests: () => discoveryRequests,
+      getGenerationRequests: () => generationRequests,
+      getClosedDiscoveryCount: () => closedDiscoveryCount,
+      getPage2OpenedCount: () => page2OpenedCount,
+      getPage2ClosedCount: () => page2ClosedCount,
+      waitForClosed: (target: number, timeoutMs = 2_500) =>
+        waitFor(() => closedDiscoveryCount >= target, timeoutMs),
+      waitForPage2Closed: (target: number, timeoutMs = 2_500) =>
+        waitFor(() => page2ClosedCount >= target, timeoutMs),
+      close,
+    };
+  }
+
+  it('Test A: cancels real @google/genai model discovery on client disconnect and releases slot/listeners', async () => {
+    const { GoogleGenAI } = await import('@google/genai');
+    const { createAiChatHandler } = await import('../server/aiChatHandler');
+    const { createModelDiscoveryCache } = await import('../server/aiModels');
+
+    const upstream = await startLocalDiscoveryServer('stall');
+    const guard = new ConcurrencyGuard(2, 1);
+    const cache = createModelDiscoveryCache({
+      createClient: () =>
+        new GoogleGenAI({
+          apiKey: 'local-test-placeholder-not-secret',
+          httpOptions: { baseUrl: upstream.baseUrl },
+        }),
+    });
+
+    try {
+      const handler = createAiChatHandler({
+        concurrencyGuard: guard,
+        discoverConnectedModels: cache.discover,
+        formatErrorMessage: (err) => ({ status: 500, message: err instanceof Error ? err.message : 'err' }),
+        createGeminiClient: () =>
+          new GoogleGenAI({
+            apiKey: 'local-test-placeholder-not-secret',
+            httpOptions: { baseUrl: upstream.baseUrl },
+          }),
+      });
+
+      const res = new DiscoveryMockRes();
+      const run = handler({ ip: '127.0.1.1', body: { prompt: 'Check model discovery abort' } } as never, res as never);
+      await upstream.firstDiscoveryStarted;
+
+      assert.equal(upstream.getDiscoveryRequests(), 1);
+      assert.equal(guard.getStats().globalActive, 1);
+
+      res.disconnectClient();
+      await run;
+
+      assert.equal(await upstream.waitForClosed(1, 2_000), true);
+      assert.equal(upstream.getGenerationRequests(), 0);
+      assert.equal(guard.getStats().globalActive, 0);
+      assert.equal(guard.getStats().waitingCount, 0);
+      assert.equal(res.listenerCount('close'), 0);
+      assert.equal(cache.getSnapshot(), null);
+    } finally {
+      await upstream.close();
+    }
+  });
+
+  it('Test B: enforces request timeout during real @google/genai model discovery, returns HTTP 504, performs no retry, and starts 0 generation requests', async () => {
+    const { GoogleGenAI } = await import('@google/genai');
+    const { createAiChatHandler } = await import('../server/aiChatHandler');
+    const { createModelDiscoveryCache } = await import('../server/aiModels');
+
+    const upstream = await startLocalDiscoveryServer('stall');
+    const guard = new ConcurrencyGuard(1, 1);
+    const cache = createModelDiscoveryCache({
+      createClient: () =>
+        new GoogleGenAI({
+          apiKey: 'local-test-placeholder-not-secret',
+          httpOptions: { baseUrl: upstream.baseUrl },
+        }),
+    });
+
+    try {
+      const handler = createAiChatHandler({
+        concurrencyGuard: guard,
+        discoverConnectedModels: cache.discover,
+        requestTimeoutMs: 120,
+        formatErrorMessage: (err) => ({ status: 500, message: err instanceof Error ? err.message : 'err' }),
+        createGeminiClient: () =>
+          new GoogleGenAI({
+            apiKey: 'local-test-placeholder-not-secret',
+            httpOptions: { baseUrl: upstream.baseUrl },
+          }),
+      });
+
+      const res = new DiscoveryMockRes();
+      const startedAt = Date.now();
+      await handler({ ip: '127.0.1.2', body: { prompt: 'Trigger discovery timeout' } } as never, res as never);
+      const elapsedMs = Date.now() - startedAt;
+
+      assert.ok(elapsedMs < 2_500);
+      assert.equal(res.statusCode, 504);
+      assert.equal(res.writableEnded, true);
+      assert.equal(upstream.getDiscoveryRequests(), 1, 'timeout abort must NOT retry discovery');
+      assert.equal(upstream.getGenerationRequests(), 0, 'generation must NOT start after discovery timeout');
+      assert.equal(await upstream.waitForClosed(1, 2_000), true);
+      assert.equal(guard.getStats().globalActive, 0);
+      assert.equal(guard.getStats().waitingCount, 0);
+      assert.equal(res.listenerCount('close'), 0);
+      assert.equal(cache.getSnapshot(), null);
+    } finally {
+      await upstream.close();
+    }
+  });
+
+  it('Test C: aborted discovery never poisons cache so a subsequent request succeeds cleanly', async () => {
+    const { GoogleGenAI } = await import('@google/genai');
+    const { createModelDiscoveryCache } = await import('../server/aiModels');
+
+    const upstream = await startLocalDiscoveryServer('stall-then-normal');
+    const cache = createModelDiscoveryCache({
+      createClient: () =>
+        new GoogleGenAI({
+          apiKey: 'local-test-placeholder-not-secret',
+          httpOptions: { baseUrl: upstream.baseUrl },
+        }),
+      ttlMs: 45_000,
+    });
+
+    try {
+      // Pre-aborted signal makes zero upstream requests and leaves cache empty
+      const preCtrl = new AbortController();
+      preCtrl.abort();
+      const preRes = await cache.discover(false, preCtrl.signal);
+      assert.equal(preRes.aborted, true);
+      assert.equal(upstream.getDiscoveryRequests(), 0);
+      assert.equal(cache.getSnapshot(), null);
+
+      // Abort mid-flight on request #1
+      const ctrl1 = new AbortController();
+      const p1 = cache.discover(false, ctrl1.signal);
+      await upstream.firstDiscoveryStarted;
+      ctrl1.abort();
+      const res1 = await p1;
+      assert.equal(res1.aborted, true);
+      assert.equal(res1.models.length, 0);
+      assert.equal(await upstream.waitForClosed(1, 2_000), true);
+      assert.equal(cache.getSnapshot(), null, 'aborted discovery must NOT be cached');
+
+      // Fresh request #2 succeeds and populates cache
+      const res2 = await cache.discover(false);
+      assert.equal(res2.aborted, undefined);
+      assert.equal(res2.error, null);
+      assert.deepEqual(
+        res2.models.map((m) => m.id),
+        ['gemini-4-hydrogen', 'gemini-helium', 'gemini-3.5-flash-lite']
+      );
+      assert.equal(upstream.getDiscoveryRequests(), 2);
+      assert.equal(cache.getSnapshot()?.models.length, 3);
+
+      // Cached request #3 hits cache without calling upstream again
+      const res3 = await cache.discover(false);
+      assert.equal(res3.models.length, 3);
+      assert.equal(upstream.getDiscoveryRequests(), 2);
+    } finally {
+      await upstream.close();
+    }
+  });
+
+  it('Test D: normal real @google/genai model discovery returns verified supported models', async () => {
+    const { GoogleGenAI } = await import('@google/genai');
+    const { probeSupportedGeminiModels } = await import('../server/aiModels');
+
+    const upstream = await startLocalDiscoveryServer('normal');
+    try {
+      const client = new GoogleGenAI({
+        apiKey: 'local-test-placeholder-not-secret',
+        httpOptions: { baseUrl: upstream.baseUrl },
+      });
+      const result = await probeSupportedGeminiModels(client);
+      assert.equal(result.error, null);
+      assert.equal(result.aborted, undefined);
+      assert.deepEqual(
+        result.models.map((m) => m.id),
+        ['gemini-4-hydrogen', 'gemini-helium', 'gemini-3.5-flash-lite']
+      );
+      assert.equal(upstream.getDiscoveryRequests(), 1);
+    } finally {
+      await upstream.close();
+    }
+  });
+
+  it('Test E: abort while iterating paginated real @google/genai model-list results closes page 2 promptly', async () => {
+    const { GoogleGenAI } = await import('@google/genai');
+    const { probeSupportedGeminiModels } = await import('../server/aiModels');
+
+    const upstream = await startLocalDiscoveryServer('paginate-then-stall');
+    try {
+      const client = new GoogleGenAI({
+        apiKey: 'local-test-placeholder-not-secret',
+        httpOptions: { baseUrl: upstream.baseUrl },
+      });
+      const ctrl = new AbortController();
+      const discoveryPromise = probeSupportedGeminiModels(client, 120, ctrl.signal);
+
+      // Wait until page 2 request is opened after page 1 item iteration
+      for (let i = 0; i < 60 && upstream.getPage2OpenedCount() < 1; i++) {
+        await new Promise((r) => setTimeout(r, 10));
+      }
+      assert.equal(upstream.getPage2OpenedCount(), 1);
+
+      ctrl.abort();
+      const result = await discoveryPromise;
+      assert.equal(result.aborted, true);
+      assert.equal(result.models.length, 0);
+      assert.equal(await upstream.waitForPage2Closed(1, 2_000), true);
+    } finally {
+      await upstream.close();
+    }
+  });
+});
+
 

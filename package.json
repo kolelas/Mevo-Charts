@@ -13,7 +13,7 @@
     "test": "tsx --test tests/binancePipeline.test.ts tests/timeframesAndIndicators.test.ts tests/quantAndAntiRepaint.test.ts tests/benchmarksAndModules.test.ts tests/serverSecurityAndAi.test.ts tests/quantCorrectness.test.ts"
   },
   "dependencies": {
-    "@google/genai": "^2.4.0",
+    "@google/genai": "2.32.0",
     "@tailwindcss/vite": "^4.3.3",
     "@vitejs/plugin-react": "^6.1.1",
     "lucide-react": "^0.546.0",
