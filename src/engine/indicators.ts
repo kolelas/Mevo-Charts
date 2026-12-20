@@ -1043,9 +1043,12 @@ function isValidTpoOhlcvBar(b: Bar): boolean {
 
 /**
  * Infers the source bar interval from validated, unique, chronologically sorted bars.
- * Uses exact frequency + integer-multiple support across up to the last 128 bars so
- * missing-bar gaps and isolated anomalous timestamps cannot dictate the timeframe.
- * Returns `null` when evidence is insufficient or the dominant interval cannot evenly
+ * Evaluates the full set of valid positive timestamp differences, requiring repeated
+ * exact-interval evidence (`count >= 2`) and >= 60% integer-multiple coverage.
+ * Prioritises candidates that explain the largest proportion of observed intervals
+ * (integer-multiple coverage), using exact frequency and smaller interval size as
+ * secondary criteria so repeated missing-bar gaps cannot mask the true timeframe.
+ * Returns `null` when evidence is insufficient or the winning interval cannot evenly
  * divide a 30-minute TPO bracket.
  */
 function inferRobustTpoStepMs(
@@ -1054,29 +1057,28 @@ function inferRobustTpoStepMs(
 ): number | null {
   if (cleanUniqueBars.length < 2) return null;
 
-  const start = Math.max(1, cleanUniqueBars.length - 128);
-  const allPositiveDiffs: number[] = [];
+  let totalDiffs = 0;
+  let onlyPositiveDiff = 0;
   const freq = new Map<number, number>();
 
-  for (let i = start; i < cleanUniqueBars.length; i++) {
+  for (let i = 1; i < cleanUniqueBars.length; i++) {
     const d = cleanUniqueBars[i].t - cleanUniqueBars[i - 1].t;
     if (d > 0 && Number.isFinite(d)) {
-      allPositiveDiffs.push(d);
+      totalDiffs++;
+      onlyPositiveDiff = d;
       if (Number.isInteger(d)) {
         freq.set(d, (freq.get(d) ?? 0) + 1);
       }
     }
   }
 
-  const totalDiffs = allPositiveDiffs.length;
   if (totalDiffs === 0) return null;
 
   // With only a single interval (2 bars), only an exact 30m bracket pair with no
   // conflicting timestamp excluded between them is accepted without `expectedStepMs`;
   // sub-30m intervals and conflict-bridged intervals require repeat evidence.
   if (totalDiffs === 1) {
-    const only = allPositiveDiffs[0];
-    if (!Number.isInteger(only) || only !== TPO_BRACKET_MS) return null;
+    if (!Number.isInteger(onlyPositiveDiff) || onlyPositiveDiff !== TPO_BRACKET_MS) return null;
     const t0 = cleanUniqueBars[0].t;
     const t1 = cleanUniqueBars[1].t;
     for (const cTs of conflictingDupTsSet) {
@@ -1087,28 +1089,28 @@ function inferRobustTpoStepMs(
 
   const minMultipleSupport = Math.ceil(totalDiffs * 0.6);
   let bestStep: number | null = null;
-  let bestCount = 0;
   let bestMultipleCount = 0;
+  let bestCount = 0;
 
   for (const [candidate, count] of freq.entries()) {
     if (count < 2) continue;
     let multipleCount = 0;
-    for (const d of allPositiveDiffs) {
-      if (Number.isInteger(d) && d % candidate === 0) {
-        multipleCount++;
+    for (const [d, dCount] of freq.entries()) {
+      if (d % candidate === 0) {
+        multipleCount += dCount;
       }
     }
     if (multipleCount < minMultipleSupport) continue;
 
     if (
       bestStep === null ||
-      count > bestCount ||
-      (count === bestCount && multipleCount > bestMultipleCount) ||
-      (count === bestCount && multipleCount === bestMultipleCount && candidate < bestStep)
+      multipleCount > bestMultipleCount ||
+      (multipleCount === bestMultipleCount && count > bestCount) ||
+      (multipleCount === bestMultipleCount && count === bestCount && candidate < bestStep)
     ) {
       bestStep = candidate;
-      bestCount = count;
       bestMultipleCount = multipleCount;
+      bestCount = count;
     }
   }
 

@@ -1506,4 +1506,151 @@ describe('Consolidated Final Mandate: TPO inference, OHLCV integrity & order-ind
   });
 });
 
+describe('Final Timeframe Inference Correction: coverage-first candidate selection', () => {
+  it('Test A: infers 15m (900000ms) for observed sequence 15, 30, 30, 30, 15, 30, 30 minutes instead of 30m', () => {
+    const s = Date.UTC(2025, 0, 16, 0, 0, 0);
+    // Cumulative offsets (minutes): 0, 15, 45, 75, 105, 120, 150, 180
+    // Observed diffs (minutes): 15, 30, 30, 30, 15, 30, 30 (30m repeats 5x, 15m repeats 2x and explains 7/7)
+    // Bracket 0 (00:00..00:29): present at 00:00 and 00:15 => 2/2 complete
+    // Bracket 1 (00:30..00:59): present only at 00:45 (missing 00:30) => 1/2 incomplete
+    const offsetsMin = [0, 15, 45, 75, 105, 120, 150, 180];
+    const bars = offsetsMin.map((m, i) =>
+      makeBar(s + m * 60_000, 100 + i, 102 + i, 99 + i, 101 + i, 10)
+    );
+
+    const inferred = calcTpoMarketProfile(bars, 24)!;
+    const explicit = calcTpoMarketProfile(bars, 24, { expectedStepMs: 900_000 })!;
+
+    assert.equal(inferred.sourceBarStepMs, 900_000);
+    assert.equal(inferred.isExact30m, false);
+    assert.equal(inferred.expectedBarsPerBracket, 2);
+    assert.deepEqual(inferred.ibBracket0Coverage, { present: 2, expected: 2, complete: true });
+    assert.deepEqual(inferred.ibBracket1Coverage, { present: 1, expected: 2, complete: false });
+    assert.equal(inferred.missingIbBarCount, 1);
+    assert.equal(inferred.status, 'PARTIAL_IB');
+    assert.equal(inferred.ibHigh, 104); // slots 00:00 (h=102), 00:15 (h=103), 00:45 (h=104)
+    assert.equal(inferred.ibLow, 99);
+    assert.equal(inferred.tpoPoc, explicit.tpoPoc);
+    assert.equal(inferred.tpoVah, explicit.tpoVah);
+    assert.equal(inferred.tpoVal, explicit.tpoVal);
+    assert.equal(inferred.rangeExtension, explicit.rangeExtension);
+    assert.equal(inferred.amtState, explicit.amtState);
+  });
+
+  it('Test B: continues inferring 5m (300000ms) for the heavily gapped 5-minute series', () => {
+    const s = Date.UTC(2025, 0, 16, 0, 0, 0);
+    // Diffs (minutes): 5, 5, 15, 15, 10, 10, 15
+    const offsetsMin = [0, 5, 10, 25, 40, 50, 60, 75];
+    const bars = offsetsMin.map((m, i) =>
+      makeBar(s + m * 60_000, 200 + i, 201.5 + i, 199.5 + i, 201 + i, 15)
+    );
+
+    const inferred = calcTpoMarketProfile(bars, 24)!;
+    const explicit = calcTpoMarketProfile(bars, 24, { expectedStepMs: 300_000 })!;
+
+    assert.equal(inferred.sourceBarStepMs, 300_000);
+    assert.equal(inferred.expectedBarsPerBracket, 6);
+    assert.deepEqual(inferred.ibBracket0Coverage, { present: 4, expected: 6, complete: false });
+    assert.deepEqual(inferred.ibBracket1Coverage, { present: 2, expected: 6, complete: false });
+    assert.equal(inferred.missingIbBarCount, 6);
+    assert.equal(inferred.status, 'PARTIAL_IB');
+    assert.equal(inferred.ibHigh, explicit.ibHigh);
+    assert.equal(inferred.ibLow, explicit.ibLow);
+    assert.equal(inferred.tpoPoc, explicit.tpoPoc);
+    assert.equal(inferred.tpoVah, explicit.tpoVah);
+    assert.equal(inferred.tpoVal, explicit.tpoVal);
+  });
+
+  it('Test C: conflicting duplicate timestamps cannot cause inference to jump to a larger interval', () => {
+    const s = Date.UTC(2025, 0, 16, 0, 0, 0);
+    // Clean 15m timestamps: 0, 15, 30, 45*, 60, 90, 120, 150, 180
+    // After excluding conflicting 45*, surviving diffs are: 15, 15, 30, 30, 30, 30, 30 (30m repeats 5x, 15m explains 7/7)
+    const bars = [
+      makeBar(s + 0 * 60_000, 100, 102, 99, 101, 10),
+      makeBar(s + 15 * 60_000, 101, 103, 100, 102, 10),
+      makeBar(s + 30 * 60_000, 102, 104, 101, 103, 10),
+      makeBar(s + 45 * 60_000, 103, 105, 102, 104, 10), // conflicting
+      makeBar(s + 45 * 60_000, 103, 999, 102, 104, 10), // conflicting -> excluded group
+      makeBar(s + 60 * 60_000, 104, 106, 103, 105, 10),
+      makeBar(s + 90 * 60_000, 105, 107, 104, 106, 10),
+      makeBar(s + 120 * 60_000, 106, 108, 105, 107, 10),
+      makeBar(s + 150 * 60_000, 107, 109, 106, 108, 10),
+      makeBar(s + 180 * 60_000, 108, 110, 107, 109, 10),
+    ];
+
+    const inferred = calcTpoMarketProfile(bars, 24)!;
+    const explicit = calcTpoMarketProfile(bars, 24, { expectedStepMs: 900_000 })!;
+
+    assert.equal(inferred.sourceBarStepMs, 900_000);
+    assert.equal(inferred.expectedBarsPerBracket, 2);
+    assert.deepEqual(inferred.ibBracket0Coverage, { present: 2, expected: 2, complete: true });
+    assert.deepEqual(inferred.ibBracket1Coverage, { present: 1, expected: 2, complete: false });
+    assert.equal(inferred.missingIbBarCount, 1);
+    assert.equal(inferred.status, 'PARTIAL_IB');
+    assert.equal(inferred.ibHigh, 104); // extreme 999 conflict excluded
+    assert.equal(inferred.ibLow, 99);
+    assert.equal(inferred.tpoPoc, explicit.tpoPoc);
+    assert.equal(inferred.tpoVah, explicit.tpoVah);
+    assert.equal(inferred.tpoVal, explicit.tpoVal);
+    assert.ok(inferred.note?.includes('conflicting duplicate'));
+  });
+
+  it('Test D: returns null for ambiguous or insufficiently supported timeframe observations', () => {
+    const s = Date.UTC(2025, 0, 16, 0, 0, 0);
+
+    // Equal non-divisible repeated gaps: diffs = [10, 10, 15, 15] -> neither meets 60% coverage
+    const ambiguous = [0, 10, 20, 35, 50].map((m, i) =>
+      makeBar(s + m * 60_000, 100 + i, 102 + i, 99 + i, 101 + i, 10)
+    );
+    assert.equal(calcTpoMarketProfile(ambiguous, 24), null);
+
+    // No repeated interval: diffs = [5, 10, 15, 30]
+    const noRepeat = [0, 5, 15, 30, 60].map((m, i) =>
+      makeBar(s + m * 60_000, 100 + i, 102 + i, 99 + i, 101 + i, 10)
+    );
+    assert.equal(calcTpoMarketProfile(noRepeat, 24), null);
+
+    // Dominant non-30m-divisor interval: diffs = [20, 20, 20, 20]
+    const nonDivisor = [0, 20, 40, 60, 80].map((m, i) =>
+      makeBar(s + m * 60_000, 100 + i, 102 + i, 99 + i, 101 + i, 10)
+    );
+    assert.equal(calcTpoMarketProfile(nonDivisor, 24), null);
+
+    // Dominant >30m interval: diffs = [60, 60, 60, 60]
+    const hourly = [0, 60, 120, 180, 240].map((m, i) =>
+      makeBar(s + m * 60_000, 100 + i, 102 + i, 99 + i, 101 + i, 10)
+    );
+    assert.equal(calcTpoMarketProfile(hourly, 24), null);
+  });
+
+  it('Test E: preserves explicit expectedStepMs override over inferred timeframe', () => {
+    const s = Date.UTC(2025, 0, 16, 0, 0, 0);
+    // Series whose inferred step is 15m (900_000 ms), with all timestamps also aligned to 5m (300_000 ms)
+    const offsetsMin = [0, 15, 45, 75, 105, 120, 150, 180];
+    const bars = offsetsMin.map((m, i) =>
+      makeBar(s + m * 60_000, 100 + i, 102 + i, 99 + i, 101 + i, 10)
+    );
+
+    const inferred15m = calcTpoMarketProfile(bars, 24)!;
+    assert.equal(inferred15m.sourceBarStepMs, 900_000);
+    assert.equal(inferred15m.expectedBarsPerBracket, 2);
+
+    const overridden5m = calcTpoMarketProfile(bars, 24, { expectedStepMs: 300_000 })!;
+    assert.equal(overridden5m.sourceBarStepMs, 300_000);
+    assert.equal(overridden5m.expectedBarsPerBracket, 6);
+    assert.deepEqual(overridden5m.ibBracket0Coverage, { present: 2, expected: 6, complete: false });
+    assert.deepEqual(overridden5m.ibBracket1Coverage, { present: 1, expected: 6, complete: false });
+    assert.equal(overridden5m.missingIbBarCount, 9);
+    assert.equal(overridden5m.status, 'PARTIAL_IB');
+    assert.equal(overridden5m.ibHigh, inferred15m.ibHigh);
+    assert.equal(overridden5m.ibLow, inferred15m.ibLow);
+    assert.equal(overridden5m.tpoPoc, inferred15m.tpoPoc);
+    assert.equal(overridden5m.tpoVah, inferred15m.tpoVah);
+    assert.equal(overridden5m.tpoVal, inferred15m.tpoVal);
+
+    // Invalid explicit expectedStepMs still returns null even when inference would succeed
+    assert.equal(calcTpoMarketProfile(bars, 24, { expectedStepMs: 1_200_000 }), null);
+  });
+});
+
 
