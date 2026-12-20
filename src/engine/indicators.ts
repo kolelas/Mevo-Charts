@@ -1022,25 +1022,118 @@ function resolveTpoSessionBounds(
   return { sessionStartMs, sessionEndMs, tzAbbrev };
 }
 
-function inferMedianPositiveStepMs(bars: Bar[]): number | null {
-  const diffs: number[] = [];
-  const start = Math.max(1, bars.length - 64);
-  for (let i = start; i < bars.length; i++) {
-    const d = bars[i].t - bars[i - 1].t;
-    if (d > 0 && Number.isFinite(d)) diffs.push(d);
+const TPO_BRACKET_MS = 1_800_000;
+
+function isValidTpoOhlcvBar(b: Bar): boolean {
+  return (
+    Number.isFinite(b.t) &&
+    Number.isFinite(b.o) &&
+    Number.isFinite(b.h) &&
+    Number.isFinite(b.l) &&
+    Number.isFinite(b.c) &&
+    Number.isFinite(b.v) &&
+    b.v >= 0 &&
+    b.h >= b.l &&
+    b.h >= b.o &&
+    b.h >= b.c &&
+    b.l <= b.o &&
+    b.l <= b.c
+  );
+}
+
+/**
+ * Infers the source bar interval from validated, unique, chronologically sorted bars.
+ * Uses exact frequency + integer-multiple support across up to the last 128 bars so
+ * missing-bar gaps and isolated anomalous timestamps cannot dictate the timeframe.
+ * Returns `null` when evidence is insufficient or the dominant interval cannot evenly
+ * divide a 30-minute TPO bracket.
+ */
+function inferRobustTpoStepMs(
+  cleanUniqueBars: Bar[],
+  conflictingDupTsSet: Set<number>
+): number | null {
+  if (cleanUniqueBars.length < 2) return null;
+
+  const start = Math.max(1, cleanUniqueBars.length - 128);
+  const allPositiveDiffs: number[] = [];
+  const freq = new Map<number, number>();
+
+  for (let i = start; i < cleanUniqueBars.length; i++) {
+    const d = cleanUniqueBars[i].t - cleanUniqueBars[i - 1].t;
+    if (d > 0 && Number.isFinite(d)) {
+      allPositiveDiffs.push(d);
+      if (Number.isInteger(d)) {
+        freq.set(d, (freq.get(d) ?? 0) + 1);
+      }
+    }
   }
-  if (!diffs.length) return null;
-  diffs.sort((a, b) => a - b);
-  return diffs[Math.floor(diffs.length / 2)];
+
+  const totalDiffs = allPositiveDiffs.length;
+  if (totalDiffs === 0) return null;
+
+  // With only a single interval (2 bars), only an exact 30m bracket pair with no
+  // conflicting timestamp excluded between them is accepted without `expectedStepMs`;
+  // sub-30m intervals and conflict-bridged intervals require repeat evidence.
+  if (totalDiffs === 1) {
+    const only = allPositiveDiffs[0];
+    if (!Number.isInteger(only) || only !== TPO_BRACKET_MS) return null;
+    const t0 = cleanUniqueBars[0].t;
+    const t1 = cleanUniqueBars[1].t;
+    for (const cTs of conflictingDupTsSet) {
+      if (cTs > t0 && cTs < t1) return null;
+    }
+    return TPO_BRACKET_MS;
+  }
+
+  const minMultipleSupport = Math.ceil(totalDiffs * 0.6);
+  let bestStep: number | null = null;
+  let bestCount = 0;
+  let bestMultipleCount = 0;
+
+  for (const [candidate, count] of freq.entries()) {
+    if (count < 2) continue;
+    let multipleCount = 0;
+    for (const d of allPositiveDiffs) {
+      if (Number.isInteger(d) && d % candidate === 0) {
+        multipleCount++;
+      }
+    }
+    if (multipleCount < minMultipleSupport) continue;
+
+    if (
+      bestStep === null ||
+      count > bestCount ||
+      (count === bestCount && multipleCount > bestMultipleCount) ||
+      (count === bestCount && multipleCount === bestMultipleCount && candidate < bestStep)
+    ) {
+      bestStep = candidate;
+      bestCount = count;
+      bestMultipleCount = multipleCount;
+    }
+  }
+
+  if (
+    bestStep === null ||
+    bestStep <= 0 ||
+    bestStep > TPO_BRACKET_MS ||
+    TPO_BRACKET_MS % bestStep !== 0
+  ) {
+    return null;
+  }
+
+  return bestStep;
 }
 
 /**
  * Session-anchored Market Profile / TPO (Time Price Opportunity) calculator:
- * Requires source bar resolution <= 30m dividing 30-minute brackets evenly so TPO brackets are genuine.
- * Groups latest session bars using genuine DST-aware IANA `sessionTimezone` session boundaries,
- * verifies full source-bar slot coverage across opening brackets 0 and 1 before marking `COMPLETE`,
- * derives Initial Balance strictly from opening brackets 0 and 1, TPO POC/VAH/VAL (70% VA),
- * Range Extension (brackets >= 2), Single Prints, and AMT balance/imbalance state.
+ * 1. Validates timestamp and full OHLCV integrity (`v >= 0`, `h >= max(o,l,c)`, `l <= min(o,h,c)`).
+ * 2. Sorts records chronologically, consolidates identical duplicates conservatively,
+ *    and excludes conflicting duplicate timestamp groups completely.
+ * 3. Uses authoritative `expectedStepMs` or infers the step robustly from clean unique timestamps.
+ * 4. Groups into genuine DST-aware IANA `sessionTimezone` sessions and selects the latest
+ *    sufficiently supported session (>= 2 aligned bars with at least 1 IB bracket 0/1 bar).
+ * 5. Derives price range, Initial Balance, TPO POC/VAH/VAL (70% VA), Range Extension,
+ *    Single Prints, and AMT state strictly from the selected session's valid aligned bars.
  */
 export function calcTpoMarketProfile(
   bars: Bar[],
@@ -1049,90 +1142,31 @@ export function calcTpoMarketProfile(
 ): TpoProfileResult | null {
   if (bars.length < 2 || numBins < 4) return null;
 
-  const sourceBarStepMs = options.expectedStepMs ?? inferMedianPositiveStepMs(bars);
-  if (
-    sourceBarStepMs == null ||
-    !Number.isFinite(sourceBarStepMs) ||
-    sourceBarStepMs <= 0 ||
-    sourceBarStepMs > 1_800_000 ||
-    1_800_000 % sourceBarStepMs !== 0
-  ) {
-    return null;
-  }
-
-  const sessionTimezone = options.sessionTimezone ?? 'UTC';
-  const sessionStartHour = Math.max(
-    0,
-    Math.min(23, Math.floor(options.sessionStartHour ?? options.sessionStartHourUtc ?? 0))
-  );
-  const sessionStartMinute = Math.max(0, Math.min(59, Math.floor(options.sessionStartMinute ?? 0)));
-
-  const lastTs = bars[bars.length - 1].t;
-  const bounds = resolveTpoSessionBounds(lastTs, sessionTimezone, sessionStartHour, sessionStartMinute);
-  if (!bounds || bounds.sessionEndMs <= bounds.sessionStartMs) return null;
-
-  const { sessionStartMs, sessionEndMs, tzAbbrev } = bounds;
-  const sessionLabel = `${String(sessionStartHour).padStart(2, '0')}:${String(sessionStartMinute).padStart(2, '0')} ${tzAbbrev}`;
-
-  // Validate, align, and deterministically deduplicate session bars BEFORE any
-  // price-range (lo/hi), distribution, Initial Balance, or AMT calculation.
-  //
-  // Conservative deduplication policy:
-  // - Identical OHLCV records at the same timestamp consolidate to one bar while
-  //   conservatively preserving incomplete/data-quality flags (any incomplete or
-  //   unclosed copy marks the consolidated bar incomplete/unclosed).
-  // - Conflicting OHLCV records at the same timestamp exclude the entire timestamp
-  //   group from ALL profile calculations rather than guessing first/last.
-  const ibMisalignedCounts: [number, number] = [0, 0];
-  let otherMisalignedCount = 0;
-  const alignedGroups = new Map<number, Bar[]>();
-
+  // Step 1: Validate basic timestamp and complete OHLCV integrity before sorting/grouping
+  const groupedByTs = new Map<number, Bar[]>();
   for (const b of bars) {
-    if (
-      !Number.isFinite(b.t) ||
-      b.t < sessionStartMs ||
-      b.t >= sessionEndMs ||
-      !Number.isFinite(b.o) ||
-      !Number.isFinite(b.h) ||
-      !Number.isFinite(b.l) ||
-      !Number.isFinite(b.c) ||
-      !Number.isFinite(b.v) ||
-      b.h < b.l
-    ) {
-      continue;
-    }
-
-    const elapsedMs = b.t - sessionStartMs;
-    const isAligned =
-      Number.isInteger(elapsedMs) &&
-      elapsedMs >= 0 &&
-      elapsedMs % sourceBarStepMs === 0;
-
-    if (!isAligned) {
-      const rawBracket = Math.floor(elapsedMs / 1_800_000);
-      if (rawBracket === 0 || rawBracket === 1) {
-        ibMisalignedCounts[rawBracket]++;
-      } else {
-        otherMisalignedCount++;
-      }
-      continue;
-    }
-
-    const group = alignedGroups.get(b.t);
+    if (!isValidTpoOhlcvBar(b)) continue;
+    const group = groupedByTs.get(b.t);
     if (group) {
       group.push(b);
     } else {
-      alignedGroups.set(b.t, [b]);
+      groupedByTs.set(b.t, [b]);
     }
   }
 
-  let conflictingDupTimestamps = 0;
-  let ibConflictingDupCount = 0;
-  const validBars: Bar[] = [];
+  if (groupedByTs.size < 2) return null;
 
-  for (const [ts, group] of alignedGroups.entries()) {
+  // Step 2: Sort unique timestamps chronologically for order-independent processing
+  const sortedTimestamps = Array.from(groupedByTs.keys()).sort((a, b) => a - b);
+
+  // Steps 3 & 4: Consolidate identical duplicates conservatively; exclude conflicting groups completely
+  const conflictingDupTsSet = new Set<number>();
+  const cleanUniqueBars: Bar[] = [];
+
+  for (const ts of sortedTimestamps) {
+    const group = groupedByTs.get(ts)!;
     if (group.length === 1) {
-      validBars.push(group[0]);
+      cleanUniqueBars.push(group[0]);
       continue;
     }
 
@@ -1153,15 +1187,11 @@ export function calcTpoMarketProfile(
     }
 
     if (hasConflict) {
-      conflictingDupTimestamps++;
-      const bracket = Math.floor((ts - sessionStartMs) / 1_800_000);
-      if (bracket === 0 || bracket === 1) {
-        ibConflictingDupCount++;
-      }
+      conflictingDupTsSet.add(ts);
       continue;
     }
 
-    validBars.push({
+    cleanUniqueBars.push({
       ...ref,
       hasMissingBaseBars: group.some((x) => Boolean(x.hasMissingBaseBars)),
       isIncomplete: group.some((x) => Boolean(x.isIncomplete)),
@@ -1169,8 +1199,127 @@ export function calcTpoMarketProfile(
     });
   }
 
-  validBars.sort((a, b) => a.t - b.t);
-  if (validBars.length < 2) return null;
+  if (cleanUniqueBars.length < 2) return null;
+
+  // Step 5: Use authoritative explicit step or robustly infer from clean unique sorted timestamps
+  const sourceBarStepMs =
+    options.expectedStepMs !== undefined
+      ? options.expectedStepMs
+      : inferRobustTpoStepMs(cleanUniqueBars, conflictingDupTsSet);
+
+  if (
+    sourceBarStepMs == null ||
+    !Number.isFinite(sourceBarStepMs) ||
+    !Number.isInteger(sourceBarStepMs) ||
+    sourceBarStepMs <= 0 ||
+    sourceBarStepMs > TPO_BRACKET_MS ||
+    TPO_BRACKET_MS % sourceBarStepMs !== 0
+  ) {
+    return null;
+  }
+
+  const sessionTimezone = options.sessionTimezone ?? 'UTC';
+  const sessionStartHour = Math.max(
+    0,
+    Math.min(23, Math.floor(options.sessionStartHour ?? options.sessionStartHourUtc ?? 0))
+  );
+  const sessionStartMinute = Math.max(0, Math.min(59, Math.floor(options.sessionStartMinute ?? 0)));
+
+  // Step 6: Group clean unique bars into DST-aware timezone sessions (memoizing active range for speed)
+  interface SessionBucket {
+    bounds: { sessionStartMs: number; sessionEndMs: number; tzAbbrev: string };
+    bars: Bar[];
+  }
+  const sessionBuckets: SessionBucket[] = [];
+  let currentBucket: SessionBucket | null = null;
+
+  for (const b of cleanUniqueBars) {
+    if (
+      currentBucket &&
+      b.t >= currentBucket.bounds.sessionStartMs &&
+      b.t < currentBucket.bounds.sessionEndMs
+    ) {
+      currentBucket.bars.push(b);
+      continue;
+    }
+
+    const resolved = resolveTpoSessionBounds(b.t, sessionTimezone, sessionStartHour, sessionStartMinute);
+    if (!resolved || resolved.sessionEndMs <= resolved.sessionStartMs) return null;
+
+    if (currentBucket && currentBucket.bounds.sessionStartMs === resolved.sessionStartMs) {
+      currentBucket.bars.push(b);
+    } else {
+      currentBucket = { bounds: resolved, bars: [b] };
+      sessionBuckets.push(currentBucket);
+    }
+  }
+
+  // Select the latest sufficiently supported valid session (>= 2 aligned bars with >= 1 IB bracket 0/1 bar)
+  let selectedBounds: SessionBucket['bounds'] | null = null;
+  let validBars: Bar[] = [];
+  let ibMisalignedCounts: [number, number] = [0, 0];
+  let otherMisalignedCount = 0;
+
+  for (let sIdx = sessionBuckets.length - 1; sIdx >= 0; sIdx--) {
+    const bucket = sessionBuckets[sIdx];
+    const { sessionStartMs } = bucket.bounds;
+    const aligned: Bar[] = [];
+    const localIbMisaligned: [number, number] = [0, 0];
+    let localOtherMisaligned = 0;
+    let hasIbBar = false;
+
+    for (const b of bucket.bars) {
+      const elapsedMs = b.t - sessionStartMs;
+      const isAligned =
+        Number.isInteger(elapsedMs) &&
+        elapsedMs >= 0 &&
+        elapsedMs % sourceBarStepMs === 0;
+
+      if (!isAligned) {
+        const rawBracket = Math.floor(elapsedMs / TPO_BRACKET_MS);
+        if (rawBracket === 0 || rawBracket === 1) {
+          localIbMisaligned[rawBracket]++;
+        } else {
+          localOtherMisaligned++;
+        }
+        continue;
+      }
+
+      const bracket = Math.floor(elapsedMs / TPO_BRACKET_MS);
+      if (bracket === 0 || bracket === 1) {
+        hasIbBar = true;
+      }
+      aligned.push(b);
+    }
+
+    if (aligned.length >= 2 && hasIbBar) {
+      selectedBounds = bucket.bounds;
+      validBars = aligned;
+      ibMisalignedCounts = localIbMisaligned;
+      otherMisalignedCount = localOtherMisaligned;
+      break;
+    }
+  }
+
+  if (!selectedBounds || validBars.length < 2) return null;
+
+  const { sessionStartMs, sessionEndMs, tzAbbrev } = selectedBounds;
+  const sessionLabel = `${String(sessionStartHour).padStart(2, '0')}:${String(sessionStartMinute).padStart(2, '0')} ${tzAbbrev}`;
+
+  let conflictingDupTimestamps = 0;
+  let ibConflictingDupCount = 0;
+  for (const ts of conflictingDupTsSet) {
+    if (ts >= sessionStartMs && ts < sessionEndMs) {
+      const elapsedMs = ts - sessionStartMs;
+      if (Number.isInteger(elapsedMs) && elapsedMs >= 0 && elapsedMs % sourceBarStepMs === 0) {
+        conflictingDupTimestamps++;
+        const bracket = Math.floor(elapsedMs / TPO_BRACKET_MS);
+        if (bracket === 0 || bracket === 1) {
+          ibConflictingDupCount++;
+        }
+      }
+    }
+  }
 
   let lo = Infinity;
   let hi = -Infinity;
@@ -1181,7 +1330,7 @@ export function calcTpoMarketProfile(
   if (!Number.isFinite(lo) || !Number.isFinite(hi)) return null;
   if (hi <= lo) hi = lo + Math.max(1e-6, Math.abs(lo) * 0.001);
 
-  const expectedBarsPerBracket = Math.max(1, Math.round(1_800_000 / sourceBarStepMs));
+  const expectedBarsPerBracket = Math.max(1, Math.round(TPO_BRACKET_MS / sourceBarStepMs));
   const ibSlotSets: [Set<number>, Set<number>] = [new Set<number>(), new Set<number>()];
   const ibIncompleteFlags: [boolean, boolean] = [false, false];
 
@@ -1192,11 +1341,11 @@ export function calcTpoMarketProfile(
 
   for (const b of validBars) {
     const elapsedMs = b.t - sessionStartMs;
-    const bracket = Math.floor(elapsedMs / 1_800_000);
+    const bracket = Math.floor(elapsedMs / TPO_BRACKET_MS);
     if (bracket < 0) continue;
 
     if (bracket === 0 || bracket === 1) {
-      const bracketOffsetMs = elapsedMs - bracket * 1_800_000;
+      const bracketOffsetMs = elapsedMs - bracket * TPO_BRACKET_MS;
       if (b.hasMissingBaseBars || b.isIncomplete || b.isClosed === false) {
         ibIncompleteFlags[bracket] = true;
       } else {
@@ -1324,7 +1473,7 @@ export function calcTpoMarketProfile(
     sessionStartMinute,
     sessionLabel,
     sourceBarStepMs,
-    isExact30m: sourceBarStepMs === 1_800_000,
+    isExact30m: sourceBarStepMs === TPO_BRACKET_MS,
     expectedBarsPerBracket,
     ibBracket0Coverage: { present: b0Present, expected: expectedBarsPerBracket, complete: b0Complete },
     ibBracket1Coverage: { present: b1Present, expected: expectedBarsPerBracket, complete: b1Complete },

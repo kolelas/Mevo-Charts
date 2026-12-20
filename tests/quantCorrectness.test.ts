@@ -1200,4 +1200,310 @@ describe('Final Mandate Priority 2: Deterministic duplicate & conflict handling 
   });
 });
 
+describe('Consolidated Final Mandate: TPO inference, OHLCV integrity & order-independent session selection', () => {
+  function assertProfileMatchesBaseline(
+    actual: ReturnType<typeof calcTpoMarketProfile>,
+    baseline: NonNullable<ReturnType<typeof calcTpoMarketProfile>>,
+    label: string
+  ) {
+    assert.ok(actual, `${label}: expected non-null profile`);
+    assert.equal(actual.sessionStartMs, baseline.sessionStartMs, `${label}: sessionStartMs`);
+    assert.equal(actual.sessionEndMs, baseline.sessionEndMs, `${label}: sessionEndMs`);
+    assert.equal(actual.sourceBarStepMs, baseline.sourceBarStepMs, `${label}: sourceBarStepMs`);
+    assert.equal(actual.status, baseline.status, `${label}: status`);
+    assert.equal(actual.ibHigh, baseline.ibHigh, `${label}: ibHigh`);
+    assert.equal(actual.ibLow, baseline.ibLow, `${label}: ibLow`);
+    assert.equal(actual.tpoPoc, baseline.tpoPoc, `${label}: tpoPoc`);
+    assert.equal(actual.tpoVah, baseline.tpoVah, `${label}: tpoVah`);
+    assert.equal(actual.tpoVal, baseline.tpoVal, `${label}: tpoVal`);
+    assert.equal(actual.rangeExtension, baseline.rangeExtension, `${label}: rangeExtension`);
+    assert.equal(actual.amtState, baseline.amtState, `${label}: amtState`);
+    assert.deepEqual(actual.ibBracket0Coverage, baseline.ibBracket0Coverage, `${label}: ibBracket0Coverage`);
+    assert.deepEqual(actual.ibBracket1Coverage, baseline.ibBracket1Coverage, `${label}: ibBracket1Coverage`);
+  }
+
+  it('produces identical numerical results for out-of-order inputs, invalid trailing candles, and isolated future timestamps', () => {
+    const day1 = Date.UTC(2025, 0, 14, 0, 0, 0);
+    const day2 = day1 + 86_400_000;
+    const day5 = day1 + 4 * 86_400_000;
+
+    // Two clean sessions: Day 1 (older) and Day 2 (latest supported)
+    const day1Bars = [
+      makeBar(day1 + 0 * 900_000, 90, 92, 89, 91, 10),
+      makeBar(day1 + 1 * 900_000, 91, 93, 90, 92, 10),
+      makeBar(day1 + 2 * 900_000, 92, 94, 91, 93, 10),
+      makeBar(day1 + 3 * 900_000, 93, 95, 92, 94, 10),
+    ];
+    const day2Bars = [
+      makeBar(day2 + 0 * 900_000, 100, 103, 99, 102, 10),
+      makeBar(day2 + 1 * 900_000, 102, 105, 101, 104, 10),
+      makeBar(day2 + 2 * 900_000, 104, 106, 102, 105, 10),
+      makeBar(day2 + 3 * 900_000, 105, 107, 103, 106, 10),
+      makeBar(day2 + 4 * 900_000, 106, 110, 105, 109, 10),
+      makeBar(day2 + 5 * 900_000, 109, 112, 108, 111, 10),
+    ];
+    const ordered = [...day1Bars, ...day2Bars];
+    const baseline = calcTpoMarketProfile(ordered, 24)!;
+    assert.equal(baseline.sessionStartMs, day2);
+    assert.equal(baseline.sourceBarStepMs, 900_000);
+    assert.equal(baseline.status, 'COMPLETE');
+
+    // Reversed / scrambled input (final element is from Day 1!)
+    const scrambled = [...ordered].reverse();
+    const resScrambled = calcTpoMarketProfile(scrambled, 24);
+    assertProfileMatchesBaseline(resScrambled, baseline, 'out-of-order reversed input');
+
+    const interleaved = [
+      day2Bars[5],
+      day1Bars[0],
+      day2Bars[2],
+      day1Bars[3],
+      day2Bars[0],
+      day2Bars[4],
+      day1Bars[1],
+      day2Bars[1],
+      day2Bars[3],
+      day1Bars[2],
+    ];
+    assertProfileMatchesBaseline(calcTpoMarketProfile(interleaved, 24), baseline, 'out-of-order interleaved input');
+
+    // Invalid final candle on Day 5 (cannot hijack session or timeframe)
+    const invalidFinalOnFutureDay = [
+      ...ordered,
+      makeBar(day5 + 0 * 900_000, 500, 490, 480, 485, 10), // invalid: h < o
+    ];
+    assertProfileMatchesBaseline(calcTpoMarketProfile(invalidFinalOnFutureDay, 24), baseline, 'invalid trailing future bar');
+
+    // Invalid final candle on Day 1 (cannot move selection back)
+    const invalidFinalOlderDay = [
+      ...ordered,
+      makeBar(day1 + 5 * 900_000, 90, 95, 89, 92, -10), // invalid: negative volume
+    ];
+    assertProfileMatchesBaseline(calcTpoMarketProfile(invalidFinalOlderDay, 24), baseline, 'invalid trailing older bar');
+
+    // Isolated valid anomalous future timestamp on Day 5 (only 1 bar -> insufficient session)
+    const isolatedFuture = [
+      ...ordered,
+      makeBar(day5, 999, 1010, 990, 1005, 50),
+    ];
+    assertProfileMatchesBaseline(calcTpoMarketProfile(isolatedFuture, 24), baseline, 'isolated anomalous future bar');
+
+    // Isolated valid bar on Day 5 + 1 misaligned bar on Day 5 (still only 1 aligned bar -> stays on Day 2)
+    const isolatedPlusMisalignedFuture = [
+      ...ordered,
+      makeBar(day5, 999, 1010, 990, 1005, 50),
+      makeBar(day5 + 7 * 60_000, 999, 1020, 980, 1000, 50),
+    ];
+    assertProfileMatchesBaseline(
+      calcTpoMarketProfile(isolatedPlusMisalignedFuture, 24),
+      baseline,
+      'isolated + misaligned future bar'
+    );
+  });
+
+  it('infers timeframe robustly with duplicates and missing bars, and returns null when evidence is insufficient', () => {
+    const s = Date.UTC(2025, 0, 14, 0, 0, 0);
+
+    // 1. Clean 15m baseline without explicit expectedStepMs
+    const clean15m = [
+      makeBar(s + 0 * 900_000, 100, 102, 99, 101, 10),
+      makeBar(s + 1 * 900_000, 101, 104, 100, 103, 10),
+      makeBar(s + 2 * 900_000, 103, 105, 101, 104, 10),
+      makeBar(s + 3 * 900_000, 104, 106, 102, 105, 10),
+      makeBar(s + 4 * 900_000, 105, 108, 104, 107, 10),
+    ];
+    const base15m = calcTpoMarketProfile(clean15m, 24)!;
+    assert.equal(base15m.sourceBarStepMs, 900_000);
+    assert.equal(base15m.status, 'COMPLETE');
+
+    // Duplicate timestamps must NOT distort inferred timeframe (previously median of 0-diffs or polluted window)
+    const heavilyDuplicated15m = [
+      ...clean15m,
+      makeBar(s + 0 * 900_000, 100, 102, 99, 101, 10),
+      makeBar(s + 0 * 900_000, 100, 102, 99, 101, 10),
+      makeBar(s + 1 * 900_000, 101, 104, 100, 103, 10),
+      makeBar(s + 2 * 900_000, 103, 105, 101, 104, 10),
+      makeBar(s + 3 * 900_000, 104, 106, 102, 105, 10),
+    ];
+    assertProfileMatchesBaseline(
+      calcTpoMarketProfile(heavilyDuplicated15m, 24),
+      base15m,
+      'duplicate timestamps during timeframe inference'
+    );
+
+    // 2. Heavy missing bars on a 5m chart: diffs = [5m, 5m, 15m, 15m, 10m, 10m, 15m]
+    // 15m occurs 3x (only 3/7 = 43% multiples < 60%), 5m occurs 2x (7/7 = 100% multiples) => infers 5m!
+    const gapped5m = [
+      makeBar(s + 0 * 300_000, 100, 101, 99, 100.5, 10), // 00:00
+      makeBar(s + 1 * 300_000, 100.5, 102, 100, 101, 10), // +5m
+      makeBar(s + 2 * 300_000, 101, 102.5, 100.5, 102, 10), // +5m
+      makeBar(s + 5 * 300_000, 102, 103, 101, 102.5, 10), // +15m
+      makeBar(s + 8 * 300_000, 102.5, 104, 102, 103, 10), // +15m
+      makeBar(s + 10 * 300_000, 103, 105, 102.5, 104, 10), // +10m
+      makeBar(s + 12 * 300_000, 104, 106, 103, 105, 10), // +10m
+      makeBar(s + 15 * 300_000, 105, 107, 104, 106, 10), // +15m
+    ];
+    const gapped5mRes = calcTpoMarketProfile(gapped5m, 24)!;
+    const gapped5mExplicit = calcTpoMarketProfile(gapped5m, 24, { expectedStepMs: 300_000 })!;
+    assert.equal(gapped5mRes.sourceBarStepMs, 300_000);
+    assert.equal(gapped5mRes.status, 'PARTIAL_IB');
+    assertProfileMatchesBaseline(gapped5mRes, gapped5mExplicit, 'gapped 5m inference matches explicit 5m');
+
+    // 3. Single anomalous interval inserted inside 15m series cannot hijack inference
+    const withAnomalousStamp = [
+      ...clean15m,
+      makeBar(s + 22 * 60_000, 101, 999, 1, 500, 10),
+    ];
+    const resAnom = calcTpoMarketProfile(withAnomalousStamp, 24)!;
+    assertProfileMatchesBaseline(resAnom, base15m, 'anomalous misaligned timestamp ignored in inference');
+
+    // 4. Insufficient evidence => returns null
+    const irregular = [
+      makeBar(s + 0 * 60_000, 100, 101, 99, 100, 10),
+      makeBar(s + 5 * 60_000, 100, 102, 99, 101, 10),
+      makeBar(s + 15 * 60_000, 101, 103, 100, 102, 10),
+      makeBar(s + 30 * 60_000, 102, 104, 101, 103, 10),
+    ];
+    assert.equal(calcTpoMarketProfile(irregular, 24), null, 'irregular diffs must return null');
+
+    const singleSub30mInterval = [
+      makeBar(s + 0, 100, 102, 99, 101, 10),
+      makeBar(s + 900_000, 101, 103, 100, 102, 10),
+    ];
+    assert.equal(calcTpoMarketProfile(singleSub30mInterval, 24), null, 'single 15m interval lacks repeat evidence');
+
+    // Only 1 valid diff after conflicting duplicate removes middle bar
+    const conflictingLeavesTwoSub30m = [
+      makeBar(s + 0 * 900_000, 100, 102, 99, 101, 10),
+      makeBar(s + 1 * 900_000, 101, 103, 100, 102, 10),
+      makeBar(s + 1 * 900_000, 101, 109, 100, 102, 10), // conflicting -> removed
+      makeBar(s + 2 * 900_000, 102, 104, 101, 103, 10),
+    ];
+    assert.equal(calcTpoMarketProfile(conflictingLeavesTwoSub30m, 24), null, 'conflict removing evidence leaves only 1 diff');
+
+    // Explicit expectedStepMs remains authoritative when supplied
+    const explicitOnSparse = calcTpoMarketProfile(singleSub30mInterval, 24, { expectedStepMs: 900_000 })!;
+    assert.equal(explicitOnSparse.sourceBarStepMs, 900_000);
+    assert.equal(explicitOnSparse.status, 'PARTIAL_IB');
+    assert.deepEqual(explicitOnSparse.ibBracket0Coverage, { present: 2, expected: 2, complete: true });
+    assert.deepEqual(explicitOnSparse.ibBracket1Coverage, { present: 0, expected: 2, complete: false });
+  });
+
+  it('rejects every invalid OHLC relationship, negative volume, and non-finite OHLCV value before profile calculations', () => {
+    const s = Date.UTC(2025, 0, 14, 0, 0, 0);
+    const validWithoutSlot0 = [
+      makeBar(s + 1 * 900_000, 101, 104, 100, 103, 10),
+      makeBar(s + 2 * 900_000, 103, 105, 101, 104, 10),
+      makeBar(s + 3 * 900_000, 104, 106, 102, 105, 10),
+      makeBar(s + 4 * 900_000, 105, 108, 104, 107, 10),
+      makeBar(s + 5 * 900_000, 107, 109, 106, 108, 10),
+    ];
+    const baseline = calcTpoMarketProfile(validWithoutSlot0, 24, { expectedStepMs: 900_000 })!;
+    assert.deepEqual(baseline.ibBracket0Coverage, { present: 1, expected: 2, complete: false });
+
+    const invalidCases: Array<[string, Bar]> = [
+      ['h < o', makeBar(s + 0, 110, 105, 95, 100, 10)],
+      ['h < c', makeBar(s + 0, 100, 105, 95, 112, 10)],
+      ['l > o', makeBar(s + 0, 90, 105, 95, 100, 10)],
+      ['l > c', makeBar(s + 0, 100, 105, 95, 88, 10)],
+      ['h < l', makeBar(s + 0, 100, 90, 110, 100, 10)],
+      ['negative volume', makeBar(s + 0, 100, 500, 1, 102, -0.01)],
+      ['NaN open', makeBar(s + 0, Number.NaN, 500, 1, 102, 10)],
+      ['NaN high', makeBar(s + 0, 100, Number.NaN, 1, 102, 10)],
+      ['NaN low', makeBar(s + 0, 100, 500, Number.NaN, 102, 10)],
+      ['NaN close', makeBar(s + 0, 100, 500, 1, Number.NaN, 10)],
+      ['NaN volume', makeBar(s + 0, 100, 500, 1, 102, Number.NaN)],
+      ['Infinity high', makeBar(s + 0, 100, Number.POSITIVE_INFINITY, 1, 102, 10)],
+      ['-Infinity low', makeBar(s + 0, 100, 500, Number.NEGATIVE_INFINITY, 102, 10)],
+      ['Infinity volume', makeBar(s + 0, 100, 500, 1, 102, Number.POSITIVE_INFINITY)],
+      ['NaN timestamp', makeBar(Number.NaN, 100, 500, 1, 102, 10)],
+      ['Infinity timestamp', makeBar(Number.POSITIVE_INFINITY, 100, 500, 1, 102, 10)],
+    ];
+
+    for (const [label, badBar] of invalidCases) {
+      const res = calcTpoMarketProfile([badBar, ...validWithoutSlot0], 24, { expectedStepMs: 900_000 });
+      assertProfileMatchesBaseline(res, baseline, `invalid bar excluded (${label})`);
+    }
+
+    // Invalid bar placed at the end also cannot hijack session or amtState
+    for (const [label, badBar] of invalidCases) {
+      const res = calcTpoMarketProfile([...validWithoutSlot0, badBar], 24, { expectedStepMs: 900_000 });
+      assertProfileMatchesBaseline(res, baseline, `trailing invalid bar excluded (${label})`);
+    }
+  });
+
+  it('preserves DST spring-forward and fall-back session boundaries under out-of-order inputs and anomalous timestamps', () => {
+    // Spring Forward: 2025-03-08 09:30 EST (14:30 UTC) -> 2025-03-09 09:30 EDT (13:30 UTC) = 23h
+    const springStart = Date.UTC(2025, 2, 8, 14, 30, 0);
+    const springEnd = Date.UTC(2025, 2, 9, 13, 30, 0);
+    const springBars = [
+      makeBar(springStart + 0 * 900_000, 100, 104, 99, 103, 10),
+      makeBar(springStart + 1 * 900_000, 103, 105, 101, 104, 10),
+      makeBar(springStart + 2 * 900_000, 104, 106, 102, 105, 10),
+      makeBar(springStart + 3 * 900_000, 105, 107, 103, 106, 10),
+      makeBar(springStart + 4 * 900_000, 106, 109, 105, 108, 10),
+    ];
+    const springBase = calcTpoMarketProfile(springBars, 24, {
+      sessionTimezone: 'America/New_York',
+      sessionStartHour: 9,
+      sessionStartMinute: 30,
+    })!;
+    assert.equal(springBase.sessionStartMs, springStart);
+    assert.equal(springBase.sessionEndMs, springEnd);
+    assert.equal((springBase.sessionEndMs ?? 0) - springBase.sessionStartMs, 23 * 3_600_000);
+
+    const springNoisy = [
+      springBars[4],
+      springBars[1],
+      makeBar(springEnd + 86_400_000, 999, 1000, 990, 995, 50), // isolated future bar
+      springBars[0],
+      springBars[3],
+      springBars[2],
+      makeBar(springEnd + 1800_000, 50, 40, 30, 35, 10), // invalid OHLC trailing bar
+    ];
+    assertProfileMatchesBaseline(
+      calcTpoMarketProfile(springNoisy, 24, {
+        sessionTimezone: 'America/New_York',
+        sessionStartHour: 9,
+        sessionStartMinute: 30,
+      }),
+      springBase,
+      'DST spring-forward noisy & out-of-order'
+    );
+
+    // Fall Back: 2025-11-01 09:30 EDT (13:30 UTC) -> 2025-11-02 09:30 EST (14:30 UTC) = 25h
+    const fallStart = Date.UTC(2025, 10, 1, 13, 30, 0);
+    const fallEnd = Date.UTC(2025, 10, 2, 14, 30, 0);
+    const fallBars = [
+      makeBar(fallStart + 0 * 1_800_000, 100, 104, 99, 103, 10),
+      makeBar(fallStart + 1 * 1_800_000, 103, 106, 101, 105, 10),
+      makeBar(fallStart + 2 * 1_800_000, 105, 108, 104, 107, 10),
+    ];
+    const fallBase = calcTpoMarketProfile(fallBars, 24, {
+      sessionTimezone: 'America/New_York',
+      sessionStartHour: 9,
+      sessionStartMinute: 30,
+    })!;
+    assert.equal(fallBase.sessionStartMs, fallStart);
+    assert.equal(fallBase.sessionEndMs, fallEnd);
+    assert.equal((fallBase.sessionEndMs ?? 0) - fallBase.sessionStartMs, 25 * 3_600_000);
+
+    const fallNoisy = [
+      fallBars[2],
+      makeBar(fallEnd + 2 * 86_400_000, 300, 310, 290, 305, 20), // isolated future bar
+      fallBars[0],
+      fallBars[1],
+    ];
+    assertProfileMatchesBaseline(
+      calcTpoMarketProfile(fallNoisy, 24, {
+        sessionTimezone: 'America/New_York',
+        sessionStartHour: 9,
+        sessionStartMinute: 30,
+      }),
+      fallBase,
+      'DST fall-back noisy & out-of-order'
+    );
+  });
+});
+
 
