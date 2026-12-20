@@ -4,6 +4,8 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI } from '@google/genai';
+import { createBinanceRouter } from './server/binanceProxy.js';
+import { QUANT_SPECIALIST_SYSTEM_PROMPT } from './server/quantKnowledge.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -216,7 +218,8 @@ function formatErrorMessage(err: unknown): { status: number; message: string } {
 
 async function startServer() {
   const app = express();
-  app.use(express.json({ limit: '2mb' }));
+  app.use(express.json({ limit: '4mb' }));
+  app.use('/api/binance', createBinanceRouter());
 
   app.get('/api/ai/models', async (req: Request, res: Response) => {
     const force = req.query.refresh === '1';
@@ -234,6 +237,7 @@ async function startServer() {
       requestedModel?: string;
       history?: ChatHistoryTurn[];
       chartContext?: string;
+      quantReport?: unknown;
       attachmentText?: string;
     };
 
@@ -282,15 +286,15 @@ async function startServer() {
       routeReason = `Manually selected ${exact.label}`;
     }
 
+    const quantSummary = body?.quantReport
+      ? JSON.stringify(body.quantReport).slice(0, 14_000)
+      : '';
+
     const systemInstruction = [
-      'You are MEVO AI, an institutional quantitative trading and charting analyst inside the MEVO Charting Terminal.',
-      'Strict rules:',
-      '1. Strictly separate Observed Market Data (values explicitly supplied in the Chart Telemetry block below) from Analytical Interpretation.',
-      '2. Never fabricate live prices, order fills, broker executions, or unseen bars. If telemetry states the feed is disconnected, explicitly state no OHLC data is available.',
-      '3. Be concise, structured with bold section headers and bullet points, and directly reference the active symbol, timeframe, chart mode, and indicators.',
-      '4. Do not claim real-money profitability certainty; frame trade ideas and backtest levels as research/paper simulation only.',
-      body?.chartContext ? `\nChart Telemetry:\n${body.chartContext}` : '',
-      hasAttachment ? `\nAttached Context:\n${String(body.attachmentText).slice(0, 6000)}` : '',
+      QUANT_SPECIALIST_SYSTEM_PROMPT.trim(),
+      body?.chartContext ? `\nObserved Chart Telemetry:\n${body.chartContext}` : '',
+      quantSummary ? `\nDeterministic Quantitative Engine Output (JSON):\n${quantSummary}` : '',
+      hasAttachment ? `\nAttached Research File Context:\n${String(body.attachmentText).slice(0, 6000)}` : '',
     ]
       .filter(Boolean)
       .join('\n');

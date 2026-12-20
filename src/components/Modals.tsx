@@ -116,6 +116,7 @@ interface AlertModalProps {
   open: boolean;
   defaultSymbol: string;
   defaultPrice: number | null;
+  catalogSymbols?: string[];
   onClose: () => void;
   onSave: (sym: string, cond: string, val: number, note: string) => void;
 }
@@ -124,6 +125,7 @@ export const AlertModal: React.FC<AlertModalProps> = ({
   open,
   defaultSymbol,
   defaultPrice,
+  catalogSymbols,
   onClose,
   onSave,
 }) => {
@@ -142,6 +144,10 @@ export const AlertModal: React.FC<AlertModalProps> = ({
 
   if (!open) return null;
 
+  const symbolList = Array.from(
+    new Set([defaultSymbol, ...(catalogSymbols || []), ...INSTRUMENTS.map((i) => i.symbol)])
+  ).slice(0, 80);
+
   return (
     <div
       className="modal-bg"
@@ -158,9 +164,9 @@ export const AlertModal: React.FC<AlertModalProps> = ({
           <label>
             Symbol
             <select value={sym} onChange={(e) => setSym(e.target.value)} style={{ width: '100%', marginTop: 3 }}>
-              {INSTRUMENTS.map((i) => (
-                <option key={i.symbol} value={i.symbol}>
-                  {i.symbol} · {i.assetClass}
+              {symbolList.map((s) => (
+                <option key={s} value={s}>
+                  {s}
                 </option>
               ))}
             </select>
@@ -212,12 +218,16 @@ export const AlertModal: React.FC<AlertModalProps> = ({
 
 interface CompareModalProps {
   open: boolean;
+  catalogSymbols?: string[];
   onClose: () => void;
   onApply: (sym: string | null) => void;
 }
 
-export const CompareModal: React.FC<CompareModalProps> = ({ open, onClose, onApply }) => {
-  const [sym, setSym] = useState(INSTRUMENTS[1]?.symbol || 'ETHUSD');
+export const CompareModal: React.FC<CompareModalProps> = ({ open, catalogSymbols, onClose, onApply }) => {
+  const options = Array.from(
+    new Set([...(catalogSymbols || []), ...INSTRUMENTS.map((i) => i.symbol)])
+  ).slice(0, 80);
+  const [sym, setSym] = useState(options[1] || 'ETHUSDT');
   if (!open) return null;
 
   return (
@@ -237,9 +247,9 @@ export const CompareModal: React.FC<CompareModalProps> = ({ open, onClose, onApp
             Overlays normalized percentage return onto the focused chart.
           </p>
           <select value={sym} onChange={(e) => setSym(e.target.value)}>
-            {INSTRUMENTS.map((i) => (
-              <option key={i.symbol} value={i.symbol}>
-                {i.symbol} · {i.assetClass}
+            {options.map((s) => (
+              <option key={s} value={s}>
+                {s}
               </option>
             ))}
           </select>

@@ -1,4 +1,31 @@
-export type Timeframe = '1m' | '5m' | '15m' | '1h' | '4h' | '1D' | '1W';
+export type Timeframe =
+  | '1s'
+  | '1m'
+  | '2m'
+  | '3m'
+  | '5m'
+  | '10m'
+  | '15m'
+  | '30m'
+  | '45m'
+  | '1h'
+  | '90m'
+  | '2h'
+  | '4h'
+  | '6h'
+  | '8h'
+  | '12h'
+  | '1d'
+  | '2d'
+  | '3d'
+  | '1w'
+  | '10d'
+  | '1mo';
+
+export type MarketType = 'spot' | 'usdm' | 'coinm' | 'synthetic' | 'csv';
+export type SeriesType = 'kline' | 'continuous';
+export type ContinuousContractType = 'PERPETUAL' | 'CURRENT_QUARTER' | 'NEXT_QUARTER';
+export type FeedMode = 'binance-spot' | 'binance-usdm' | 'binance-coinm' | 'synthetic' | 'disconnected';
 
 export type ChartType =
   | 'candle'
@@ -28,24 +55,77 @@ export type LayoutCount = 1 | 2 | 4 | 6 | 8;
 
 export interface Instrument {
   symbol: string;
+  pair?: string;
   name: string;
   assetClass: 'Crypto' | 'Commodities' | 'FX' | 'Indices' | 'Equities';
   exchange: string;
   base: number;
   dec: number;
   vol: number;
+  marketType?: MarketType;
+  baseAsset?: string;
+  quoteAsset?: string;
+  contractType?: string;
+  status?: string;
+}
+
+export interface SymbolMetadata {
+  symbol: string;
+  pair: string;
+  name: string;
+  marketType: 'spot' | 'usdm' | 'coinm' | 'synthetic';
+  baseAsset: string;
+  quoteAsset: string;
+  marginAsset?: string;
+  contractType: ContinuousContractType | 'SPOT' | 'DELIVERY' | 'SYNTHETIC';
+  status: string;
+  pricePrecision: number;
+  quantityPrecision: number;
+  tickSize?: number;
+  exchange: string;
+  onboardDate?: number;
+}
+
+export interface Ticker24h {
+  symbol: string;
+  lastPrice: number;
+  priceChangePercent: number;
+  volume: number; // base asset on Spot/USD-M, contracts on COIN-M
+  quoteVolume: number | null;
+  baseVolume: number | null; // populated on COIN-M
+  count: number | null;
 }
 
 export interface Bar {
-  t: number;
+  t: number; // openTime in UTC ms
   o: number;
   h: number;
   l: number;
   c: number;
-  v: number;
-  buyVol: number;
-  sellVol: number;
-  delta: number;
+  v: number; // primary display volume (base asset on Spot/USD-M, contracts on COIN-M)
+  buyVol: number; // taker buy base volume (or buy contracts when mapped)
+  sellVol: number; // derived maker/sell volume (max(0, v - buyVol))
+  delta: number; // buyVol - sellVol when taker buy volume is present
+  openTime?: number;
+  closeTime?: number;
+  rawOpenTime?: string;
+  timestampUnit?: 'ms' | 'us' | 'mixed';
+  quoteAssetVolume?: number | null;
+  numberOfTrades?: number | null;
+  takerBuyBaseVolume?: number | null;
+  takerBuyQuoteVolume?: number | null;
+  takerBuyContractVolume?: number | null;
+  contractVolume?: number | null;
+  baseAssetVolume?: number | null;
+  marketType?: MarketType;
+  seriesType?: SeriesType;
+  contractType?: ContinuousContractType;
+  isClosed?: boolean;
+  isResampled?: boolean;
+  isIncomplete?: boolean;
+  hasMissingBaseBars?: boolean;
+  missingBaseBarCount?: number;
+  sourceLayer?: 'archive' | 'rest' | 'ws' | 'csv' | 'synthetic' | 'resampled';
 }
 
 export interface OrderBookLevel {
@@ -59,6 +139,9 @@ export interface OrderBook {
   bids: OrderBookLevel[];
   asks: OrderBookLevel[];
   spread: number;
+  isSimulated?: boolean;
+  lastUpdateId?: number;
+  timestamp?: number;
 }
 
 export interface FootprintLevel {
@@ -75,6 +158,8 @@ export interface TapeEntry {
   px: number;
   sz: number;
   side: 'BUY' | 'SELL';
+  tradeId?: number;
+  isSimulated?: boolean;
 }
 
 export interface AdapterMeta {
@@ -85,6 +170,15 @@ export interface AdapterMeta {
   hasFootprint: boolean;
   resolution: string;
   timestamp: string | null;
+  marketType?: MarketType;
+  seriesType?: SeriesType;
+  contractType?: ContinuousContractType;
+  wsConnected?: boolean;
+  dataPrecision?: string;
+  volumeUnit?: string;
+  layersLoaded?: string[];
+  rateLimitNote?: string | null;
+  historyComplete?: boolean;
 }
 
 export interface IndicatorConfig {
@@ -94,6 +188,18 @@ export interface IndicatorConfig {
   color: string;
   width: number;
   visible: boolean;
+  params?: Record<string, number | string | boolean>;
+}
+
+export interface IndicatorEngineeringSpec {
+  formula: string;
+  calculation: string;
+  parameters: Array<{ name: string; defaultValue: number | string; description: string }>;
+  outputs: string[];
+  rendering: string;
+  historicalBehavior: string;
+  realtimeBehavior: string;
+  errorHandling: string;
 }
 
 export interface IndicatorMeta {
@@ -104,6 +210,7 @@ export interface IndicatorMeta {
   overlay: boolean;
   period: number;
   color: string;
+  spec?: IndicatorEngineeringSpec;
 }
 
 export interface DrawingObject {
@@ -137,6 +244,10 @@ export interface ChartConfig {
   id: string;
   symbol: string;
   tf: Timeframe;
+  marketType?: MarketType;
+  seriesType?: SeriesType;
+  contractType?: ContinuousContractType;
+  pair?: string;
   type: ChartType;
   logScale: boolean;
   autoScale: boolean;
@@ -144,6 +255,7 @@ export interface ChartConfig {
   viewCount: number;
   offset: number;
   compareSym: string | null;
+  showStructure?: boolean;
   indicators: IndicatorConfig[];
   drawings: DrawingObject[];
   tempDraw: DrawingObject | null;
@@ -236,4 +348,249 @@ export interface AiAttachment {
   size: number;
   chars: number;
   content?: string;
+}
+
+// Quantitative Research & Institutional Intelligence Types
+export interface SwingPoint {
+  index: number;
+  t: number;
+  price: number;
+  kind: 'HIGH' | 'LOW';
+  label: 'HH' | 'LH' | 'HL' | 'LL' | 'H' | 'L';
+}
+
+export interface StructureEvent {
+  index: number;
+  t: number;
+  type: 'BOS' | 'CHoCH' | 'MSS' | 'BREAKOUT' | 'FALSE_BREAKOUT';
+  direction: 'BULLISH' | 'BEARISH';
+  level: number;
+  brokenSwingIndex: number;
+  evidence: string;
+}
+
+export interface PriceZone {
+  id: string;
+  kind: 'SUPPORT' | 'RESISTANCE' | 'SUPPLY' | 'DEMAND' | 'LIQUIDITY';
+  low: number;
+  high: number;
+  mid: number;
+  startIndex: number;
+  endIndex: number;
+  touches: number;
+  swept: boolean;
+}
+
+export interface FairValueGap {
+  index: number;
+  t: number;
+  direction: 'BULLISH' | 'BEARISH';
+  low: number;
+  high: number;
+  mitigated: boolean;
+  mitigationIndex: number | null;
+}
+
+export interface OrderBlock {
+  index: number;
+  t: number;
+  direction: 'BULLISH' | 'BEARISH';
+  low: number;
+  high: number;
+  mitigated: boolean;
+}
+
+export interface VolumeProfileBin {
+  low: number;
+  high: number;
+  mid: number;
+  totalVolume: number;
+  buyVolume: number;
+  sellVolume: number;
+}
+
+export interface VolumeProfileResult {
+  bins: VolumeProfileBin[];
+  poc: number;
+  vah: number;
+  val: number;
+  totalVolume: number;
+  valueAreaVolume: number;
+  distributionMethod: 'range-weighted';
+}
+
+export interface MarketStructureReport {
+  regime: 'BULLISH_TREND' | 'BEARISH_TREND' | 'CONSOLIDATION' | 'EXPANSION' | 'INSUFFICIENT_DATA';
+  swings: SwingPoint[];
+  events: StructureEvent[];
+  zones: PriceZone[];
+  fvgs: FairValueGap[];
+  orderBlocks: OrderBlock[];
+  fibAnchor: {
+    high: number;
+    low: number;
+    direction: 'UPSWING' | 'DOWNSWING';
+    levels: Array<{ ratio: number; price: number }>;
+  } | null;
+  compressionRatio: number | null;
+  mtfConfluence?: string;
+}
+
+export interface MarketSessionInfo {
+  timestampMs: number;
+  utcIso: string;
+  activeSessions: Array<'ASIA_TOKYO' | 'LONDON' | 'NEW_YORK' | 'LDN_NY_OVERLAP' | 'OFF_HOURS'>;
+  primarySession: 'ASIA_TOKYO' | 'LONDON' | 'NEW_YORK' | 'LDN_NY_OVERLAP' | 'OFF_HOURS';
+  newYorkLocalHour: number;
+  londonLocalHour: number;
+  tokyoLocalHour: number;
+  isNewYorkDst: boolean;
+  isLondonDst: boolean;
+}
+
+export interface DataIntegrityAudit {
+  barCount: number;
+  volumeClass: 'ACTUAL_EXCHANGE_BASE' | 'ACTUAL_EXCHANGE_CONTRACT' | 'SYNTHETIC_DEMO' | 'IMPORTED_FILE' | 'UNAVAILABLE';
+  expectedStepMs: number;
+  gapIntervals: Array<{ afterIndex: number; fromTs: number; toTs: number; missingCount: number }>;
+  totalMissingBars: number;
+  duplicateTimestamps: number;
+  freshnessLagMs: number | null;
+  latestSession: MarketSessionInfo | null;
+}
+
+export interface TpoProfileResult {
+  sessionStartMs: number;
+  ibHigh: number;
+  ibLow: number;
+  tpoPoc: number;
+  tpoVah: number;
+  tpoVal: number;
+  rangeExtension: 'UP' | 'DOWN' | 'BOTH' | 'NONE';
+  amtState: 'BALANCED_ROTATION' | 'IMBALANCED_TREND_UP' | 'IMBALANCED_TREND_DOWN';
+  singlePrintCount: number;
+  bracketCount: number;
+}
+
+export interface KernelPatternHit {
+  pattern: 'DOUBLE_BOTTOM' | 'DOUBLE_TOP' | 'HEAD_AND_SHOULDERS' | 'INV_HEAD_AND_SHOULDERS' | 'COMPRESSION_TRIANGLE';
+  startIndex: number;
+  endIndex: number;
+  direction: 'BULLISH' | 'BEARISH' | 'NEUTRAL';
+  neckline: number | null;
+  evidence: string;
+}
+
+export interface RegimeClusterSummary {
+  currentCluster: 'QUIET_MEAN_REVERTING' | 'TRENDING_EXPANSION' | 'HIGH_VOL_CHOP';
+  clusterCounts: Record<'QUIET_MEAN_REVERTING' | 'TRENDING_EXPANSION' | 'HIGH_VOL_CHOP', number>;
+  directionalBrierScore: number | null;
+  patterns: KernelPatternHit[];
+}
+
+export interface QuantStatsReport {
+  sampleSize: number;
+  meanReturnPct: number | null;
+  stdDevPct: number | null;
+  tStatistic: number | null;
+  twoSidedPValue: number | null;
+  skewness: number | null;
+  excessKurtosis: number | null;
+  linearSlopePerBar: number | null;
+  linearRSquared: number | null;
+  parkinsonVolPct: number | null;
+  ewmaVolPct: number | null;
+  volatilityRegime: 'QUIET' | 'NORMAL' | 'ELEVATED' | 'EXTREME' | 'INSUFFICIENT_DATA';
+  latestReturnZScore: number | null;
+  anomalousBarIndices: number[];
+  bayesianBullPosterior: number | null;
+  empiricalUpRate: number | null;
+  mlClustering?: RegimeClusterSummary | null;
+}
+
+export interface StrategyMetrics {
+  trades: number;
+  winRatePct: number;
+  profitFactor: number | null;
+  expectancyR: number;
+  totalReturnPct: number;
+  maxDrawdownPct: number;
+  sharpeApprox: number | null;
+  avgHoldingBars: number;
+}
+
+export interface StrategySweepEntry {
+  label: string;
+  fastPeriod: number;
+  slowPeriod: number;
+  atrStopMult: number;
+  oosTrades: number;
+  oosReturnPct: number;
+  oosExpectancyR: number;
+}
+
+export interface BacktestReport {
+  strategyName: string;
+  assumptions: {
+    commissionBpsPerSide: number;
+    slippageBpsPerSide: number;
+    spreadBps: number;
+    executionTiming: 'next-bar-open';
+    lookaheadProtected: true;
+  };
+  inSample: StrategyMetrics;
+  outOfSample: StrategyMetrics;
+  walkForwardWindows: Array<{
+    fold: number;
+    trainRange: [number, number];
+    testRange: [number, number];
+    trainReturnPct: number;
+    testReturnPct: number;
+    testTrades: number;
+    testWinRatePct: number;
+  }>;
+  parameterSweep?: StrategySweepEntry[];
+  regimeComparison?: {
+    trendingExpansion: StrategyMetrics;
+    rangingCompression: StrategyMetrics;
+  };
+  auditFlags: string[];
+  hasLookaheadBias: boolean;
+  isOverfitRisk: boolean;
+}
+
+export interface SpecialistAgentReport {
+  agent:
+    | 'Chart Intelligence'
+    | 'Market Structure'
+    | 'Order Flow & Volume'
+    | 'Indicator Engineering'
+    | 'Strategy Research'
+    | 'Quantitative Mathematics'
+    | 'Chart Rendering'
+    | 'Validation & Quality';
+  status: 'VERIFIED' | 'CAUTION' | 'INSUFFICIENT_DATA';
+  findings: string[];
+  metrics: Record<string, string | number | null>;
+}
+
+export interface QuantAnalysisReport {
+  symbol: string;
+  timeframe: Timeframe;
+  marketType: MarketType;
+  sampleBars: number;
+  dataQuality: {
+    missingBarsDetected: number;
+    incompleteTrailingBar: boolean;
+    volumeProvenance: string;
+    timestampUnit: string;
+    integrityAudit?: DataIntegrityAudit;
+  };
+  structure: MarketStructureReport;
+  stats: QuantStatsReport;
+  volumeProfile: VolumeProfileResult | null;
+  tpoProfile?: TpoProfileResult | null;
+  backtest: BacktestReport | null;
+  specialists: SpecialistAgentReport[];
+  validationChallenges: string[];
 }

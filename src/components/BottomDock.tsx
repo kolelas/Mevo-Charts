@@ -1,5 +1,7 @@
 import React from 'react';
+import { calcVolumeProfile } from '../engine/indicators';
 import { fmtPx, MarketDataAdapter } from '../engine/marketData';
+import { runQuantAnalysis } from '../engine/quant/agents';
 import type { AlertItem, Bar, BottomTab, ChartConfig } from '../types/mevo';
 
 interface BottomDockProps {
@@ -28,10 +30,17 @@ export const BottomDock: React.FC<BottomDockProps> = ({
   onDeleteAlert,
 }) => {
   const last = bars[bars.length - 1];
-  const meta = adapter.getMeta(chart.symbol);
+  const meta = adapter.getMeta(
+    chart.symbol,
+    chart.tf,
+    chart.marketType,
+    chart.seriesType,
+    chart.contractType,
+    chart.pair
+  );
 
   const renderDepth = () => {
-    const book = adapter.getOrderBook(chart.symbol, last);
+    const book = adapter.getOrderBook(chart.symbol, last, chart.marketType);
     if (!book) {
       return (
         <div className="muted" style={{ padding: 10 }}>
@@ -43,19 +52,21 @@ export const BottomDock: React.FC<BottomDockProps> = ({
     const totAsk = book.asks.reduce((s, x) => s + x.sz, 0);
     const delta = totBid - totAsk;
     const ratio = (totBid / (totBid + totAsk || 1)) * 100;
+    const maxLevelSz = Math.max(...book.bids.map((x) => x.sz), ...book.asks.map((x) => x.sz), 1);
+
     return (
       <div style={{ display: 'grid', gridTemplateColumns: '220px 1fr', gap: 14, height: '100%', alignItems: 'center' }}>
         <div className="p-card" style={{ height: '100%', display: 'flex', flexDirection: 'column', justifyContent: 'center' }}>
           <div className="p-title">
             <span>Order Book Delta ({chart.symbol})</span>
-            <span className="na-badge">SIM</span>
+            <span className="na-badge">{book.isSimulated ? 'SIM' : 'LIVE L2'}</span>
           </div>
           <div style={{ fontSize: 20, fontFamily: 'var(--font-mono)', fontWeight: 700 }} className={delta >= 0 ? 'bull' : 'bear'}>
             {delta >= 0 ? '+' : ''}
             {delta.toFixed(2)}
           </div>
           <div className="muted" style={{ fontSize: 10, margin: '3px 0 6px' }}>
-            Bid Depth: {totBid.toFixed(1)} · Ask Depth: {totAsk.toFixed(1)}
+            Bid Depth: {totBid.toFixed(2)} · Ask Depth: {totAsk.toFixed(2)}
           </div>
           <div style={{ height: 8, background: '#1A202B', borderRadius: 2, overflow: 'hidden', display: 'flex' }}>
             <div style={{ width: `${ratio}%`, background: 'var(--bull)' }} />
@@ -70,14 +81,14 @@ export const BottomDock: React.FC<BottomDockProps> = ({
         <div style={{ display: 'flex', flexDirection: 'column', gap: 4, height: '100%', justifyContent: 'center' }}>
           <div className="p-title" style={{ marginBottom: 2 }}>
             <span>Market Depth Heatmap · Resting Liquidity Bands</span>
-            <span className="muted">L2 Levels 1–12</span>
+            <span className="muted">L2 Levels 1–{Math.min(12, book.bids.length)}</span>
           </div>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(12,1fr)', gap: 2, height: 44, alignItems: 'end' }}>
             {book.bids
-              .slice()
+              .slice(0, 12)
               .reverse()
               .map((b, i) => {
-                const pct = Math.min(100, (b.sz / 15) * 100);
+                const pct = Math.min(100, (b.sz / maxLevelSz) * 100);
                 return (
                   <div
                     key={i}
@@ -92,8 +103,8 @@ export const BottomDock: React.FC<BottomDockProps> = ({
               })}
           </div>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(12,1fr)', gap: 2, height: 44, alignItems: 'start' }}>
-            {book.asks.map((a, i) => {
-              const pct = Math.min(100, (a.sz / 15) * 100);
+            {book.asks.slice(0, 12).map((a, i) => {
+              const pct = Math.min(100, (a.sz / maxLevelSz) * 100);
               return (
                 <div
                   key={i}
@@ -162,59 +173,108 @@ export const BottomDock: React.FC<BottomDockProps> = ({
 
   const renderAnalytics = () => {
     if (!bars.length) {
-      return <div className="muted">Analytics require active OHLC series ({meta.provider}).</div>;
+      return <div className="muted">Quantitative analytics require active OHLC series ({meta.provider}).</div>;
     }
     const vis = bars.slice(-Math.min(bars.length, chart.viewCount));
     const ret = ((vis[vis.length - 1].c - vis[0].c) / (vis[0].c || 1)) * 100;
-    const rets = vis.slice(1).map((b, i) => (b.c - vis[i].c) / (vis[i].c || 1));
-    const mean = rets.reduce((s, r) => s + r, 0) / (rets.length || 1);
-    const vol = Math.sqrt(rets.reduce((s, r) => s + Math.pow(r - mean, 2), 0) / (rets.length || 1)) * 100;
-    const hi = Math.max(...vis.map((b) => b.h));
-    const lo = Math.min(...vis.map((b) => b.l));
-    const upBars = vis.filter((b) => b.c >= b.o).length;
-    const totVol = vis.reduce((s, b) => s + b.v, 0);
+    const report = runQuantAnalysis({ chart, bars, meta });
+    const { stats, structure: ms, tpoProfile, backtest, dataQuality } = report;
+    const vp = calcVolumeProfile(vis, 24, 0.7);
+    const audit = dataQuality.integrityAudit;
+    const ml = stats.mlClustering;
+    const sweepReturns = backtest?.parameterSweep?.map((s) => s.oosReturnPct) || [];
 
     return (
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(140px,1fr))', gap: 8 }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(165px,1fr))', gap: 8 }}>
         <div className="p-card">
           <div className="muted" style={{ fontSize: 9.5, textTransform: 'uppercase' }}>
-            Visible Return
+            Visible Return ({vis.length} bars)
           </div>
           <div className={`mono ${ret >= 0 ? 'bull' : 'bear'}`} style={{ fontSize: 16, fontWeight: 700 }}>
             {ret >= 0 ? '+' : ''}
             {ret.toFixed(2)}%
           </div>
-        </div>
-        <div className="p-card">
-          <div className="muted" style={{ fontSize: 9.5, textTransform: 'uppercase' }}>
-            Bar Volatility (σ)
-          </div>
-          <div className="mono brass" style={{ fontSize: 16, fontWeight: 700 }}>
-            {vol.toFixed(2)}%
+          <div className="muted" style={{ fontSize: 9 }}>
+            p-val: {stats.twoSidedPValue != null ? stats.twoSidedPValue.toFixed(3) : 'N/A'} · Bars:{' '}
+            {bars.length.toLocaleString()}
           </div>
         </div>
         <div className="p-card">
           <div className="muted" style={{ fontSize: 9.5, textTransform: 'uppercase' }}>
-            Range High / Low
+            Session &amp; Integrity
           </div>
-          <div className="mono" style={{ fontSize: 12 }}>
-            {fmtPx(hi, chart.symbol)} / {fmtPx(lo, chart.symbol)}
+          <div className="mono" style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-primary)' }}>
+            {audit?.latestSession?.primarySession.replace(/_/g, ' ') || 'N/A'}
           </div>
-        </div>
-        <div className="p-card">
-          <div className="muted" style={{ fontSize: 9.5, textTransform: 'uppercase' }}>
-            Bullish Bars
-          </div>
-          <div className="mono" style={{ fontSize: 16, fontWeight: 700 }}>
-            {((upBars / vis.length) * 100).toFixed(1)}%
+          <div className="muted" style={{ fontSize: 9 }}>
+            Gaps: {audit?.totalMissingBars ?? 0} · NY DST={audit?.latestSession?.isNewYorkDst ? 'EDT' : 'EST'} ·{' '}
+            {audit?.volumeClass || 'N/A'}
           </div>
         </div>
         <div className="p-card">
           <div className="muted" style={{ fontSize: 9.5, textTransform: 'uppercase' }}>
-            Cumulative Vol
+            Structure &amp; OLS R²
           </div>
-          <div className="mono" style={{ fontSize: 14 }}>
-            {totVol.toLocaleString()}
+          <div className="mono" style={{ fontSize: 12, fontWeight: 600 }}>
+            {ms.regime.replace(/_/g, ' ')}
+          </div>
+          <div className="muted" style={{ fontSize: 9 }}>
+            R²={stats.linearRSquared != null ? stats.linearRSquared.toFixed(3) : 'N/A'} · FVGs: {ms.fvgs.length} · OBs:{' '}
+            {ms.orderBlocks.length}
+          </div>
+        </div>
+        <div className="p-card">
+          <div className="muted" style={{ fontSize: 9.5, textTransform: 'uppercase' }}>
+            Volume Profile (POC)
+          </div>
+          <div className="mono" style={{ fontSize: 13, fontWeight: 700, color: '#F59E0B' }}>
+            {vp ? fmtPx(vp.poc, chart.symbol) : 'N/A'}
+          </div>
+          <div className="muted" style={{ fontSize: 9 }}>
+            {vp ? `VA: ${fmtPx(vp.val, chart.symbol)}–${fmtPx(vp.vah, chart.symbol)}` : 'N/A'}
+          </div>
+        </div>
+        <div className="p-card">
+          <div className="muted" style={{ fontSize: 9.5, textTransform: 'uppercase' }}>
+            CME TPO &amp; AMT State
+          </div>
+          <div className="mono" style={{ fontSize: 11.5, fontWeight: 700, color: '#38BDF8' }}>
+            {tpoProfile ? tpoProfile.amtState.replace(/_/g, ' ') : 'N/A'}
+          </div>
+          <div className="muted" style={{ fontSize: 9 }}>
+            {tpoProfile
+              ? `IB ${fmtPx(tpoProfile.ibLow, chart.symbol)}–${fmtPx(tpoProfile.ibHigh, chart.symbol)} · Ext:${tpoProfile.rangeExtension}`
+              : 'Insufficient session span'}
+          </div>
+        </div>
+        <div className="p-card">
+          <div className="muted" style={{ fontSize: 9.5, textTransform: 'uppercase' }}>
+            NBER Kernel &amp; Cluster
+          </div>
+          <div className="mono brass" style={{ fontSize: 11.5, fontWeight: 700 }}>
+            {ml?.currentCluster.replace(/_/g, ' ') || stats.volatilityRegime}
+          </div>
+          <div className="muted" style={{ fontSize: 9 }}>
+            Patterns: {ml?.patterns.length ?? 0} · Brier:{' '}
+            {ml?.directionalBrierScore != null ? ml.directionalBrierScore.toFixed(3) : 'N/A'}
+          </div>
+        </div>
+        <div className="p-card">
+          <div className="muted" style={{ fontSize: 9.5, textTransform: 'uppercase' }}>
+            Walk-Forward OOS &amp; Sweep
+          </div>
+          <div
+            className={`mono ${backtest && backtest.outOfSample.totalReturnPct >= 0 ? 'bull' : 'bear'}`}
+            style={{ fontSize: 13.5, fontWeight: 700 }}
+          >
+            {backtest
+              ? `${backtest.outOfSample.totalReturnPct >= 0 ? '+' : ''}${backtest.outOfSample.totalReturnPct.toFixed(2)}% (${backtest.outOfSample.trades}t)`
+              : 'Need ≥70 closed'}
+          </div>
+          <div className="muted" style={{ fontSize: 9 }}>
+            {backtest && sweepReturns.length
+              ? `Sweep: ${Math.min(...sweepReturns).toFixed(1)}%..${Math.max(...sweepReturns).toFixed(1)}% · Trend:${backtest.regimeComparison?.trendingExpansion.trades ?? 0}t`
+              : `EWMA σ: ${stats.ewmaVolPct != null ? `${stats.ewmaVolPct.toFixed(2)}%` : 'N/A'}`}
           </div>
         </div>
       </div>
@@ -274,7 +334,7 @@ export const BottomDock: React.FC<BottomDockProps> = ({
             [
               ['depth', 'Order Book Delta & Heatmap'],
               ['alerts', 'Indicator Alerts'],
-              ['analytics', 'Analytics'],
+              ['analytics', 'Quant Analytics'],
               ['calendar', 'Economic Calendar'],
             ] as const
           ).map(([id, label]) => (

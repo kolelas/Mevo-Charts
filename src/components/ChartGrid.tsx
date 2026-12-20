@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { renderChartCanvas, type IndicatorBadge } from '../engine/chartRenderer';
-import { fmtPx, MarketDataAdapter } from '../engine/marketData';
+import { fmtPx, MarketDataAdapter, seriesKeyOf } from '../engine/marketData';
+import { CUSTOM_RESAMPLED_TIMEFRAMES } from '../engine/timeframes';
 import type { Bar, ChartConfig, DrawingObject, DrawingTool, LayoutCount, SyncState } from '../types/mevo';
 
 interface ChartCellProps {
@@ -26,6 +27,7 @@ interface ChartCellProps {
   onSharedCrosshair: (val: { ratio: number } | null) => void;
   onPanZoom: (idx: number, updates: Partial<ChartConfig>, applySyncRange?: boolean) => void;
   onAddDrawing: (idx: number, d: DrawingObject, resetTool: boolean) => void;
+  onRequestMoreHistory: (idx: number) => void;
 }
 
 const ChartCell: React.FC<ChartCellProps> = ({
@@ -51,6 +53,7 @@ const ChartCell: React.FC<ChartCellProps> = ({
   onSharedCrosshair,
   onPanZoom,
   onAddDrawing,
+  onRequestMoreHistory,
 }) => {
   const wrapRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -59,6 +62,7 @@ const ChartCell: React.FC<ChartCellProps> = ({
     startX: 0,
     startOff: 0,
   });
+  const lastHistoryTriggerRef = useRef<number>(0);
   const tempDrawRef = useRef<DrawingObject | null>(null);
   const [ohlcBar, setOhlcBar] = useState<Bar | null>(null);
   const [badges, setBadges] = useState<IndicatorBadge[]>([]);
@@ -85,7 +89,7 @@ const ChartCell: React.FC<ChartCellProps> = ({
     chart.geom = chartWithTemp.geom;
 
     const ob = res.ohlcBar;
-    const sig = `${ob ? `${ob.t}|${ob.o}|${ob.h}|${ob.l}|${ob.c}|${ob.v}` : 'null'}::${res.badges
+    const sig = `${ob ? `${ob.t}|${ob.o}|${ob.h}|${ob.l}|${ob.c}|${ob.v}|${ob.isClosed}` : 'null'}::${res.badges
       .map((b) => `${b.name}:${b.val}:${b.color}`)
       .join('|')}`;
     if (sig !== lastUiSigRef.current) {
@@ -120,6 +124,13 @@ const ChartCell: React.FC<ChartCellProps> = ({
     window.addEventListener('mouseup', onWinMouseUp);
     return () => window.removeEventListener('mouseup', onWinMouseUp);
   }, [idx, onAddDrawing]);
+
+  const maybeTriggerLeftBackfill = (nextStartIdx: number) => {
+    if (nextStartIdx <= 20 && bars.length > 0 && Date.now() - lastHistoryTriggerRef.current > 1200) {
+      lastHistoryTriggerRef.current = Date.now();
+      onRequestMoreHistory(idx);
+    }
+  };
 
   const handleMouseDown = (e: React.MouseEvent<HTMLCanvasElement>) => {
     onFocus(idx);
@@ -166,10 +177,12 @@ const ChartCell: React.FC<ChartCellProps> = ({
     if (panState.current.active) {
       const dx = x - panState.current.startX;
       const barShift = Math.round(dx / g.stepX);
-      const maxOff = Math.max(0, bars.length - 25);
+      const maxOff = Math.max(0, bars.length - 15);
       const nextOff = Math.max(0, Math.min(maxOff, panState.current.startOff + barShift));
       if (nextOff !== chart.offset) {
         onPanZoom(idx, { offset: nextOff }, sync.range);
+        const projectedStart = Math.max(0, bars.length - nextOff - chart.viewCount);
+        maybeTriggerLeftBackfill(projectedStart);
       }
     }
 
@@ -199,13 +212,19 @@ const ChartCell: React.FC<ChartCellProps> = ({
       onPanZoom(idx, { autoScale: false, scaleMult: nextMult }, false);
       return;
     }
-    const delta = e.deltaY > 0 ? 12 : -12;
-    const nextCount = Math.max(25, Math.min(240, chart.viewCount + delta));
+    const delta = e.deltaY > 0 ? 16 : -16;
+    const nextCount = Math.max(20, Math.min(450, chart.viewCount + delta));
     onPanZoom(idx, { viewCount: nextCount }, sync.range);
+    if (g) maybeTriggerLeftBackfill(bars.length - chart.offset - nextCount);
   };
 
   const chgPct = ohlcBar ? ((ohlcBar.c - ohlcBar.o) / (ohlcBar.o || 1)) * 100 : 0;
   const up = ohlcBar ? ohlcBar.c >= ohlcBar.o : true;
+  const effMkt = adapter.getEffectiveMarket(chart.marketType);
+  const sState = adapter.getSeriesState(
+    seriesKeyOf(effMkt, chart.symbol, chart.tf, chart.seriesType, chart.contractType, chart.pair)
+  );
+  const isResampled = CUSTOM_RESAMPLED_TIMEFRAMES.includes(chart.tf);
 
   return (
     <div
@@ -217,6 +236,8 @@ const ChartCell: React.FC<ChartCellProps> = ({
         <div className="chart-hdr-left">
           <span className="chart-hdr-sym">{chart.symbol}</span>
           <span className="muted">{chart.tf}</span>
+          {isResampled && <span className="na-badge" style={{ fontSize: 8.5, padding: '0 4px' }}>RESAMPLED</span>}
+          {sState?.loadingMore && <span className="muted" style={{ fontSize: 9 }}>Loading history…</span>}
           <span className="chart-ohlc">
             {ohlcBar ? (
               <>
@@ -224,14 +245,26 @@ const ChartCell: React.FC<ChartCellProps> = ({
                 {fmtPx(ohlcBar.h, chart.symbol)} L {fmtPx(ohlcBar.l, chart.symbol)} C{' '}
                 <span className={up ? 'bull' : 'bear'}>{fmtPx(ohlcBar.c, chart.symbol)}</span> (
                 {chgPct >= 0 ? '+' : ''}
-                {chgPct.toFixed(2)}%) V {ohlcBar.v.toLocaleString()}
+                {chgPct.toFixed(2)}%) V {ohlcBar.v.toLocaleString(undefined, { maximumFractionDigits: 2 })}
+                {ohlcBar.contractVolume != null ? ' CT' : ''}
               </>
-            ) : (
+            ) : adapter.mode === 'disconnected' ? (
               'N/A — Feed disconnected'
+            ) : (
+              'Syncing historical & live data…'
             )}
           </span>
         </div>
         <div className="chart-hdr-right">
+          <button
+            onClick={(e) => {
+              e.stopPropagation();
+              onRequestMoreHistory(idx);
+            }}
+            title="Load Older Historical Bars (Archive + REST)"
+          >
+            ⇤ Hist
+          </button>
           <button
             onClick={(e) => {
               e.stopPropagation();
@@ -308,6 +341,7 @@ interface ChartGridProps {
   onSharedCrosshair: (val: { ratio: number } | null) => void;
   onPanZoom: (idx: number, updates: Partial<ChartConfig>, applySyncRange?: boolean) => void;
   onAddDrawing: (idx: number, d: DrawingObject, resetTool: boolean) => void;
+  onRequestMoreHistory: (idx: number) => void;
 }
 
 export const ChartGrid: React.FC<ChartGridProps> = ({
@@ -332,6 +366,7 @@ export const ChartGrid: React.FC<ChartGridProps> = ({
   onSharedCrosshair,
   onPanZoom,
   onAddDrawing,
+  onRequestMoreHistory,
 }) => {
   const cols = layout === 1 ? 1 : layout === 2 ? 2 : layout === 4 ? 2 : layout === 6 ? 3 : 4;
   const rows = Math.ceil(layout / cols);
@@ -370,6 +405,7 @@ export const ChartGrid: React.FC<ChartGridProps> = ({
           onSharedCrosshair={onSharedCrosshair}
           onPanZoom={onPanZoom}
           onAddDrawing={onAddDrawing}
+          onRequestMoreHistory={onRequestMoreHistory}
         />
       ))}
     </div>

@@ -449,6 +449,29 @@ table.dt tr.sel td { background: var(--brass-soft); }
   z-index: 100; display: flex; align-items: center; justify-content: center;
   padding: 16px;
 }
+.modal-bg.ind-modal-with-ai {
+  right: 365px;
+  top: calc(var(--topbar-h) + var(--subbar-h));
+  padding: 12px;
+}
+.modal-bg.ind-modal-with-ai .ind-tray {
+  max-width: none;
+  height: 100%;
+}
+.modal-bg.ind-modal-with-ai .ind-tray-body {
+  grid-template-columns: 160px 1fr 240px;
+}
+.mevo-app.ind-with-ai .mevo-ai-drawer {
+  z-index: 105;
+}
+@media (max-width: 900px) {
+  .modal-bg.ind-modal-with-ai {
+    right: 0;
+  }
+  .mevo-app.ind-with-ai .mevo-ai-drawer {
+    z-index: 115;
+  }
+}
 .modal {
   background: #10141C; border: 1px solid var(--border-strong);
   backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px);

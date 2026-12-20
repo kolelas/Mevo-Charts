@@ -1,6 +1,14 @@
-import React, { useState } from 'react';
-import { fmtPx, INSTRUMENTS, MarketDataAdapter } from '../engine/marketData';
+import React, { useEffect, useState } from 'react';
+import { fmtPx, MarketDataAdapter } from '../engine/marketData';
 import type { Bar, ChartConfig, PaperTrade, RightTab } from '../types/mevo';
+
+function fmtCompactVol(v: number): string {
+  if (!Number.isFinite(v)) return '—';
+  if (v >= 1e9) return `${(v / 1e9).toFixed(2)}B`;
+  if (v >= 1e6) return `${(v / 1e6).toFixed(2)}M`;
+  if (v >= 1e3) return `${(v / 1e3).toFixed(1)}K`;
+  return v.toLocaleString(undefined, { maximumFractionDigits: 1 });
+}
 
 interface RightDockProps {
   collapsed: boolean;
@@ -40,82 +48,201 @@ export const RightDock: React.FC<RightDockProps> = ({
   const [scannerFilter, setScannerFilter] = useState<string>('ALL');
   const [scannerQuery, setScannerQuery] = useState<string>('');
   const [scannerSort, setScannerSort] = useState<{ col: 'symbol' | 'px' | 'chg' | 'vol'; dir: number }>({
-    col: 'symbol',
-    dir: 1,
+    col: 'vol',
+    dir: -1,
   });
+  const [refreshingScan, setRefreshingScan] = useState(false);
   const [editingDrawIdx, setEditingDrawIdx] = useState<number | null>(null);
   const [editDrawText, setEditDrawText] = useState<string>('');
   const [simQty, setSimQty] = useState<string>('0.5');
   const [simNote, setSimNote] = useState<string>('');
 
   const last = bars[bars.length - 1];
-  const meta = adapter.getMeta(chart.symbol);
+  const meta = adapter.getMeta(
+    chart.symbol,
+    chart.tf,
+    chart.marketType,
+    chart.seriesType,
+    chart.contractType,
+    chart.pair
+  );
+  const effMarket = adapter.getEffectiveMarket(chart.marketType);
+  const isBinanceLive = effMarket === 'spot' || effMarket === 'usdm' || effMarket === 'coinm';
+
+  // Live poll ALL Binance symbol metadata + 24h tickers when Scan or Sim tab is visible
+  useEffect(() => {
+    if (collapsed || !isBinanceLive) return;
+    if (activeTab !== 'scanner' && activeTab !== 'journal') return;
+    let cancelled = false;
+    const sync = async (force = false) => {
+      if (cancelled) return;
+      await Promise.all([
+        adapter.loadSymbolCatalog(effMarket, false),
+        adapter.loadTickers24h(effMarket, force),
+      ]);
+    };
+    void sync(false);
+    const id = window.setInterval(() => void sync(false), 8_000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(id);
+    };
+  }, [adapter, effMarket, isBinanceLive, activeTab, collapsed]);
+
+  // Live poll L2 Order Book & Recent AggTrades when Book tab is visible
+  useEffect(() => {
+    if (collapsed || !isBinanceLive || activeTab !== 'book') return;
+    let cancelled = false;
+    const pollBook = () => {
+      if (!cancelled) void adapter.refreshMicrostructure(effMarket, chart.symbol);
+    };
+    pollBook();
+    const id = window.setInterval(pollBook, 3_000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(id);
+    };
+  }, [adapter, effMarket, chart.symbol, isBinanceLive, activeTab, collapsed]);
 
   const renderScanner = () => {
-    let rows = INSTRUMENTS.map((inst) => {
-      const b = adapter.getBars(inst.symbol, '1D', 30);
-      const lb = b[b.length - 1];
-      const pb = b[b.length - 2];
-      const chg = lb && pb ? ((lb.c - pb.c) / pb.c) * 100 : null;
-      return { ...inst, px: lb?.c ?? null, chg, vol: lb?.v ?? null };
+    const fullCatalog = adapter.getSymbolCatalog(effMarket);
+    const tickersUpdatedAt = adapter.getTickersUpdatedAt(effMarket);
+
+    let rows = fullCatalog.map((inst) => {
+      const tk = isBinanceLive ? adapter.getTicker24h(effMarket, inst.symbol) : null;
+      const loadedBars = adapter.getBars(inst.symbol, chart.tf, 60, effMarket);
+      const lb = loadedBars[loadedBars.length - 1];
+      const pb = loadedBars[loadedBars.length - 2];
+
+      // Prefer live WS chart close for active symbol, otherwise live 24h ticker
+      const px = inst.symbol === chart.symbol && lb ? lb.c : tk?.lastPrice ?? lb?.c ?? null;
+      const chg =
+        tk != null
+          ? tk.priceChangePercent
+          : lb && pb
+            ? ((lb.c - pb.c) / (pb.c || 1)) * 100
+            : null;
+      // Display quote volume on Spot/USD-M for comparable ranking, base/contract vol fallback
+      const sortVol = tk ? tk.quoteVolume ?? tk.baseVolume ?? tk.volume : lb?.v ?? null;
+      const dispVol = tk ? (effMarket === 'coinm' ? tk.baseVolume ?? tk.volume : tk.quoteVolume ?? tk.volume) : lb?.v ?? null;
+      return { ...inst, px, chg, vol: sortVol, dispVol, hasLiveTicker: Boolean(tk) };
     });
-    if (scannerFilter !== 'ALL') rows = rows.filter((r) => r.assetClass === scannerFilter);
-    if (scannerQuery) {
-      const q = scannerQuery.toLowerCase();
-      rows = rows.filter((r) => r.symbol.toLowerCase().includes(q) || r.name.toLowerCase().includes(q));
+
+    if (scannerFilter !== 'ALL') {
+      if (scannerFilter === 'DELIVERY') {
+        rows = rows.filter((r) => r.contractType === 'CURRENT_QUARTER' || r.contractType === 'NEXT_QUARTER');
+      } else {
+        rows = rows.filter((r) => r.contractType === scannerFilter || r.quoteAsset === scannerFilter);
+      }
     }
+    if (scannerQuery.trim()) {
+      const q = scannerQuery.trim().toLowerCase();
+      rows = rows.filter(
+        (r) =>
+          r.symbol.toLowerCase().includes(q) ||
+          r.name.toLowerCase().includes(q) ||
+          r.baseAsset.toLowerCase().includes(q)
+      );
+    }
+
     rows.sort((a, b) => {
       const { col, dir } = scannerSort;
       if (col === 'symbol') return a.symbol.localeCompare(b.symbol) * dir;
-      return ((a[col] ?? -999999) - (b[col] ?? -999999)) * dir;
+      const av = a[col];
+      const bv = b[col];
+      if (av == null && bv == null) return a.symbol.localeCompare(b.symbol);
+      if (av == null) return 1;
+      if (bv == null) return -1;
+      return (av - bv) * dir;
     });
 
+    const totalMatched = rows.length;
+    const displayRows = rows.slice(0, 200);
+
     const toggleSort = (col: 'symbol' | 'px' | 'chg' | 'vol') => {
-      setScannerSort((prev) => ({ col, dir: prev.col === col ? -prev.dir : 1 }));
+      setScannerSort((prev) => ({
+        col,
+        dir: prev.col === col ? -prev.dir : col === 'symbol' ? 1 : -1,
+      }));
+    };
+
+    const handleManualRefresh = async () => {
+      if (!isBinanceLive || refreshingScan) return;
+      setRefreshingScan(true);
+      await Promise.all([
+        adapter.loadSymbolCatalog(effMarket, true),
+        adapter.loadTickers24h(effMarket, true),
+      ]);
+      setRefreshingScan(false);
     };
 
     return (
       <>
         <div className="p-title">
-          <span>Multi-Asset Scanner</span>
-          <span className="na-badge">{meta.status === 'OFFLINE' ? 'N/A' : 'SIM'}</span>
+          <span>{effMarket === 'synthetic' ? 'Synthetic Scanner' : `Binance ${effMarket.toUpperCase()} Watchlist`}</span>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+            {isBinanceLive && (
+              <button
+                onClick={() => void handleManualRefresh()}
+                title="Refresh all exchange symbols & live 24h prices"
+                style={{ fontSize: 9.5, padding: '0 5px' }}
+              >
+                {refreshingScan ? '…' : '↻'}
+              </button>
+            )}
+            <span className="na-badge">
+              {meta.status === 'OFFLINE' ? 'N/A' : effMarket === 'synthetic' ? 'SIM' : tickersUpdatedAt ? 'LIVE 24H' : 'SYNCING'}
+            </span>
+          </div>
         </div>
         <div style={{ display: 'flex', gap: 5 }}>
           <input
-            placeholder="Filter ticker…"
+            placeholder={`Search ${fullCatalog.length.toLocaleString()} symbols…`}
             value={scannerQuery}
             onChange={(e) => setScannerQuery(e.target.value)}
             style={{ flex: 1 }}
           />
           <select value={scannerFilter} onChange={(e) => setScannerFilter(e.target.value)}>
             <option value="ALL">All</option>
-            <option value="Crypto">Crypto</option>
-            <option value="FX">FX</option>
-            <option value="Commodities">Metal</option>
-            <option value="Indices">Index</option>
-            <option value="Equities">Equity</option>
+            <option value="USDT">USDT</option>
+            <option value="USDC">USDC</option>
+            <option value="FDUSD">FDUSD</option>
+            <option value="BTC">BTC</option>
+            <option value="ETH">ETH</option>
+            <option value="PERPETUAL">PERP</option>
+            <option value="DELIVERY">QTR</option>
+            <option value="SPOT">SPOT</option>
           </select>
+        </div>
+        <div className="muted mono" style={{ fontSize: 9, display: 'flex', justifyContent: 'space-between', padding: '0 2px' }}>
+          <span>
+            Showing {displayRows.length} of {totalMatched.toLocaleString()} ({fullCatalog.length.toLocaleString()} loaded)
+          </span>
+          <span>{tickersUpdatedAt ? new Date(tickersUpdatedAt).toISOString().slice(11, 19) : '—'}</span>
         </div>
         <div style={{ overflow: 'auto', flex: 1 }}>
           <table className="dt">
             <thead>
               <tr>
-                <th onClick={() => toggleSort('symbol')}>Symbol</th>
+                <th onClick={() => toggleSort('symbol')}>
+                  Symbol{scannerSort.col === 'symbol' ? (scannerSort.dir > 0 ? ' ▲' : ' ▼') : ''}
+                </th>
                 <th onClick={() => toggleSort('px')} className="r">
-                  Last
+                  Last{scannerSort.col === 'px' ? (scannerSort.dir > 0 ? ' ▲' : ' ▼') : ''}
                 </th>
                 <th onClick={() => toggleSort('chg')} className="r">
-                  Chg %
+                  24h %{scannerSort.col === 'chg' ? (scannerSort.dir > 0 ? ' ▲' : ' ▼') : ''}
                 </th>
                 <th onClick={() => toggleSort('vol')} className="r">
-                  Vol
+                  {effMarket === 'coinm' ? 'Vol' : 'Q-Vol'}
+                  {scannerSort.col === 'vol' ? (scannerSort.dir > 0 ? ' ▲' : ' ▼') : ''}
                 </th>
               </tr>
             </thead>
             <tbody>
-              {rows.map((r) => (
+              {displayRows.map((r) => (
                 <tr
-                  key={r.symbol}
+                  key={`${r.marketType}:${r.symbol}`}
                   className={r.symbol === chart.symbol ? 'sel' : ''}
                   onClick={() => onSelectSymbol(r.symbol)}
                   style={{ cursor: 'pointer' }}
@@ -123,16 +250,16 @@ export const RightDock: React.FC<RightDockProps> = ({
                   <td>
                     <strong style={{ color: 'var(--text-primary)' }}>{r.symbol}</strong>
                     <div className="muted" style={{ fontSize: 9, fontFamily: 'var(--font-sans)' }}>
-                      {r.assetClass}
+                      {r.contractType} · {r.exchange}
                     </div>
                   </td>
                   <td className="r">
-                    {r.px != null ? fmtPx(r.px, r.symbol) : <span className="muted">N/A</span>}
+                    {r.px != null ? fmtPx(r.px, r.symbol, r.pricePrecision) : <span className="muted">—</span>}
                   </td>
                   <td className={`r ${r.chg == null ? 'muted' : r.chg >= 0 ? 'bull' : 'bear'}`}>
-                    {r.chg != null ? `${r.chg >= 0 ? '+' : ''}${r.chg.toFixed(2)}%` : 'N/A'}
+                    {r.chg != null ? `${r.chg >= 0 ? '+' : ''}${r.chg.toFixed(2)}%` : '—'}
                   </td>
-                  <td className="r muted">{r.vol != null ? r.vol.toLocaleString() : 'N/A'}</td>
+                  <td className="r muted">{r.dispVol != null ? fmtCompactVol(r.dispVol) : '—'}</td>
                 </tr>
               ))}
             </tbody>
@@ -143,19 +270,117 @@ export const RightDock: React.FC<RightDockProps> = ({
   };
 
   const renderFootprint = () => {
-    const fp = adapter.getFootprint(chart.symbol, last);
+    const fp = adapter.getFootprint(chart.symbol, last, chart.marketType);
+    const cvd = bars.slice(-20).reduce((s, b) => s + (b.delta || 0), 0);
     if (!fp || !last) {
+      const recent = bars.slice(-12);
+      const maxAbsDelta = Math.max(...recent.map((b) => Math.abs(b.delta || 0)), 1e-9);
+      const totalV = last ? last.v || last.buyVol + last.sellVol || 1 : 1;
+      const buyPct = last ? Math.max(0, Math.min(100, (last.buyVol / totalV) * 100)) : 50;
       return (
-        <div className="p-card">
-          <div className="p-title">Order Flow Volume Cluster</div>
-          <p className="muted" style={{ fontSize: 11, lineHeight: 1.5 }}>
-            Footprint / bid×ask cluster data is <span className="na-badge">UNAVAILABLE</span> from the current data source (
-            {meta.provider}). No fabricated zeros are displayed.
-          </p>
-        </div>
+        <>
+          <div className="p-card">
+            <div className="p-title">
+              <span>Live Taker Order Flow</span>
+              <span className="na-badge" style={{ color: 'var(--bull)', borderColor: 'rgba(46,196,182,.35)' }}>
+                {meta.wsConnected ? 'WS LIVE' : 'REST KLINE'}
+              </span>
+            </div>
+            {last ? (
+              <>
+                <div className="kv-grid" style={{ marginBottom: 6 }}>
+                  <div className="kv">
+                    <span>Taker Buy</span>
+                    <span className="bull">{last.buyVol.toLocaleString(undefined, { maximumFractionDigits: 2 })}</span>
+                  </div>
+                  <div className="kv">
+                    <span>Derived Sell</span>
+                    <span className="bear">{last.sellVol.toLocaleString(undefined, { maximumFractionDigits: 2 })}</span>
+                  </div>
+                  <div className="kv">
+                    <span>Bar Taker Delta</span>
+                    <span className={last.delta >= 0 ? 'bull' : 'bear'}>
+                      {last.delta >= 0 ? '+' : ''}
+                      {last.delta.toFixed(2)}
+                    </span>
+                  </div>
+                  <div className="kv">
+                    <span>20-Bar Taker CVD</span>
+                    <span className={cvd >= 0 ? 'bull' : 'bear'}>
+                      {cvd >= 0 ? '+' : ''}
+                      {cvd.toFixed(2)}
+                    </span>
+                  </div>
+                  <div className="kv">
+                    <span>Trades</span>
+                    <span>{last.numberOfTrades != null ? last.numberOfTrades.toLocaleString() : 'N/A'}</span>
+                  </div>
+                  <div className="kv">
+                    <span>Buy Ratio</span>
+                    <span className={buyPct >= 50 ? 'bull' : 'bear'}>{buyPct.toFixed(1)}%</span>
+                  </div>
+                </div>
+                <div style={{ height: 6, background: '#1A202B', borderRadius: 2, overflow: 'hidden', display: 'flex' }}>
+                  <div style={{ width: `${buyPct}%`, background: 'var(--bull)' }} />
+                  <div style={{ width: `${100 - buyPct}%`, background: 'var(--bear)' }} />
+                </div>
+              </>
+            ) : (
+              <span className="na-badge">N/A</span>
+            )}
+          </div>
+          {recent.length > 0 && (
+            <div className="p-card">
+              <div className="p-title">
+                <span>Recent {recent.length}-Bar Delta</span>
+                <span className="muted mono">{chart.tf}</span>
+              </div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+                {recent
+                  .slice()
+                  .reverse()
+                  .map((b) => {
+                    const pct = Math.min(100, (Math.abs(b.delta || 0) / maxAbsDelta) * 100);
+                    return (
+                      <div
+                        key={b.t}
+                        style={{ display: 'grid', gridTemplateColumns: '48px 1fr 56px', alignItems: 'center', gap: 5, fontSize: 9.5 }}
+                        className="mono"
+                      >
+                        <span className="muted">{new Date(b.t).toISOString().slice(11, 16)}</span>
+                        <div style={{ height: 5, background: '#131926', borderRadius: 1, overflow: 'hidden' }}>
+                          <div
+                            style={{
+                              width: `${Math.max(4, pct)}%`,
+                              height: '100%',
+                              background: b.delta >= 0 ? 'var(--bull)' : 'var(--bear)',
+                            }}
+                          />
+                        </div>
+                        <span className={`r ${b.delta >= 0 ? 'bull' : 'bear'}`}>
+                          {b.delta >= 0 ? '+' : ''}
+                          {fmtCompactVol(b.delta)}
+                        </span>
+                      </div>
+                    );
+                  })}
+              </div>
+            </div>
+          )}
+          <div className="p-card">
+            <div className="p-title">
+              <span>Bid × Ask Footprint Clusters</span>
+              <span className="na-badge">UNAVAILABLE</span>
+            </div>
+            <p className="muted" style={{ fontSize: 10.5, lineHeight: 1.45 }}>
+              Tick-level price-bin bid×ask footprint histograms are not exposed by OHLCV klines ({meta.provider}) and are
+              not fabricated. Real taker-buy delta above comes directly from Binance kline column 9/10.
+            </p>
+          </div>
+        </>
       );
     }
-    const cvd = bars.slice(-20).reduce((s, b) => s + (b.delta || 0), 0);
+
     return (
       <div className="p-card">
         <div className="p-title">
@@ -167,14 +392,14 @@ export const RightDock: React.FC<RightDockProps> = ({
             <span>Bar Delta</span>
             <span className={last.delta >= 0 ? 'bull' : 'bear'}>
               {last.delta >= 0 ? '+' : ''}
-              {last.delta}
+              {last.delta.toFixed(1)}
             </span>
           </div>
           <div className="kv">
             <span>20-Bar CVD</span>
             <span className={cvd >= 0 ? 'bull' : 'bear'}>
               {cvd >= 0 ? '+' : ''}
-              {cvd}
+              {cvd.toFixed(1)}
             </span>
           </div>
         </div>
@@ -214,14 +439,24 @@ export const RightDock: React.FC<RightDockProps> = ({
   };
 
   const renderBook = () => {
-    const book = adapter.getOrderBook(chart.symbol, last);
-    const tape = adapter.getTimeAndSales(chart.symbol, last);
+    const book = adapter.getOrderBook(chart.symbol, last, chart.marketType);
+    const tape = adapter.getTimeAndSales(chart.symbol, last, chart.marketType);
     if (!book || !tape) {
       return (
         <div className="p-card">
-          <div className="p-title">Order Book &amp; Time and Sales</div>
+          <div className="p-title">
+            <span>Order Book &amp; Time and Sales</span>
+            {(effMarket === 'spot' || effMarket === 'usdm' || effMarket === 'coinm') && (
+              <button
+                onClick={() => void adapter.refreshMicrostructure(effMarket, chart.symbol)}
+                style={{ fontSize: 9.5, padding: '1px 6px' }}
+              >
+                ↻ Fetch L2
+              </button>
+            )}
+          </div>
           <p className="muted" style={{ fontSize: 11 }}>
-            Market depth and tick tape are <span className="na-badge">UNAVAILABLE</span> ({meta.provider}).
+            Market depth and tick tape are <span className="na-badge">DATA UNAVAILABLE</span> ({meta.provider}).
           </p>
         </div>
       );
@@ -232,7 +467,21 @@ export const RightDock: React.FC<RightDockProps> = ({
         <div className="p-card">
           <div className="p-title">
             <span>DOM / Level 2 Ladder</span>
-            <span className="mono muted">Sprd {book.spread}</span>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+              <span className="mono muted">Sprd {book.spread}</span>
+              <span className="na-badge" style={!book.isSimulated ? { color: 'var(--bull)', borderColor: 'rgba(46,196,182,.35)' } : undefined}>
+                {book.isSimulated ? 'SIM' : 'LIVE L2'}
+              </span>
+              {!book.isSimulated && isBinanceLive && (
+                <button
+                  onClick={() => void adapter.refreshMicrostructure(effMarket, chart.symbol)}
+                  style={{ fontSize: 9, padding: '0 4px' }}
+                  title="Refresh Binance Order Book"
+                >
+                  ↻
+                </button>
+              )}
+            </div>
           </div>
           {book.asks
             .slice(0, 7)
@@ -243,7 +492,7 @@ export const RightDock: React.FC<RightDockProps> = ({
                 <div className="dom-px bear">{fmtPx(a.px, chart.symbol)}</div>
                 <div className="dom-bar-wrap">
                   <div className="dom-bar-ask" style={{ width: `${(a.sz / maxSz) * 100}%` }} />
-                  <div className="dom-val">{a.sz.toFixed(2)}</div>
+                  <div className="dom-val">{a.sz.toFixed(3)}</div>
                 </div>
               </div>
             ))}
@@ -265,7 +514,7 @@ export const RightDock: React.FC<RightDockProps> = ({
             <div key={i} className="dom-row">
               <div className="dom-bar-wrap">
                 <div className="dom-bar-bid" style={{ width: `${(b.sz / maxSz) * 100}%` }} />
-                <div className="dom-val r">{b.sz.toFixed(2)}</div>
+                <div className="dom-val r">{b.sz.toFixed(3)}</div>
               </div>
               <div className="dom-px bull">{fmtPx(b.px, chart.symbol)}</div>
               <div />
@@ -275,7 +524,14 @@ export const RightDock: React.FC<RightDockProps> = ({
         <div className="p-card" style={{ flex: 1, overflow: 'auto' }}>
           <div className="p-title">
             <span>Time &amp; Sales Tape</span>
-            <span className="na-badge">SIM</span>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+              {book.timestamp && (
+                <span className="muted mono" style={{ fontSize: 9 }}>
+                  {new Date(book.timestamp).toISOString().slice(11, 19)}
+                </span>
+              )}
+              <span className="na-badge">{book.isSimulated ? 'SIM' : 'BINANCE AGG'}</span>
+            </div>
           </div>
           <table className="dt">
             <thead>
@@ -308,7 +564,7 @@ export const RightDock: React.FC<RightDockProps> = ({
       <>
         <div className="p-card">
           <div className="p-title">
-            <span>Data Window</span>
+            <span>Data Window (Normalized Kline)</span>
             <span className="mono">{chart.symbol}</span>
           </div>
           {hb ? (
@@ -330,15 +586,39 @@ export const RightDock: React.FC<RightDockProps> = ({
                 <span>{fmtPx(hb.c, chart.symbol)}</span>
               </div>
               <div className="kv">
-                <span>Volume</span>
-                <span>{hb.v.toLocaleString()}</span>
+                <span>{hb.contractVolume != null ? 'Contract Vol' : 'Base Vol'}</span>
+                <span>{hb.v.toLocaleString(undefined, { maximumFractionDigits: 3 })}</span>
               </div>
               <div className="kv">
-                <span>Delta</span>
+                <span>{hb.marketType === 'coinm' ? 'Base Asset Vol' : 'Quote Vol'}</span>
+                <span>
+                  {hb.marketType === 'coinm'
+                    ? hb.baseAssetVolume != null
+                      ? hb.baseAssetVolume.toLocaleString(undefined, { maximumFractionDigits: 3 })
+                      : 'N/A'
+                    : hb.quoteAssetVolume != null
+                      ? hb.quoteAssetVolume.toLocaleString(undefined, { maximumFractionDigits: 2 })
+                      : 'N/A'}
+                </span>
+              </div>
+              <div className="kv">
+                <span>Taker Buy Vol</span>
+                <span>{hb.buyVol.toLocaleString(undefined, { maximumFractionDigits: 3 })}</span>
+              </div>
+              <div className="kv">
+                <span>Taker Delta</span>
                 <span className={hb.delta >= 0 ? 'bull' : 'bear'}>
                   {hb.delta >= 0 ? '+' : ''}
-                  {hb.delta}
+                  {hb.delta.toFixed(2)}
                 </span>
+              </div>
+              <div className="kv">
+                <span>Trades</span>
+                <span>{hb.numberOfTrades != null ? hb.numberOfTrades.toLocaleString() : 'N/A'}</span>
+              </div>
+              <div className="kv">
+                <span>State</span>
+                <span>{hb.isClosed === false ? 'Forming' : hb.isResampled ? 'Resampled' : 'Closed'}</span>
               </div>
             </div>
           ) : (
@@ -364,12 +644,16 @@ export const RightDock: React.FC<RightDockProps> = ({
               <span className="brass">{meta.status}</span>
             </div>
             <div className="kv">
-              <span>Resolution</span>
-              <span>{meta.resolution}</span>
+              <span>Volume Unit</span>
+              <span>{meta.volumeUnit || 'N/A'}</span>
             </div>
             <div className="kv">
-              <span>L2 / Footprint</span>
-              <span>{meta.hasL2 ? 'Available (Sim)' : 'Unavailable'}</span>
+              <span>Layers</span>
+              <span>{meta.layersLoaded?.join(', ') || 'None'}</span>
+            </div>
+            <div className="kv">
+              <span>Precision</span>
+              <span>{meta.dataPrecision || 'ms'}</span>
             </div>
           </div>
         </div>
@@ -497,7 +781,10 @@ export const RightDock: React.FC<RightDockProps> = ({
         </div>
         {paperTrades.length ? (
           paperTrades.map((t, i) => {
-            const pNow = adapter.getBars(t.sym, '1h', 30).slice(-1)[0]?.c || t.entry;
+            const pNow =
+              adapter.getBars(t.sym, chart.tf, 60, effMarket).slice(-1)[0]?.c ??
+              adapter.getTicker24h(effMarket, t.sym)?.lastPrice ??
+              t.entry;
             const pnl = (t.side === 'LONG' ? pNow - t.entry : t.entry - pNow) * t.qty;
             return (
               <div
@@ -552,10 +839,10 @@ export const RightDock: React.FC<RightDockProps> = ({
       <div className="right-tabs">
         {(
           [
-            ['scanner', 'Scan', 'Multi-Asset Scanner & Watchlist'],
-            ['footprint', 'Flow', 'Order Flow Volume Cluster (Footprint)'],
-            ['book', 'Book', 'Order Book / DOM & Time and Sales'],
-            ['data', 'Data', 'Data Window & Object Tree'],
+            ['scanner', 'Scan', 'Exchange Symbol Scanner & Watchlist'],
+            ['footprint', 'Flow', 'Order Flow & Taker Volume Delta'],
+            ['book', 'Book', 'Live Order Book / DOM & Time and Sales'],
+            ['data', 'Data', 'Normalized Kline Data Window & Object Tree'],
             ['journal', 'Sim', 'Paper Trading Simulation & Journal'],
           ] as const
         ).map(([id, label, title]) => (

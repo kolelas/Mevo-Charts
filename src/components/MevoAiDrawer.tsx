@@ -1,7 +1,22 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { calcATR, calcEMA, calcRSI } from '../engine/indicators';
-import { fmtPx, instOf, INSTRUMENTS, MarketDataAdapter } from '../engine/marketData';
-import type { AiAttachment, AiConversation, AiMessage, Bar, ChartConfig, ConnectedAiModel, RightTab } from '../types/mevo';
+import { calcEMA, calcRSI } from '../engine/indicators';
+import {
+  fmtPx,
+  inferDecimalsFromSymbol,
+  instOf,
+  INSTRUMENTS,
+  MarketDataAdapter,
+} from '../engine/marketData';
+import { runQuantAnalysis } from '../engine/quant/agents';
+import type {
+  AiAttachment,
+  AiConversation,
+  AiMessage,
+  Bar,
+  ChartConfig,
+  ConnectedAiModel,
+  RightTab,
+} from '../types/mevo';
 
 interface MevoAiDrawerProps {
   open: boolean;
@@ -39,10 +54,21 @@ function formatMessageText(text: string): React.ReactNode {
   });
 }
 
-function extractEntities(text: string): string[] {
+function extractEntities(text: string, adapter: MarketDataAdapter): string[] {
   const hits: string[] = [];
+  const catalog = [
+    ...adapter.getSymbolCatalog('spot'),
+    ...adapter.getSymbolCatalog('usdm'),
+    ...adapter.getSymbolCatalog('coinm'),
+  ];
+  for (const s of catalog) {
+    if (text.includes(s.symbol) && !hits.includes(s.symbol)) {
+      hits.push(s.symbol);
+      if (hits.length >= 4) return hits;
+    }
+  }
   INSTRUMENTS.forEach((i) => {
-    if (text.includes(i.symbol) && !hits.includes(i.symbol)) hits.push(i.symbol);
+    if (text.includes(i.symbol) && !hits.includes(i.symbol) && hits.length < 4) hits.push(i.symbol);
   });
   return hits;
 }
@@ -188,33 +214,39 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
 
   // Auto-sync context briefing when authenticated & switching symbols/timeframes
   useEffect(() => {
-    const key = `${chart.symbol}|${chart.tf}|${rightTab}`;
+    const key = `${chart.symbol}|${chart.tf}|${chart.marketType || 'spot'}|${rightTab}`;
     if (open && autoSync && authed && lastCtxKeyRef.current && lastCtxKeyRef.current !== key && activeConv) {
       const closes = bars.map((b) => b.c);
       const last = bars[bars.length - 1];
-      let summary = `No OHLC data available for ${chart.symbol} (${chart.tf}) — active adapter is disconnected.`;
-      let full = `${summary} Reconnect the research adapter or import a CSV/JSON file to run analysis.`;
+      const meta = adapter.getMeta(
+        chart.symbol,
+        chart.tf,
+        chart.marketType,
+        chart.seriesType,
+        chart.contractType,
+        chart.pair
+      );
+      let summary = `No OHLCV data available for ${chart.symbol} (${chart.tf}) — ${meta.status}.`;
+      let full = `${summary} Reconnect Binance feed or import CSV/JSON to run deterministic quant analysis.`;
       if (bars.length && last) {
+        const report = runQuantAnalysis({ chart, bars, meta });
         const slice = bars.slice(-30);
         const hi = Math.max(...slice.map((b) => b.h));
         const lo = Math.min(...slice.map((b) => b.l));
         const ema20 = calcEMA(closes, 20).slice(-1)[0];
         const rsi14 = calcRSI(closes, 14).slice(-1)[0];
         const pos = ((last.c - lo) / (hi - lo || 1)) * 100;
-        summary = `${chart.symbol} (${chart.tf}): Close ${fmtPx(last.c, chart.symbol)} · EMA20 ${fmtPx(
+        summary = `${chart.symbol} (${chart.tf} · ${meta.exchange}): Close ${fmtPx(last.c, chart.symbol)} · EMA20 ${fmtPx(
           ema20,
           chart.symbol
-        )} · RSI14 ${rsi14 != null ? rsi14.toFixed(1) : 'N/A'} (${pos.toFixed(0)}% of 30-bar range).`;
+        )} · RSI14 ${rsi14 != null ? rsi14.toFixed(1) : 'N/A'} (${pos.toFixed(0)}% of 30-bar range) · Regime ${report.structure.regime}.`;
         full = `${summary}\n\n30-bar range spans ${fmtPx(lo, chart.symbol)} to ${fmtPx(hi, chart.symbol)} (${(
           ((hi - lo) / (lo || 1)) *
           100
-        ).toFixed(2)}%). Last close is ${last.c >= (ema20 ?? last.c) ? 'above' : 'below'} the 20-EMA, indicating ${
-          last.c >= (ema20 ?? last.c) ? 'bullish' : 'bearish'
-        } short-term drift. Active indicators: ${
-          chart.indicators
-            .filter((i) => i.visible)
-            .map((i) => i.id.toUpperCase())
-            .join(', ') || 'None'
+        ).toFixed(2)}%). Stats: p=${report.stats.twoSidedPValue != null ? report.stats.twoSidedPValue.toFixed(4) : 'N/A'}, EWMA σ=${
+          report.stats.ewmaVolPct != null ? report.stats.ewmaVolPct.toFixed(2) : 'N/A'
+        }%, POC=${report.volumeProfile ? fmtPx(report.volumeProfile.poc, chart.symbol) : 'N/A'}. Data layers: ${
+          meta.layersLoaded?.join('+') || 'none'
         }.`;
       }
       const ctxMsg: AiMessage = {
@@ -234,7 +266,7 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
       );
     }
     lastCtxKeyRef.current = key;
-  }, [chart.symbol, chart.tf, rightTab, open, autoSync, authed]);
+  }, [chart.symbol, chart.tf, chart.marketType, rightTab, open, autoSync, authed]);
 
   const stopStream = () => {
     if (abortControllerRef.current) {
@@ -256,8 +288,16 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
     );
   };
 
-  const buildChartTelemetry = (): string => {
-    const meta = adapter.getMeta(chart.symbol);
+  const buildQuantPayload = () => {
+    const meta = adapter.getMeta(
+      chart.symbol,
+      chart.tf,
+      chart.marketType,
+      chart.seriesType,
+      chart.contractType,
+      chart.pair
+    );
+    const report = runQuantAnalysis({ chart, bars, meta });
     const activeInds =
       chart.indicators
         .filter((i) => i.visible)
@@ -265,65 +305,30 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
         .join(', ') || 'None';
 
     if (!bars.length) {
-      return `Symbol: ${chart.symbol} | Timeframe: ${chart.tf} | Chart Mode: ${chart.type} | Dock Tab: ${rightTab} | Feed Status: ${meta.status} (DISCONNECTED / NO OHLC BARS AVAILABLE) | Active Indicators: ${activeInds}`;
+      return {
+        report,
+        telemetry: `Symbol: ${chart.symbol} | Market: ${(chart.marketType || meta.marketType || 'spot').toUpperCase()} | Timeframe: ${chart.tf} | Chart Mode: ${chart.type} | Dock Tab: ${rightTab} | Feed Status: ${meta.status} (NO OHLCV BARS LOADED) | Active Indicators: ${activeInds}`,
+      };
     }
 
-    const closes = bars.map((b) => b.c);
     const last = bars[bars.length - 1];
-    const slice30 = bars.slice(-30);
-    const win40 = bars.slice(-40);
-    const ema20 = calcEMA(closes, 20).slice(-1)[0];
-    const ema50 = calcEMA(closes, 50).slice(-1)[0];
-    const rsi14 = calcRSI(closes, 14).slice(-1)[0];
-    const atr14 = calcATR(bars, 14).slice(-1)[0];
-    const hi30 = Math.max(...slice30.map((b) => b.h));
-    const lo30 = Math.min(...slice30.map((b) => b.l));
-    const avgVol = slice30.reduce((s, b) => s + b.v, 0) / slice30.length;
-    const rngPct = ((hi30 - lo30) / (lo30 || 1)) * 100;
+    const specialistLines = report.specialists.map(
+      (s) => `[${s.agent} · ${s.status}]: ${s.findings.join(' ')}`
+    );
+    const challengesLine = report.validationChallenges.length
+      ? `Validation Challenges: ${report.validationChallenges.join(' ; ')}`
+      : 'Validation Challenges: None flagged.';
 
-    const hi40 = Math.max(...win40.map((b) => b.h));
-    const lo40 = Math.min(...win40.map((b) => b.l));
-    const rets = win40.slice(1).map((b, i) => (b.c - win40[i].c) / (win40[i].c || 1));
-    const meanR = rets.reduce((s, r) => s + r, 0) / (rets.length || 1);
-    const sigma = Math.sqrt(rets.reduce((s, r) => s + Math.pow(r - meanR, 2), 0) / (rets.length || 1)) * 100;
-    const cvd20 = bars.slice(-20).reduce((s, b) => s + (b.delta || 0), 0);
-
-    const swingHighs: number[] = [];
-    const swingLows: number[] = [];
-    for (let i = 2; i < win40.length - 2; i++) {
-      if (win40[i].h > win40[i - 1].h && win40[i].h > win40[i - 2].h && win40[i].h > win40[i + 1].h && win40[i].h > win40[i + 2].h)
-        swingHighs.push(win40[i].h);
-      if (win40[i].l < win40[i - 1].l && win40[i].l < win40[i - 2].l && win40[i].l < win40[i + 1].l && win40[i].l < win40[i + 2].l)
-        swingLows.push(win40[i].l);
-    }
-    const lastSH = swingHighs[swingHighs.length - 1];
-    const lastSL = swingLows[swingLows.length - 1];
-    const bos =
-      lastSH && last.c > lastSH
-        ? `Bullish BOS above ${fmtPx(lastSH, chart.symbol)}`
-        : lastSL && last.c < lastSL
-          ? `Bearish BOS below ${fmtPx(lastSL, chart.symbol)}`
-          : 'Inside prior swing structure';
-
-    const bins = 20;
-    const vp = new Array(bins).fill(0);
-    win40.forEach((b) => {
-      const idx = Math.max(0, Math.min(bins - 1, Math.floor(((b.c - lo40) / (hi40 - lo40 || 1)) * bins)));
-      vp[idx] += b.v;
-    });
-    const pocIdx = vp.indexOf(Math.max(...vp));
-    const pocPx = lo40 + ((pocIdx + 0.5) / bins) * (hi40 - lo40);
-    const bullBars40 = win40.filter((b) => b.c >= b.o).length;
-
-    return [
-      `Symbol: ${chart.symbol} (${instOf(chart.symbol).name}) | Timeframe: ${chart.tf} | Chart Mode: ${chart.type} | Dock Tab: ${rightTab}`,
-      `Feed: ${meta.provider} (${meta.status}) | Bars Loaded: ${bars.length} | Active Indicators: ${activeInds}`,
-      `Last Bar OHLCV: O=${fmtPx(last.o, chart.symbol)} H=${fmtPx(last.h, chart.symbol)} L=${fmtPx(last.l, chart.symbol)} C=${fmtPx(last.c, chart.symbol)} Vol=${last.v.toLocaleString()} (30-bar avg ${Math.round(avgVol).toLocaleString()})`,
-      `Indicators: EMA20=${fmtPx(ema20, chart.symbol)}, EMA50=${fmtPx(ema50, chart.symbol)}, RSI14=${rsi14 != null ? rsi14.toFixed(1) : 'N/A'}, ATR14=${fmtPx(atr14, chart.symbol)}`,
-      `30-Bar Range: ${fmtPx(lo30, chart.symbol)} – ${fmtPx(hi30, chart.symbol)} (${rngPct.toFixed(2)}%)`,
-      `40-Bar Structure: ${bos} | Range: ${fmtPx(lo40, chart.symbol)} – ${fmtPx(hi40, chart.symbol)} | Bull Bars: ${bullBars40}/${win40.length}`,
-      `Order Flow & Risk: 20-Bar CVD=${cvd20 >= 0 ? '+' : ''}${cvd20} | POC=${fmtPx(pocPx, chart.symbol)} | Bar Sigma=${sigma.toFixed(2)}%`,
+    const telemetry = [
+      `Symbol: ${chart.symbol} (${instOf(chart.symbol).name}) | Market: ${(meta.marketType || 'spot').toUpperCase()} | Series: ${chart.seriesType || 'kline'} | Timeframe: ${chart.tf} | Chart Mode: ${chart.type} | Dock Tab: ${rightTab}`,
+      `Feed: ${meta.provider} (${meta.status}) | Layers: ${meta.layersLoaded?.join(' + ') || 'none'} | Timestamp Unit: ${report.dataQuality.timestampUnit} | Bars Loaded: ${bars.length} | Missing Base Bars: ${report.dataQuality.missingBarsDetected} | Incomplete Trailing: ${report.dataQuality.incompleteTrailingBar}`,
+      `Volume Provenance: ${report.dataQuality.volumeProvenance} | Last Close=${fmtPx(last.c, chart.symbol)} O=${fmtPx(last.o, chart.symbol)} H=${fmtPx(last.h, chart.symbol)} L=${fmtPx(last.l, chart.symbol)} V=${last.v.toLocaleString()} (Quote=${last.quoteAssetVolume ?? 'N/A'}, Trades=${last.numberOfTrades ?? 'N/A'})`,
+      `Active Indicators: ${activeInds}`,
+      ...specialistLines,
+      challengesLine,
     ].join('\n');
+
+    return { report, telemetry };
   };
 
   const sendPrompt = async (promptText: string) => {
@@ -334,12 +339,13 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
     const ts = new Date().toISOString().slice(11, 16);
     const wantsAction = /alert|notify|propose|watch/i.test(q) && bars.length > 0;
     const lb = bars[bars.length - 1];
+    const dec = inferDecimalsFromSymbol(chart.symbol);
     const proposedAction = wantsAction
       ? {
           type: 'alert' as const,
           title: `Create Price Alert · ${chart.symbol}`,
           status: 'Pending Approval' as const,
-          price: Number((lb.c * 1.005).toFixed(instOf(chart.symbol).dec)),
+          price: Number((lb.c * 1.005).toFixed(dec)),
           rationale: `Set a watch level +0.5% above last observed close (${fmtPx(lb.c, chart.symbol)}).`,
           guard: 'Local terminal mutation only',
         }
@@ -366,7 +372,7 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
       role: 'assistant',
       text: '',
       streaming: true,
-      toolUsed: bars.length ? `chart_ohlc(${chart.symbol}, ${chart.tf})` : 'adapter_status',
+      toolUsed: bars.length ? `quant_agents(${chart.symbol}, ${chart.tf})` : 'adapter_status',
       timestamp: ts,
       status: 'complete',
       proposedAction,
@@ -399,6 +405,7 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
     };
 
     try {
+      const { report, telemetry } = buildQuantPayload();
       const response = await fetch('/api/ai/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -407,7 +414,8 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
           prompt: q,
           requestedModel,
           history: priorHistory,
-          chartContext: buildChartTelemetry(),
+          chartContext: telemetry,
+          quantReport: report,
           attachmentText: currentAttachment?.content || '',
         }),
       });
@@ -667,19 +675,28 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
 
     const primary = [
       {
-        label: 'Backtest',
-        prompt: `Backtest ${sym} (${tf}, ${modeLabel} mode) strategy rules with ATR stop, 2R target, and lookback alignment.`,
+        label: '8-Agent Quant Audit',
+        prompt: `Run a full 8-specialist quantitative audit on ${sym} (${tf}, ${modeLabel} mode): separate observed metrics vs interpretation, cite exact p-value, walk-forward OOS Sharpe/DD, structure (BOS/CHoCH/FVG), and validation challenges.`,
         featured: true,
       },
+      {
+        label: 'Walk-Forward Backtest',
+        prompt: `Evaluate the walk-forward out-of-sample backtest for ${sym} (${tf}) with next-bar-open execution, 13 bps round-trip friction, and check for overfitting or regime instability.`,
+        featured: false,
+      },
       { ...modeChip, featured: false },
-      { ...responseChip, featured: false },
     ];
 
     const extra = [
       {
-        label: `${tf} volatility & volume`,
-        prompt: `Volatility & volume regime analysis for ${sym} (${tf} · ${modeLabel}).`,
+        label: 'Market Structure (BOS/FVG)',
+        prompt: `Inspect causal swing structure, BOS/CHoCH breaks, unmitigated FVGs, and active Order Blocks on ${sym} (${tf}).`,
       },
+      {
+        label: 'VWAP & Volume Profile',
+        prompt: `Analyze UTC Session VWAP bands, Range-Weighted Volume Profile (POC/VAH/VAL), and 20-bar taker delta on ${sym} (${tf}).`,
+      },
+      { ...responseChip },
       {
         label: `Propose ${sym} ${tf} alert`,
         prompt: `Propose ${sym} alert level above recent close on ${tf}.`,
@@ -842,7 +859,7 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
 
           <div className="mai-body">
             {activeConv?.messages.map((m, idx) => {
-              const ents = m.role === 'assistant' ? extractEntities(m.text) : [];
+              const ents = m.role === 'assistant' ? extractEntities(m.text, adapter) : [];
               const act = m.proposedAction;
               return (
                 <div key={m.id} className={`mai-msg ${m.role} ${m.isContext ? 'ctx' : ''}`}>

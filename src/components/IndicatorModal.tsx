@@ -4,6 +4,7 @@ import type { ChartConfig, IndicatorConfig } from '../types/mevo';
 
 interface IndicatorModalProps {
   open: boolean;
+  aiOpen?: boolean;
   chart: ChartConfig;
   onClose: () => void;
   onAddIndicator: (indId: string, keepOpen: boolean) => void;
@@ -22,6 +23,7 @@ interface CustomScript {
 
 export const IndicatorModal: React.FC<IndicatorModalProps> = ({
   open,
+  aiOpen = false,
   chart,
   onClose,
   onAddIndicator,
@@ -218,7 +220,7 @@ export const IndicatorModal: React.FC<IndicatorModalProps> = ({
 
   return (
     <div
-      className="modal-bg open"
+      className={`modal-bg open ${aiOpen ? 'ind-modal-with-ai' : ''}`}
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -400,9 +402,11 @@ export const IndicatorModal: React.FC<IndicatorModalProps> = ({
                       <option value="sma">SMA</option>
                       <option value="wma">WMA</option>
                       <option value="hma">HMA</option>
+                      <option value="kama">KAMA (Adaptive)</option>
                       <option value="bb">Bollinger Bands</option>
+                      <option value="dc">Donchian Channels</option>
                       <option value="rsi">RSI</option>
-                      <option value="atr">ATR</option>
+                      <option value="atr">ATR (Wilder)</option>
                     </select>
                     <input
                       type="number"
@@ -552,6 +556,38 @@ export const IndicatorModal: React.FC<IndicatorModalProps> = ({
                   </div>
                 </div>
               </div>
+              {sel.spec && (
+                <div className="p-card" style={{ marginTop: 6, display: 'flex', flexDirection: 'column', gap: 5 }}>
+                  <div className="p-title" style={{ marginBottom: 2 }}>
+                    <span>Engineering Spec</span>
+                    <span className="na-badge" style={{ color: 'var(--bull)', borderColor: 'rgba(46,196,182,.35)' }}>
+                      Causal · Non-Repainting
+                    </span>
+                  </div>
+                  <div className="mono" style={{ fontSize: 9.5, color: 'var(--brass-bright)', wordBreak: 'break-word' }}>
+                    {sel.spec.formula}
+                  </div>
+                  <div style={{ fontSize: 10, color: 'var(--text-secondary)', lineHeight: 1.4 }}>
+                    <strong>Calculation:</strong> {sel.spec.calculation}
+                  </div>
+                  <div style={{ fontSize: 10, color: 'var(--text-secondary)', lineHeight: 1.4 }}>
+                    <strong>Parameters:</strong>{' '}
+                    {sel.spec.parameters.map((p) => `${p.name}=${p.defaultValue} (${p.description})`).join(' · ')}
+                  </div>
+                  <div style={{ fontSize: 10, color: 'var(--text-secondary)', lineHeight: 1.4 }}>
+                    <strong>Outputs:</strong> {sel.spec.outputs.join(', ')} · <strong>Render:</strong> {sel.spec.rendering}
+                  </div>
+                  <div style={{ fontSize: 10, color: 'var(--text-secondary)', lineHeight: 1.4 }}>
+                    <strong>Historical:</strong> {sel.spec.historicalBehavior}
+                  </div>
+                  <div style={{ fontSize: 10, color: 'var(--text-secondary)', lineHeight: 1.4 }}>
+                    <strong>Realtime:</strong> {sel.spec.realtimeBehavior}
+                  </div>
+                  <div style={{ fontSize: 10, color: 'var(--text-muted)', lineHeight: 1.4 }}>
+                    <strong>Bounds:</strong> {sel.spec.errorHandling}
+                  </div>
+                </div>
+              )}
             </div>
             <div className="ind-preview-actions">
               <button className="ind-add-primary" onClick={() => onAddIndicator(sel.id, false)}>

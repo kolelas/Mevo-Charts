@@ -1,21 +1,24 @@
 import React, { useRef } from 'react';
-import { INSTRUMENTS } from '../engine/marketData';
+import type { FeedMode, MarketType, SeriesType } from '../types/mevo';
 
 interface TopBarProps {
   activeSymbol: string;
-  feedMode: 'synthetic' | 'disconnected';
+  activeMarket: MarketType;
+  seriesType?: SeriesType;
+  feedMode: FeedMode;
+  wsConnected?: boolean;
   replayActive: boolean;
   bottomCollapsed: boolean;
   rightCollapsed: boolean;
   aiOpen: boolean;
   insertOpen?: boolean;
   insertBtnRef: React.RefObject<HTMLButtonElement | null>;
-  onSymbolChange: (sym: string) => void;
+  onOpenSymbolSearch: () => void;
+  onFeedModeChange: (mode: FeedMode) => void;
   onToggleInsert: () => void;
   onOpenIndicators: () => void;
   onToggleReplay: () => void;
   onImportFile: (file: File) => void;
-  onToggleFeed: () => void;
   onSaveWorkspace: () => void;
   onOpenShortcuts: () => void;
   onToggleBottom: () => void;
@@ -25,19 +28,22 @@ interface TopBarProps {
 
 export const TopBar: React.FC<TopBarProps> = ({
   activeSymbol,
+  activeMarket,
+  seriesType,
   feedMode,
+  wsConnected = false,
   replayActive,
   bottomCollapsed,
   rightCollapsed,
   aiOpen,
   insertOpen = false,
   insertBtnRef,
-  onSymbolChange,
+  onOpenSymbolSearch,
+  onFeedModeChange,
   onToggleInsert,
   onOpenIndicators,
   onToggleReplay,
   onImportFile,
-  onToggleFeed,
   onSaveWorkspace,
   onOpenShortcuts,
   onToggleBottom,
@@ -45,6 +51,26 @@ export const TopBar: React.FC<TopBarProps> = ({
   onToggleRight,
 }) => {
   const fileRef = useRef<HTMLInputElement>(null);
+
+  const mktTag =
+    activeMarket === 'usdm'
+      ? 'USD-M'
+      : activeMarket === 'coinm'
+        ? 'COIN-M'
+        : activeMarket === 'synthetic'
+          ? 'DEMO'
+          : activeMarket === 'csv'
+            ? 'CSV'
+            : 'SPOT';
+
+  const dotClass =
+    feedMode === 'disconnected'
+      ? 'off'
+      : feedMode === 'synthetic'
+        ? 'sim'
+        : wsConnected
+          ? ''
+          : 'sim';
 
   return (
     <header className="mevo-topbar">
@@ -56,18 +82,25 @@ export const TopBar: React.FC<TopBarProps> = ({
           </svg>
           <span className="brand-word">MEVO</span>
         </div>
-        <select
-          value={activeSymbol}
-          onChange={(e) => onSymbolChange(e.target.value)}
-          title="Active Chart Symbol"
-          style={{ fontFamily: 'var(--font-mono)', fontWeight: 600, minWidth: 115 }}
+        <button
+          onClick={onOpenSymbolSearch}
+          title="Search Binance Spot, USD-M, COIN-M or Synthetic Symbols"
+          style={{
+            fontFamily: 'var(--font-mono)',
+            fontWeight: 600,
+            minWidth: 138,
+            justifyContent: 'space-between',
+            border: '1px solid var(--border-strong)',
+            background: '#090D16',
+            color: 'var(--text-primary)',
+          }}
         >
-          {INSTRUMENTS.map((i) => (
-            <option key={i.symbol} value={i.symbol}>
-              {i.symbol} · {i.assetClass}
-            </option>
-          ))}
-        </select>
+          <span>
+            {activeSymbol} · <span style={{ color: 'var(--brass-bright)', fontSize: 10 }}>{mktTag}</span>
+            {seriesType === 'continuous' && <span className="muted" style={{ fontSize: 9 }}> CONT</span>}
+          </span>
+          <span className="muted">⌄</span>
+        </button>
         <div className="divider-v" />
         <button
           ref={insertBtnRef}
@@ -77,13 +110,16 @@ export const TopBar: React.FC<TopBarProps> = ({
         >
           + INSERT CHART
         </button>
-        <button onClick={onOpenIndicators} title="Indicator Library">
+        <button onClick={onOpenIndicators} title="Indicator Engineering Library">
           Indicators
         </button>
         <button className={replayActive ? 'active' : ''} onClick={onToggleReplay} title="Historical Bar Replay">
           Replay
         </button>
-        <button onClick={() => fileRef.current?.click()} title="Import real OHLC CSV/JSON data">
+        <button
+          onClick={() => fileRef.current?.click()}
+          title="Import Binance 12-col CSV archive (ms or µs) or OHLCV JSON/CSV"
+        >
           Import CSV
         </button>
         <input
@@ -100,10 +136,28 @@ export const TopBar: React.FC<TopBarProps> = ({
       </div>
 
       <div className="tb-group">
-        <button className="feed-pill" onClick={onToggleFeed} title="Toggle Data Adapter">
-          <span className={`feed-dot ${feedMode === 'synthetic' ? 'sim' : 'off'}`} />
-          <span>{feedMode === 'synthetic' ? 'SYNTHETIC RESEARCH FEED · DELAYED' : 'FEED DISCONNECTED · N/A'}</span>
-        </button>
+        <div className="feed-pill" title="Select Active Market Data Source">
+          <span className={`feed-dot ${dotClass}`} />
+          <select
+            value={feedMode}
+            onChange={(e) => onFeedModeChange(e.target.value as FeedMode)}
+            style={{
+              background: 'transparent',
+              border: 'none',
+              padding: 0,
+              fontFamily: 'var(--font-mono)',
+              fontSize: 10,
+              color: 'var(--text-primary)',
+              cursor: 'pointer',
+            }}
+          >
+            <option value="binance-spot">BINANCE SPOT {wsConnected && feedMode === 'binance-spot' ? '· WS LIVE' : '· ARCHIVE+REST'}</option>
+            <option value="binance-usdm">BINANCE USDⓈ-M FUTURES</option>
+            <option value="binance-coinm">BINANCE COIN-M FUTURES</option>
+            <option value="synthetic">SYNTHETIC RESEARCH DEMO (SIM)</option>
+            <option value="disconnected">FEED DISCONNECTED · N/A</option>
+          </select>
+        </div>
         <button onClick={onSaveWorkspace} title="Save Workspace Layout">
           Save WS
         </button>

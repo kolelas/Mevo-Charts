@@ -7,36 +7,59 @@ import { MevoAiDrawer } from './components/MevoAiDrawer';
 import { AlertModal, CompareModal, InsertPopover, ShortcutsModal } from './components/Modals';
 import { RightDock } from './components/RightDock';
 import { SubBar } from './components/SubBar';
+import { SymbolSelectorModal } from './components/SymbolSelectorModal';
 import { TopBar } from './components/TopBar';
 import { IND_CATALOG } from './engine/indicators';
-import { INSTRUMENTS, MarketDataAdapter } from './engine/marketData';
+import {
+  DEFAULT_BINANCE_SYMBOLS,
+  feedModeToMarketType,
+  MarketDataAdapter,
+  seriesKeyOf,
+  SYNTHETIC_INSTRUMENTS,
+} from './engine/marketData';
+import { isTimeframeSupportedOnMarket, normalizeTimeframe } from './engine/timeframes';
 import type {
   AlertItem,
   Bar,
   BottomTab,
   ChartConfig,
   ChartType,
+  ContinuousContractType,
   DrawingObject,
   DrawingTool,
+  FeedMode,
   LayoutCount,
+  MarketType,
   PaperTrade,
   RightTab,
   SavedWorkspace,
+  SeriesType,
   SyncState,
   Timeframe,
 } from './types/mevo';
 
-function makeChart(symbol = 'BTCUSD', tf: Timeframe = '1h', extra: Partial<ChartConfig> = {}): ChartConfig {
+function makeChart(
+  symbol = 'BTCUSDT',
+  tf: Timeframe = '1h',
+  extra: Partial<ChartConfig> = {}
+): ChartConfig {
+  const marketType: MarketType = extra.marketType || 'spot';
+  const safeTf = normalizeTimeframe(tf);
   return {
     id: 'c_' + Math.random().toString(36).slice(2, 8),
     symbol,
-    tf,
+    tf: isTimeframeSupportedOnMarket(safeTf, marketType) ? safeTf : '1m',
+    marketType,
+    seriesType: extra.seriesType || 'kline',
+    contractType: extra.contractType || 'PERPETUAL',
+    pair: extra.pair || symbol,
     type: extra.type || 'candle',
     logScale: false,
     autoScale: true,
-    viewCount: 110,
+    viewCount: 140,
     offset: 0,
     compareSym: null,
+    showStructure: extra.showStructure ?? false,
     indicators: extra.indicators || [
       { uid: 'i1', id: 'ema', period: 20, color: '#2563EB', width: 1.4, visible: true },
       { uid: 'i2', id: 'vwap', period: 0, color: '#60A5FA', width: 1.2, visible: true },
@@ -49,15 +72,62 @@ function makeChart(symbol = 'BTCUSD', tf: Timeframe = '1h', extra: Partial<Chart
   };
 }
 
+function defaultSymbolForMarket(market: MarketType): {
+  symbol: string;
+  pair: string;
+  contractType: ContinuousContractType;
+} {
+  if (market === 'coinm') {
+    return { symbol: 'BTCUSD_PERP', pair: 'BTCUSD', contractType: 'PERPETUAL' };
+  }
+  if (market === 'synthetic') {
+    return { symbol: 'SYNTH-BTC', pair: 'SYNTH-BTC', contractType: 'PERPETUAL' };
+  }
+  return { symbol: 'BTCUSDT', pair: 'BTCUSDT', contractType: 'PERPETUAL' };
+}
+
+function mapSymbolForMarket(sym: string, targetMarket: MarketType): {
+  symbol: string;
+  pair: string;
+} {
+  const upper = sym.toUpperCase();
+  if (targetMarket === 'coinm') {
+    if (upper.includes('ETH')) return { symbol: 'ETHUSD_PERP', pair: 'ETHUSD' };
+    if (upper.includes('SOL')) return { symbol: 'SOLUSD_PERP', pair: 'SOLUSD' };
+    if (upper.includes('BNB')) return { symbol: 'BNBUSD_PERP', pair: 'BNBUSD' };
+    return { symbol: 'BTCUSD_PERP', pair: 'BTCUSD' };
+  }
+  if (targetMarket === 'synthetic') {
+    if (upper.includes('ETH')) return { symbol: 'SYNTH-ETH', pair: 'SYNTH-ETH' };
+    if (upper.includes('XAU')) return { symbol: 'SYNTH-XAU', pair: 'SYNTH-XAU' };
+    if (upper.includes('ZAR')) return { symbol: 'SYNTH-ZAR', pair: 'SYNTH-ZAR' };
+    return { symbol: 'SYNTH-BTC', pair: 'SYNTH-BTC' };
+  }
+  if (upper.startsWith('SYNTH-') || upper.endsWith('_PERP') || upper.includes('USD_')) {
+    if (upper.includes('ETH')) return { symbol: 'ETHUSDT', pair: 'ETHUSDT' };
+    if (upper.includes('SOL')) return { symbol: 'SOLUSDT', pair: 'SOLUSDT' };
+    if (upper.includes('BNB')) return { symbol: 'BNBUSDT', pair: 'BNBUSDT' };
+    return { symbol: 'BTCUSDT', pair: 'BTCUSDT' };
+  }
+  return { symbol: upper, pair: upper };
+}
+
 export default function App() {
-  const adapterRef = useRef<MarketDataAdapter>(new MarketDataAdapter('synthetic'));
+  const adapterRef = useRef<MarketDataAdapter>(new MarketDataAdapter('binance-spot'));
   const adapter = adapterRef.current;
 
-  const [feedMode, setFeedMode] = useState<'synthetic' | 'disconnected'>('synthetic');
+  const [feedMode, setFeedMode] = useState<FeedMode>('binance-spot');
   const [dataRevision, setDataRevision] = useState(0);
 
   const [layout, setLayout] = useState<LayoutCount>(1);
-  const [charts, setCharts] = useState<ChartConfig[]>(() => [makeChart('BTCUSD', '1h')]);
+  const [charts, setCharts] = useState<ChartConfig[]>(() => [
+    makeChart('BTCUSDT', '1h', {
+      marketType: 'spot',
+      pair: 'BTCUSDT',
+      seriesType: 'kline',
+      contractType: 'PERPETUAL',
+    }),
+  ]);
   const [focusedIdx, setFocusedIdx] = useState<number>(0);
 
   const [tool, setTool] = useState<DrawingTool>('cursor');
@@ -88,16 +158,16 @@ export default function App() {
   });
 
   const [alerts, setAlerts] = useState<AlertItem[]>([
-    { id: 1, sym: 'BTCUSD', cond: 'VWAP Cross', val: 68400, status: 'WATCHING', note: 'Intraday reclaim check', ts: '21:10:04' },
-    { id: 2, sym: 'XAUUSD', cond: 'RSI Above', val: 68, status: 'TRIGGERED', note: 'Momentum expansion', ts: '20:42:19' },
-    { id: 3, sym: 'USDZAR', cond: 'Price Below', val: 18.1, status: 'WATCHING', note: 'Range support test', ts: '19:55:31' },
+    { id: 1, sym: 'BTCUSDT', cond: 'VWAP Cross', val: 95000, status: 'WATCHING', note: 'Intraday UTC VWAP reclaim check', ts: '21:10:04' },
+    { id: 2, sym: 'ETHUSDT', cond: 'RSI Above', val: 68, status: 'TRIGGERED', note: 'Momentum expansion', ts: '20:42:19' },
+    { id: 3, sym: 'SOLUSDT', cond: 'Price Below', val: 140, status: 'WATCHING', note: 'Range support test', ts: '19:55:31' },
   ]);
 
   const [paperTrades, setPaperTrades] = useState<PaperTrade[]>([
-    { id: 1, sym: 'BTCUSD', side: 'LONG', qty: 0.25, entry: 67910, note: 'Sim breakout retest', ts: '18:22' },
+    { id: 1, sym: 'BTCUSDT', side: 'LONG', qty: 0.25, entry: 94200, note: 'Sim breakout retest (Paper)', ts: '18:22' },
   ]);
   const [journalNotes, setJournalNotes] = useState<string>(
-    'Initial session plan: Monitor BTCUSD VWAP reclaim and XAUUSD session highs. Note: Using synthetic research adapter for UI verification.'
+    'Session plan: Monitor BTCUSDT UTC Session VWAP, POC value area, and confirmed BOS structure across Spot & USD-M perpetuals.'
   );
 
   const [savedWorkspaces, setSavedWorkspaces] = useState<SavedWorkspace[]>(() => {
@@ -108,12 +178,13 @@ export default function App() {
       // ignore
     }
     return [
-      { name: 'Macro Desk (2-Split)', layout: 2, syms: ['BTCUSD', 'XAUUSD'] },
-      { name: 'Cross-Asset (4-Grid)', layout: 4, syms: ['BTCUSD', 'ETHUSD', 'XAUUSD', 'USDZAR'] },
+      { name: 'Binance Spot Majors (2-Split)', layout: 2, syms: ['BTCUSDT', 'ETHUSDT'] },
+      { name: 'Binance 4-Grid Desk', layout: 4, syms: ['BTCUSDT', 'ETHUSDT', 'SOLUSDT', 'BNBUSDT'] },
     ];
   });
 
   const [insertOpen, setInsertOpen] = useState(false);
+  const [symbolModalOpen, setSymbolModalOpen] = useState(false);
   const [indOpen, setIndOpen] = useState(false);
   const [alertOpen, setAlertOpen] = useState(false);
   const [compareOpen, setCompareOpen] = useState(false);
@@ -131,7 +202,7 @@ export default function App() {
   const showToast = useCallback((msg: string) => {
     setToastMsg(msg);
     if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
-    toastTimerRef.current = window.setTimeout(() => setToastMsg(null), 2300);
+    toastTimerRef.current = window.setTimeout(() => setToastMsg(null), 2600);
   }, []);
 
   const registerCanvas = useCallback((chartId: string, canvas: HTMLCanvasElement | null) => {
@@ -141,10 +212,62 @@ export default function App() {
 
   const safeFocusedIdx = focusedIdx < layout ? focusedIdx : 0;
   const activeChart = charts[safeFocusedIdx] || charts[0];
+  const activeMarket: MarketType = activeChart.marketType || feedModeToMarketType(feedMode);
+
+  // Subscribe to Binance REST + Archive + WebSocket state updates
+  useEffect(() => {
+    const unsub = adapter.subscribeUpdates(() => setDataRevision((r) => r + 1));
+    return () => {
+      unsub();
+      adapter.stopAllStreams();
+    };
+  }, [adapter]);
+
+  // Trigger Binance historical archive + REST gap-fill + WS live stream whenever visible charts change
+  const visibleSeriesSignature = charts
+    .slice(0, layout)
+    .map(
+      (c) =>
+        `${c.marketType || 'spot'}:${c.seriesType || 'kline'}:${c.contractType || 'PERPETUAL'}:${c.pair || c.symbol}:${c.symbol}:${c.tf}:${c.compareSym || ''}`
+    )
+    .join('|');
+
+  useEffect(() => {
+    if (feedMode === 'synthetic' || feedMode === 'disconnected') return;
+    charts.slice(0, layout).forEach((c) => {
+      if (c.marketType === 'synthetic' || c.marketType === 'csv') return;
+      void adapter.ensureSeriesLoaded({
+        symbol: c.symbol,
+        tf: c.tf,
+        marketType: c.marketType,
+        seriesType: c.seriesType,
+        contractType: c.contractType,
+        pair: c.pair,
+        includeArchive: true,
+      });
+      if (c.compareSym) {
+        void adapter.ensureSeriesLoaded({
+          symbol: c.compareSym,
+          tf: c.tf,
+          marketType: c.marketType,
+          seriesType: 'kline',
+          includeArchive: false,
+        });
+      }
+    });
+  }, [adapter, feedMode, visibleSeriesSignature, layout]);
 
   const getDisplayBars = useCallback(
     (chart: ChartConfig): Bar[] => {
-      const full = adapter.getBars(chart.symbol, chart.tf, 260);
+      const full = adapter.getBars(
+        chart.symbol,
+        chart.tf,
+        1500,
+        chart.marketType,
+        chart.seriesType,
+        chart.contractType,
+        chart.pair
+      );
       if (replay.active && full.length) {
         const end = Math.max(20, Math.min(full.length, replay.idx));
         return full.slice(0, end);
@@ -156,8 +279,27 @@ export default function App() {
 
   const activeBars = useMemo(() => getDisplayBars(activeChart), [getDisplayBars, activeChart]);
   const totalReplayBars = useMemo(
-    () => adapter.getBars(activeChart.symbol, activeChart.tf, 260).length,
-    [adapter, activeChart.symbol, activeChart.tf, feedMode, dataRevision]
+    () =>
+      adapter.getBars(
+        activeChart.symbol,
+        activeChart.tf,
+        1500,
+        activeChart.marketType,
+        activeChart.seriesType,
+        activeChart.contractType,
+        activeChart.pair
+      ).length,
+    [
+      adapter,
+      activeChart.symbol,
+      activeChart.tf,
+      activeChart.marketType,
+      activeChart.seriesType,
+      activeChart.contractType,
+      activeChart.pair,
+      feedMode,
+      dataRevision,
+    ]
   );
 
   // Replay timer
@@ -212,6 +354,7 @@ export default function App() {
       if (e.key === 'Escape') {
         setTool('cursor');
         setInsertOpen(false);
+        setSymbolModalOpen(false);
         setIndOpen(false);
         setAlertOpen(false);
         setCompareOpen(false);
@@ -237,10 +380,29 @@ export default function App() {
 
   const ensureChartsForLayout = (nextLayout: LayoutCount, current: ChartConfig[]) => {
     const copy = current.slice();
-    const baseTf = copy[safeFocusedIdx]?.tf || '1h';
+    const baseChart = copy[safeFocusedIdx];
+    const baseTf = baseChart?.tf || '1h';
+    const mkt: MarketType = baseChart?.marketType || feedModeToMarketType(feedMode);
+    const catalog =
+      mkt === 'synthetic'
+        ? SYNTHETIC_INSTRUMENTS.map((s) => s.symbol)
+        : (mkt === 'usdm'
+            ? DEFAULT_BINANCE_SYMBOLS.usdm
+            : mkt === 'coinm'
+              ? DEFAULT_BINANCE_SYMBOLS.coinm
+              : DEFAULT_BINANCE_SYMBOLS.spot
+          ).map((s) => s.symbol);
+
     while (copy.length < nextLayout) {
-      const nextInst = INSTRUMENTS[copy.length % INSTRUMENTS.length];
-      copy.push(makeChart(nextInst.symbol, baseTf));
+      const nextSym = catalog[copy.length % catalog.length] || defaultSymbolForMarket(mkt).symbol;
+      copy.push(
+        makeChart(nextSym, baseTf, {
+          marketType: mkt,
+          pair: nextSym.replace(/_PERP$|_\d+$/, ''),
+          seriesType: 'kline',
+          contractType: 'PERPETUAL',
+        })
+      );
     }
     return copy;
   };
@@ -255,9 +417,17 @@ export default function App() {
   const handleAddChart = () => {
     const nextLayout: LayoutCount =
       layout === 1 ? 2 : layout === 2 ? 4 : layout === 4 ? 6 : 8;
+    const mkt = activeChart.marketType || feedModeToMarketType(feedMode);
+    const catalog = adapter.getSymbolCatalog(mkt);
     setCharts((prev) => {
-      const nextInst = INSTRUMENTS[prev.length % INSTRUMENTS.length];
-      const added = [...prev, makeChart(nextInst.symbol, activeChart.tf)];
+      const nextSym = catalog[prev.length % (catalog.length || 1)]?.symbol || defaultSymbolForMarket(mkt).symbol;
+      const added = [
+        ...prev,
+        makeChart(nextSym, activeChart.tf, {
+          marketType: mkt,
+          pair: nextSym.replace(/_PERP$|_\d+$/, ''),
+        }),
+      ];
       return ensureChartsForLayout(nextLayout, added);
     });
     setLayout(nextLayout);
@@ -269,7 +439,12 @@ export default function App() {
     const nextLayout: LayoutCount =
       layout < 8 ? (layout === 1 ? 2 : layout === 2 ? 4 : layout === 4 ? 6 : 8) : 8;
     const dup = makeChart(src.symbol, src.tf, {
+      marketType: src.marketType,
+      seriesType: src.seriesType,
+      contractType: src.contractType,
+      pair: src.pair,
       type: src.type,
+      showStructure: src.showStructure,
       indicators: JSON.parse(JSON.stringify(src.indicators)),
     });
     setCharts((prev) => {
@@ -294,15 +469,79 @@ export default function App() {
     setFocusedIdx(Math.max(0, idx - 1));
   };
 
-  const handleSymbolChange = (sym: string) => {
+  const handleSymbolChange = (sym: string, marketOverride?: MarketType) => {
+    const targetMkt = marketOverride || activeChart.marketType || feedModeToMarketType(feedMode);
+    const metaMatch = adapter.resolveSymbolMeta(sym, targetMkt);
     setCharts((prev) =>
-      prev.map((c, i) => (sync.symbol || i === safeFocusedIdx ? { ...c, symbol: sym } : c))
+      prev.map((c, i) =>
+        sync.symbol || i === safeFocusedIdx
+          ? {
+              ...c,
+              symbol: sym,
+              pair: metaMatch?.pair || sym.replace(/_PERP$|_\d+$/, ''),
+              marketType: targetMkt,
+              offset: 0,
+            }
+          : c
+      )
     );
   };
 
-  const handleTfChange = (tf: Timeframe) => {
+  const handleSymbolSelect = (sel: {
+    symbol: string;
+    pair: string;
+    marketType: MarketType;
+    seriesType: SeriesType;
+    contractType: ContinuousContractType;
+  }) => {
+    if (sel.marketType === 'spot' && feedMode !== 'binance-spot') {
+      adapter.mode = 'binance-spot';
+      setFeedMode('binance-spot');
+    } else if (sel.marketType === 'usdm' && feedMode !== 'binance-usdm') {
+      adapter.mode = 'binance-usdm';
+      setFeedMode('binance-usdm');
+    } else if (sel.marketType === 'coinm' && feedMode !== 'binance-coinm') {
+      adapter.mode = 'binance-coinm';
+      setFeedMode('binance-coinm');
+    } else if (sel.marketType === 'synthetic' && feedMode !== 'synthetic') {
+      adapter.stopAllStreams();
+      adapter.mode = 'synthetic';
+      setFeedMode('synthetic');
+    }
+
     setCharts((prev) =>
-      prev.map((c, i) => (sync.timeframe || i === safeFocusedIdx ? { ...c, tf } : c))
+      prev.map((c, i) => {
+        if (!sync.symbol && i !== safeFocusedIdx) return c;
+        const safeTf = isTimeframeSupportedOnMarket(c.tf, sel.marketType) ? c.tf : '1m';
+        return {
+          ...c,
+          symbol: sel.symbol,
+          pair: sel.pair,
+          marketType: sel.marketType,
+          seriesType: sel.seriesType,
+          contractType: sel.contractType,
+          tf: safeTf,
+          offset: 0,
+        };
+      })
+    );
+    showToast(
+      `Loaded ${sel.symbol} (${sel.marketType.toUpperCase()}${sel.seriesType === 'continuous' ? ` · ${sel.contractType}` : ''})`
+    );
+  };
+
+  const handleTfChange = (tfRaw: Timeframe) => {
+    const tf = normalizeTimeframe(tfRaw);
+    setCharts((prev) =>
+      prev.map((c, i) => {
+        if (!sync.timeframe && i !== safeFocusedIdx) return c;
+        const mkt = c.marketType || feedModeToMarketType(feedMode);
+        if (!isTimeframeSupportedOnMarket(tf, mkt)) {
+          showToast(`1s interval is only supported on Binance Spot`);
+          return c;
+        }
+        return { ...c, tf, offset: 0 };
+      })
     );
   };
 
@@ -339,66 +578,114 @@ export default function App() {
     [charts, sync.drawings, showToast]
   );
 
+  const handleRequestMoreHistory = useCallback(
+    async (idx: number) => {
+      const target = charts[idx];
+      if (!target || feedMode === 'synthetic' || feedMode === 'disconnected') return;
+      const effMkt = adapter.getEffectiveMarket(target.marketType);
+      if (effMkt === 'synthetic' || effMkt === 'csv') return;
+
+      const key = seriesKeyOf(
+        effMkt,
+        target.symbol,
+        target.tf,
+        target.seriesType,
+        target.contractType,
+        target.pair
+      );
+      const st = adapter.getSeriesState(key);
+      const oldestTs = st?.baseBars[0]?.t ?? st?.displayBars[0]?.t;
+      if (!oldestTs || st?.loadingMore || st?.hasMoreHistory === false) return;
+
+      const res = await adapter.loadMoreHistory({
+        symbol: target.symbol,
+        tf: target.tf,
+        beforeTimestamp: oldestTs,
+        marketType: target.marketType,
+        seriesType: target.seriesType,
+        contractType: target.contractType,
+        pair: target.pair,
+      });
+
+      if (res.addedDisplayBars > 0) {
+        if (replay.active) {
+          setReplay((prev) => ({ ...prev, idx: prev.idx + res.addedDisplayBars }));
+        }
+        showToast(`Loaded +${res.addedDisplayBars} earlier ${target.tf} bars for ${target.symbol}`);
+      } else if (!res.hasMoreHistory) {
+        showToast(`Reached earliest available exchange history for ${target.symbol}`);
+      }
+    },
+    [adapter, charts, feedMode, replay.active, showToast]
+  );
+
   const handleImportFile = (file: File) => {
     const reader = new FileReader();
     reader.onload = (ev) => {
       try {
         const text = String(ev.target?.result || '').trim();
-        let imported: Bar[] = [];
-        if (text.startsWith('[')) {
-          const parsed = JSON.parse(text) as Record<string, unknown>[];
-          imported = parsed.map((x) => ({
-            t: Number(x.t || Date.parse(String(x.date || x.time || ''))),
-            o: Number(x.o ?? x.open),
-            h: Number(x.h ?? x.high),
-            l: Number(x.l ?? x.low),
-            c: Number(x.c ?? x.close),
-            v: Number(x.v ?? x.volume ?? 0),
-            buyVol: 0,
-            sellVol: 0,
-            delta: 0,
-          }));
-        } else {
-          const lines = text.split(/\r?\n/).filter(Boolean).slice(1);
-          imported = lines
-            .map((ln, idx) => {
-              const p = ln.split(',');
-              return {
-                t: Date.parse(p[0]) || Date.now() - (lines.length - idx) * 3600e3,
-                o: +p[1],
-                h: +p[2],
-                l: +p[3],
-                c: +p[4],
-                v: +(p[5] || 0),
-                buyVol: 0,
-                sellVol: 0,
-                delta: 0,
-              };
-            })
-            .filter((b) => !Number.isNaN(b.c));
-        }
-        if (!imported.length) throw new Error('No valid OHLC rows');
-        adapter.mode = 'synthetic';
-        setFeedMode('synthetic');
-        adapter.customSeries[activeChart.symbol] = imported;
+        const mktHint =
+          activeMarket === 'usdm' || activeMarket === 'coinm' ? activeMarket : 'spot';
+        const imported = adapter.importCsvOrJson(text, activeChart.symbol, mktHint);
+        const unit = imported.some((b) => b.timestampUnit === 'us') ? 'µs→ms' : 'ms';
+        setCharts((prev) =>
+          prev.map((c, i) => (i === safeFocusedIdx ? { ...c, marketType: 'csv', offset: 0 } : c))
+        );
         setDataRevision((r) => r + 1);
-        showToast(`Imported ${imported.length} OHLC bars into ${activeChart.symbol}`);
-      } catch {
-        showToast('Import failed: expected time,open,high,low,close,volume CSV or JSON');
+        showToast(
+          `Imported ${imported.length} OHLCV bars into ${activeChart.symbol} (${unit} timestamps)`
+        );
+      } catch (err) {
+        showToast(
+          err instanceof Error
+            ? `Import failed: ${err.message}`
+            : 'Import failed: expected Binance 12-col CSV or OHLCV CSV/JSON'
+        );
       }
     };
     reader.readAsText(file);
   };
 
-  const handleToggleFeed = () => {
-    const nextMode = feedMode === 'synthetic' ? 'disconnected' : 'synthetic';
+  const handleFeedModeChange = (nextMode: FeedMode) => {
+    if (nextMode === 'disconnected' || nextMode === 'synthetic') {
+      adapter.stopAllStreams();
+    }
     adapter.mode = nextMode;
     setFeedMode(nextMode);
-    showToast(
-      nextMode === 'synthetic'
-        ? 'Switched to Synthetic Research Adapter'
-        : 'Feed disconnected — displaying N/A rather than fabricated data'
+
+    if (nextMode === 'disconnected') {
+      setDataRevision((r) => r + 1);
+      showToast('Feed disconnected — displaying N/A rather than fabricated data');
+      return;
+    }
+
+    const nextMarket = feedModeToMarketType(nextMode);
+    setCharts((prev) =>
+      prev.map((c) => {
+        const mapped = mapSymbolForMarket(c.symbol, nextMarket);
+        const safeTf = isTimeframeSupportedOnMarket(c.tf, nextMarket) ? c.tf : '1m';
+        return {
+          ...c,
+          symbol: mapped.symbol,
+          pair: mapped.pair,
+          marketType: nextMarket,
+          seriesType: 'kline',
+          contractType: 'PERPETUAL',
+          tf: safeTf,
+          offset: 0,
+        };
+      })
     );
+    setDataRevision((r) => r + 1);
+
+    const labelMap: Record<FeedMode, string> = {
+      'binance-spot': 'Binance Spot (Archive + REST + WS)',
+      'binance-usdm': 'Binance USDⓈ-M Futures (Archive + REST + WS)',
+      'binance-coinm': 'Binance COIN-M Futures (Archive + REST + WS)',
+      synthetic: 'Synthetic Research Demo (Explicit Non-Live Simulation)',
+      disconnected: 'Disconnected',
+    };
+    showToast(`Switched feed to ${labelMap[nextMode]}`);
   };
 
   const handleSaveWorkspace = () => {
@@ -430,29 +717,47 @@ export default function App() {
     showToast('Snapshot exported as PNG');
   };
 
+  const activeMeta = adapter.getMeta(
+    activeChart.symbol,
+    activeChart.tf,
+    activeChart.marketType,
+    activeChart.seriesType,
+    activeChart.contractType,
+    activeChart.pair
+  );
+  const catalogSymbols = adapter.getSymbolCatalog(activeMarket).map((s) => s.symbol);
+
   return (
-    <div className="mevo-app">
+    <div className={`mevo-app ${indOpen && aiOpen ? 'ind-with-ai' : ''}`}>
       <TopBar
         activeSymbol={activeChart.symbol}
+        activeMarket={activeMarket}
+        seriesType={activeChart.seriesType}
         feedMode={feedMode}
+        wsConnected={Boolean(activeMeta.wsConnected)}
         replayActive={replay.active}
         bottomCollapsed={bottomCollapsed}
-        rightCollapsed={rightCollapsed}
+        rightCollapsed={rightCollapsed || aiOpen}
         aiOpen={aiOpen}
         insertOpen={insertOpen}
         insertBtnRef={insertBtnRef}
-        onSymbolChange={handleSymbolChange}
+        onOpenSymbolSearch={() => setSymbolModalOpen(true)}
+        onFeedModeChange={handleFeedModeChange}
         onToggleInsert={() => setInsertOpen((v) => !v)}
         onOpenIndicators={() => setIndOpen(true)}
         onToggleReplay={() => {
           setReplay((prev) => {
             const nextActive = !prev.active;
             showToast(nextActive ? 'Replay Mode enabled' : 'Replay Mode exited');
-            return { ...prev, active: nextActive, playing: false, idx: nextActive ? 160 : prev.idx };
+            return {
+              ...prev,
+              active: nextActive,
+              playing: false,
+              idx: nextActive ? Math.max(40, Math.floor(totalReplayBars * 0.7)) : prev.idx,
+            };
           });
         }}
         onImportFile={handleImportFile}
-        onToggleFeed={handleToggleFeed}
         onSaveWorkspace={handleSaveWorkspace}
         onOpenShortcuts={() => setShortcutsOpen(true)}
         onToggleBottom={() => setBottomCollapsed((v) => !v)}
@@ -460,16 +765,26 @@ export default function App() {
           setAiOpen((v) => !v);
           setAiMinimized(false);
         }}
-        onToggleRight={() => setRightCollapsed((v) => !v)}
+        onToggleRight={() => {
+          if (aiOpen) {
+            setAiOpen(false);
+            setAiMinimized(true);
+            setRightCollapsed(false);
+          } else {
+            setRightCollapsed((v) => !v);
+          }
+        }}
       />
 
       <SubBar
         activeTf={activeChart.tf}
+        activeMarket={activeMarket}
         chartType={activeChart.type}
         logScale={activeChart.logScale}
         autoScale={activeChart.autoScale}
         showVP={showVP}
         showSessions={showSessions}
+        showStructure={Boolean(activeChart.showStructure)}
         sync={sync}
         onTfChange={handleTfChange}
         onTypeChange={handleTypeChange}
@@ -487,6 +802,11 @@ export default function App() {
         }
         onToggleVP={() => setShowVP((v) => !v)}
         onToggleSessions={() => setShowSessions((v) => !v)}
+        onToggleStructure={() =>
+          setCharts((prev) =>
+            prev.map((c, i) => (i === safeFocusedIdx ? { ...c, showStructure: !c.showStructure } : c))
+          )
+        }
         onToggleSync={(k) => setSync((prev) => ({ ...prev, [k]: !prev[k] }))}
       />
 
@@ -539,6 +859,9 @@ export default function App() {
             onSharedCrosshair={setSharedCrosshair}
             onPanZoom={handlePanZoom}
             onAddDrawing={handleAddDrawing}
+            onRequestMoreHistory={(idx) => {
+              void handleRequestMoreHistory(idx);
+            }}
           />
 
           <div className={`mevo-replay-bar ${replay.active ? 'show' : ''}`}>
@@ -601,10 +924,12 @@ export default function App() {
           />
         </div>
 
-        <div className="resizer-v" onMouseDown={() => (dragModeRef.current = 'right')} />
+        {!rightCollapsed && !aiOpen && (
+          <div className="resizer-v" onMouseDown={() => (dragModeRef.current = 'right')} />
+        )}
 
         <RightDock
-          collapsed={rightCollapsed}
+          collapsed={rightCollapsed || aiOpen}
           width={rightWidth}
           activeTab={rightTab}
           chart={activeChart}
@@ -613,7 +938,7 @@ export default function App() {
           paperTrades={paperTrades}
           journalNotes={journalNotes}
           onTabChange={setRightTab}
-          onSelectSymbol={handleSymbolChange}
+          onSelectSymbol={(sym) => handleSymbolChange(sym)}
           onDeleteDrawing={(drawIdx) =>
             setCharts((prev) =>
               prev.map((c, i) =>
@@ -716,15 +1041,35 @@ export default function App() {
         onOpenCompare={() => setCompareOpen(true)}
         onSplitWorkspace={() => handleLayoutChange(2)}
         onLoadWorkspace={(ws) => {
-          setCharts(ws.syms.map((s) => makeChart(s, '1h')));
+          const mkt = feedModeToMarketType(feedMode);
+          setCharts(
+            ws.syms.map((s) =>
+              makeChart(s, '1h', {
+                marketType: mkt,
+                pair: s.replace(/_PERP$|_\d+$/, ''),
+              })
+            )
+          );
           setLayout(ws.layout);
           setFocusedIdx(0);
           showToast(`Loaded "${ws.name}"`);
         }}
       />
 
+      <SymbolSelectorModal
+        open={symbolModalOpen}
+        currentSymbol={activeChart.symbol}
+        currentMarket={activeMarket}
+        currentSeriesType={activeChart.seriesType || 'kline'}
+        currentContractType={activeChart.contractType || 'PERPETUAL'}
+        adapter={adapter}
+        onClose={() => setSymbolModalOpen(false)}
+        onSelect={handleSymbolSelect}
+      />
+
       <IndicatorModal
         open={indOpen}
+        aiOpen={aiOpen}
         chart={activeChart}
         onClose={() => setIndOpen(false)}
         onAddIndicator={(indId, keepOpen) => {
@@ -763,8 +1108,8 @@ export default function App() {
             tpl === 'trend'
               ? [
                   { uid: 't1', id: 'ema', period: 20, color: '#2563EB', width: 1.4, visible: true },
-                  { uid: 't2', id: 'sma', period: 50, color: '#7FA8D9', width: 1.3, visible: true },
-                  { uid: 't3', id: 'macd', period: 12, color: '#2EC4B6', width: 1.3, visible: true },
+                  { uid: 't2', id: 'kama', period: 10, color: '#2EC4B6', width: 1.3, visible: true },
+                  { uid: 't3', id: 'macd', period: 12, color: '#60A5FA', width: 1.3, visible: true },
                 ]
               : tpl === 'vol'
                 ? [
@@ -799,10 +1144,9 @@ export default function App() {
           showToast(`Added "${name}"`);
         }}
         onAskAi={(indFullName) => {
-          setIndOpen(false);
           setAiOpen(true);
           setAiMinimized(false);
-          setExternalAiPrompt(`Explain ${indFullName} indicator`);
+          setExternalAiPrompt(`Explain the mathematical formulation, edge cases, and non-repainting validation of ${indFullName}.`);
         }}
       />
 
@@ -810,6 +1154,7 @@ export default function App() {
         open={alertOpen}
         defaultSymbol={activeChart.symbol}
         defaultPrice={activeBars[activeBars.length - 1]?.c ?? null}
+        catalogSymbols={catalogSymbols}
         onClose={() => setAlertOpen(false)}
         onSave={(sym, cond, val, note) => {
           setAlerts((prev) => [
@@ -832,6 +1177,7 @@ export default function App() {
 
       <CompareModal
         open={compareOpen}
+        catalogSymbols={catalogSymbols}
         onClose={() => setCompareOpen(false)}
         onApply={(sym) => {
           setCharts((prev) =>

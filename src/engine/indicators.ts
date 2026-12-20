@@ -1,50 +1,441 @@
-import type { Bar, IndicatorMeta } from '../types/mevo';
+import type { Bar, IndicatorMeta, TpoProfileResult, VolumeProfileBin, VolumeProfileResult } from '../types/mevo';
 import { hashStr, seededRandom } from './marketData';
 
 export const IND_CATALOG: IndicatorMeta[] = [
-  { id: 'ema', name: 'EMA', full: 'Exponential Moving Average', cat: 'Trend', overlay: true, period: 20, color: '#2563EB' },
-  { id: 'sma', name: 'SMA', full: 'Simple Moving Average', cat: 'Trend', overlay: true, period: 50, color: '#7FA8D9' },
-  { id: 'wma', name: 'WMA', full: 'Weighted Moving Average', cat: 'Trend', overlay: true, period: 21, color: '#B48EAD' },
-  { id: 'hma', name: 'HMA', full: 'Hull Moving Average', cat: 'Trend', overlay: true, period: 16, color: '#88C0D0' },
-  { id: 'vwap', name: 'VWAP', full: 'Session VWAP', cat: 'Volume', overlay: true, period: 0, color: '#60A5FA' },
-  { id: 'bb', name: 'Bollinger Bands', full: 'Bollinger Bands (20, 2)', cat: 'Volatility', overlay: true, period: 20, color: '#6380A6' },
-  { id: 'kc', name: 'Keltner Channels', full: 'Keltner Channels (20, 1.5)', cat: 'Volatility', overlay: true, period: 20, color: '#5E9B95' },
-  { id: 'supertrend', name: 'Supertrend', full: 'Supertrend (10, 3)', cat: 'Trend', overlay: true, period: 10, color: '#2EC4B6' },
-  { id: 'ichimoku', name: 'Ichimoku', full: 'Ichimoku Cloud (9,26)', cat: 'Structure', overlay: true, period: 26, color: '#8FBCBB' },
-  { id: 'pivots', name: 'Pivot Points', full: 'Floor Pivot Levels', cat: 'Structure', overlay: true, period: 24, color: '#9AA5B4' },
-  { id: 'rsi', name: 'RSI', full: 'Relative Strength Index', cat: 'Momentum', overlay: false, period: 14, color: '#2563EB' },
-  { id: 'macd', name: 'MACD', full: 'MACD (12, 26, 9)', cat: 'Momentum', overlay: false, period: 12, color: '#2EC4B6' },
-  { id: 'cci', name: 'CCI', full: 'Commodity Channel Index', cat: 'Momentum', overlay: false, period: 20, color: '#A3BE8C' },
-  { id: 'adx', name: 'ADX', full: 'Average Directional Index', cat: 'Trend', overlay: false, period: 14, color: '#E2A856' },
-  { id: 'atr', name: 'ATR', full: 'Average True Range', cat: 'Volatility', overlay: false, period: 14, color: '#B48EAD' },
-  { id: 'stoch', name: 'Stochastic', full: 'Stochastic Oscillator', cat: 'Momentum', overlay: false, period: 14, color: '#7FA8D9' },
-  { id: 'obv', name: 'OBV', full: 'On-Balance Volume', cat: 'Volume', overlay: false, period: 0, color: '#2EC4B6' },
-  { id: 'mfi', name: 'MFI', full: 'Money Flow Index', cat: 'Volume', overlay: false, period: 14, color: '#E05A5A' },
+  {
+    id: 'ema',
+    name: 'EMA',
+    full: 'Exponential Moving Average',
+    cat: 'Trend',
+    overlay: true,
+    period: 20,
+    color: '#2563EB',
+    spec: {
+      formula: 'EMA_t = α · C_t + (1 - α) · EMA_{t-1}, α = 2 / (N + 1)',
+      calculation: 'Seeded cleanly on initial valid window, then recursive exponential weighting with smoothing factor α = 2/(N+1).',
+      parameters: [{ name: 'period', defaultValue: 20, description: 'Lookback smoothing window N >= 2' }],
+      outputs: ['ema'],
+      rendering: 'Continuous price-pane line overlay',
+      historicalBehavior: 'Deterministic recursive decay; no look-ahead bias.',
+      realtimeBehavior: 'Updates on current unclosed close and locks on bar finalize (k.x=true).',
+      errorHandling: 'Returns null while index < period - 1 or input length < period.',
+    },
+  },
+  {
+    id: 'sma',
+    name: 'SMA',
+    full: 'Simple Moving Average',
+    cat: 'Trend',
+    overlay: true,
+    period: 50,
+    color: '#7FA8D9',
+    spec: {
+      formula: 'SMA_t = (1/N) · Σ_{i=0}^{N-1} C_{t-i}',
+      calculation: 'O(n) sliding-window arithmetic mean across last N closes.',
+      parameters: [{ name: 'period', defaultValue: 50, description: 'Window length N >= 2' }],
+      outputs: ['sma'],
+      rendering: 'Continuous price-pane line overlay',
+      historicalBehavior: 'Zero lag compensation; equal weight per bar in window.',
+      realtimeBehavior: 'Recalculates last point from active bar close without mutating past bars.',
+      errorHandling: 'Returns null for indices < period - 1.',
+    },
+  },
+  {
+    id: 'wma',
+    name: 'WMA',
+    full: 'Weighted Moving Average',
+    cat: 'Trend',
+    overlay: true,
+    period: 21,
+    color: '#B48EAD',
+    spec: {
+      formula: 'WMA_t = Σ_{k=1}^{N} k · C_{t-N+k} / (N(N+1)/2)',
+      calculation: 'Linearly increasing weights from oldest (1) to newest (N) close in window.',
+      parameters: [{ name: 'period', defaultValue: 21, description: 'Lookback length N >= 2' }],
+      outputs: ['wma'],
+      rendering: 'Continuous price-pane line overlay',
+      historicalBehavior: 'Finite-impulse response; unaffected by bars older than N.',
+      realtimeBehavior: 'Re-evaluates trailing bar only; non-repainting on closed bars.',
+      errorHandling: 'Returns null while index < period - 1.',
+    },
+  },
+  {
+    id: 'hma',
+    name: 'HMA',
+    full: 'Hull Moving Average',
+    cat: 'Trend',
+    overlay: true,
+    period: 16,
+    color: '#88C0D0',
+    spec: {
+      formula: 'HMA(N) = WMA(2 · WMA(N/2) - WMA(N), floor(sqrt(N)))',
+      calculation: 'Combines fast/slow WMAs to cancel lag, then smooths difference via sqrt(N) WMA.',
+      parameters: [{ name: 'period', defaultValue: 16, description: 'Base period N >= 4' }],
+      outputs: ['hma'],
+      rendering: 'Continuous price-pane line overlay',
+      historicalBehavior: 'Strict causal calculation; may overshoot sharp reversals.',
+      realtimeBehavior: 'Recalculates trailing bar only.',
+      errorHandling: 'Requires N + floor(sqrt(N)) bars before emitting values.',
+    },
+  },
+  {
+    id: 'kama',
+    name: 'KAMA',
+    full: 'Kaufman Adaptive Moving Average',
+    cat: 'Trend',
+    overlay: true,
+    period: 10,
+    color: '#F59E0B',
+    spec: {
+      formula: 'ER = |C_t - C_{t-N}| / Σ|C_i - C_{i-1}|; SC = [ER·(f - s) + s]^2; KAMA_t = KAMA_{t-1} + SC·(C_t - KAMA_{t-1})',
+      calculation: 'Adapts smoothing speed automatically using Efficiency Ratio (ER) between fast EMA(2) and slow EMA(30).',
+      parameters: [{ name: 'period', defaultValue: 10, description: 'Efficiency Ratio window N' }],
+      outputs: ['kama'],
+      rendering: 'Adaptive price-pane trend curve',
+      historicalBehavior: 'Flattens in noise/chop; tracks tight during directional expansion.',
+      realtimeBehavior: 'Updates trailing point monotonically from prior closed KAMA.',
+      errorHandling: 'Guards zero-volatility ER division cleanly (ER = 0 -> slowest smoothing).',
+    },
+  },
+  {
+    id: 'vwap',
+    name: 'VWAP',
+    full: 'Session VWAP (±1σ/±2σ Bands)',
+    cat: 'Volume',
+    overlay: true,
+    period: 0,
+    color: '#60A5FA',
+    spec: {
+      formula: 'VWAP = Σ(TP_i · V_i) / Σ(V_i), reset when UTC date changes; σ = sqrt(Σ V_i (TP_i - VWAP)^2 / Σ V_i)',
+      calculation: 'Resets cumulative price-volume numerator and volume denominator cleanly at 00:00 UTC session boundaries, with volume-weighted standard deviation bands (±1σ, ±2σ).',
+      parameters: [{ name: 'period', defaultValue: 0, description: 'Session-anchored (UTC daily reset)' }],
+      outputs: ['vwap', 'upper1', 'lower1', 'upper2', 'lower2'],
+      rendering: 'Dashed VWAP core with translucent ±1σ / ±2σ institutional execution envelopes',
+      historicalBehavior: 'Session resets prevent cross-day drift error.',
+      realtimeBehavior: 'Accumulates live bar typical price and volume snapshot without double counting.',
+      errorHandling: 'Falls back cleanly to TP when cumulative session volume equals 0.',
+    },
+  },
+  {
+    id: 'avwap',
+    name: 'Anchored VWAP',
+    full: 'Anchored VWAP (Swing Low Anchor)',
+    cat: 'Volume',
+    overlay: true,
+    period: 60,
+    color: '#38BDF8',
+    spec: {
+      formula: 'AVWAP_t = Σ_{i=anchor}^{t} (TP_i · V_i) / Σ_{i=anchor}^{t} V_i',
+      calculation: 'Automatically anchors to the lowest structural low within the lookback window and accumulates volume-weighted fair value forward.',
+      parameters: [{ name: 'period', defaultValue: 60, description: 'Lookback window to locate structural anchor low' }],
+      outputs: ['avwap'],
+      rendering: 'Cyan dotted execution curve starting at anchor bar',
+      historicalBehavior: 'Null prior to anchor index; strictly causal forward accumulation.',
+      realtimeBehavior: 'Re-anchors only if a lower low forms within the lookback window.',
+      errorHandling: 'Handles zero-volume anchor candles cleanly.',
+    },
+  },
+  {
+    id: 'bb',
+    name: 'Bollinger Bands',
+    full: 'Bollinger Bands (20, 2)',
+    cat: 'Volatility',
+    overlay: true,
+    period: 20,
+    color: '#6380A6',
+    spec: {
+      formula: 'Mid = SMA(C, N); Upper/Lower = Mid ± k · sqrt(Σ(C_i - Mid)^2 / N)',
+      calculation: 'Population standard deviation envelope around rolling SMA(N).',
+      parameters: [{ name: 'period', defaultValue: 20, description: 'SMA and σ window N' }],
+      outputs: ['mid', 'up', 'dn'],
+      rendering: 'Upper, midline, and lower price envelopes',
+      historicalBehavior: 'Zero look-ahead bias.',
+      realtimeBehavior: 'Live bar updates envelope width incrementally.',
+      errorHandling: 'Returns null for indices < period - 1.',
+    },
+  },
+  {
+    id: 'kc',
+    name: 'Keltner Channels',
+    full: 'Keltner Channels (20, 1.5)',
+    cat: 'Volatility',
+    overlay: true,
+    period: 20,
+    color: '#5E9B95',
+    spec: {
+      formula: 'Mid = EMA(C, N); Upper/Lower = Mid ± 1.5 · ATR(14)',
+      calculation: 'Wilder ATR envelope centered on EMA(N) for squeeze comparison against Bollinger Bands.',
+      parameters: [{ name: 'period', defaultValue: 20, description: 'Centerline EMA period N' }],
+      outputs: ['mid', 'up', 'dn'],
+      rendering: 'Dashed upper and lower ATR envelopes',
+      historicalBehavior: 'Causal ATR and EMA warmup.',
+      realtimeBehavior: 'Tracks true range expansion on forming bar.',
+      errorHandling: 'Returns null until both EMA(N) and ATR(14) are warmed.',
+    },
+  },
+  {
+    id: 'dc',
+    name: 'Donchian Channels',
+    full: 'Donchian Channels (20)',
+    cat: 'Volatility',
+    overlay: true,
+    period: 20,
+    color: '#818CF8',
+    spec: {
+      formula: 'Upper = max(H_{t-N+1..t}); Lower = min(L_{t-N+1..t}); Mid = (Upper + Lower)/2',
+      calculation: 'Rolling highest high, lowest low, and equilibrium midpoint over N periods.',
+      parameters: [{ name: 'period', defaultValue: 20, description: 'Breakout channel length N' }],
+      outputs: ['upper', 'mid', 'lower'],
+      rendering: 'Stepwise breakout envelope lines on price pane',
+      historicalBehavior: 'Exact window extrema; non-repainting.',
+      realtimeBehavior: 'Updates upper/lower if live candle sets new rolling extreme.',
+      errorHandling: 'Null while index < period - 1.',
+    },
+  },
+  {
+    id: 'supertrend',
+    name: 'Supertrend',
+    full: 'Supertrend (10, 3)',
+    cat: 'Trend',
+    overlay: true,
+    period: 10,
+    color: '#2EC4B6',
+    spec: {
+      formula: 'BasicUp = HL2 + m·ATR(N); BasicDn = HL2 - m·ATR(N); Ratchet bands flip on Close cross',
+      calculation: 'ATR trailing stop ratchet using Wilder ATR(N) and multiplier 3.0.',
+      parameters: [{ name: 'period', defaultValue: 10, description: 'ATR period N' }],
+      outputs: ['st', 'dir'],
+      rendering: 'Bi-color trailing trend step line (teal bullish / coral bearish)',
+      historicalBehavior: 'Strict close-based flip confirmation prevents mid-bar ghost flips after bar close.',
+      realtimeBehavior: 'Trailing flip on unclosed bar can revert until k.x=true bar close.',
+      errorHandling: 'Null during initial ATR warmup.',
+    },
+  },
+  {
+    id: 'ichimoku',
+    name: 'Ichimoku',
+    full: 'Ichimoku Cloud (9, 26, 52)',
+    cat: 'Structure',
+    overlay: true,
+    period: 26,
+    color: '#8FBCBB',
+    spec: {
+      formula: 'Tenkan = midpoint(9), Kijun = midpoint(26), SpanA = (Tenkan+Kijun)/2, SpanB = midpoint(52)',
+      calculation: 'Midpoint equilibrium system visualizing trend balance and dynamic support clouds.',
+      parameters: [{ name: 'period', defaultValue: 26, description: 'Kijun base period' }],
+      outputs: ['conv', 'base', 'spanA', 'spanB'],
+      rendering: 'Conversion/Base lines + translucent SpanA/SpanB cloud fill',
+      historicalBehavior: 'Plotted at exact causal indices to prevent visual forward-shift confusion.',
+      realtimeBehavior: 'Updates equilibrium midpoints on forming highs/lows.',
+      errorHandling: 'Null until each component window warms up.',
+    },
+  },
+  {
+    id: 'pivots',
+    name: 'Pivot Points',
+    full: 'Floor Pivot Levels (PP/R1/S1)',
+    cat: 'Structure',
+    overlay: true,
+    period: 24,
+    color: '#9AA5B4',
+    spec: {
+      formula: 'PP = (H + L + C)/3; R1 = 2·PP - L; S1 = 2·PP - H',
+      calculation: 'Computed over the preceding closed prior block window (non-repainting prior-block range).',
+      parameters: [{ name: 'period', defaultValue: 24, description: 'Prior reference block length' }],
+      outputs: ['pp', 'r1', 's1'],
+      rendering: 'Horizontal dashed structural levels on price pane',
+      historicalBehavior: 'Uses prior completed window rather than forward bars.',
+      realtimeBehavior: 'Static across active block.',
+      errorHandling: 'Requires at least 2 bars.',
+    },
+  },
+  {
+    id: 'structure',
+    name: 'Market Structure',
+    full: 'SMC Structure (BOS / CHoCH / FVG)',
+    cat: 'Structure',
+    overlay: true,
+    period: 3,
+    color: '#F59E0B',
+    spec: {
+      formula: 'Causal Fractal Pivot(L=R=k) confirmed after k closed bars + Close break of prior opposing Swing -> BOS / CHoCH + 3-bar FVG imbalance',
+      calculation: 'Requires R right-side bars strictly before declaring a swing pivot (causal zero-lookahead confirmation). Marks Break of Structure (BOS), Change of Character (CHoCH), and unmitigated Fair Value Gaps.',
+      parameters: [{ name: 'period', defaultValue: 3, description: 'Pivot left/right confirmation radius' }],
+      outputs: ['swings', 'events', 'fvgs'],
+      rendering: 'Canvas structure tags (BOS/CHoCH), broken level segments, and subtle FVG boxes',
+      historicalBehavior: 'Pivot point is confirmed only at bar i+R to guarantee zero future-peek.',
+      realtimeBehavior: 'Evaluated on closed bars up to last completed bar.',
+      errorHandling: 'Requires minimum 2*R+3 bars; skips flat/zero-range FVG noise.',
+    },
+  },
+  {
+    id: 'rsi',
+    name: 'RSI',
+    full: 'Relative Strength Index',
+    cat: 'Momentum',
+    overlay: false,
+    period: 14,
+    color: '#2563EB',
+    spec: {
+      formula: 'RSI = 100 - 100 / (1 + AvgGain_RMA / AvgLoss_RMA)',
+      calculation: 'Wilder smoothed moving average (RMA) of positive vs negative close deltas.',
+      parameters: [{ name: 'period', defaultValue: 14, description: 'Wilder smoothing period N' }],
+      outputs: ['rsi'],
+      rendering: 'Sub-pane oscillator (0–100) with 30/70 reference lines',
+      historicalBehavior: 'Exact Wilder seeding over first N differences.',
+      realtimeBehavior: 'Updates trailing point monotonically from previous closed RMA state.',
+      errorHandling: 'Returns 100 if AvgLoss === 0; 50 if both 0; null while i < N.',
+    },
+  },
+  {
+    id: 'macd',
+    name: 'MACD',
+    full: 'MACD (12, 26, 9)',
+    cat: 'Momentum',
+    overlay: false,
+    period: 12,
+    color: '#2EC4B6',
+    spec: {
+      formula: 'MACD = EMA(12) - EMA(26); Signal = EMA(MACD, 9); Hist = MACD - Signal',
+      calculation: 'Two-speed exponential momentum spread with 9-period signal line and histogram.',
+      parameters: [{ name: 'period', defaultValue: 12, description: 'Fast EMA period (slow=26, signal=9)' }],
+      outputs: ['macd', 'sig', 'hist'],
+      rendering: 'Sub-pane line + signal + histogram bars around zero baseline',
+      historicalBehavior: 'Causal EMA cascade; stabilizes after ~50 bars.',
+      realtimeBehavior: 'Tracks live close momentum.',
+      errorHandling: 'Null during EMA26 & Signal9 warmup.',
+    },
+  },
+  {
+    id: 'cci',
+    name: 'CCI',
+    full: 'Commodity Channel Index',
+    cat: 'Momentum',
+    overlay: false,
+    period: 20,
+    color: '#A3BE8C',
+    spec: {
+      formula: 'CCI = (TP - SMA(TP, N)) / (0.015 · MeanDeviation(TP, N))',
+      calculation: 'Lambert scaling constant 0.015 keeps ~75% of cyclic observations within ±100.',
+      parameters: [{ name: 'period', defaultValue: 20, description: 'Typical price lookback window N' }],
+      outputs: ['cci'],
+      rendering: 'Sub-pane unbounded oscillator (±100 bands)',
+      historicalBehavior: 'Deterministic rolling window.',
+      realtimeBehavior: 'Updates trailing value from live bar typical price.',
+      errorHandling: 'Returns 0 if MeanDeviation === 0.',
+    },
+  },
+  {
+    id: 'adx',
+    name: 'ADX',
+    full: 'Average Directional Index',
+    cat: 'Trend',
+    overlay: false,
+    period: 14,
+    color: '#E2A856',
+    spec: {
+      formula: '+DI = 100·RMA(+DM)/RMA(TR); -DI = 100·RMA(-DM)/RMA(TR); ADX = RMA(100·|+DI - -DI|/(+DI + -DI))',
+      calculation: 'Wilder directional movement smoothing separating trend intensity (ADX) from direction (+DI/-DI).',
+      parameters: [{ name: 'period', defaultValue: 14, description: 'Wilder period N' }],
+      outputs: ['adx', 'pdi', 'mdi'],
+      rendering: 'Sub-pane ADX + teal +DI + coral -DI lines',
+      historicalBehavior: 'Requires 2*N bars for full ADX convergence.',
+      realtimeBehavior: 'Updates from latest True Range and Directional Movement.',
+      errorHandling: 'Guards zero True Range / zero DI sum.',
+    },
+  },
+  {
+    id: 'atr',
+    name: 'ATR',
+    full: 'Average True Range (Wilder)',
+    cat: 'Volatility',
+    overlay: false,
+    period: 14,
+    color: '#B48EAD',
+    spec: {
+      formula: 'TR = max(H - L, |H - C_{t-1}|, |L - C_{t-1}|); ATR_t = (ATR_{t-1}·(N-1) + TR_t)/N',
+      calculation: 'Standard Wilder RMA smoothing of True Range seeded with initial N-bar arithmetic mean.',
+      parameters: [{ name: 'period', defaultValue: 14, description: 'Wilder ATR period N' }],
+      outputs: ['atr'],
+      rendering: 'Sub-pane volatility curve in quote currency units',
+      historicalBehavior: 'Matches TradingView ta.atr() and MetaTrader iATR().',
+      realtimeBehavior: 'Expands immediately if forming bar widens true range.',
+      errorHandling: 'Returns null for i < period - 1.',
+    },
+  },
+  {
+    id: 'stoch',
+    name: 'Stochastic',
+    full: 'Stochastic Oscillator',
+    cat: 'Momentum',
+    overlay: false,
+    period: 14,
+    color: '#7FA8D9',
+    spec: {
+      formula: '%K = 100 · (C - LowestLow(N)) / (HighestHigh(N) - LowestLow(N))',
+      calculation: 'Normalized close placement within rolling N-bar high-low range.',
+      parameters: [{ name: 'period', defaultValue: 14, description: 'Lookback range length N' }],
+      outputs: ['k'],
+      rendering: 'Sub-pane oscillator (0–100)',
+      historicalBehavior: 'Bounded [0, 100].',
+      realtimeBehavior: 'Live price updates %K inside active bar range.',
+      errorHandling: 'Returns 50 if HighestHigh === LowestLow.',
+    },
+  },
+  {
+    id: 'obv',
+    name: 'OBV',
+    full: 'On-Balance Volume',
+    cat: 'Volume',
+    overlay: false,
+    period: 0,
+    color: '#2EC4B6',
+    spec: {
+      formula: 'OBV_t = OBV_{t-1} + sign(C_t - C_{t-1}) · V_t',
+      calculation: 'Cumulative signed volume flow using primary market volume unit.',
+      parameters: [{ name: 'period', defaultValue: 0, description: 'Cumulative series (no window)' }],
+      outputs: ['obv'],
+      rendering: 'Sub-pane cumulative volume trajectory',
+      historicalBehavior: 'Path-dependent cumulative total from start of loaded window.',
+      realtimeBehavior: 'Sign flips cleanly when forming close crosses previous close.',
+      errorHandling: 'Starts at 0 on index 0.',
+    },
+  },
+  {
+    id: 'mfi',
+    name: 'MFI',
+    full: 'Money Flow Index',
+    cat: 'Volume',
+    overlay: false,
+    period: 14,
+    color: '#E05A5A',
+    spec: {
+      formula: 'MF = TP · V; MFI = 100 - 100 / (1 + PosMF(N) / NegMF(N))',
+      calculation: 'Volume-weighted RSI equivalent using typical price direction.',
+      parameters: [{ name: 'period', defaultValue: 14, description: 'Money flow summation window N' }],
+      outputs: ['mfi'],
+      rendering: 'Sub-pane oscillator (0–100)',
+      historicalBehavior: 'Finite rolling window sum.',
+      realtimeBehavior: 'Updates trailing typical price flow.',
+      errorHandling: 'Returns 100 if NegMF === 0.',
+    },
+  },
 ];
 
-export const IND_DESC: Record<string, { tag: string; date: string; desc: string }> = {
-  ema: { tag: 'New', date: 'Built-in', desc: 'Weights recent closes more heavily than older bars to track short- and medium-term trend direction with reduced lag. Often paired with slower SMAs or VWAP for pullback context.' },
-  sma: { tag: 'Built-in', date: 'Built-in', desc: 'Arithmetic average of closing prices over the selected lookback period. Smooths noise to highlight baseline regime bias and dynamic support or resistance.' },
-  wma: { tag: 'Built-in', date: 'Built-in', desc: 'Assigns linearly increasing weights to recent bars so turning points register faster than an equal-weighted moving average.' },
-  hma: { tag: 'Built-in', date: 'Built-in', desc: 'Hull Moving Average minimizes lag while preserving smoothness using weighted moving averages of half and square-root periods.' },
-  vwap: { tag: 'Order flow', date: 'Session', desc: 'Volume-Weighted Average Price tracks the average price weighted by volume across the session, commonly watched as an institutional execution benchmark.' },
-  bb: { tag: 'Built-in', date: 'Volatility', desc: 'Plots upper and lower standard-deviation envelopes around a moving average to visualize volatility expansion, squeezes, and mean-reversion extremes.' },
-  kc: { tag: 'Built-in', date: 'Volatility', desc: 'ATR-based envelopes around an exponential moving average. Comparing Keltner Channels with Bollinger Bands highlights volatility compression.' },
-  supertrend: { tag: 'New', date: 'Trend', desc: 'Trailing ATR-derived trend band designed to distinguish directional expansion from pullbacks across intraday and swing timeframes.' },
-  ichimoku: { tag: 'Built-in', date: 'Structure', desc: 'Displays Conversion and Base equilibrium lines derived from rolling midpoint ranges to frame momentum balance and structural drift.' },
-  pivots: { tag: 'Built-in', date: 'Structure', desc: 'Plots classical floor pivot reference levels (PP, R1, S1) computed from the prior visible range high, low, and close.' },
-  rsi: { tag: 'Built-in', date: 'Momentum', desc: 'Oscillator bounded between 0 and 100 comparing average gains against losses to flag stretched momentum conditions and potential divergences.' },
-  macd: { tag: 'Built-in', date: 'Momentum', desc: 'Measures the spread between 12- and 26-period EMAs with a 9-period signal line and histogram to track momentum acceleration.' },
-  cci: { tag: 'Built-in', date: 'Momentum', desc: 'Measures deviation of typical price from its rolling mean scaled by mean absolute deviation to highlight cyclical extremes.' },
-  adx: { tag: 'Built-in', date: 'Trend', desc: 'Quantifies directional trend strength without specifying direction, helping separate ranging environments from sustained moves.' },
-  atr: { tag: 'Built-in', date: 'Volatility', desc: 'Average True Range captures absolute bar-to-bar volatility including gaps, useful for volatility sizing and regime checks.' },
-  stoch: { tag: 'Built-in', date: 'Momentum', desc: 'Positions the latest close relative to the high-low range over the lookback window to identify upper/lower range pressure.' },
-  obv: { tag: 'Order flow', date: 'Volume', desc: 'Running cumulative volume total adding volume on up-closes and subtracting on down-closes to assess buying vs. selling participation.' },
-  mfi: { tag: 'Order flow', date: 'Volume', desc: 'Volume-weighted momentum oscillator (0–100) combining typical price direction with traded volume.' },
-};
+export const IND_DESC: Record<string, { tag: string; date: string; desc: string }> = Object.fromEntries(
+  IND_CATALOG.map((m) => [
+    m.id,
+    {
+      tag: m.cat === 'Volume' ? 'Order flow' : m.cat,
+      date: m.period === 0 ? 'Session' : 'Built-in',
+      desc: m.spec?.calculation || m.full,
+    },
+  ])
+);
 
 export function calcSMA(arr: number[], p: number): (number | null)[] {
   const out: (number | null)[] = new Array(arr.length).fill(null);
+  if (p < 1 || arr.length < p) return out;
   let sum = 0;
   for (let i = 0; i < arr.length; i++) {
     sum += arr[i];
@@ -56,19 +447,32 @@ export function calcSMA(arr: number[], p: number): (number | null)[] {
 
 export function calcEMA(arr: (number | null)[], p: number): (number | null)[] {
   const out: (number | null)[] = new Array(arr.length).fill(null);
+  if (p < 1 || arr.length === 0) return out;
   const k = 2 / (p + 1);
+  let seedSum = 0;
+  let seedCount = 0;
   let prev: number | null = null;
   for (let i = 0; i < arr.length; i++) {
     const val = arr[i];
-    if (val == null) continue;
-    prev = prev == null ? val : val * k + prev * (1 - k);
-    if (i >= p - 1) out[i] = prev;
+    if (val == null || !Number.isFinite(val)) continue;
+    if (prev == null) {
+      seedSum += val;
+      seedCount++;
+      if (seedCount === p) {
+        prev = seedSum / p;
+        out[i] = prev;
+      }
+    } else {
+      prev = val * k + prev * (1 - k);
+      out[i] = prev;
+    }
   }
   return out;
 }
 
 export function calcWMA(arr: number[], p: number): (number | null)[] {
   const out: (number | null)[] = new Array(arr.length).fill(null);
+  if (p < 1 || arr.length < p) return out;
   const denom = (p * (p + 1)) / 2;
   for (let i = p - 1; i < arr.length; i++) {
     let s = 0;
@@ -79,15 +483,16 @@ export function calcWMA(arr: number[], p: number): (number | null)[] {
 }
 
 export function calcHMA(arr: number[], p: number): (number | null)[] {
+  const out: (number | null)[] = new Array(arr.length).fill(null);
+  if (p < 2 || arr.length < p) return out;
   const half = Math.max(1, Math.floor(p / 2));
   const sq = Math.max(1, Math.floor(Math.sqrt(p)));
   const w1 = calcWMA(arr, half);
   const w2 = calcWMA(arr, p);
   const diff = arr.map((_, i) => (w1[i] != null && w2[i] != null ? 2 * w1[i]! - w2[i]! : null));
-  const out: (number | null)[] = new Array(arr.length).fill(null);
   const denom = (sq * (sq + 1)) / 2;
   for (let i = 0; i < diff.length; i++) {
-    if (i < p + sq) continue;
+    if (i < p + sq - 2) continue;
     let ok = true;
     let s = 0;
     for (let j = 0; j < sq; j++) {
@@ -103,17 +508,56 @@ export function calcHMA(arr: number[], p: number): (number | null)[] {
   return out;
 }
 
+export function calcKAMA(closes: number[], erPeriod = 10, fast = 2, slow = 30): (number | null)[] {
+  const out: (number | null)[] = new Array(closes.length).fill(null);
+  if (closes.length <= erPeriod || erPeriod < 1) return out;
+  const fastSC = 2 / (fast + 1);
+  const slowSC = 2 / (slow + 1);
+  let prev = closes[erPeriod - 1];
+  out[erPeriod - 1] = prev;
+  for (let i = erPeriod; i < closes.length; i++) {
+    const change = Math.abs(closes[i] - closes[i - erPeriod]);
+    let volatility = 0;
+    for (let j = i - erPeriod + 1; j <= i; j++) {
+      volatility += Math.abs(closes[j] - closes[j - 1]);
+    }
+    const er = volatility > 0 ? change / volatility : 0;
+    const sc = Math.pow(er * (fastSC - slowSC) + slowSC, 2);
+    prev = prev + sc * (closes[i] - prev);
+    out[i] = prev;
+  }
+  return out;
+}
+
+/**
+ * Standard Wilder's Average True Range (RMA smoothing seeded by initial SMA of TR).
+ */
 export function calcATR(bars: Bar[], p = 14): (number | null)[] {
-  const tr = bars.map((b, i) => {
-    if (i === 0) return b.h - b.l;
-    const pc = bars[i - 1].c;
-    return Math.max(b.h - b.l, Math.abs(b.h - pc), Math.abs(b.l - pc));
-  });
-  return calcEMA(tr, p);
+  const out: (number | null)[] = new Array(bars.length).fill(null);
+  if (p < 1 || bars.length < p) return out;
+  const tr: number[] = new Array(bars.length);
+  for (let i = 0; i < bars.length; i++) {
+    if (i === 0) {
+      tr[i] = bars[i].h - bars[i].l;
+    } else {
+      const pc = bars[i - 1].c;
+      tr[i] = Math.max(bars[i].h - bars[i].l, Math.abs(bars[i].h - pc), Math.abs(bars[i].l - pc));
+    }
+  }
+  let sum = 0;
+  for (let i = 0; i < p; i++) sum += tr[i];
+  let prev = sum / p;
+  out[p - 1] = prev;
+  for (let i = p; i < bars.length; i++) {
+    prev = (prev * (p - 1) + tr[i]) / p;
+    out[i] = prev;
+  }
+  return out;
 }
 
 export function calcRSI(closes: number[], p = 14): (number | null)[] {
   const out: (number | null)[] = new Array(closes.length).fill(null);
+  if (p < 1 || closes.length <= p) return out;
   let ag = 0;
   let al = 0;
   for (let i = 1; i < closes.length; i++) {
@@ -126,26 +570,85 @@ export function calcRSI(closes: number[], p = 14): (number | null)[] {
       if (i === p) {
         ag /= p;
         al /= p;
-        out[i] = al === 0 ? 100 : 100 - 100 / (1 + ag / al);
+        out[i] = al === 0 ? (ag === 0 ? 50 : 100) : 100 - 100 / (1 + ag / al);
       }
     } else {
       ag = (ag * (p - 1) + g) / p;
       al = (al * (p - 1) + l) / p;
-      out[i] = al === 0 ? 100 : 100 - 100 / (1 + ag / al);
+      out[i] = al === 0 ? (ag === 0 ? 50 : 100) : 100 - 100 / (1 + ag / al);
     }
   }
   return out;
 }
 
+export interface SessionVWAPResult {
+  vwap: number[];
+  upper1: number[];
+  lower1: number[];
+  upper2: number[];
+  lower2: number[];
+}
+
+/**
+ * Institutional Session VWAP with strict 00:00 UTC session boundary resets
+ * and volume-weighted ±1σ / ±2σ standard deviation bands.
+ */
+export function calcSessionVWAP(bars: Bar[]): SessionVWAPResult {
+  const vwap: number[] = [];
+  const upper1: number[] = [];
+  const lower1: number[] = [];
+  const upper2: number[] = [];
+  const lower2: number[] = [];
+
+  let pv = 0;
+  let pv2 = 0;
+  let vv = 0;
+  let currentDayKey: number | null = null;
+
+  for (let i = 0; i < bars.length; i++) {
+    const b = bars[i];
+    const dayKey = Math.floor(b.t / 86_400_000);
+    if (currentDayKey === null || dayKey !== currentDayKey) {
+      pv = 0;
+      pv2 = 0;
+      vv = 0;
+      currentDayKey = dayKey;
+    }
+    const tp = (b.h + b.l + b.c) / 3;
+    const vol = Math.max(0, b.v);
+    pv += tp * vol;
+    pv2 += tp * tp * vol;
+    vv += vol;
+    const v = vv > 0 ? pv / vv : tp;
+    const variance = vv > 0 ? Math.max(0, pv2 / vv - v * v) : 0;
+    const stdev = Math.sqrt(variance);
+    vwap.push(v);
+    upper1.push(v + stdev);
+    lower1.push(v - stdev);
+    upper2.push(v + stdev * 2);
+    lower2.push(v - stdev * 2);
+  }
+
+  return { vwap, upper1, lower1, upper2, lower2 };
+}
+
 export function calcVWAP(bars: Bar[]): number[] {
+  return calcSessionVWAP(bars).vwap;
+}
+
+export function calcAnchoredVWAP(bars: Bar[], anchorIdx: number): (number | null)[] {
+  const out: (number | null)[] = new Array(bars.length).fill(null);
+  if (!bars.length || anchorIdx < 0 || anchorIdx >= bars.length) return out;
   let pv = 0;
   let vv = 0;
-  return bars.map((b) => {
-    const tp = (b.h + b.l + b.c) / 3;
-    pv += tp * b.v;
-    vv += b.v;
-    return vv > 0 ? pv / vv : tp;
-  });
+  for (let i = anchorIdx; i < bars.length; i++) {
+    const tp = (bars[i].h + bars[i].l + bars[i].c) / 3;
+    const vol = Math.max(0, bars[i].v);
+    pv += tp * vol;
+    vv += vol;
+    out[i] = vv > 0 ? pv / vv : tp;
+  }
+  return out;
 }
 
 export function calcBB(closes: number[], p = 20, mult = 2) {
@@ -153,6 +656,7 @@ export function calcBB(closes: number[], p = 20, mult = 2) {
   const up: (number | null)[] = new Array(closes.length).fill(null);
   const dn: (number | null)[] = new Array(closes.length).fill(null);
   for (let i = p - 1; i < closes.length; i++) {
+    if (mid[i] == null) continue;
     let s = 0;
     for (let j = i - p + 1; j <= i; j++) s += Math.pow(closes[j] - mid[i]!, 2);
     const sd = Math.sqrt(s / p);
@@ -160,6 +664,25 @@ export function calcBB(closes: number[], p = 20, mult = 2) {
     dn[i] = mid[i]! - sd * mult;
   }
   return { mid, up, dn };
+}
+
+export function calcDonchian(bars: Bar[], p = 20) {
+  const upper: (number | null)[] = new Array(bars.length).fill(null);
+  const lower: (number | null)[] = new Array(bars.length).fill(null);
+  const mid: (number | null)[] = new Array(bars.length).fill(null);
+  if (p < 1 || bars.length < p) return { upper, mid, lower };
+  for (let i = p - 1; i < bars.length; i++) {
+    let hh = -Infinity;
+    let ll = Infinity;
+    for (let j = i - p + 1; j <= i; j++) {
+      if (bars[j].h > hh) hh = bars[j].h;
+      if (bars[j].l < ll) ll = bars[j].l;
+    }
+    upper[i] = hh;
+    lower[i] = ll;
+    mid[i] = (hh + ll) / 2;
+  }
+  return { upper, mid, lower };
 }
 
 export function calcMACD(closes: number[]) {
@@ -172,6 +695,7 @@ export function calcMACD(closes: number[]) {
 }
 
 export function calcOBV(bars: Bar[]): number[] {
+  if (!bars.length) return [];
   const out = [0];
   for (let i = 1; i < bars.length; i++) {
     out.push(out[i - 1] + (bars[i].c > bars[i - 1].c ? bars[i].v : bars[i].c < bars[i - 1].c ? -bars[i].v : 0));
@@ -217,6 +741,248 @@ export function calcMFI(bars: Bar[], p = 14): (number | null)[] {
     }
     return neg === 0 ? 100 : 100 - 100 / (1 + pos / neg);
   });
+}
+
+/**
+ * Correct institutional Volume Profile:
+ * Distributes each candle's volume across price bins intersecting its [low, high] range
+ * proportionally to price overlap (never assigns 100% solely to close),
+ * and computes POC, Value Area High (VAH), and Value Area Low (VAL) covering 70% of volume.
+ */
+export function calcVolumeProfile(
+  bars: Bar[],
+  numBins = 24,
+  valueAreaPct = 0.7,
+  rangeMin?: number,
+  rangeMax?: number
+): VolumeProfileResult | null {
+  if (!bars.length || numBins < 2) return null;
+
+  let lo = rangeMin ?? Infinity;
+  let hi = rangeMax ?? -Infinity;
+  if (rangeMin == null || rangeMax == null) {
+    for (const b of bars) {
+      if (b.l < lo) lo = b.l;
+      if (b.h > hi) hi = b.h;
+    }
+  }
+  if (!Number.isFinite(lo) || !Number.isFinite(hi)) return null;
+  if (hi <= lo) hi = lo + Math.max(1e-6, Math.abs(lo) * 0.001);
+
+  const binSize = (hi - lo) / numBins;
+  const bins: VolumeProfileBin[] = Array.from({ length: numBins }, (_, i) => {
+    const bLow = lo + i * binSize;
+    const bHigh = bLow + binSize;
+    return {
+      low: bLow,
+      high: bHigh,
+      mid: (bLow + bHigh) / 2,
+      totalVolume: 0,
+      buyVolume: 0,
+      sellVolume: 0,
+    };
+  });
+
+  let totalVolume = 0;
+  for (const b of bars) {
+    const vol = Math.max(0, b.v);
+    if (vol <= 0) continue;
+    totalVolume += vol;
+    const buy = b.buyVol != null && b.buyVol > 0 ? Math.min(vol, b.buyVol) : b.c >= b.o ? vol * 0.58 : vol * 0.42;
+    const sell = Math.max(0, vol - buy);
+
+    const barLow = Math.max(lo, Math.min(hi, b.l));
+    const barHigh = Math.max(lo, Math.min(hi, b.h));
+    const span = barHigh - barLow;
+
+    if (span <= 1e-12) {
+      const idx = Math.max(0, Math.min(numBins - 1, Math.floor(((barLow - lo) / (hi - lo)) * numBins)));
+      bins[idx].totalVolume += vol;
+      bins[idx].buyVolume += buy;
+      bins[idx].sellVolume += sell;
+      continue;
+    }
+
+    const startBin = Math.max(0, Math.floor((barLow - lo) / binSize));
+    const endBin = Math.min(numBins - 1, Math.floor((barHigh - lo) / binSize));
+
+    let overlapSum = 0;
+    const overlaps: number[] = [];
+    for (let bi = startBin; bi <= endBin; bi++) {
+      const ovLow = Math.max(barLow, bins[bi].low);
+      const ovHigh = Math.min(barHigh, bins[bi].high);
+      const ov = Math.max(0, ovHigh - ovLow);
+      overlaps.push(ov);
+      overlapSum += ov;
+    }
+
+    if (overlapSum <= 0) {
+      const idx = Math.max(0, Math.min(numBins - 1, Math.floor(((b.c - lo) / (hi - lo)) * numBins)));
+      bins[idx].totalVolume += vol;
+      bins[idx].buyVolume += buy;
+      bins[idx].sellVolume += sell;
+    } else {
+      for (let k = 0; k < overlaps.length; k++) {
+        const w = overlaps[k] / overlapSum;
+        const bi = startBin + k;
+        bins[bi].totalVolume += vol * w;
+        bins[bi].buyVolume += buy * w;
+        bins[bi].sellVolume += sell * w;
+      }
+    }
+  }
+
+  let pocIdx = 0;
+  for (let i = 1; i < bins.length; i++) {
+    if (bins[i].totalVolume > bins[pocIdx].totalVolume) pocIdx = i;
+  }
+
+  // Value Area expansion from POC (70% standard CME TPO/VP rule)
+  const targetVaVol = totalVolume * valueAreaPct;
+  let vaLowIdx = pocIdx;
+  let vaHighIdx = pocIdx;
+  let vaVol = bins[pocIdx].totalVolume;
+
+  while (vaVol < targetVaVol && (vaLowIdx > 0 || vaHighIdx < numBins - 1)) {
+    const downVol = vaLowIdx > 0 ? bins[vaLowIdx - 1].totalVolume : -1;
+    const upVol = vaHighIdx < numBins - 1 ? bins[vaHighIdx + 1].totalVolume : -1;
+    if (upVol >= downVol && vaHighIdx < numBins - 1) {
+      vaHighIdx++;
+      vaVol += bins[vaHighIdx].totalVolume;
+    } else if (vaLowIdx > 0) {
+      vaLowIdx--;
+      vaVol += bins[vaLowIdx].totalVolume;
+    } else {
+      break;
+    }
+  }
+
+  return {
+    bins,
+    poc: bins[pocIdx].mid,
+    vah: bins[vaHighIdx].high,
+    val: bins[vaLowIdx].low,
+    totalVolume,
+    valueAreaVolume: vaVol,
+    distributionMethod: 'range-weighted',
+  };
+}
+
+/**
+ * CME-aligned Market Profile / TPO (Time Price Opportunity) calculator:
+ * Groups latest UTC session bars into sequential 30-minute TPO brackets (A, B, C...),
+ * derives Initial Balance (first 2 brackets), TPO POC/VAH/VAL (70% VA), Range Extension,
+ * Single Prints, and Auction Market Theory balance/imbalance classification.
+ */
+export function calcTpoMarketProfile(bars: Bar[], numBins = 24): TpoProfileResult | null {
+  if (bars.length < 3 || numBins < 4) return null;
+  const latestDayKey = Math.floor(bars[bars.length - 1].t / 86_400_000);
+  const sessionStartMs = latestDayKey * 86_400_000;
+  let sessionBars = bars.filter((b) => Math.floor(b.t / 86_400_000) === latestDayKey);
+  if (sessionBars.length < 3) {
+    sessionBars = bars.slice(-Math.min(bars.length, 48));
+  }
+
+  let lo = Infinity;
+  let hi = -Infinity;
+  for (const b of sessionBars) {
+    if (b.l < lo) lo = b.l;
+    if (b.h > hi) hi = b.h;
+  }
+  if (!Number.isFinite(lo) || !Number.isFinite(hi)) return null;
+  if (hi <= lo) hi = lo + Math.max(1e-6, Math.abs(lo) * 0.001);
+
+  const binSize = (hi - lo) / numBins;
+  const binTpoSets: Array<Set<number>> = Array.from({ length: numBins }, () => new Set<number>());
+  const bracketHighs = new Map<number, number>();
+  const bracketLows = new Map<number, number>();
+
+  const firstT = sessionBars[0].t;
+  for (const b of sessionBars) {
+    const bracket = Math.floor((b.t - firstT) / 1_800_000);
+    bracketHighs.set(bracket, Math.max(bracketHighs.get(bracket) ?? -Infinity, b.h));
+    bracketLows.set(bracket, Math.min(bracketLows.get(bracket) ?? Infinity, b.l));
+
+    for (let i = 0; i < numBins; i++) {
+      const bLo = lo + i * binSize;
+      const bHi = bLo + binSize;
+      if (b.h >= bLo && b.l <= bHi) {
+        binTpoSets[i].add(bracket);
+      }
+    }
+  }
+
+  const orderedBrackets = Array.from(bracketHighs.keys()).sort((a, b) => a - b);
+  const ibBrackets = orderedBrackets.slice(0, Math.min(2, orderedBrackets.length));
+  const ibHigh = Math.max(...ibBrackets.map((k) => bracketHighs.get(k)!));
+  const ibLow = Math.min(...ibBrackets.map((k) => bracketLows.get(k)!));
+
+  const postIb = orderedBrackets.slice(ibBrackets.length);
+  const postMax = postIb.length ? Math.max(...postIb.map((k) => bracketHighs.get(k)!)) : ibHigh;
+  const postMin = postIb.length ? Math.min(...postIb.map((k) => bracketLows.get(k)!)) : ibLow;
+  const extUp = postMax > ibHigh;
+  const extDown = postMin < ibLow;
+  const rangeExtension: TpoProfileResult['rangeExtension'] =
+    extUp && extDown ? 'BOTH' : extUp ? 'UP' : extDown ? 'DOWN' : 'NONE';
+
+  const counts = binTpoSets.map((s) => s.size);
+  const totalTpos = counts.reduce((s, c) => s + c, 0);
+  if (totalTpos === 0) return null;
+
+  let pocIdx = 0;
+  for (let i = 1; i < counts.length; i++) {
+    if (counts[i] > counts[pocIdx]) pocIdx = i;
+  }
+
+  const targetVa = totalTpos * 0.7;
+  let vaLo = pocIdx;
+  let vaHi = pocIdx;
+  let vaCount = counts[pocIdx];
+  while (vaCount < targetVa && (vaLo > 0 || vaHi < numBins - 1)) {
+    const dn = vaLo > 0 ? counts[vaLo - 1] : -1;
+    const up = vaHi < numBins - 1 ? counts[vaHi + 1] : -1;
+    if (up >= dn && vaHi < numBins - 1) {
+      vaHi++;
+      vaCount += counts[vaHi];
+    } else if (vaLo > 0) {
+      vaLo--;
+      vaCount += counts[vaLo];
+    } else {
+      break;
+    }
+  }
+
+  const tpoPoc = lo + (pocIdx + 0.5) * binSize;
+  const tpoVah = lo + (vaHi + 1) * binSize;
+  const tpoVal = lo + vaLo * binSize;
+
+  let singlePrintCount = 0;
+  for (let i = 1; i < counts.length - 1; i++) {
+    if (counts[i] === 1 && counts[i - 1] >= 1 && counts[i + 1] >= 1) {
+      singlePrintCount++;
+    }
+  }
+
+  const lastC = sessionBars[sessionBars.length - 1].c;
+  const amtState: TpoProfileResult['amtState'] =
+    lastC > tpoVah && extUp
+      ? 'IMBALANCED_TREND_UP'
+      : lastC < tpoVal && extDown
+        ? 'IMBALANCED_TREND_DOWN'
+        : 'BALANCED_ROTATION';
+
+  return {
+    sessionStartMs,
+    ibHigh,
+    ibLow,
+    tpoPoc,
+    tpoVah,
+    tpoVal,
+    rangeExtension,
+    amtState,
+    singlePrintCount,
+    bracketCount: orderedBrackets.length,
+  };
 }
 
 export function calcHeikinAshi(bars: Bar[]): Bar[] {
@@ -389,7 +1155,7 @@ export function drawIndPreview(canvas: HTMLCanvasElement | null, id: string): vo
   let p = 50;
   for (let i = 0; i < n; i++) {
     const o = p;
-    const d = (rng() - 0.46) * 5.2 + (id === 'supertrend' || id === 'ema' ? 0.55 : 0);
+    const d = (rng() - 0.46) * 5.2 + (id === 'supertrend' || id === 'ema' || id === 'kama' ? 0.55 : 0);
     const c = o + d;
     const hi = Math.max(o, c) + rng() * 2.4;
     const lo = Math.min(o, c) - rng() * 2.4;
@@ -435,15 +1201,15 @@ export function drawIndPreview(canvas: HTMLCanvasElement | null, id: string): vo
 
   const closes = bars.map((b) => b.c);
   if (meta.overlay) {
-    if (id === 'bb' || id === 'kc') {
+    if (id === 'bb' || id === 'kc' || id === 'dc') {
       const sm = closes.map((_, i) => closes.slice(Math.max(0, i - 5), i + 1).reduce((a, c) => a + c, 0) / Math.min(i + 1, 6));
       drawCurve(sm, meta.color, 1, [3, 2]);
       drawCurve(sm.map((v) => v + 4.8), meta.color, 1.3);
       drawCurve(sm.map((v) => v - 4.8), meta.color, 1.3);
-    } else if (id === 'pivots') {
+    } else if (id === 'pivots' || id === 'structure') {
       [min + (max - min) * 0.72, min + (max - min) * 0.5, min + (max - min) * 0.28].forEach((lv, k) => {
         ctx.save();
-        ctx.strokeStyle = k === 1 ? '#2563EB' : k === 0 ? '#E05A5A' : '#2EC4B6';
+        ctx.strokeStyle = k === 1 ? '#F59E0B' : k === 0 ? '#E05A5A' : '#2EC4B6';
         ctx.setLineDash([4, 3]);
         ctx.beginPath();
         ctx.moveTo(8, toY(lv));
@@ -460,7 +1226,7 @@ export function drawIndPreview(canvas: HTMLCanvasElement | null, id: string): vo
       drawCurve(bars.map((b) => (b.h + b.l) / 2 - 3.6), '#2EC4B6', 1.7);
     } else {
       const ma = closes.map((_, i) => closes.slice(Math.max(0, i - 5), i + 1).reduce((a, c) => a + c, 0) / Math.min(i + 1, 6));
-      drawCurve(ma, meta.color, 1.7, id === 'vwap' ? [4, 2] : null);
+      drawCurve(ma, meta.color, 1.7, id === 'vwap' || id === 'avwap' ? [4, 2] : null);
     }
   } else {
     const top = mainH + 5;

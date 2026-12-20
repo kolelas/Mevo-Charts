@@ -1,13 +1,20 @@
 import React, { useEffect, useState } from 'react';
-import type { ChartType, SyncState, Timeframe } from '../types/mevo';
+import {
+  ALL_TIMEFRAMES,
+  CUSTOM_RESAMPLED_TIMEFRAMES,
+  PRIMARY_UI_TIMEFRAMES,
+} from '../engine/timeframes';
+import type { ChartType, MarketType, SyncState, Timeframe } from '../types/mevo';
 
 interface SubBarProps {
   activeTf: Timeframe;
+  activeMarket: MarketType;
   chartType: ChartType;
   logScale: boolean;
   autoScale: boolean;
   showVP: boolean;
   showSessions: boolean;
+  showStructure: boolean;
   sync: SyncState;
   onTfChange: (tf: Timeframe) => void;
   onTypeChange: (type: ChartType) => void;
@@ -15,10 +22,9 @@ interface SubBarProps {
   onResetAutoScale: () => void;
   onToggleVP: () => void;
   onToggleSessions: () => void;
+  onToggleStructure: () => void;
   onToggleSync: (key: keyof SyncState) => void;
 }
-
-const TIMEFRAMES: Timeframe[] = ['1m', '5m', '15m', '1h', '4h', '1D', '1W'];
 
 const UtcClock: React.FC = () => {
   const [clock, setClock] = useState(() => 'UTC ' + new Date().toISOString().slice(11, 19));
@@ -37,11 +43,13 @@ const UtcClock: React.FC = () => {
 
 export const SubBar: React.FC<SubBarProps> = ({
   activeTf,
+  activeMarket,
   chartType,
   logScale,
   autoScale,
   showVP,
   showSessions,
+  showStructure,
   sync,
   onTfChange,
   onTypeChange,
@@ -49,15 +57,18 @@ export const SubBar: React.FC<SubBarProps> = ({
   onResetAutoScale,
   onToggleVP,
   onToggleSessions,
+  onToggleStructure,
   onToggleSync,
 }) => {
+  const isResampledActive = CUSTOM_RESAMPLED_TIMEFRAMES.includes(activeTf);
+
   return (
     <div className="mevo-subbar">
       <div className="tb-group">
         <span className="muted" style={{ fontSize: 10, marginRight: 2 }}>
           TF
         </span>
-        {TIMEFRAMES.map((tf) => (
+        {PRIMARY_UI_TIMEFRAMES.map((tf) => (
           <button
             key={tf}
             className={`tf-pill ${activeTf === tf ? 'active' : ''}`}
@@ -66,6 +77,29 @@ export const SubBar: React.FC<SubBarProps> = ({
             {tf}
           </button>
         ))}
+        <select
+          value={activeTf}
+          onChange={(e) => onTfChange(e.target.value as Timeframe)}
+          title="All Binance Native & Custom Resampled Timeframes"
+          style={{ fontFamily: 'var(--font-mono)', fontSize: 10.5 }}
+        >
+          {ALL_TIMEFRAMES.map((tf) => {
+            const spotOnlyDisabled = tf === '1s' && activeMarket !== 'spot';
+            const resampled = CUSTOM_RESAMPLED_TIMEFRAMES.includes(tf);
+            return (
+              <option key={tf} value={tf} disabled={spotOnlyDisabled}>
+                {tf}
+                {resampled ? ' (RESAMPLED)' : ''}
+                {tf === '1s' ? ' (SPOT)' : ''}
+              </option>
+            );
+          })}
+        </select>
+        {isResampledActive && (
+          <span className="na-badge" title="Deterministically aggregated from Binance base candles">
+            RESAMPLED
+          </span>
+        )}
         <div className="divider-v" />
         <select
           value={chartType}
@@ -88,11 +122,14 @@ export const SubBar: React.FC<SubBarProps> = ({
         <button className={autoScale ? 'active' : ''} onClick={onResetAutoScale} title="Auto Scale">
           Auto
         </button>
-        <button className={showVP ? 'active' : ''} onClick={onToggleVP} title="Toggle Right-Edge Volume Profile">
+        <button className={showVP ? 'active' : ''} onClick={onToggleVP} title="Toggle Range-Weighted Volume Profile + POC/VAH/VAL">
           VP
         </button>
-        <button className={showSessions ? 'active' : ''} onClick={onToggleSessions} title="Toggle Session Markers">
+        <button className={showSessions ? 'active' : ''} onClick={onToggleSessions} title="Toggle UTC Session Boundaries">
           Sessions
+        </button>
+        <button className={showStructure ? 'active' : ''} onClick={onToggleStructure} title="Toggle Causal Market Structure (BOS / CHoCH / FVG)">
+          SMC
         </button>
       </div>
 
