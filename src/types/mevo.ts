@@ -211,6 +211,12 @@ export interface IndicatorConfig {
   width: number;
   visible: boolean;
   params?: Record<string, number | string | boolean>;
+  kind?: 'builtin' | 'mevo-script';
+  scriptId?: string;
+  scriptName?: string;
+  scriptSource?: string;
+  scriptLangVersion?: string;
+  scriptOverlay?: boolean;
 }
 
 export interface IndicatorEngineeringSpec {
@@ -292,6 +298,8 @@ export interface ChartConfig {
   offset: number;
   compareSym: string | null;
   showStructure?: boolean;
+  showFootprint?: boolean;
+  footprintSettings?: Partial<FootprintSettings>;
   appearance?: Partial<ChartAppearancePrefs>;
   indicators: IndicatorConfig[];
   drawings: DrawingObject[];
@@ -449,6 +457,8 @@ export interface SerializedChartConfig {
   offset: number;
   compareSym: string | null;
   showStructure: boolean;
+  showFootprint?: boolean;
+  footprintSettings?: Partial<FootprintSettings>;
   appearance?: Partial<ChartAppearancePrefs>;
   indicators: IndicatorConfig[];
   drawings: DrawingObject[];
@@ -899,3 +909,334 @@ export interface QuantAnalysisReport {
   specialists: SpecialistAgentReport[];
   validationChallenges: string[];
 }
+
+// ============================================================
+// Batch 2: Institutional Order Flow, Footprint, DOM & Liquidity Types
+// ============================================================
+
+export type OrderFlowConnectionState =
+  | 'live-sync'
+  | 'historical'
+  | 'incomplete'
+  | 'reconnecting'
+  | 'stale'
+  | 'synthetic'
+  | 'unsupported';
+
+export interface OrderFlowDataQuality {
+  exchange: string;
+  marketType: MarketType;
+  symbol: string;
+  dataSource: string;
+  eventTimeMs: number | null;
+  receiptTimeMs: number | null;
+  classification: 'historical' | 'live' | 'mixed' | 'synthetic' | 'unavailable';
+  aggregationMethod: string;
+  completeness: 'complete' | 'partial' | 'incomplete' | 'unavailable';
+  coveragePct?: number | null;
+  lastUpdateMs: number | null;
+  connectionState: OrderFlowConnectionState;
+  isSynthetic: boolean;
+  notes: string[];
+}
+
+export interface NormalizedTrade {
+  id: number;
+  firstTradeId?: number;
+  lastTradeId?: number;
+  symbol: string;
+  marketType: MarketType;
+  exchange: string;
+  price: number;
+  qty: number;
+  quoteValue: number;
+  eventTimeMs: number;
+  receiptTimeMs: number;
+  /** buyerIsMaker=true => Seller-initiated ('SELL'); buyerIsMaker=false => Buyer-initiated ('BUY') */
+  aggressorSide: 'BUY' | 'SELL';
+  buyerIsMaker: boolean;
+  source: 'binance-aggtrades-rest' | 'binance-aggtrades-ws' | 'synthetic-demo';
+  isSynthetic: boolean;
+}
+
+export type FootprintMode = 'bid-ask' | 'bid-ask-vol' | 'volume' | 'delta' | 'delta-pct';
+
+export interface FootprintSettings {
+  mode: FootprintMode;
+  tickMultiplier: number;
+  imbalanceRatio: number;
+  minVolumeFilter: number;
+  minLevelImbalanceVol: number;
+  stackedRunLength: number;
+  colorIntensity: number;
+  showText: boolean;
+  showPoc: boolean;
+  showValueArea: boolean;
+  showImbalances: boolean;
+  candleWidthPx: number;
+  candleSpacingPx: number;
+  valueAreaPct: number;
+  sessionFilter: 'all' | 'utc-today';
+}
+
+export interface FootprintPriceLevel {
+  price: number;
+  bidVol: number;
+  askVol: number;
+  totalVol: number;
+  delta: number;
+  deltaPct: number;
+  vwap: number;
+  tradeCount: number;
+  imbBuy: boolean;
+  imbSell: boolean;
+  stackedBuy: boolean;
+  stackedSell: boolean;
+  isPoc: boolean;
+  inValueArea: boolean;
+}
+
+export interface FootprintBar {
+  openTime: number;
+  closeTime: number;
+  levels: FootprintPriceLevel[];
+  totalBidVol: number;
+  totalAskVol: number;
+  totalVol: number;
+  totalDelta: number;
+  deltaPct: number;
+  pocPrice: number | null;
+  vah: number | null;
+  val: number | null;
+  barImbalancePct: number;
+  tradeCount: number;
+  stackedBuyZones: number;
+  stackedSellZones: number;
+  coverageStatus: 'complete' | 'partial' | 'unavailable';
+  quality: OrderFlowDataQuality;
+}
+
+export type CvdResetMode = 'none' | 'daily-utc' | 'exchange-session' | 'custom-session';
+
+export interface CvdConfig {
+  resetMode: CvdResetMode;
+  customResetHourUtc: number;
+  maPeriod: number;
+  anomalyZThreshold: number;
+}
+
+export interface CvdPoint {
+  t: number;
+  barDelta: number;
+  deltaPct: number;
+  cvd: number;
+  cvdMa: number | null;
+  deltaMomentum: number;
+  buyVol: number;
+  sellVol: number;
+  totalVol: number;
+  deltaZScore: number | null;
+  volumeZScore: number | null;
+  isAnomaly: boolean;
+  sessionBoundary: boolean;
+  hasVerifiedDelta: boolean;
+}
+
+export interface DeltaDivergenceObs {
+  startIndex: number;
+  endIndex: number;
+  startTimeMs: number;
+  endTimeMs: number;
+  kind: 'BULLISH_DIVERGENCE' | 'BEARISH_DIVERGENCE';
+  observation: string;
+  heuristicNote: string;
+  priceDeltaPct: number;
+  cvdChange: number;
+}
+
+export interface OrderFlowAnalyticsSummary {
+  points: CvdPoint[];
+  latestBarDelta: number | null;
+  latestDeltaPct: number | null;
+  cumulativeCvd: number | null;
+  sessionCvd: number | null;
+  dailyCvd: number | null;
+  buyVolumeTotal: number;
+  sellVolumeTotal: number;
+  buySharePct: number | null;
+  divergences: DeltaDivergenceObs[];
+  anomalyIndices: number[];
+  quality: OrderFlowDataQuality;
+}
+
+export type OrderFlowSignalKind =
+  | 'BUY_IMBALANCE'
+  | 'SELL_IMBALANCE'
+  | 'STACKED_BUY_IMBALANCE'
+  | 'STACKED_SELL_IMBALANCE'
+  | 'UNUSUAL_VOLUME'
+  | 'DELTA_PRICE_DIVERGENCE'
+  | 'POTENTIAL_ABSORPTION'
+  | 'POTENTIAL_EXHAUSTION'
+  | 'VALUE_ACCEPTANCE'
+  | 'PRICE_REJECTION';
+
+export interface OrderFlowSignalItem {
+  id: string;
+  kind: OrderFlowSignalKind;
+  direction: 'BULLISH' | 'BEARISH' | 'NEUTRAL';
+  label: string;
+  classification: 'OBSERVATION' | 'POTENTIAL_SIGNAL_HEURISTIC';
+  timestampMs: number;
+  price: number;
+  barIndex: number;
+  strength: number;
+  ruleSummary: string;
+  evidence: Record<string, string | number>;
+}
+
+export interface OrderFlowSignalsReport {
+  signals: OrderFlowSignalItem[];
+  quality: OrderFlowDataQuality;
+  unavailableReason?: string;
+}
+
+export type OrderBookDepthMode =
+  | 'incremental-sync'
+  | 'snapshot-only'
+  | 'partial-depth'
+  | 'synthetic-demo'
+  | 'unavailable';
+
+export type OrderBookSyncStatus =
+  | 'initializing'
+  | 'synchronized'
+  | 'resyncing'
+  | 'stale'
+  | 'snapshot'
+  | 'synthetic'
+  | 'unsupported';
+
+export interface PriceDistanceDepthBand {
+  bps: number;
+  bidDepth: number;
+  askDepth: number;
+  imbalancePct: number;
+}
+
+export interface LiveOrderBookState {
+  symbol: string;
+  marketType: MarketType;
+  exchange: string;
+  tickSize: number;
+  aggregationStep: number;
+  mid: number;
+  bestBid: number;
+  bestAsk: number;
+  spread: number;
+  spreadBps: number;
+  rawBids: OrderBookLevel[];
+  rawAsks: OrderBookLevel[];
+  bids: OrderBookLevel[];
+  asks: OrderBookLevel[];
+  bidDepthTotal: number;
+  askDepthTotal: number;
+  depthImbalancePct: number;
+  concentrationTop5BidPct: number;
+  concentrationTop5AskPct: number;
+  distanceBands: PriceDistanceDepthBand[];
+  depthMode: OrderBookDepthMode;
+  syncStatus: OrderBookSyncStatus;
+  firstUpdateId: number | null;
+  lastUpdateId: number | null;
+  prevFinalUpdateId: number | null;
+  eventTimeMs: number | null;
+  receiptTimeMs: number | null;
+  resyncCount: number;
+  gapCount: number;
+  lastError: string | null;
+  quality: OrderFlowDataQuality;
+}
+
+export interface CapturedDepthSlice {
+  id: string;
+  seriesKey: string;
+  symbol: string;
+  marketType: MarketType;
+  exchange: string;
+  timestampMs: number;
+  syncStatus: OrderBookSyncStatus;
+  depthMode: OrderBookDepthMode;
+  mid: number;
+  bestBid: number;
+  bestAsk: number;
+  spread: number;
+  bids: Array<[number, number]>;
+  asks: Array<[number, number]>;
+}
+
+export interface LiquidityDeltaEvent {
+  timestampMs: number;
+  price: number;
+  side: 'BID' | 'ASK';
+  prevSize: number;
+  nextSize: number;
+  deltaSize: number;
+  action: 'ADDITION' | 'CANCELLATION' | 'REDUCTION' | 'FILL_OR_MOVE';
+}
+
+export interface HeatmapCaptureConfig {
+  enabled: boolean;
+  sampleIntervalMs: number;
+  retentionMinutes: number;
+  maxSlicesPerSymbol: number;
+  levelsPerSide: number;
+}
+
+export interface HeatmapCaptureStatus {
+  seriesKey: string;
+  isRecording: boolean;
+  startedAtMs: number | null;
+  sliceCount: number;
+  oldestTs: number | null;
+  newestTs: number | null;
+  approxBytes: number;
+  storageBackend: 'indexeddb' | 'memory-fallback';
+  lastError: string | null;
+}
+
+export interface TapeFilterConfig {
+  minQty: number;
+  minValueUsd: number;
+  side: 'ALL' | 'BUY' | 'SELL';
+  windowMs: number;
+  minPrice: number | null;
+  maxPrice: number | null;
+  sortBy: 'time-desc' | 'time-asc' | 'size-desc' | 'value-desc';
+  largeTradeMult: number;
+}
+
+export interface EnrichedTapeEntry extends TapeEntry {
+  quoteValue: number;
+  firstTradeId?: number;
+  lastTradeId?: number;
+  aggCount: number;
+  exchange: string;
+  marketType: MarketType;
+  source: string;
+  isLargeReportedTrade: boolean;
+}
+
+export type VolumeProfileScope = 'visible' | 'session' | 'fixed' | 'developing';
+
+export interface TradeVolumeProfileResult extends VolumeProfileResult {
+  scope: VolumeProfileScope;
+  method: 'trade-derived' | 'candle-range-weighted';
+  isApproximate: boolean;
+  tradeCount: number;
+  valueAreaPct: number;
+  tickGroupSize: number;
+  developingPocSeries: Array<{ t: number; poc: number; vah: number; val: number }>;
+  quality: OrderFlowDataQuality;
+}
+

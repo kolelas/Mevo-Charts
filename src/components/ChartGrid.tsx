@@ -339,6 +339,9 @@ const ChartCell: React.FC<ChartCellProps> = ({
         })()
       : null;
   const hasMissingFlag = showDataQualityFlags && Boolean(ohlcBar?.hasMissingBaseBars);
+  const fpQuality = chart.showFootprint
+    ? adapter.getTradeDataQuality(chart.symbol, chart.marketType)
+    : null;
 
   return (
     <div
@@ -352,6 +355,29 @@ const ChartCell: React.FC<ChartCellProps> = ({
           <span className="muted">{chart.tf}</span>
           {preferredResamplingLabel && isResampled && (
             <span className="na-badge" style={{ fontSize: 8.5, padding: '0 4px' }}>RESAMPLED</span>
+          )}
+          {fpQuality && (
+            <span
+              className="na-badge"
+              style={{
+                fontSize: 8.5,
+                padding: '0 4px',
+                ...(fpQuality.connectionState === 'live-sync'
+                  ? { color: '#38BDF8', borderColor: 'rgba(56,189,248,0.4)' }
+                  : fpQuality.completeness === 'partial'
+                    ? { color: '#F59E0B', borderColor: 'rgba(245,158,11,0.4)' }
+                    : undefined),
+              }}
+              title={fpQuality.notes[0] || `Footprint data quality: ${fpQuality.connectionState}`}
+            >
+              {fpQuality.isSynthetic
+                ? 'FP SYNTH'
+                : fpQuality.connectionState === 'live-sync'
+                  ? 'FP LIVE'
+                  : fpQuality.completeness === 'unavailable'
+                    ? 'FP N/A'
+                    : 'FP PARTIAL'}
+            </span>
           )}
           {hasMissingFlag && (
             <span className="na-badge" style={{ fontSize: 8.5, padding: '0 4px' }} title="Bar aggregated with missing base candles">GAP</span>
@@ -423,7 +449,16 @@ const ChartCell: React.FC<ChartCellProps> = ({
 
       <div className="ind-badges">
         {badges.map((b, i) => (
-          <div key={i} className="ind-badge">
+          <div
+            key={i}
+            className="ind-badge"
+            onClick={(e) => {
+              e.stopPropagation();
+              onOpenIndicators(idx);
+            }}
+            title="Click to view or configure indicator"
+            style={{ cursor: 'pointer' }}
+          >
             <span style={{ color: b.color }}>{b.name}</span>
             <span className="mono muted">{b.val}</span>
           </div>

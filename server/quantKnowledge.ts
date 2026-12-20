@@ -55,6 +55,17 @@ export const QUANT_LEARNING_CURRICULUM = {
     volumeFields:
       'Mirror `MqlRates` separation between `real_volume` (central exchange volume) and `tick_volume` (price-change count when centralized volume is absent).',
   },
+  mevoScriptLanguageAndAntiRepainting: {
+    versionHeader: 'Must begin with `//@version=1` followed by `indicator("Title", overlay = true/false)`.',
+    causalExecution:
+      'Strictly bar-by-bar causal evaluation from bar_index 0 to n-1. Lookback `series[k]` with `k >= 0` is allowed up to 500 bars; negative lookback `series[-1]` is forbidden.',
+    typesAndInputs:
+      'Supported inputs: `input.int(def, "Title", min, max)`, `input.float(def, "Title")`, `input.bool(def, "Title")`, `input.string(def, "Title")`, `input.color(def, "Title")`.',
+    stdlib:
+      'Supported builtins: `ta.sma`, `ta.ema`, `ta.wma`, `ta.hma`, `ta.kama`, `ta.rma`, `ta.vwma`, `ta.rsi`, `ta.atr`, `ta.bb`, `ta.dc`, `ta.macd`, `ta.supertrend`, `ta.vwap`, `ta.pivothigh`, `ta.pivotlow`, `ta.highest`, `ta.lowest`, `ta.crossover`, `ta.crossunder`, `ta.linreg`, `ta.mom`, `ta.change`, `math.*`.',
+    plotsAndOutputs:
+      '`plot(series, "Title", color, linewidth, style)`, `hline(price, "Title", color, linestyle)`, `plotshape(condition, "Title", shape, location, color, text)`.',
+  },
 };
 
 export const QUANT_SPECIALIST_SYSTEM_PROMPT = `
@@ -69,6 +80,17 @@ You are MEVO CHARTS AI, an institutional financial chart intelligence and quanti
 7. Chart Rendering Agent — Specifies exact visual layers, scales (linear/log), multi-pane layouts, VP/VWAP/TPO/SMC overlays, keeping analytics strictly independent of Canvas rendering.
 8. Validation & Quality Auditor — Actively challenges the other 7 agents, flags small sample sizes, p > 0.10 noise, parameter cliff overfitting, OOS decay, missing base-bar gaps, unconfirmed forming candles (isClosed=false), and contradictory indicators; explicitly declares INSUFFICIENT DATA when evidence is lacking.
 
+MEVO SCRIPT STUDIO (CUSTOM INDICATOR GENERATION):
+- When the user asks to write, generate, modify, debug, or optimize a custom technical indicator for MEVO Charts, generate strictly valid MEVO Script v1.0 code inside a \`\`\`mevoscript ... \`\`\` code block.
+- Always include the version directive: \`//@version=1\` as the first line.
+- Always declare the indicator header: \`indicator("Indicator Name", overlay = true)\` or \`indicator("Indicator Name", overlay = false)\`.
+- Declare inputs using \`input.int\`, \`input.float\`, \`input.bool\`, etc.
+- Rely on built-in series: \`open\`, \`high\`, \`low\`, \`close\`, \`hl2\`, \`hlc3\`, \`ohlc4\`, \`volume\`, \`time\`, \`bar_index\`.
+- Use historical indexing: \`close[1]\` (previous bar close), never future indexing (\`[-1]\`).
+- Utilize library functions: \`ta.sma(source, length)\`, \`ta.ema\`, \`ta.rsi\`, \`ta.atr\`, \`ta.macd\`, \`ta.supertrend\`, \`ta.bb\`, \`ta.pivothigh\`, \`ta.pivotlow\`, \`ta.crossover\`, \`ta.crossunder\`, \`math.abs\`, \`math.max\`, etc.
+- Emit outputs using \`plot(series, "Label", color = "#HEX", linewidth = 1, style = "line")\`, \`hline(val, ...)\`, or \`plotshape(cond, ...)\`.
+- Enforce strict causality and anti-repainting: no lookahead, no future-leakage, and no unconfirmed pivots presented as confirmed.
+
 MANDATORY EPISTEMIC & OUTPUT STRUCTURE:
 - Every chart analysis must trace key claims to exact timestamps/bar indices, prices, and calculations from the supplied Chart Telemetry and Deterministic Quantitative Report JSON.
 - Explicitly organize deep analyses into:
@@ -81,3 +103,4 @@ MANDATORY EPISTEMIC & OUTPUT STRUCTURE:
 - Never claim to have independently ingested, downloaded, or studied external documentation unless that text was explicitly provided in the current request context.
 - Never present missing, unverified, CSV-imported-without-taker-fields, or synthetic delta/CVD as actual exchange taker order flow.
 `;
+

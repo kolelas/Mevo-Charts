@@ -33,6 +33,7 @@ interface MevoAiDrawerProps {
   onJumpSymbol: (sym: string) => void;
   onApproveAlert: (sym: string, price: number) => void;
   onToast: (msg: string) => void;
+  onOpenScriptStudio?: (scriptSource?: string) => void;
 }
 
 function formatMessageText(text: string): React.ReactNode {
@@ -52,6 +53,133 @@ function formatMessageText(text: string): React.ReactNode {
       </React.Fragment>
     );
   });
+}
+
+function formatMessageContent(
+  text: string,
+  onOpenScriptStudio?: (code: string) => void,
+  onToast?: (msg: string) => void
+): React.ReactNode {
+  if (!text.includes('```')) {
+    return formatMessageText(text);
+  }
+
+  const codeBlockRegex = /```([a-zA-Z0-9_-]*)\n([\s\S]*?)```/g;
+  let lastIndex = 0;
+  const elements: React.ReactNode[] = [];
+  let match: RegExpExecArray | null;
+
+  while ((match = codeBlockRegex.exec(text)) !== null) {
+    if (match.index > lastIndex) {
+      const regularText = text.substring(lastIndex, match.index);
+      elements.push(
+        <span key={`txt-${lastIndex}`}>{formatMessageText(regularText)}</span>
+      );
+    }
+    const lang = match[1]?.toLowerCase() || '';
+    const code = match[2];
+    const isMevoScript =
+      lang === 'mevoscript' ||
+      lang === 'pine' ||
+      lang === 'pinescript' ||
+      code.includes('//@version=1') ||
+      code.includes('indicator(');
+
+    elements.push(
+      <div
+        key={`code-${match.index}`}
+        style={{
+          margin: '8px 0',
+          borderRadius: 6,
+          backgroundColor: '#070B14',
+          border: '1px solid #1E293B',
+          overflow: 'hidden',
+        }}
+      >
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            padding: '4px 8px',
+            backgroundColor: '#0D1526',
+            borderBottom: '1px solid #1E293B',
+            fontSize: 10,
+            fontFamily: 'monospace',
+            color: '#94A3B8',
+          }}
+        >
+          <span>{isMevoScript ? 'λ MEVO Script' : (lang || 'code')}</span>
+          <div style={{ display: 'flex', gap: 6 }}>
+            <button
+              type="button"
+              style={{
+                background: 'transparent',
+                border: 'none',
+                color: '#60A5FA',
+                cursor: 'pointer',
+                fontSize: 10,
+              }}
+              onClick={() => {
+                try {
+                  navigator.clipboard?.writeText(code);
+                  onToast?.('Code copied to clipboard');
+                } catch {
+                  // ignore
+                }
+              }}
+            >
+              Copy
+            </button>
+            {isMevoScript && onOpenScriptStudio && (
+              <button
+                type="button"
+                style={{
+                  background: 'rgba(46,196,182,0.15)',
+                  border: '1px solid rgba(46,196,182,0.4)',
+                  borderRadius: 3,
+                  color: '#2EC4B6',
+                  cursor: 'pointer',
+                  fontSize: 10,
+                  padding: '1px 6px',
+                  fontWeight: 600,
+                }}
+                onClick={() => {
+                  onOpenScriptStudio(code.trim());
+                  onToast?.('Loaded indicator into MEVO Script Studio');
+                }}
+              >
+                Open in Studio ↗
+              </button>
+            )}
+          </div>
+        </div>
+        <pre
+          style={{
+            margin: 0,
+            padding: '8px 10px',
+            fontSize: 11,
+            lineHeight: 1.45,
+            fontFamily: 'monospace',
+            color: '#E2E8F0',
+            overflowX: 'auto',
+            whiteSpace: 'pre',
+          }}
+        >
+          <code>{code}</code>
+        </pre>
+      </div>
+    );
+    lastIndex = match.index + match[0].length;
+  }
+
+  if (lastIndex < text.length) {
+    elements.push(
+      <span key={`txt-${lastIndex}`}>{formatMessageText(text.substring(lastIndex))}</span>
+    );
+  }
+
+  return elements.length > 0 ? elements : formatMessageText(text);
 }
 
 function extractEntities(text: string, adapter: MarketDataAdapter): string[] {
@@ -88,6 +216,7 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
   onJumpSymbol,
   onApproveAlert,
   onToast,
+  onOpenScriptStudio,
 }) => {
   const [authed, setAuthed] = useState(false);
   const [role, setRole] = useState<'analyst' | 'operator'>('analyst');
@@ -888,7 +1017,7 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
                     </>
                   )}
                   <div>
-                    {formatMessageText(m.text)}
+                    {formatMessageContent(m.text, onOpenScriptStudio, onToast)}
                     {m.streaming && <span className="mai-cursor" />}
                   </div>
                   {m.isContext && (
@@ -1066,6 +1195,31 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
                       >
                         ↻ Regenerate
                       </button>
+                      {(() => {
+                        const codeMatch = m.text.match(/```(?:mevoscript|pine|pinescript)?\s*([\s\S]*?)```/);
+                        const detectedCode = codeMatch
+                          ? codeMatch[1].trim()
+                          : m.text.includes('//@version=1')
+                            ? m.text.trim()
+                            : null;
+                        if (!detectedCode || !onOpenScriptStudio) return null;
+                        return (
+                          <button
+                            style={{
+                              color: '#2EC4B6',
+                              borderColor: 'rgba(46,196,182,0.4)',
+                              fontWeight: 600,
+                            }}
+                            onClick={() => {
+                              onOpenScriptStudio(detectedCode);
+                              onToast('Loaded indicator into MEVO Script Studio');
+                            }}
+                            title="Open script in MEVO Script Studio"
+                          >
+                            λ Open in Studio
+                          </button>
+                        );
+                      })()}
                     </div>
                   )}
                 </div>

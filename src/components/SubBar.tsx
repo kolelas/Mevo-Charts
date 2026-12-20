@@ -15,6 +15,7 @@ interface SubBarProps {
   showVP: boolean;
   showSessions: boolean;
   showStructure: boolean;
+  showFootprint: boolean;
   sync: SyncState;
   onTfChange: (tf: Timeframe) => void;
   onTypeChange: (type: ChartType) => void;
@@ -23,6 +24,7 @@ interface SubBarProps {
   onToggleVP: () => void;
   onToggleSessions: () => void;
   onToggleStructure: () => void;
+  onToggleFootprint: () => void;
   onToggleSync: (key: keyof SyncState) => void;
 }
 
@@ -50,6 +52,7 @@ export const SubBar: React.FC<SubBarProps> = ({
   showVP,
   showSessions,
   showStructure,
+  showFootprint,
   sync,
   onTfChange,
   onTypeChange,
@@ -58,6 +61,7 @@ export const SubBar: React.FC<SubBarProps> = ({
   onToggleVP,
   onToggleSessions,
   onToggleStructure,
+  onToggleFootprint,
   onToggleSync,
 }) => {
   const isResampledActive = CUSTOM_RESAMPLED_TIMEFRAMES.includes(activeTf);
@@ -130,6 +134,9 @@ export const SubBar: React.FC<SubBarProps> = ({
         </button>
         <button className={showStructure ? 'active' : ''} onClick={onToggleStructure} title="Toggle Causal Market Structure (BOS / CHoCH / FVG)">
           SMC
+        </button>
+        <button className={showFootprint ? 'active' : ''} onClick={onToggleFootprint} title="Toggle Trade-Derived Footprint Overlay (Real aggTrades)">
+          FP
         </button>
       </div>
 

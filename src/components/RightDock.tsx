@@ -1,7 +1,24 @@
 import React, { useEffect, useState } from 'react';
 import { fmtPx, MarketDataAdapter } from '../engine/marketData';
+import { analyzeOrderFlowSignals, computeOrderFlowAnalytics } from '../engine/orderflow/cvdAndSignals';
+import {
+  aggregateFootprintBars,
+  DEFAULT_FOOTPRINT_SETTINGS,
+  inferBaseTickSize,
+} from '../engine/orderflow/footprint';
+import { DEFAULT_TAPE_FILTERS, filterAndEnrichTape } from '../engine/orderflow/tape';
+import { computeTradeVolumeProfile } from '../engine/orderflow/volumeProfile';
 import { evaluateCvdWindow } from '../engine/quant/agents';
-import type { Bar, ChartConfig, PaperTrade, RightTab } from '../types/mevo';
+import { TF_MS } from '../engine/timeframes';
+import type {
+  Bar,
+  ChartConfig,
+  FootprintSettings,
+  PaperTrade,
+  RightTab,
+  TapeFilterConfig,
+  VolumeProfileScope,
+} from '../types/mevo';
 
 function fmtCompactVol(v: number): string {
   if (!Number.isFinite(v)) return '—';
@@ -22,6 +39,8 @@ interface RightDockProps {
   journalNotes: string;
   onTabChange: (tab: RightTab) => void;
   onSelectSymbol: (sym: string) => void;
+  onToggleFootprint?: () => void;
+  onUpdateFootprintSettings?: (partial: Partial<FootprintSettings>) => void;
   onDeleteDrawing: (drawIdx: number) => void;
   onEditDrawingText: (drawIdx: number, newText: string) => void;
   onAddPaperTrade: (side: 'LONG' | 'SHORT', qty: number, note: string) => void;
@@ -40,6 +59,8 @@ export const RightDock: React.FC<RightDockProps> = ({
   journalNotes,
   onTabChange,
   onSelectSymbol,
+  onToggleFootprint,
+  onUpdateFootprintSettings,
   onDeleteDrawing,
   onEditDrawingText,
   onAddPaperTrade,
@@ -57,6 +78,16 @@ export const RightDock: React.FC<RightDockProps> = ({
   const [editDrawText, setEditDrawText] = useState<string>('');
   const [simQty, setSimQty] = useState<string>('0.5');
   const [simNote, setSimNote] = useState<string>('');
+
+  const [fpSettingsOpen, setFpSettingsOpen] = useState(false);
+  const [fpBackfilling, setFpBackfilling] = useState(false);
+  const [vpScope, setVpScope] = useState<VolumeProfileScope>('visible');
+  const [vpVaPct, setVpVaPct] = useState<number>(0.7);
+  const [vpTickMult, setVpTickMult] = useState<number>(1);
+  const [domTickMult, setDomTickMult] = useState<number>(1);
+  const [resyncingDom, setResyncingDom] = useState(false);
+  const [tapeFilterOpen, setTapeFilterOpen] = useState(false);
+  const [tapeFilters, setTapeFilters] = useState<TapeFilterConfig>(DEFAULT_TAPE_FILTERS);
 
   const last = bars[bars.length - 1];
   const meta = adapter.getMeta(
@@ -90,20 +121,24 @@ export const RightDock: React.FC<RightDockProps> = ({
     };
   }, [adapter, effMarket, isBinanceLive, activeTab, collapsed]);
 
-  // Live poll L2 Order Book & Recent AggTrades when Book tab is visible
+  // Fallback snapshot refresh when Book tab is visible & WS diff-depth engine is not synchronized
   useEffect(() => {
     if (collapsed || !isBinanceLive || activeTab !== 'book') return;
     let cancelled = false;
     const pollBook = () => {
-      if (!cancelled) void adapter.refreshMicrostructure(effMarket, chart.symbol);
+      if (cancelled) return;
+      const live = adapter.getLiveOrderBookState(chart.symbol, chart.marketType);
+      if (!live || live.syncStatus === 'snapshot' || live.syncStatus === 'stale') {
+        void adapter.refreshMicrostructure(effMarket, chart.symbol);
+      }
     };
     pollBook();
-    const id = window.setInterval(pollBook, 3_000);
+    const id = window.setInterval(pollBook, 4_000);
     return () => {
       cancelled = true;
       window.clearInterval(id);
     };
-  }, [adapter, effMarket, chart.symbol, isBinanceLive, activeTab, collapsed]);
+  }, [adapter, effMarket, chart.symbol, chart.marketType, isBinanceLive, activeTab, collapsed]);
 
   const renderScanner = () => {
     const fullCatalog = adapter.getSymbolCatalog(effMarket);
@@ -271,264 +306,686 @@ export const RightDock: React.FC<RightDockProps> = ({
   };
 
   const renderFootprint = () => {
-    const fp = adapter.getFootprint(chart.symbol, last, chart.marketType);
+    const fpCfg: FootprintSettings = {
+      ...DEFAULT_FOOTPRINT_SETTINGS,
+      ...(chart.footprintSettings || {}),
+    };
+    const trades = adapter.getTrades(chart.symbol, chart.marketType);
+    const tradeQuality = adapter.getTradeDataQuality(chart.symbol, chart.marketType);
+    const symMeta = adapter.resolveSymbolMeta(chart.symbol, effMarket);
+    const stepMs = TF_MS[chart.tf] || 3_600_000;
+
+    const visBars = bars.slice(-Math.min(bars.length, chart.viewCount));
+    const fpBars = aggregateFootprintBars({
+      bars: visBars.length ? visBars : bars,
+      trades,
+      settings: fpCfg,
+      stepMs,
+      marketType: effMarket,
+      symbol: chart.symbol,
+      pricePrecision: symMeta?.pricePrecision,
+      baseQuality: tradeQuality,
+    });
+
+    const analytics = computeOrderFlowAnalytics({
+      bars,
+      trades,
+      stepMs,
+      marketType: effMarket,
+      symbol: chart.symbol,
+      baseQuality: tradeQuality,
+    });
+
+    const signalsReport = analyzeOrderFlowSignals({
+      bars: visBars.length ? visBars : bars,
+      footprintBars: fpBars,
+      cvdSummary: analytics,
+    });
+
+    const vpRes = computeTradeVolumeProfile({
+      bars: visBars.length ? visBars : bars,
+      trades,
+      scope: vpScope,
+      tickGroupMult: vpTickMult,
+      valueAreaPct: vpVaPct,
+      marketType: effMarket,
+      symbol: chart.symbol,
+      pricePrecision: symMeta?.pricePrecision,
+      baseQuality: tradeQuality,
+    });
+
+    const hoveredBar = chart.hoverBarIdx != null ? bars[chart.hoverBarIdx] : last;
+    const targetOpenTime = hoveredBar?.openTime ?? hoveredBar?.t;
+    const activeFp =
+      (targetOpenTime != null ? fpBars.find((f) => f.openTime === targetOpenTime) : null) ||
+      fpBars[fpBars.length - 1] ||
+      null;
+
+    const simFp = effMarket === 'synthetic' ? adapter.getFootprint(chart.symbol, last, chart.marketType) : null;
+
     const cvdEval = evaluateCvdWindow(bars, chart.marketType || meta.marketType || 'spot', 20);
     const lastEval = last ? evaluateCvdWindow([last], chart.marketType || meta.marketType || 'spot', 1) : null;
     const isVerifiedBar = Boolean(last && lastEval?.verified);
     const isVerifiedCvd = cvdEval.verified;
     const cvd = cvdEval.cvd;
-    const provLabel = !last
-      ? 'UNAVAILABLE'
-      : isVerifiedCvd
-        ? cvdEval.provenance === 'EXCHANGE_TAKER_COINM'
-          ? 'COIN-M CONTRACT TAKER'
-          : cvdEval.provenance === 'EXCHANGE_TAKER_USDM'
-            ? meta.wsConnected
-              ? 'USD-M WS LIVE'
-              : 'USD-M REST KLINE'
-            : cvdEval.provenance === 'IMPORTED_TAKER_BASE'
-              ? 'IMPORTED TAKER'
-              : meta.wsConnected
-                ? 'SPOT WS LIVE'
-                : 'SPOT REST KLINE'
-        : cvdEval.provenance === 'MIXED_VOLUME_UNITS'
-          ? 'MIXED UNITS'
-          : cvdEval.provenance === 'MIXED_PROVENANCE'
-            ? 'MIXED PROVENANCE'
-            : cvdEval.provenance === 'INVALID_VOLUME_RELATION'
-              ? 'INVALID VOLUME'
-              : cvdEval.provenance;
-    if (!fp || !last) {
-      const recent = bars.slice(-12);
-      const maxAbsDelta = Math.max(...recent.map((b) => Math.abs(b.delta || 0)), 1e-9);
-      const totalV = last ? last.v || last.buyVol + last.sellVol || 1 : 1;
-      const buyPct = last && isVerifiedBar ? Math.max(0, Math.min(100, (last.buyVol / totalV) * 100)) : 50;
-      return (
-        <>
-          <div className="p-card">
-            <div className="p-title">
-              <span>Live Taker Order Flow</span>
-              <span
-                className="na-badge"
-                style={
-                  isVerifiedBar
-                    ? { color: 'var(--bull)', borderColor: 'rgba(46,196,182,.35)' }
-                    : undefined
-                }
+
+    const handleBackfillTrades = async () => {
+      if (!isBinanceLive || fpBackfilling) return;
+      setFpBackfilling(true);
+      try {
+        await adapter.ensureTradesLoaded(chart.symbol, chart.marketType, { limit: 1000 });
+      } finally {
+        setFpBackfilling(false);
+      }
+    };
+
+    const covColor =
+      activeFp?.coverageStatus === 'complete'
+        ? { color: 'var(--bull)', borderColor: 'rgba(46,196,182,.35)' }
+        : activeFp?.coverageStatus === 'partial'
+          ? { color: '#F59E0B', borderColor: 'rgba(245,158,11,.4)' }
+          : undefined;
+
+    return (
+      <>
+        <div className="p-card">
+          <div className="p-title" style={{ flexWrap: 'wrap', gap: 4 }}>
+            <span>Footprint &amp; Order Flow</span>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+              {onToggleFootprint && (
+                <button
+                  className={chart.showFootprint ? 'active' : ''}
+                  onClick={onToggleFootprint}
+                  style={{ fontSize: 9.5, padding: '1px 6px' }}
+                  title="Toggle Trade-Derived Footprint directly on chart"
+                >
+                  {chart.showFootprint ? 'Chart FP: ON' : 'Chart FP: OFF'}
+                </button>
+              )}
+              {isBinanceLive && (
+                <button
+                  onClick={() => void handleBackfillTrades()}
+                  style={{ fontSize: 9.5, padding: '1px 6px' }}
+                  title="Load latest 1,000 aggTrades via REST for historical Footprint & Volume Profile"
+                >
+                  {fpBackfilling ? '…' : '↻ 1k Trades'}
+                </button>
+              )}
+              <button
+                className={fpSettingsOpen ? 'active' : ''}
+                onClick={() => setFpSettingsOpen((v) => !v)}
+                style={{ fontSize: 9.5, padding: '1px 5px' }}
+                title="Footprint Cluster Settings"
               >
-                {provLabel}
-              </span>
+                ⚙
+              </button>
             </div>
-            {last && isVerifiedBar ? (
-              <>
-                <div className="kv-grid" style={{ marginBottom: 6 }}>
-                  <div className="kv">
-                    <span>Taker Buy</span>
-                    <span className="bull">{last.buyVol.toLocaleString(undefined, { maximumFractionDigits: 2 })}</span>
-                  </div>
-                  <div className="kv">
-                    <span>Derived Sell</span>
-                    <span className="bear">{last.sellVol.toLocaleString(undefined, { maximumFractionDigits: 2 })}</span>
-                  </div>
-                  <div className="kv">
-                    <span>Bar Taker Delta</span>
-                    <span className={last.delta >= 0 ? 'bull' : 'bear'}>
-                      {last.delta >= 0 ? '+' : ''}
-                      {last.delta.toFixed(2)}
-                    </span>
-                  </div>
-                  <div className="kv">
-                    <span>20-Bar Taker CVD</span>
-                    {cvd != null ? (
-                      <span className={cvd >= 0 ? 'bull' : 'bear'}>
-                        {cvd >= 0 ? '+' : ''}
-                        {cvd.toFixed(2)}
-                      </span>
-                    ) : (
-                      <span className="muted">UNAVAILABLE</span>
-                    )}
-                  </div>
-                  <div className="kv">
-                    <span>Trades</span>
-                    <span>{last.numberOfTrades != null ? last.numberOfTrades.toLocaleString() : 'N/A'}</span>
-                  </div>
-                  <div className="kv">
-                    <span>Buy Ratio</span>
-                    <span className={buyPct >= 50 ? 'bull' : 'bear'}>{buyPct.toFixed(1)}%</span>
-                  </div>
-                </div>
-                <div style={{ height: 6, background: '#1A202B', borderRadius: 2, overflow: 'hidden', display: 'flex' }}>
-                  <div style={{ width: `${buyPct}%`, background: 'var(--bull)' }} />
-                  <div style={{ width: `${100 - buyPct}%`, background: 'var(--bear)' }} />
-                </div>
-              </>
-            ) : (
-              <p className="muted" style={{ fontSize: 10.5, lineHeight: 1.45 }}>
-                Verified taker-buy delta is <strong>{provLabel}</strong> for the active series ({meta.provider}).
-                Missing or unverified taker volume is not synthesized into buy/sell flow.
-              </p>
-            )}
           </div>
-          {isVerifiedCvd && recent.length > 0 && (
-            <div className="p-card">
-              <div className="p-title">
-                <span>Recent {recent.length}-Bar Delta</span>
-                <span className="muted mono">{chart.tf}</span>
+
+          <div style={{ display: 'flex', gap: 5, alignItems: 'center', marginBottom: 6 }}>
+            <select
+              value={fpCfg.mode}
+              onChange={(e) => onUpdateFootprintSettings?.({ mode: e.target.value as FootprintSettings['mode'] })}
+              style={{ flex: 1, fontSize: 10 }}
+              title="Footprint Mode"
+            >
+              <option value="bid-ask">Bid × Ask</option>
+              <option value="bid-ask-vol">Bid × Ask + Vol</option>
+              <option value="volume">Total Volume</option>
+              <option value="delta">Net Delta</option>
+              <option value="delta-pct">Delta %</option>
+            </select>
+            <span className="na-badge" style={covColor}>
+              {effMarket === 'synthetic'
+                ? 'SYNTHETIC DEMO'
+                : activeFp
+                  ? activeFp.coverageStatus.toUpperCase()
+                  : 'UNAVAILABLE'}
+            </span>
+          </div>
+
+          {fpSettingsOpen && (
+            <div
+              style={{
+                border: '1px solid var(--border)',
+                borderRadius: 4,
+                padding: 6,
+                marginBottom: 8,
+                background: 'rgba(7,11,20,0.6)',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 5,
+                fontSize: 10,
+              }}
+            >
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 5 }}>
+                <label className="muted" style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                  Tick Mult
+                  <select
+                    value={fpCfg.tickMultiplier}
+                    onChange={(e) => onUpdateFootprintSettings?.({ tickMultiplier: Number(e.target.value) })}
+                  >
+                    {[1, 2, 5, 10, 25, 50, 100].map((m) => (
+                      <option key={m} value={m}>
+                        {m}×
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="muted" style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                  Imb Ratio
+                  <select
+                    value={fpCfg.imbalanceRatio}
+                    onChange={(e) => onUpdateFootprintSettings?.({ imbalanceRatio: Number(e.target.value) })}
+                  >
+                    {[1.5, 2, 2.4, 3, 4, 5].map((r) => (
+                      <option key={r} value={r}>
+                        {r}×
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="muted" style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                  Stacked Run
+                  <select
+                    value={fpCfg.stackedRunLength}
+                    onChange={(e) => onUpdateFootprintSettings?.({ stackedRunLength: Number(e.target.value) })}
+                  >
+                    {[2, 3, 4, 5].map((n) => (
+                      <option key={n} value={n}>
+                        {n} levels
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="muted" style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                  Session
+                  <select
+                    value={fpCfg.sessionFilter}
+                    onChange={(e) =>
+                      onUpdateFootprintSettings?.({ sessionFilter: e.target.value as 'all' | 'utc-today' })
+                    }
+                  >
+                    <option value="all">All Visible</option>
+                    <option value="utc-today">UTC Today</option>
+                  </select>
+                </label>
               </div>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
-                {recent
-                  .slice()
-                  .reverse()
-                  .map((b) => {
-                    const pct = Math.min(100, (Math.abs(b.delta || 0) / maxAbsDelta) * 100);
-                    return (
-                      <div
-                        key={b.t}
-                        style={{ display: 'grid', gridTemplateColumns: '48px 1fr 56px', alignItems: 'center', gap: 5, fontSize: 9.5 }}
-                        className="mono"
-                      >
-                        <span className="muted">{new Date(b.t).toISOString().slice(11, 16)}</span>
-                        <div style={{ height: 5, background: '#131926', borderRadius: 1, overflow: 'hidden' }}>
-                          <div
-                            style={{
-                              width: `${Math.max(4, pct)}%`,
-                              height: '100%',
-                              background: b.delta >= 0 ? 'var(--bull)' : 'var(--bear)',
-                            }}
-                          />
-                        </div>
-                        <span className={`r ${b.delta >= 0 ? 'bull' : 'bear'}`}>
-                          {b.delta >= 0 ? '+' : ''}
-                          {fmtCompactVol(b.delta)}
-                        </span>
-                      </div>
-                    );
-                  })}
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 5 }}>
+                <label className="muted" style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                  Min Trade Qty
+                  <input
+                    type="number"
+                    min={0}
+                    step="any"
+                    value={fpCfg.minVolumeFilter}
+                    onChange={(e) =>
+                      onUpdateFootprintSettings?.({ minVolumeFilter: Math.max(0, Number(e.target.value) || 0) })
+                    }
+                  />
+                </label>
+                <label className="muted" style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                  Intensity ({fpCfg.colorIntensity}%)
+                  <input
+                    type="range"
+                    min={25}
+                    max={100}
+                    value={fpCfg.colorIntensity}
+                    onChange={(e) => onUpdateFootprintSettings?.({ colorIntensity: Number(e.target.value) })}
+                  />
+                </label>
+              </div>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                {(
+                  [
+                    ['showText', 'Text'],
+                    ['showPoc', 'POC'],
+                    ['showValueArea', 'VA'],
+                    ['showImbalances', 'Imb'],
+                  ] as const
+                ).map(([k, lbl]) => (
+                  <label key={k} style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 10 }}>
+                    <input
+                      type="checkbox"
+                      checked={fpCfg[k]}
+                      onChange={(e) => onUpdateFootprintSettings?.({ [k]: e.target.checked })}
+                    />
+                    {lbl}
+                  </label>
+                ))}
               </div>
             </div>
           )}
-          <div className="p-card">
-            <div className="p-title">
-              <span>Bid × Ask Footprint Clusters</span>
-              <span className="na-badge">UNAVAILABLE</span>
-            </div>
-            <p className="muted" style={{ fontSize: 10.5, lineHeight: 1.45 }}>
-              Tick-level price-bin bid×ask footprint histograms are not exposed by OHLCV klines ({meta.provider}) and are
-              not fabricated. Real taker-buy delta requires Binance kline column 9/10 or explicit imported taker volume.
-            </p>
-          </div>
-        </>
-      );
-    }
 
-    const simCvd = cvd ?? bars.slice(-20).reduce((s, b) => s + (b.delta || 0), 0);
-    return (
-      <div className="p-card">
-        <div className="p-title">
-          <span>Order Flow Volume Cluster</span>
-          <span className="na-badge">SIM L2</span>
-        </div>
-        <div className="kv-grid" style={{ marginBottom: 6 }}>
-          <div className="kv">
-            <span>Sim Bar Delta</span>
-            <span className={last.delta >= 0 ? 'bull' : 'bear'}>
-              {last.delta >= 0 ? '+' : ''}
-              {last.delta.toFixed(1)}
-            </span>
-          </div>
-          <div className="kv">
-            <span>20-Bar Sim CVD</span>
-            <span className={simCvd >= 0 ? 'bull' : 'bear'}>
-              {simCvd >= 0 ? '+' : ''}
-              {simCvd.toFixed(1)}
-            </span>
-          </div>
-        </div>
-        <div
-          style={{
-            display: 'grid',
-            gridTemplateColumns: '68px 1fr 48px',
-            fontSize: 9,
-            color: 'var(--text-muted)',
-            textTransform: 'uppercase',
-            padding: '2px 3px',
-            borderBottom: '1px solid var(--border)',
-          }}
-        >
-          <span>Price</span>
-          <span style={{ textAlign: 'center' }}>Bid × Ask</span>
-          <span className="r">Delta</span>
-        </div>
-        {fp.map((lv, i) => (
-          <div key={i} className="fp-row">
-            <span className="muted">{fmtPx(lv.px, chart.symbol)}</span>
-            <div className="fp-cluster">
-              <span className={`fp-bid ${lv.imbSell ? 'fp-imb-sell' : ''}`}>{lv.bid}</span>
-              <span className={`fp-ask ${lv.imbBuy ? 'fp-imb-buy' : ''}`}>{lv.ask}</span>
+          {effMarket === 'synthetic' && simFp ? (
+            <>
+              <div className="muted" style={{ fontSize: 9.5, marginBottom: 5 }}>
+                Simulated L2 cluster demo (non-live synthetic feed).
+              </div>
+              {simFp.map((lv, i) => (
+                <div key={i} className="fp-row">
+                  <span className="muted">{fmtPx(lv.px, chart.symbol)}</span>
+                  <div className="fp-cluster">
+                    <span className={`fp-bid ${lv.imbSell ? 'fp-imb-sell' : ''}`}>{lv.bid}</span>
+                    <span className={`fp-ask ${lv.imbBuy ? 'fp-imb-buy' : ''}`}>{lv.ask}</span>
+                  </div>
+                  <span className={`r ${lv.delta >= 0 ? 'bull' : 'bear'}`}>
+                    {lv.delta >= 0 ? '+' : ''}
+                    {lv.delta}
+                  </span>
+                </div>
+              ))}
+            </>
+          ) : activeFp && activeFp.levels.length > 0 ? (
+            <>
+              <div className="kv-grid" style={{ marginBottom: 6 }}>
+                <div className="kv">
+                  <span>Candle</span>
+                  <span>{new Date(activeFp.openTime).toISOString().slice(11, 16)} UTC</span>
+                </div>
+                <div className="kv">
+                  <span>Trades</span>
+                  <span>{activeFp.tradeCount.toLocaleString()}</span>
+                </div>
+                <div className="kv">
+                  <span>Ask / Bid</span>
+                  <span>
+                    <strong className="bull">{fmtCompactVol(activeFp.totalAskVol)}</strong> /{' '}
+                    <strong className="bear">{fmtCompactVol(activeFp.totalBidVol)}</strong>
+                  </span>
+                </div>
+                <div className="kv">
+                  <span>Bar Delta</span>
+                  <span className={activeFp.totalDelta >= 0 ? 'bull' : 'bear'}>
+                    {activeFp.totalDelta >= 0 ? '+' : ''}
+                    {activeFp.totalDelta.toFixed(2)} ({activeFp.deltaPct.toFixed(1)}%)
+                  </span>
+                </div>
+                <div className="kv">
+                  <span>POC / VA</span>
+                  <span>
+                    {activeFp.pocPrice != null ? fmtPx(activeFp.pocPrice, chart.symbol) : '—'}
+                  </span>
+                </div>
+                <div className="kv">
+                  <span>StackedZones</span>
+                  <span>
+                    <span className="bull">B:{activeFp.stackedBuyZones}</span> ·{' '}
+                    <span className="bear">S:{activeFp.stackedSellZones}</span>
+                  </span>
+                </div>
+              </div>
+
+              <div
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: '68px 1fr 52px',
+                  fontSize: 9,
+                  color: 'var(--text-muted)',
+                  textTransform: 'uppercase',
+                  padding: '2px 3px',
+                  borderBottom: '1px solid var(--border)',
+                }}
+              >
+                <span>Price</span>
+                <span style={{ textAlign: 'center' }}>Bid × Ask</span>
+                <span className="r">Delta</span>
+              </div>
+              <div style={{ maxHeight: 220, overflowY: 'auto' }}>
+                {activeFp.levels.slice(0, 32).map((lv) => (
+                  <div
+                    key={lv.price}
+                    className="fp-row"
+                    style={{
+                      borderLeft: lv.isPoc
+                        ? '2px solid #F59E0B'
+                        : lv.inValueArea
+                          ? '2px solid rgba(96,165,250,0.45)'
+                          : '2px solid transparent',
+                    }}
+                  >
+                    <span className={lv.isPoc ? 'brass' : 'muted'}>{fmtPx(lv.price, chart.symbol)}</span>
+                    <div className="fp-cluster">
+                      <span
+                        className={`fp-bid ${lv.imbSell ? 'fp-imb-sell' : ''}`}
+                        style={lv.stackedSell ? { outline: '1px solid #E05A5A' } : undefined}
+                      >
+                        {lv.bidVol.toFixed(2)}
+                      </span>
+                      <span
+                        className={`fp-ask ${lv.imbBuy ? 'fp-imb-buy' : ''}`}
+                        style={lv.stackedBuy ? { outline: '1px solid #2EC4B6' } : undefined}
+                      >
+                        {lv.askVol.toFixed(2)}
+                      </span>
+                    </div>
+                    <span className={`r ${lv.delta >= 0 ? 'bull' : 'bear'}`}>
+                      {lv.delta >= 0 ? '+' : ''}
+                      {lv.delta.toFixed(2)}
+                    </span>
+                  </div>
+                ))}
+              </div>
+              {activeFp.quality.notes.length > 0 && (
+                <div className="muted" style={{ fontSize: 9.5, marginTop: 5, lineHeight: 1.35 }}>
+                  {activeFp.quality.notes[0]}
+                </div>
+              )}
+            </>
+          ) : (
+            <div className="muted" style={{ fontSize: 10.5, lineHeight: 1.45 }}>
+              <strong>Footprint UNAVAILABLE</strong> for hovered/latest candle ({trades.length.toLocaleString()}{' '}
+              normalized aggTrades buffered). Click <strong>↻ 1k Trades</strong> or wait for live `@aggTrade` prints.
+              Historical ticks prior to the fetched/streamed buffer are never fabricated.
             </div>
-            <span className={`r ${lv.delta >= 0 ? 'bull' : 'bear'}`}>
-              {lv.delta >= 0 ? '+' : ''}
-              {lv.delta}
+          )}
+        </div>
+
+        {/* Verified Exchange Kline Taker Delta summary */}
+        <div className="p-card">
+          <div className="p-title">
+            <span>Kline Taker Flow ({chart.tf})</span>
+            <span
+              className="na-badge"
+              style={isVerifiedBar ? { color: 'var(--bull)', borderColor: 'rgba(46,196,182,.35)' } : undefined}
+            >
+              {isVerifiedBar ? (meta.wsConnected ? 'VERIFIED LIVE' : 'VERIFIED REST') : 'UNAVAILABLE'}
             </span>
           </div>
-        ))}
-        <div className="muted" style={{ fontSize: 9.5, marginTop: 6 }}>
-          Highlighted cells mark ≥2.4× bid/ask volume imbalances.
+          {last && isVerifiedBar ? (
+            <div className="kv-grid">
+              <div className="kv">
+                <span>Taker Buy / Sell</span>
+                <span>
+                  <strong className="bull">{fmtCompactVol(last.buyVol)}</strong> /{' '}
+                  <strong className="bear">{fmtCompactVol(last.sellVol)}</strong>
+                </span>
+              </div>
+              <div className="kv">
+                <span>20-Bar Taker CVD</span>
+                {isVerifiedCvd && cvd != null ? (
+                  <span className={cvd >= 0 ? 'bull' : 'bear'}>
+                    {cvd >= 0 ? '+' : ''}
+                    {fmtCompactVol(cvd)}
+                  </span>
+                ) : (
+                  <span className="muted">UNAVAILABLE</span>
+                )}
+              </div>
+            </div>
+          ) : (
+            <div className="muted" style={{ fontSize: 10 }}>
+              Verified kline taker-buy delta unavailable ({cvdEval.provenance}).
+            </div>
+          )}
         </div>
-      </div>
+
+        {/* Order-Flow Signals & Anomalies */}
+        <div className="p-card">
+          <div className="p-title">
+            <span>Order-Flow Signals ({signalsReport.signals.length})</span>
+            <span className="na-badge">HEURISTIC / OBS</span>
+          </div>
+          {signalsReport.unavailableReason ? (
+            <div className="muted" style={{ fontSize: 10, lineHeight: 1.4 }}>
+              {signalsReport.unavailableReason}
+            </div>
+          ) : signalsReport.signals.length === 0 ? (
+            <div className="muted" style={{ fontSize: 10 }}>
+              No stacked imbalances, exhaustion, absorption, or delta divergence detected in recent bars.
+            </div>
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 5, maxHeight: 190, overflowY: 'auto' }}>
+              {signalsReport.signals.slice(0, 8).map((sig) => (
+                <div
+                  key={sig.id}
+                  style={{
+                    border: '1px solid rgba(148,180,230,0.12)',
+                    borderRadius: 4,
+                    padding: '5px 6px',
+                    background: 'rgba(8,12,22,0.55)',
+                    fontSize: 10,
+                  }}
+                >
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 4 }}>
+                    <strong className={sig.direction === 'BULLISH' ? 'bull' : 'bear'}>{sig.label}</strong>
+                    <span className="na-badge" style={{ fontSize: 8.5 }}>
+                      {sig.classification === 'OBSERVATION' ? 'OBSERVATION' : 'HEURISTIC'}
+                    </span>
+                  </div>
+                  <div className="muted mono" style={{ fontSize: 9, margin: '2px 0' }}>
+                    {new Date(sig.timestampMs).toISOString().slice(11, 19)} UTC · @ {fmtPx(sig.price, chart.symbol)}
+                  </div>
+                  <div className="muted" style={{ fontSize: 9.5, lineHeight: 1.35 }}>
+                    {sig.ruleSummary}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {/* Trade-Derived vs Approx Volume Profile */}
+        <div className="p-card">
+          <div className="p-title" style={{ flexWrap: 'wrap', gap: 4 }}>
+            <span>Volume Profile</span>
+            <span
+              className="na-badge"
+              style={
+                vpRes?.method === 'trade-derived'
+                  ? { color: 'var(--bull)', borderColor: 'rgba(46,196,182,.35)' }
+                  : undefined
+              }
+            >
+              {vpRes?.method === 'trade-derived' ? 'TRADE-DERIVED' : 'CANDLE-APPROX'}
+            </span>
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 64px 56px', gap: 4, marginBottom: 6 }}>
+            <select value={vpScope} onChange={(e) => setVpScope(e.target.value as VolumeProfileScope)} style={{ fontSize: 9.5 }}>
+              <option value="visible">Visible</option>
+              <option value="session">UTC Session</option>
+              <option value="developing">Developing POC</option>
+              <option value="fixed">Fixed Range</option>
+            </select>
+            <select value={vpVaPct} onChange={(e) => setVpVaPct(Number(e.target.value))} style={{ fontSize: 9.5 }}>
+              <option value={0.68}>VA 68%</option>
+              <option value={0.7}>VA 70%</option>
+              <option value={0.75}>VA 75%</option>
+            </select>
+            <select value={vpTickMult} onChange={(e) => setVpTickMult(Number(e.target.value))} style={{ fontSize: 9.5 }}>
+              <option value={1}>1×</option>
+              <option value={2}>2×</option>
+              <option value={5}>5×</option>
+            </select>
+          </div>
+          {vpRes ? (
+            <>
+              <div className="kv-grid" style={{ marginBottom: 5 }}>
+                <div className="kv">
+                  <span>POC</span>
+                  <span className="brass">{fmtPx(vpRes.poc, chart.symbol)}</span>
+                </div>
+                <div className="kv">
+                  <span>Trades</span>
+                  <span>{vpRes.tradeCount > 0 ? vpRes.tradeCount.toLocaleString() : 'OHLC Approx'}</span>
+                </div>
+                <div className="kv">
+                  <span>VAH</span>
+                  <span>{fmtPx(vpRes.vah, chart.symbol)}</span>
+                </div>
+                <div className="kv">
+                  <span>VAL</span>
+                  <span>{fmtPx(vpRes.val, chart.symbol)}</span>
+                </div>
+              </div>
+              {vpScope === 'developing' && vpRes.developingPocSeries.length > 0 && (
+                <div className="muted mono" style={{ fontSize: 9, marginBottom: 4 }}>
+                  Dev POC steps: {vpRes.developingPocSeries.slice(-4).map((p) => fmtPx(p.poc, chart.symbol)).join(' → ')}
+                </div>
+              )}
+              <div className="muted" style={{ fontSize: 9.5, lineHeight: 1.35 }}>
+                {vpRes.quality.notes[0]}
+              </div>
+            </>
+          ) : (
+            <div className="muted" style={{ fontSize: 10 }}>Insufficient bars to compute Volume Profile.</div>
+          )}
+        </div>
+
+        {/* Trade Data Provenance */}
+        <div className="p-card">
+          <div className="p-title">
+            <span>Order-Flow Provenance</span>
+            <span className="mono muted">{tradeQuality.exchange}</span>
+          </div>
+          <div className="kv-grid">
+            <div className="kv">
+              <span>Source</span>
+              <span>{tradeQuality.dataSource}</span>
+            </div>
+            <div className="kv">
+              <span>Stream State</span>
+              <span>{tradeQuality.connectionState}</span>
+            </div>
+            <div className="kv">
+              <span>Buffered Trades</span>
+              <span>{trades.length.toLocaleString()}</span>
+            </div>
+            <div className="kv">
+              <span>Last Print</span>
+              <span>{tradeQuality.eventTimeMs ? new Date(tradeQuality.eventTimeMs).toISOString().slice(11, 19) : '—'}</span>
+            </div>
+          </div>
+        </div>
+      </>
     );
   };
 
   const renderBook = () => {
-    const book = adapter.getOrderBook(chart.symbol, last, chart.marketType);
-    const tape = adapter.getTimeAndSales(chart.symbol, last, chart.marketType);
-    if (!book || !tape) {
+    const baseTick = inferBaseTickSize(
+      chart.symbol,
+      adapter.resolveSymbolMeta(chart.symbol, effMarket)?.pricePrecision,
+      last?.c
+    );
+    const aggStep = Number((baseTick * domTickMult).toFixed(8));
+    const liveBook = adapter.getLiveOrderBookState(chart.symbol, chart.marketType, aggStep, last);
+    const trades = adapter.getTrades(chart.symbol, chart.marketType);
+    const legacyTape = adapter.getTimeAndSales(chart.symbol, last, chart.marketType);
+    const enrichedTape = filterAndEnrichTape({
+      trades,
+      legacyTape,
+      marketType: effMarket,
+      symbol: chart.symbol,
+      filters: tapeFilters,
+    });
+
+    const handleManualResync = async () => {
+      if (!isBinanceLive || resyncingDom) return;
+      setResyncingDom(true);
+      try {
+        await adapter.triggerOrderBookResync(chart.symbol, chart.marketType);
+      } finally {
+        setResyncingDom(false);
+      }
+    };
+
+    if (!liveBook) {
       return (
         <div className="p-card">
           <div className="p-title">
             <span>Order Book &amp; Time and Sales</span>
-            {(effMarket === 'spot' || effMarket === 'usdm' || effMarket === 'coinm') && (
+            {isBinanceLive && (
               <button
-                onClick={() => void adapter.refreshMicrostructure(effMarket, chart.symbol)}
+                onClick={() => void handleManualResync()}
                 style={{ fontSize: 9.5, padding: '1px 6px' }}
               >
-                ↻ Fetch L2
+                {resyncingDom ? '…' : '↻ Sync L2'}
               </button>
             )}
           </div>
           <p className="muted" style={{ fontSize: 11 }}>
-            Market depth and tick tape are <span className="na-badge">DATA UNAVAILABLE</span> ({meta.provider}).
+            Market depth is <span className="na-badge">{isBinanceLive ? 'INITIALIZING SNAPSHOT…' : 'DATA UNAVAILABLE'}</span> ({meta.provider}).
           </p>
         </div>
       );
     }
-    const maxSz = Math.max(...book.bids.map((x) => x.sz), ...book.asks.map((x) => x.sz), 1);
+
+    const asksVis = liveBook.asks.slice(0, 9);
+    const bidsVis = liveBook.bids.slice(0, 9);
+    const maxSz = Math.max(...asksVis.map((x) => x.sz), ...bidsVis.map((x) => x.sz), 1e-9);
+    const syncColor =
+      liveBook.syncStatus === 'synchronized'
+        ? { color: 'var(--bull)', borderColor: 'rgba(46,196,182,.35)' }
+        : liveBook.syncStatus === 'resyncing' || liveBook.syncStatus === 'stale'
+          ? { color: '#F59E0B', borderColor: 'rgba(245,158,11,.4)' }
+          : undefined;
+
     return (
       <>
         <div className="p-card">
-          <div className="p-title">
-            <span>DOM / Level 2 Ladder</span>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
-              <span className="mono muted">Sprd {book.spread}</span>
-              <span className="na-badge" style={!book.isSimulated ? { color: 'var(--bull)', borderColor: 'rgba(46,196,182,.35)' } : undefined}>
-                {book.isSimulated ? 'SIM' : 'LIVE L2'}
+          <div className="p-title" style={{ flexWrap: 'wrap', gap: 4 }}>
+            <span>DOM / L2 Ladder</span>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+              <select
+                value={domTickMult}
+                onChange={(e) => setDomTickMult(Number(e.target.value))}
+                style={{ fontSize: 9.5, padding: '0 4px' }}
+                title="Price Aggregation Tick Multiplier"
+              >
+                {[1, 2, 5, 10, 25, 50].map((m) => (
+                  <option key={m} value={m}>
+                    {m}×Tick
+                  </option>
+                ))}
+              </select>
+              <span className="na-badge" style={syncColor} title={liveBook.notes.join(' ')}>
+                {liveBook.syncStatus.toUpperCase()}
               </span>
-              {!book.isSimulated && isBinanceLive && (
+              {isBinanceLive && (
                 <button
-                  onClick={() => void adapter.refreshMicrostructure(effMarket, chart.symbol)}
-                  style={{ fontSize: 9, padding: '0 4px' }}
-                  title="Refresh Binance Order Book"
+                  onClick={() => void handleManualResync()}
+                  style={{ fontSize: 9, padding: '0 5px' }}
+                  title="Force Snapshot Resync"
                 >
-                  ↻
+                  {resyncingDom ? '…' : '↻'}
                 </button>
               )}
             </div>
           </div>
-          {book.asks
-            .slice(0, 7)
+
+          <div className="kv-grid" style={{ marginBottom: 6 }}>
+            <div className="kv">
+              <span>Spread / Bps</span>
+              <span>
+                {fmtPx(liveBook.spread, chart.symbol)} ({liveBook.spreadBps.toFixed(1)}bp)
+              </span>
+            </div>
+            <div className="kv">
+              <span>Depth Imb</span>
+              <span className={liveBook.depthImbalancePct >= 0 ? 'bull' : 'bear'}>
+                {liveBook.depthImbalancePct >= 0 ? '+' : ''}
+                {liveBook.depthImbalancePct.toFixed(1)}%
+              </span>
+            </div>
+            <div className="kv">
+              <span>Update ID / Gaps</span>
+              <span>
+                {liveBook.lastUpdateId != null ? `#${liveBook.lastUpdateId}` : '—'} ({liveBook.gapCount}g)
+              </span>
+            </div>
+            <div className="kv">
+              <span>Top-5 Conc (B/A)</span>
+              <span>
+                {liveBook.concentrationTop5BidPct.toFixed(0)}% / {liveBook.concentrationTop5AskPct.toFixed(0)}%
+              </span>
+            </div>
+          </div>
+
+          {asksVis
+            .slice()
             .reverse()
             .map((a, i) => (
-              <div key={i} className="dom-row">
+              <div key={`a_${a.px}_${i}`} className="dom-row">
                 <div />
                 <div className="dom-px bear">{fmtPx(a.px, chart.symbol)}</div>
                 <div className="dom-bar-wrap">
@@ -547,12 +1004,13 @@ export const RightDock: React.FC<RightDockProps> = ({
               borderTop: '1px solid var(--border)',
               borderBottom: '1px solid var(--border)',
               margin: '2px 0',
+              fontSize: 10.5,
             }}
           >
-            {fmtPx(book.mid, chart.symbol)}
+            {fmtPx(liveBook.mid, chart.symbol)} · {liveBook.depthMode}
           </div>
-          {book.bids.slice(0, 7).map((b, i) => (
-            <div key={i} className="dom-row">
+          {bidsVis.map((b, i) => (
+            <div key={`b_${b.px}_${i}`} className="dom-row">
               <div className="dom-bar-wrap">
                 <div className="dom-bar-bid" style={{ width: `${(b.sz / maxSz) * 100}%` }} />
                 <div className="dom-val r">{b.sz.toFixed(3)}</div>
@@ -561,39 +1019,141 @@ export const RightDock: React.FC<RightDockProps> = ({
               <div />
             </div>
           ))}
+
+          {liveBook.distanceBands.length > 0 && (
+            <div style={{ marginTop: 6, borderTop: '1px solid var(--border)', paddingTop: 4 }}>
+              <div className="muted" style={{ fontSize: 9, textTransform: 'uppercase', marginBottom: 3 }}>
+                Distance Depth Bands (Bid / Ask Qty)
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 4, fontSize: 9 }} className="mono">
+                {liveBook.distanceBands.map((band) => (
+                  <div key={band.bps} style={{ background: 'rgba(8,12,22,0.55)', padding: '2px 4px', borderRadius: 3 }}>
+                    <div className="muted">±{band.bps}bp</div>
+                    <div className="bull">{fmtCompactVol(band.bidDepth)}</div>
+                    <div className="bear">{fmtCompactVol(band.askDepth)}</div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
-        <div className="p-card" style={{ flex: 1, overflow: 'auto' }}>
-          <div className="p-title">
-            <span>Time &amp; Sales Tape</span>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
-              {book.timestamp && (
-                <span className="muted mono" style={{ fontSize: 9 }}>
-                  {new Date(book.timestamp).toISOString().slice(11, 19)}
-                </span>
-              )}
-              <span className="na-badge">{book.isSimulated ? 'SIM' : 'BINANCE AGG'}</span>
+
+        <div className="p-card" style={{ flex: 1, display: 'flex', flexDirection: 'column', minHeight: 200, overflow: 'hidden' }}>
+          <div className="p-title" style={{ marginBottom: 4 }}>
+            <span>Time &amp; Sales ({enrichedTape.entries.length})</span>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+              <button
+                className={tapeFilterOpen ? 'active' : ''}
+                onClick={() => setTapeFilterOpen((v) => !v)}
+                style={{ fontSize: 9.5, padding: '0 5px' }}
+              >
+                Filters
+              </button>
+              <span className="na-badge">{liveBook.quality.isSynthetic ? 'SIM' : trades.length ? 'AGG WS+REST' : 'REST'}</span>
             </div>
           </div>
-          <table className="dt">
-            <thead>
-              <tr>
-                <th>Time</th>
-                <th className="r">Price</th>
-                <th className="r">Size</th>
-                <th className="r">Side</th>
-              </tr>
-            </thead>
-            <tbody>
-              {tape.map((t, i) => (
-                <tr key={i}>
-                  <td className="muted">{new Date(t.ts).toISOString().slice(11, 19)}</td>
-                  <td className="r">{fmtPx(t.px, chart.symbol)}</td>
-                  <td className="r">{t.sz}</td>
-                  <td className={`r ${t.side === 'BUY' ? 'bull' : 'bear'}`}>{t.side}</td>
+
+          {tapeFilterOpen && (
+            <div
+              style={{
+                display: 'grid',
+                gridTemplateColumns: 'repeat(3, 1fr)',
+                gap: 4,
+                marginBottom: 6,
+                padding: 5,
+                borderRadius: 4,
+                background: 'rgba(7,11,20,0.6)',
+                border: '1px solid var(--border)',
+                fontSize: 9.5,
+              }}
+            >
+              <select
+                value={tapeFilters.side}
+                onChange={(e) => setTapeFilters((f) => ({ ...f, side: e.target.value as TapeFilterConfig['side'] }))}
+              >
+                <option value="ALL">All Sides</option>
+                <option value="BUY">Buy Only</option>
+                <option value="SELL">Sell Only</option>
+              </select>
+              <select
+                value={tapeFilters.windowMs}
+                onChange={(e) => setTapeFilters((f) => ({ ...f, windowMs: Number(e.target.value) }))}
+              >
+                <option value={0}>All Window</option>
+                <option value={60_000}>Last 1m</option>
+                <option value={300_000}>Last 5m</option>
+                <option value={900_000}>Last 15m</option>
+              </select>
+              <select
+                value={tapeFilters.sortBy}
+                onChange={(e) => setTapeFilters((f) => ({ ...f, sortBy: e.target.value as TapeFilterConfig['sortBy'] }))}
+              >
+                <option value="time-desc">Newest</option>
+                <option value="size-desc">Largest Qty</option>
+                <option value="value-desc">Largest Value</option>
+                <option value="time-asc">Oldest</option>
+              </select>
+              <input
+                type="number"
+                placeholder="Min Qty"
+                value={tapeFilters.minQty || ''}
+                onChange={(e) => setTapeFilters((f) => ({ ...f, minQty: Math.max(0, Number(e.target.value) || 0) }))}
+              />
+              <input
+                type="number"
+                placeholder="Min $ Val"
+                value={tapeFilters.minValueUsd || ''}
+                onChange={(e) =>
+                  setTapeFilters((f) => ({ ...f, minValueUsd: Math.max(0, Number(e.target.value) || 0) }))
+                }
+              />
+              <button onClick={() => setTapeFilters(DEFAULT_TAPE_FILTERS)} style={{ fontSize: 9.5 }}>
+                Reset
+              </button>
+            </div>
+          )}
+
+          <div style={{ flex: 1, overflow: 'auto' }}>
+            <table className="dt">
+              <thead>
+                <tr>
+                  <th>Time</th>
+                  <th className="r">Price</th>
+                  <th className="r">Qty</th>
+                  <th className="r">Val</th>
+                  <th className="r">Side</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {enrichedTape.entries.slice(0, 80).map((t, i) => (
+                  <tr
+                    key={`${t.tradeId ?? t.ts}_${i}`}
+                    style={
+                      t.isLargeReportedTrade
+                        ? { background: 'rgba(245, 158, 11, 0.09)' }
+                        : undefined
+                    }
+                    title={
+                      t.isLargeReportedTrade
+                        ? `Large Reported Trade (≥ ${tapeFilters.largeTradeMult}× median notional · agg=${t.aggCount} · ${t.source})`
+                        : `Source: ${t.source} · Agg trades: ${t.aggCount}`
+                    }
+                  >
+                    <td className="muted">
+                      {new Date(t.ts).toISOString().slice(11, 19)}
+                      {t.isLargeReportedTrade && (
+                        <span style={{ color: '#F59E0B', marginLeft: 3, fontWeight: 700 }}>★</span>
+                      )}
+                    </td>
+                    <td className="r">{fmtPx(t.px, chart.symbol)}</td>
+                    <td className="r">{t.sz}</td>
+                    <td className="r muted">{fmtCompactVol(t.quoteValue)}</td>
+                    <td className={`r ${t.side === 'BUY' ? 'bull' : 'bear'}`}>{t.side}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </div>
       </>
     );

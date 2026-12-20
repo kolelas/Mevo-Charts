@@ -9,6 +9,7 @@ import { RightDock } from './components/RightDock';
 import { SettingsModal } from './components/SettingsModal';
 import { SubBar } from './components/SubBar';
 import { SymbolSelectorModal } from './components/SymbolSelectorModal';
+import { ScriptStudioModal } from './components/ScriptStudioModal';
 import { TopBar } from './components/TopBar';
 import { calcRSI, calcSessionVWAP, IND_CATALOG } from './engine/indicators';
 import {
@@ -19,6 +20,7 @@ import {
   SYNTHETIC_INSTRUMENTS,
 } from './engine/marketData';
 import { evictChartPerformanceState, perfDiagnostics } from './engine/perfCache';
+import { DEFAULT_FOOTPRINT_SETTINGS } from './engine/orderflow/footprint';
 import { marketTypeToProviderId, providerIdToMarketType } from './engine/providers';
 import {
   createWorkspaceRecord,
@@ -84,6 +86,8 @@ function makeChart(
     offset: extra.offset ?? 0,
     compareSym: extra.compareSym ?? null,
     showStructure: extra.showStructure ?? false,
+    showFootprint: extra.showFootprint ?? false,
+    ...(extra.footprintSettings ? { footprintSettings: extra.footprintSettings } : {}),
     ...(extra.appearance ? { appearance: extra.appearance } : {}),
     indicators: extra.indicators || [
       { uid: 'i1', id: 'ema', period: 20, color: '#2563EB', width: 1.4, visible: true },
@@ -288,6 +292,24 @@ export default function App() {
   const [insertOpen, setInsertOpen] = useState(false);
   const [symbolModalOpen, setSymbolModalOpen] = useState(false);
   const [indOpen, setIndOpen] = useState(false);
+  const [scriptStudioOpen, setScriptStudioOpen] = useState(false);
+  const [scriptStudioInitialId, setScriptStudioInitialId] = useState<string | undefined>(undefined);
+  const [scriptStudioInitialSource, setScriptStudioInitialSource] = useState<string | undefined>(undefined);
+
+  const handleOpenScriptStudio = (idOrSource?: string) => {
+    setIndOpen(false);
+    if (
+      idOrSource &&
+      (idOrSource.includes('//@version') || idOrSource.includes('\n') || idOrSource.includes('indicator('))
+    ) {
+      setScriptStudioInitialSource(idOrSource);
+      setScriptStudioInitialId(undefined);
+    } else {
+      setScriptStudioInitialId(idOrSource);
+      setScriptStudioInitialSource(undefined);
+    }
+    setScriptStudioOpen(true);
+  };
   const [alertOpen, setAlertOpen] = useState(false);
   const [compareOpen, setCompareOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
@@ -433,6 +455,67 @@ export default function App() {
       void adapter.ensureSeriesLoaded(spec);
     });
   }, [adapter, feedMode, visibleSeriesSignature, layout, settings.data.historyLoadDepth]);
+
+  // Shared Order-Flow WebSocket reconciliation (aggTrades & @depth@100ms diff-depth)
+  const heatmapCaptureEnabled = adapter.getLiquidityStore().getConfig().enabled;
+  const orderFlowDemandSignature = charts
+    .slice(0, layout)
+    .map((c, idx) => {
+      const isFocused = idx === safeFocusedIdx;
+      const hasCvdOrDelta = c.indicators.some(
+        (ind) => ind.visible && (ind.id === 'cvd' || ind.id === 'bardelta')
+      );
+      const needTrades = Boolean(
+        c.showFootprint ||
+          hasCvdOrDelta ||
+          (isFocused && !rightCollapsed && (rightTab === 'footprint' || rightTab === 'book')) ||
+          (isFocused && !bottomCollapsed && bottomTab === 'depth')
+      );
+      const needDepth = Boolean(
+        isFocused &&
+          ((!rightCollapsed && rightTab === 'book') ||
+            (!bottomCollapsed && bottomTab === 'depth') ||
+            heatmapCaptureEnabled)
+      );
+      return `${c.marketType || 'spot'}:${c.symbol}:${needTrades ? 1 : 0}:${needDepth ? 1 : 0}`;
+    })
+    .join('|');
+
+  useEffect(() => {
+    if (feedMode === 'synthetic' || feedMode === 'disconnected') {
+      adapter.reconcileOrderFlowSubscriptions([]);
+      return;
+    }
+    const specs: Array<{ symbol: string; marketType?: MarketType; needTrades: boolean; needDepth: boolean }> = [];
+    charts.slice(0, layout).forEach((c, idx) => {
+      if (c.marketType === 'synthetic' || c.marketType === 'csv') return;
+      const isFocused = idx === safeFocusedIdx;
+      const hasCvdOrDelta = c.indicators.some(
+        (ind) => ind.visible && (ind.id === 'cvd' || ind.id === 'bardelta')
+      );
+      const needTrades = Boolean(
+        c.showFootprint ||
+          hasCvdOrDelta ||
+          (isFocused && !rightCollapsed && (rightTab === 'footprint' || rightTab === 'book')) ||
+          (isFocused && !bottomCollapsed && bottomTab === 'depth')
+      );
+      const needDepth = Boolean(
+        isFocused &&
+          ((!rightCollapsed && rightTab === 'book') ||
+            (!bottomCollapsed && bottomTab === 'depth') ||
+            heatmapCaptureEnabled)
+      );
+      if (needTrades || needDepth) {
+        specs.push({
+          symbol: c.symbol,
+          marketType: c.marketType,
+          needTrades,
+          needDepth,
+        });
+      }
+    });
+    adapter.reconcileOrderFlowSubscriptions(specs);
+  }, [adapter, feedMode, orderFlowDemandSignature]);
 
   const getDisplayBars = useCallback(
     (chart: ChartConfig): Bar[] => {
@@ -676,6 +759,8 @@ export default function App() {
       pair: src.pair,
       type: src.type,
       showStructure: src.showStructure,
+      showFootprint: src.showFootprint,
+      footprintSettings: src.footprintSettings ? { ...src.footprintSettings } : undefined,
       indicators: JSON.parse(JSON.stringify(src.indicators)),
     });
     setCharts((prev) => {
@@ -1152,6 +1237,10 @@ export default function App() {
         onFeedModeChange={handleFeedModeChange}
         onToggleInsert={() => setInsertOpen((v) => !v)}
         onOpenIndicators={() => setIndOpen(true)}
+        onOpenScriptStudio={() => {
+          setScriptStudioInitialId(undefined);
+          setScriptStudioOpen(true);
+        }}
         onToggleReplay={() => {
           setReplay((prev) => {
             const nextActive = !prev.active;
@@ -1194,6 +1283,7 @@ export default function App() {
         showVP={showVP}
         showSessions={showSessions}
         showStructure={Boolean(activeChart.showStructure)}
+        showFootprint={Boolean(activeChart.showFootprint)}
         sync={sync}
         onTfChange={handleTfChange}
         onTypeChange={handleTypeChange}
@@ -1216,6 +1306,17 @@ export default function App() {
             prev.map((c, i) => (i === safeFocusedIdx ? { ...c, showStructure: !c.showStructure } : c))
           )
         }
+        onToggleFootprint={() => {
+          const nextOn = !activeChart.showFootprint;
+          setCharts((prev) =>
+            prev.map((c, i) => (i === safeFocusedIdx ? { ...c, showFootprint: nextOn } : c))
+          );
+          showToast(
+            nextOn
+              ? 'Footprint overlay enabled (streaming normalized aggTrades)'
+              : 'Footprint overlay hidden'
+          );
+        }}
         onToggleSync={(k) => setSync((prev) => ({ ...prev, [k]: !prev[k] }))}
       />
 
@@ -1364,6 +1465,29 @@ export default function App() {
           journalNotes={journalNotes}
           onTabChange={setRightTab}
           onSelectSymbol={(sym) => handleSymbolChange(sym)}
+          onToggleFootprint={() => {
+            const nextOn = !activeChart.showFootprint;
+            setCharts((prev) =>
+              prev.map((c, i) => (i === safeFocusedIdx ? { ...c, showFootprint: nextOn } : c))
+            );
+            showToast(nextOn ? 'Chart Footprint overlay enabled' : 'Chart Footprint overlay disabled');
+          }}
+          onUpdateFootprintSettings={(partial) =>
+            setCharts((prev) =>
+              prev.map((c, i) =>
+                i === safeFocusedIdx
+                  ? {
+                      ...c,
+                      footprintSettings: {
+                        ...DEFAULT_FOOTPRINT_SETTINGS,
+                        ...(c.footprintSettings || {}),
+                        ...partial,
+                      },
+                    }
+                  : c
+              )
+            )
+          }
           onDeleteDrawing={(drawIdx) =>
             setCharts((prev) => {
               const target = prev[safeFocusedIdx];
@@ -1574,6 +1698,45 @@ export default function App() {
           setAiOpen(true);
           setAiMinimized(false);
           setExternalAiPrompt(`Explain the mathematical formulation, edge cases, and non-repainting validation of ${indFullName}.`);
+        }}
+        onOpenScriptStudio={(scriptId) => {
+          setIndOpen(false);
+          setScriptStudioInitialId(scriptId);
+          setScriptStudioOpen(true);
+        }}
+        onAddCustomIndicatorConfig={(cfg) => {
+          setCharts((prev) =>
+            prev.map((c, i) =>
+              i === safeFocusedIdx
+                ? {
+                    ...c,
+                    indicators: [...c.indicators, cfg],
+                  }
+                : c
+            )
+          );
+          showToast(`Attached ${cfg.scriptName || 'MEVO Script'} to ${activeChart.symbol}`);
+        }}
+      />
+
+      <ScriptStudioModal
+        isOpen={scriptStudioOpen}
+        onClose={() => setScriptStudioOpen(false)}
+        activeChart={activeChart}
+        activeBars={activeBars}
+        initialScriptId={scriptStudioInitialId}
+        onApplyScriptToChart={(newInd) => {
+          setCharts((prev) =>
+            prev.map((c, i) =>
+              i === safeFocusedIdx
+                ? {
+                    ...c,
+                    indicators: [...c.indicators, newInd],
+                  }
+                : c
+            )
+          );
+          showToast(`Attached "${newInd.scriptName}" to ${activeChart.symbol}`);
         }}
       />
 

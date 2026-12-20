@@ -1,6 +1,7 @@
 import type {
   Bar,
   ContinuousContractType,
+  NormalizedTrade,
   OrderBook,
   SeriesType,
   SymbolMetadata,
@@ -330,7 +331,16 @@ export interface IBinanceMarketAdapter {
     req: Omit<LoadBarsRequest, 'endTime'> & { beforeTimestamp: number }
   ): Promise<LoadBarsResult>;
   fetchOrderBook(symbol: string, limit?: number, signal?: AbortSignal): Promise<OrderBook | null>;
+  fetchDepthSnapshotRaw(
+    symbol: string,
+    limit?: number,
+    signal?: AbortSignal
+  ): Promise<{ lastUpdateId: number; bids: Array<[number, number]>; asks: Array<[number, number]>; receiptTimeMs: number } | null>;
   fetchRecentTrades(symbol: string, limit?: number, signal?: AbortSignal): Promise<TapeEntry[] | null>;
+  fetchNormalizedAggTrades(
+    symbol: string,
+    options?: { limit?: number; startTime?: number; endTime?: number; fromId?: number; signal?: AbortSignal }
+  ): Promise<NormalizedTrade[]>;
   fetchTickers24h(force?: boolean, signal?: AbortSignal): Promise<{ updatedAt: number; tickers: Ticker24h[] }>;
   buildWsStreamName(symbol: string, interval: Timeframe, seriesType?: SeriesType, pair?: string, contractType?: ContinuousContractType): string;
 }
@@ -570,6 +580,42 @@ abstract class BaseBinanceAdapter implements IBinanceMarketAdapter {
     });
   }
 
+  async fetchDepthSnapshotRaw(
+    symbol: string,
+    limit = 500,
+    signal?: AbortSignal
+  ): Promise<{ lastUpdateId: number; bids: Array<[number, number]>; asks: Array<[number, number]>; receiptTimeMs: number } | null> {
+    try {
+      const res = await fetch(
+        `/api/binance/depth?market=${this.marketType}&symbol=${encodeURIComponent(symbol)}&limit=${limit}`,
+        { signal }
+      );
+      if (!res.ok) return null;
+      const receiptTimeMs = Date.now();
+      const data = (await res.json()) as {
+        lastUpdateId?: number;
+        bids?: Array<[string, string]>;
+        asks?: Array<[string, string]>;
+      };
+      if (typeof data.lastUpdateId !== 'number' || !Number.isFinite(data.lastUpdateId)) return null;
+      const bids: Array<[number, number]> = (data.bids || [])
+        .map(([p, q]) => [Number(p), Number(q)] as [number, number])
+        .filter(([p, q]) => Number.isFinite(p) && Number.isFinite(q) && q > 0);
+      const asks: Array<[number, number]> = (data.asks || [])
+        .map(([p, q]) => [Number(p), Number(q)] as [number, number])
+        .filter(([p, q]) => Number.isFinite(p) && Number.isFinite(q) && q > 0);
+      if (!bids.length || !asks.length) return null;
+      return {
+        lastUpdateId: data.lastUpdateId,
+        bids,
+        asks,
+        receiptTimeMs,
+      };
+    } catch {
+      return null;
+    }
+  }
+
   async fetchOrderBook(symbol: string, limit = 20, signal?: AbortSignal): Promise<OrderBook | null> {
     try {
       const res = await fetch(
@@ -599,6 +645,73 @@ abstract class BaseBinanceAdapter implements IBinanceMarketAdapter {
       };
     } catch {
       return null;
+    }
+  }
+
+  async fetchNormalizedAggTrades(
+    symbol: string,
+    options: { limit?: number; startTime?: number; endTime?: number; fromId?: number; signal?: AbortSignal } = {}
+  ): Promise<NormalizedTrade[]> {
+    try {
+      const qs = new URLSearchParams({
+        market: this.marketType,
+        symbol: symbol.toUpperCase(),
+        limit: String(Math.max(1, Math.min(1000, options.limit ?? 500))),
+      });
+      if (options.startTime != null) qs.set('startTime', String(Math.floor(options.startTime)));
+      if (options.endTime != null) qs.set('endTime', String(Math.floor(options.endTime)));
+      if (options.fromId != null) qs.set('fromId', String(Math.floor(options.fromId)));
+
+      const res = await fetch(`/api/binance/trades?${qs.toString()}`, { signal: options.signal });
+      if (!res.ok) return [];
+      const receiptTimeMs = Date.now();
+      const data = (await res.json()) as {
+        trades: Array<{
+          a?: number;
+          id?: number;
+          p?: string;
+          price?: string;
+          q?: string;
+          qty?: string;
+          f?: number;
+          l?: number;
+          T?: number;
+          time?: number;
+          m?: boolean;
+          isBuyerMaker?: boolean;
+        }>;
+      };
+      const out: NormalizedTrade[] = [];
+      for (const t of data.trades || []) {
+        const px = Number(t.p ?? t.price);
+        const qty = Number(t.q ?? t.qty);
+        const id = Number(t.a ?? t.id);
+        const eventTimeMs = Number(t.T ?? t.time);
+        const buyerIsMaker = Boolean(t.m ?? t.isBuyerMaker);
+        if (!Number.isFinite(px) || !Number.isFinite(qty) || qty <= 0 || !Number.isFinite(id) || !Number.isFinite(eventTimeMs)) {
+          continue;
+        }
+        out.push({
+          id,
+          firstTradeId: typeof t.f === 'number' ? t.f : undefined,
+          lastTradeId: typeof t.l === 'number' ? t.l : undefined,
+          symbol: symbol.toUpperCase(),
+          marketType: this.marketType,
+          exchange: this.exchangeLabel,
+          price: px,
+          qty,
+          quoteValue: px * qty,
+          eventTimeMs,
+          receiptTimeMs,
+          aggressorSide: buyerIsMaker ? 'SELL' : 'BUY',
+          buyerIsMaker,
+          source: 'binance-aggtrades-rest',
+          isSynthetic: false,
+        });
+      }
+      return out;
+    } catch {
+      return [];
     }
   }
 

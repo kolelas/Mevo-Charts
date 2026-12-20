@@ -420,6 +420,44 @@ export const IND_CATALOG: IndicatorMeta[] = [
       errorHandling: 'Returns 100 if NegMF === 0.',
     },
   },
+  {
+    id: 'cvd',
+    name: 'CVD',
+    full: 'Cumulative Volume Delta (Taker)',
+    cat: 'Volume',
+    overlay: false,
+    period: 14,
+    color: '#2EC4B6',
+    spec: {
+      formula: 'Delta_t = TakerBuyVol_t - SellerInitVol_t; CVD_t = sum(Delta_i) per reset session',
+      calculation: 'Accumulates verified exchange taker-buy minus taker-sell volume across UTC daily or session resets with rolling MA.',
+      parameters: [{ name: 'period', defaultValue: 14, description: 'CVD moving average smoothing window' }],
+      outputs: ['cvd', 'cvdMa'],
+      rendering: 'Sub-pane CVD trajectory + dashed CVD MA',
+      historicalBehavior: 'Uses verified exchange taker columns or normalized aggTrades; never fabricated from candle closes.',
+      realtimeBehavior: 'Updates continuously on incoming aggTrades or WebSocket kline taker-buy snapshot.',
+      errorHandling: 'Displays UNAVAILABLE if taker provenance is missing or mixed across contract units.',
+    },
+  },
+  {
+    id: 'bardelta',
+    name: 'Bar Delta',
+    full: 'Bar Delta Histogram (Taker)',
+    cat: 'Volume',
+    overlay: false,
+    period: 24,
+    color: '#F59E0B',
+    spec: {
+      formula: 'Delta_t = TakerBuy_t - (TotalVol_t - TakerBuy_t)',
+      calculation: 'Per-candle net aggressive order flow histogram highlighting Z-score spikes and anomalous delta bursts.',
+      parameters: [{ name: 'period', defaultValue: 24, description: 'Z-score lookback window N' }],
+      outputs: ['barDelta', 'deltaZScore'],
+      rendering: 'Sub-pane zero-centered delta histogram with anomaly highlights',
+      historicalBehavior: 'Strictly derived from verified exchange taker volume or normalized aggTrades.',
+      realtimeBehavior: 'Updates live on forming candle without double-counting.',
+      errorHandling: 'Displays UNAVAILABLE cleanly on unverified OHLCV files.',
+    },
+  },
 ];
 
 export const IND_DESC: Record<string, { tag: string; date: string; desc: string }> = Object.fromEntries(
@@ -1761,11 +1799,11 @@ export function drawIndPreview(canvas: HTMLCanvasElement | null, id: string): vo
     ctx.stroke();
     ctx.fillStyle = 'rgba(13,17,24,0.85)';
     ctx.fillRect(0, top, w, subH);
-    if (id === 'macd') {
+    if (id === 'macd' || id === 'bardelta') {
       for (let i = 0; i < n; i++) {
-        const val = Math.sin(i * 0.32) * (subH * 0.36);
+        const val = Math.sin(i * 0.32 + (id === 'bardelta' ? 1.1 : 0)) * (subH * 0.36);
         const x = 8 + i * step + step / 2;
-        ctx.fillStyle = val >= 0 ? 'rgba(46,196,182,0.5)' : 'rgba(224,90,90,0.5)';
+        ctx.fillStyle = val >= 0 ? 'rgba(46,196,182,0.55)' : 'rgba(224,90,90,0.55)';
         ctx.fillRect(x - 1.5, top + subH / 2 - (val > 0 ? val : 0), 3, Math.abs(val));
       }
     }

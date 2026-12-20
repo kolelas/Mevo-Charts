@@ -1,15 +1,22 @@
 import type {
   AdapterMeta,
   Bar,
+  CapturedDepthSlice,
   ContinuousContractType,
   DataProvenanceKind,
   FeedMode,
   FootprintLevel,
+  HeatmapCaptureConfig,
+  HeatmapCaptureStatus,
   Instrument,
+  LiquidityDeltaEvent,
+  LiveOrderBookState,
   MarketDataProviderCapabilities,
   MarketDataProviderId,
   MarketType,
+  NormalizedTrade,
   OrderBook,
+  OrderFlowDataQuality,
   ProviderDescriptor,
   SeriesType,
   SymbolMetadata,
@@ -27,6 +34,14 @@ import {
   type IBinanceMarketAdapter,
 } from './binanceAdapters';
 import { applyLiveBarUpdate, BinanceWsStreamClient } from './binanceWs';
+import { BinanceOrderBookEngine, computeDomAnalytics } from './orderflow/domEngine';
+import { LiquidityHistoryStore } from './orderflow/liquidityCapture';
+import {
+  BinanceAggTradeWsClient,
+  exchangeLabelForMarket,
+  orderFlowSeriesKey,
+  TradeBufferStore,
+} from './orderflow/trades';
 import { createDefaultProviderRegistry, type ProviderRegistry } from './providers';
 import { getBaseSourceTimeframe, normalizeTimeframe, resampleBars, TF_MS } from './timeframes';
 
@@ -175,6 +190,13 @@ export interface SeriesSubscriptionSpec {
   includeArchive?: boolean;
 }
 
+export interface OrderFlowSubscriptionSpec {
+  symbol: string;
+  marketType?: MarketType;
+  needTrades: boolean;
+  needDepth: boolean;
+}
+
 export function seriesKeyOf(
   market: MarketType,
   symbol: string,
@@ -208,6 +230,14 @@ export class MarketDataAdapter {
   private inflightSeriesLoads = new Map<string, Promise<SeriesStoreEntry | null>>();
   private orderBooks = new Map<string, OrderBook>();
   private tapes = new Map<string, TapeEntry[]>();
+  private tradeStores = new Map<string, TradeBufferStore>();
+  private aggTradeClients = new Map<string, BinanceAggTradeWsClient>();
+  private inflightTradeBackfills = new Map<string, Promise<number>>();
+  private depthEngines = new Map<string, BinanceOrderBookEngine>();
+  private requiredTradeKeys = new Set<string>();
+  private requiredDepthKeys = new Set<string>();
+  private liquidityStore = new LiquidityHistoryStore();
+  private microEmitTimer: ReturnType<typeof setTimeout> | null = null;
   private tickerMaps: Record<BinanceMarket, Map<string, Ticker24h>> = {
     spot: new Map(),
     usdm: new Map(),
@@ -256,6 +286,14 @@ export class MarketDataAdapter {
 
   private emitUpdate(): void {
     this.onUpdateListeners.forEach((fn) => fn());
+  }
+
+  private scheduleMicroEmit(): void {
+    if (this.microEmitTimer != null) return;
+    this.microEmitTimer = globalThis.setTimeout(() => {
+      this.microEmitTimer = null;
+      this.emitUpdate();
+    }, 120);
   }
 
   getBinanceAdapter(market: BinanceMarket): IBinanceMarketAdapter {
@@ -411,7 +449,12 @@ export class MarketDataAdapter {
     const binanceMkt = effMarket as BinanceMarket;
     const key = seriesKeyOf(binanceMkt, sym, tf, seriesType, contractType, pair);
     const st = this.seriesStore.get(key);
-    const book = this.orderBooks.get(`${binanceMkt}:${sym}`);
+    const flowKey = orderFlowSeriesKey(binanceMkt, sym);
+    const book = this.orderBooks.get(flowKey);
+    const depthEngine = this.depthEngines.get(flowKey);
+    const tradeStore = this.tradeStores.get(flowKey);
+    const hasLiveTrades = Boolean(tradeStore && tradeStore.getStats().count > 0);
+    const hasLiveDepth = Boolean(depthEngine && depthEngine.getState().bids.length > 0);
     const providerMap: Record<BinanceMarket, string> = {
       spot: 'Binance Spot Public Market Data',
       usdm: 'Binance USDⓈ-M Futures Public Data',
@@ -437,8 +480,8 @@ export class MarketDataAdapter {
             : st?.displayBars.length
               ? 'REST ARCHIVE · POLLING'
               : 'CONNECTING…',
-      hasL2: Boolean(book),
-      hasFootprint: false, // Honest provenance: footprint clusters require tick L2+aggTrade capture
+      hasL2: Boolean(book || hasLiveDepth),
+      hasFootprint: hasLiveTrades,
       resolution: `${seriesType === 'continuous' ? `Continuous (${contractType})` : 'Kline'} · ${volUnit}`,
       timestamp: st?.lastSyncMs ? new Date(st.lastSyncMs).toISOString() : null,
       marketType: binanceMkt,
@@ -752,15 +795,55 @@ export class MarketDataAdapter {
 
   async refreshMicrostructure(market: BinanceMarket, symbol: string): Promise<void> {
     if (this.mode === 'disconnected' || this.mode === 'synthetic') return;
+    const upper = symbol.toUpperCase();
     const adapter = this.getBinanceAdapter(market);
-    const cacheKey = `${market}:${symbol}`;
-    const [book, tape] = await Promise.all([
-      adapter.fetchOrderBook(symbol, 20),
-      adapter.fetchRecentTrades(symbol, 25),
+    const cacheKey = orderFlowSeriesKey(market, upper);
+    const [rawSnap, normTrades] = await Promise.all([
+      adapter.fetchDepthSnapshotRaw(upper, 100),
+      adapter.fetchNormalizedAggTrades(upper, { limit: 250 }),
     ]);
-    if (book) this.orderBooks.set(cacheKey, book);
-    if (tape) this.tapes.set(cacheKey, tape);
-    if (book || tape) this.emitUpdate();
+
+    if (rawSnap) {
+      const bids = rawSnap.bids.slice(0, 40).map(([px, sz]) => ({ px, sz }));
+      const asks = rawSnap.asks.slice(0, 40).map(([px, sz]) => ({ px, sz }));
+      const mid = bids.length && asks.length ? (bids[0].px + asks[0].px) / 2 : 0;
+      const spread = bids.length && asks.length ? Math.max(0, asks[0].px - bids[0].px) : 0;
+      this.orderBooks.set(cacheKey, {
+        mid,
+        tick: bids.length > 1 ? Math.abs(bids[0].px - bids[1].px) : spread || 0.01,
+        bids,
+        asks,
+        spread: Number(spread.toPrecision(6)),
+        isSimulated: false,
+        lastUpdateId: rawSnap.lastUpdateId,
+        timestamp: rawSnap.receiptTimeMs,
+      });
+
+      const engine = this.depthEngines.get(cacheKey);
+      if (engine) {
+        engine.applyRestSnapshotFallback(rawSnap);
+      }
+    }
+
+    if (normTrades.length) {
+      const store = this.getOrCreateTradeStore(cacheKey);
+      store.ingest(normTrades);
+      this.tapes.set(
+        cacheKey,
+        normTrades
+          .slice(-60)
+          .reverse()
+          .map((t) => ({
+            ts: t.eventTimeMs,
+            px: t.price,
+            sz: t.qty,
+            side: t.aggressorSide,
+            tradeId: t.id,
+            isSimulated: false,
+          }))
+      );
+    }
+    if (rawSnap || normTrades.length) this.scheduleMicroEmit();
   }
 
   getActiveSubscriptionKeys(): string[] {
@@ -855,6 +938,395 @@ export class MarketDataAdapter {
     this.requiredSubscriptionKeys.clear();
     this.wsClients.forEach((c) => c.stop());
     this.wsClients.clear();
+    this.stopAllOrderFlowStreams();
+    if (this.microEmitTimer != null) {
+      globalThis.clearTimeout(this.microEmitTimer);
+      this.microEmitTimer = null;
+    }
+  }
+
+  private getOrCreateTradeStore(key: string): TradeBufferStore {
+    let store = this.tradeStores.get(key);
+    if (!store) {
+      store = new TradeBufferStore(15_000);
+      this.tradeStores.set(key, store);
+    }
+    return store;
+  }
+
+  stopAllOrderFlowStreams(): void {
+    this.requiredTradeKeys.clear();
+    this.requiredDepthKeys.clear();
+    this.aggTradeClients.forEach((c) => c.stop());
+    this.aggTradeClients.clear();
+    this.depthEngines.forEach((e) => e.stop());
+    this.depthEngines.clear();
+  }
+
+  /**
+   * Authoritative shared subscription reconciler for order-flow streams (`@aggTrade` & `@depth@100ms`).
+   * Guarantees strict 1-stream-per-`market:symbol` deduplication even across multi-chart split grids.
+   */
+  reconcileOrderFlowSubscriptions(specs: OrderFlowSubscriptionSpec[]): void {
+    if (this.mode === 'disconnected' || this.mode === 'synthetic') {
+      this.stopAllOrderFlowStreams();
+      return;
+    }
+
+    const desiredTrades = new Map<string, { market: BinanceMarket; symbol: string }>();
+    const desiredDepth = new Map<string, { market: BinanceMarket; symbol: string }>();
+
+    for (const s of specs) {
+      const effMarket = this.getEffectiveMarket(s.marketType);
+      if (effMarket !== 'spot' && effMarket !== 'usdm' && effMarket !== 'coinm') continue;
+      if (this.customSeries[s.symbol]) continue;
+      const upper = s.symbol.trim().toUpperCase();
+      if (!upper) continue;
+      const key = orderFlowSeriesKey(effMarket, upper);
+      if (s.needTrades && !desiredTrades.has(key)) {
+        desiredTrades.set(key, { market: effMarket, symbol: upper });
+      }
+      if (s.needDepth && !desiredDepth.has(key)) {
+        desiredDepth.set(key, { market: effMarket, symbol: upper });
+      }
+    }
+
+    this.requiredTradeKeys = new Set(desiredTrades.keys());
+    this.requiredDepthKeys = new Set(desiredDepth.keys());
+
+    // Stop unneeded aggTrade streams
+    for (const [key, client] of Array.from(this.aggTradeClients.entries())) {
+      if (!this.requiredTradeKeys.has(key)) {
+        client.stop();
+        this.aggTradeClients.delete(key);
+      }
+    }
+
+    // Stop unneeded depth engines
+    for (const [key, engine] of Array.from(this.depthEngines.entries())) {
+      if (!this.requiredDepthKeys.has(key)) {
+        engine.stop();
+        this.depthEngines.delete(key);
+      }
+    }
+
+    // Start new aggTrade streams
+    for (const [key, target] of desiredTrades.entries()) {
+      if (!this.aggTradeClients.has(key)) {
+        const store = this.getOrCreateTradeStore(key);
+        const client = new BinanceAggTradeWsClient(target.market, target.symbol, {
+          onTrades: (batch) => {
+            if (this.aggTradeClients.get(key) !== client) return;
+            store.ingest(batch);
+            this.scheduleMicroEmit();
+          },
+          onStatusChange: (state, note) => {
+            if (this.aggTradeClients.get(key) !== client && state === 'live-sync') return;
+            store.setConnectionState(state, note ?? null);
+            this.scheduleMicroEmit();
+          },
+          onReconnectNeedCatchup: () => {
+            if (!this.requiredTradeKeys.has(key) || this.aggTradeClients.get(key) !== client) return;
+            const stats = store.getStats();
+            const startTime = stats.newestEventMs ? Math.max(0, stats.newestEventMs - 5_000) : undefined;
+            void this.ensureTradesLoaded(target.symbol, target.market, {
+              limit: 500,
+              startTime,
+            });
+          },
+        });
+        this.aggTradeClients.set(key, client);
+        client.start();
+        void this.ensureTradesLoaded(target.symbol, target.market, { limit: 1000 });
+      }
+    }
+
+    // Start new L2 depth engines
+    for (const [key, target] of desiredDepth.entries()) {
+      if (!this.depthEngines.has(key)) {
+        const adapter = this.getBinanceAdapter(target.market);
+        const dec = inferDecimalsFromSymbol(target.symbol);
+        const tick = Math.pow(10, -dec);
+        const engine = new BinanceOrderBookEngine(target.market, target.symbol, tick, {
+          fetchSnapshot: (limit) => adapter.fetchDepthSnapshotRaw(target.symbol, limit),
+          onUpdate: (state) => {
+            if (this.depthEngines.get(key) !== engine) return;
+            if (this.liquidityStore.getConfig().enabled) {
+              void this.liquidityStore.recordLiveBook(state);
+            }
+            this.scheduleMicroEmit();
+          },
+        });
+        this.depthEngines.set(key, engine);
+        engine.start();
+        void this.liquidityStore.hydrateSeries(key).then((rows) => {
+          if (rows.length > 0) this.scheduleMicroEmit();
+        });
+      }
+    }
+  }
+
+  async ensureTradesLoaded(
+    symbol: string,
+    marketHint?: MarketType,
+    options: { limit?: number; startTime?: number; endTime?: number } = {}
+  ): Promise<number> {
+    const effMarket = this.getEffectiveMarket(marketHint);
+    if (
+      this.mode === 'disconnected' ||
+      effMarket === 'synthetic' ||
+      effMarket === 'csv' ||
+      this.customSeries[symbol]
+    ) {
+      return 0;
+    }
+
+    const bMarket = effMarket as BinanceMarket;
+    const upper = symbol.trim().toUpperCase();
+    const key = orderFlowSeriesKey(bMarket, upper);
+    const store = this.getOrCreateTradeStore(key);
+
+    const inflightKey = `${key}:${options.startTime ?? ''}:${options.endTime ?? ''}:${options.limit ?? 1000}`;
+    const existing = this.inflightTradeBackfills.get(inflightKey);
+    if (existing) return existing;
+
+    const p = (async (): Promise<number> => {
+      try {
+        const adapter = this.getBinanceAdapter(bMarket);
+        const batch = await adapter.fetchNormalizedAggTrades(upper, {
+          limit: options.limit ?? 1000,
+          startTime: options.startTime,
+          endTime: options.endTime,
+        });
+        const res = store.ingest(batch);
+        store.markHistoricalLoaded();
+        if (batch.length > 0 && store.getStats().connectionState === 'incomplete') {
+          store.setConnectionState('historical', 'REST aggTrades loaded');
+        }
+        if (res.added > 0) {
+          this.scheduleMicroEmit();
+        }
+        return res.added;
+      } catch {
+        return 0;
+      } finally {
+        this.inflightTradeBackfills.delete(inflightKey);
+      }
+    })();
+
+    this.inflightTradeBackfills.set(inflightKey, p);
+    return p;
+  }
+
+  getTrades(symbol: string, marketHint?: MarketType): NormalizedTrade[] {
+    if (this.mode === 'disconnected' || this.customSeries[symbol]) return [];
+    const effMarket = this.getEffectiveMarket(marketHint);
+    if (effMarket === 'synthetic' || effMarket === 'csv') return [];
+    const key = orderFlowSeriesKey(effMarket, symbol);
+    const store = this.tradeStores.get(key);
+    return store ? store.getSortedTrades() : [];
+  }
+
+  getTradeDataQuality(symbol: string, marketHint?: MarketType): OrderFlowDataQuality {
+    const effMarket = this.getEffectiveMarket(marketHint);
+    const upper = symbol.toUpperCase();
+    if (this.customSeries[symbol] || effMarket === 'csv') {
+      return {
+        exchange: 'USER-FILE',
+        marketType: 'csv',
+        symbol: upper,
+        dataSource: 'local-csv-ohlcv',
+        eventTimeMs: null,
+        receiptTimeMs: null,
+        classification: 'historical',
+        aggregationMethod: 'none',
+        completeness: 'unavailable',
+        lastUpdateMs: null,
+        connectionState: 'unsupported',
+        isSynthetic: false,
+        notes: ['Imported CSV/JSON files contain OHLCV candles without tick aggTrade streams.'],
+      };
+    }
+    if (this.mode === 'disconnected') {
+      return {
+        exchange: 'N/A',
+        marketType: effMarket,
+        symbol: upper,
+        dataSource: 'disconnected',
+        eventTimeMs: null,
+        receiptTimeMs: null,
+        classification: 'unavailable',
+        aggregationMethod: 'none',
+        completeness: 'unavailable',
+        lastUpdateMs: null,
+        connectionState: 'unsupported',
+        isSynthetic: false,
+        notes: ['Market data adapter is disconnected.'],
+      };
+    }
+    if (effMarket === 'synthetic') {
+      return {
+        exchange: 'SYNTH-SIM',
+        marketType: 'synthetic',
+        symbol: upper,
+        dataSource: 'synthetic-prng',
+        eventTimeMs: Date.now(),
+        receiptTimeMs: Date.now(),
+        classification: 'synthetic',
+        aggregationMethod: 'synthetic-demo',
+        completeness: 'partial',
+        lastUpdateMs: Date.now(),
+        connectionState: 'synthetic',
+        isSynthetic: true,
+        notes: ['Synthetic Research Demo mode: simulated prices and order flow only (not live exchange data).'],
+      };
+    }
+
+    const key = orderFlowSeriesKey(effMarket, upper);
+    const store = this.tradeStores.get(key);
+    if (!store) {
+      return {
+        exchange: exchangeLabelForMarket(effMarket),
+        marketType: effMarket,
+        symbol: upper,
+        dataSource: 'binance-aggTrades (idle)',
+        eventTimeMs: null,
+        receiptTimeMs: null,
+        classification: 'unavailable',
+        aggregationMethod: 'exact-buyerIsMaker-aggTrade',
+        completeness: 'unavailable',
+        lastUpdateMs: null,
+        connectionState: 'incomplete',
+        isSynthetic: false,
+        notes: ['Open Footprint / Flow / Book view or enable Footprint overlay to stream live aggTrades.'],
+      };
+    }
+    return store.buildDataQuality(effMarket, upper);
+  }
+
+  getLiveOrderBookState(
+    symbol: string,
+    marketHint?: MarketType,
+    aggregationStep?: number,
+    lastBar?: Bar
+  ): LiveOrderBookState | null {
+    if (this.mode === 'disconnected' || this.customSeries[symbol]) return null;
+    const effMarket = this.getEffectiveMarket(marketHint);
+    const upper = symbol.toUpperCase();
+
+    if (effMarket === 'spot' || effMarket === 'usdm' || effMarket === 'coinm') {
+      const key = orderFlowSeriesKey(effMarket, upper);
+      const engine = this.depthEngines.get(key);
+      if (engine) {
+        const st = engine.getState(aggregationStep);
+        if (st.bids.length > 0 && st.asks.length > 0) return st;
+      }
+
+      const legacyBook = this.orderBooks.get(key);
+      if (legacyBook && legacyBook.bids.length && legacyBook.asks.length) {
+        const dec = inferDecimalsFromSymbol(upper);
+        const tick = Math.pow(10, -dec);
+        return computeDomAnalytics({
+          symbol: upper,
+          marketType: effMarket,
+          tickSize: tick,
+          aggregationStep: aggregationStep ?? tick,
+          rawBids: legacyBook.bids,
+          rawAsks: legacyBook.asks,
+          depthMode: 'snapshot-only',
+          syncStatus: 'snapshot',
+          firstUpdateId: null,
+          lastUpdateId: legacyBook.lastUpdateId ?? null,
+          prevFinalUpdateId: null,
+          eventTimeMs: legacyBook.timestamp ?? null,
+          receiptTimeMs: legacyBook.timestamp ?? null,
+          resyncCount: 0,
+          gapCount: 0,
+          lastError: null,
+        });
+      }
+      return null;
+    }
+
+    if (effMarket === 'synthetic' && this.mode === 'synthetic' && lastBar) {
+      const sim = this.getOrderBook(upper, lastBar, 'synthetic');
+      if (!sim) return null;
+      return computeDomAnalytics({
+        symbol: upper,
+        marketType: 'synthetic',
+        tickSize: sim.tick,
+        aggregationStep: aggregationStep ?? sim.tick,
+        rawBids: sim.bids,
+        rawAsks: sim.asks,
+        depthMode: 'synthetic-demo',
+        syncStatus: 'synthetic',
+        firstUpdateId: null,
+        lastUpdateId: null,
+        prevFinalUpdateId: null,
+        eventTimeMs: Date.now(),
+        receiptTimeMs: Date.now(),
+        resyncCount: 0,
+        gapCount: 0,
+        lastError: null,
+        notes: ['Simulated DOM levels (Synthetic Research Demo — non-live).'],
+      });
+    }
+    return null;
+  }
+
+  async triggerOrderBookResync(symbol: string, marketHint?: MarketType): Promise<void> {
+    const effMarket = this.getEffectiveMarket(marketHint);
+    if (effMarket !== 'spot' && effMarket !== 'usdm' && effMarket !== 'coinm') return;
+    const key = orderFlowSeriesKey(effMarket, symbol);
+    const engine = this.depthEngines.get(key);
+    if (engine) {
+      await engine.forceResync();
+    } else {
+      await this.refreshMicrostructure(effMarket, symbol);
+    }
+  }
+
+  getLiquidityStore(): LiquidityHistoryStore {
+    return this.liquidityStore;
+  }
+
+  startLiquidityCapture(): HeatmapCaptureConfig {
+    const cfg = this.liquidityStore.startCapture();
+    this.emitUpdate();
+    return cfg;
+  }
+
+  stopLiquidityCapture(): HeatmapCaptureConfig {
+    const cfg = this.liquidityStore.stopCapture();
+    this.emitUpdate();
+    return cfg;
+  }
+
+  setLiquidityCaptureConfig(partial: Partial<HeatmapCaptureConfig>): HeatmapCaptureConfig {
+    const cfg = this.liquidityStore.setConfig(partial);
+    this.emitUpdate();
+    return cfg;
+  }
+
+  getHeatmapCaptureStatus(symbol: string, marketHint?: MarketType): HeatmapCaptureStatus {
+    const effMarket = this.getEffectiveMarket(marketHint);
+    return this.liquidityStore.getStatus(orderFlowSeriesKey(effMarket, symbol));
+  }
+
+  getCapturedLiquidityHistory(symbol: string, marketHint?: MarketType): CapturedDepthSlice[] {
+    const effMarket = this.getEffectiveMarket(marketHint);
+    return this.liquidityStore.getCachedSlices(orderFlowSeriesKey(effMarket, symbol));
+  }
+
+  getLiquidityDeltas(symbol: string, marketHint?: MarketType): LiquidityDeltaEvent[] {
+    const effMarket = this.getEffectiveMarket(marketHint);
+    return this.liquidityStore.getRecentLiquidityDeltas(orderFlowSeriesKey(effMarket, symbol));
+  }
+
+  async clearCapturedLiquidity(symbol: string, marketHint?: MarketType): Promise<void> {
+    const effMarket = this.getEffectiveMarket(marketHint);
+    await this.liquidityStore.clearSeries(orderFlowSeriesKey(effMarket, symbol));
+    this.emitUpdate();
   }
 
   /**
@@ -1051,7 +1523,13 @@ export class MarketDataAdapter {
     if (this.mode === 'disconnected' || this.customSeries[symbol]) return null;
     const effMarket = this.getEffectiveMarket(marketHint);
     if (effMarket === 'spot' || effMarket === 'usdm' || effMarket === 'coinm') {
-      return this.orderBooks.get(`${effMarket}:${symbol}`) || null;
+      const key = orderFlowSeriesKey(effMarket, symbol);
+      const engine = this.depthEngines.get(key);
+      if (engine) {
+        const legacy = engine.toLegacyOrderBook();
+        if (legacy) return legacy;
+      }
+      return this.orderBooks.get(key) || null;
     }
     if (this.mode !== 'synthetic' || !lastBar) return null;
 

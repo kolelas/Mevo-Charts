@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { drawIndPreview, IND_CATALOG, IND_DESC } from '../engine/indicators';
+import { scriptLibrary } from '../engine/scriptStorage';
 import type { ChartConfig, IndicatorConfig } from '../types/mevo';
 
 interface IndicatorModalProps {
@@ -8,10 +9,12 @@ interface IndicatorModalProps {
   chart: ChartConfig;
   onClose: () => void;
   onAddIndicator: (indId: string, keepOpen: boolean) => void;
+  onAddCustomIndicatorConfig?: (config: IndicatorConfig) => void;
   onUpdateIndicators: (next: IndicatorConfig[]) => void;
   onApplyTemplate: (tpl: 'trend' | 'vol' | 'flow') => void;
   onAddCustomScript: (base: string, period: number, name: string) => void;
   onAskAi: (indFullName: string) => void;
+  onOpenScriptStudio?: (scriptId?: string) => void;
 }
 
 interface CustomScript {
@@ -27,15 +30,24 @@ export const IndicatorModal: React.FC<IndicatorModalProps> = ({
   chart,
   onClose,
   onAddIndicator,
+  onAddCustomIndicatorConfig,
   onUpdateIndicators,
   onApplyTemplate,
   onAddCustomScript,
   onAskAi,
+  onOpenScriptStudio,
 }) => {
   const [nav, setNav] = useState<string>('discover');
   const [selectedId, setSelectedId] = useState<string>('ema');
   const [search, setSearch] = useState<string>('');
   const [shuffleSeed, setShuffleSeed] = useState<number>(1);
+  const [libraryScripts, setLibraryScripts] = useState<ReturnType<typeof scriptLibrary.loadScripts>>([]);
+
+  useEffect(() => {
+    if (open) {
+      setLibraryScripts(scriptLibrary.loadScripts());
+    }
+  }, [open]);
   const [favs, setFavs] = useState<string[]>(() => {
     try {
       const sf = JSON.parse(localStorage.getItem('mevo_ind_favs') || 'null');
@@ -81,8 +93,8 @@ export const IndicatorModal: React.FC<IndicatorModalProps> = ({
     const q = search.toLowerCase().trim();
     let list = IND_CATALOG.slice();
     if (nav === 'favorites') list = list.filter((m) => favs.includes(m.id));
-    else if (nav === 'orderflow') list = list.filter((m) => ['vwap', 'obv', 'mfi'].includes(m.id));
-    else if (nav === 'basic') list = list.filter((m) => !['vwap', 'obv', 'mfi'].includes(m.id));
+    else if (nav === 'orderflow') list = list.filter((m) => ['vwap', 'avwap', 'obv', 'mfi', 'cvd', 'bardelta'].includes(m.id));
+    else if (nav === 'basic') list = list.filter((m) => !['vwap', 'avwap', 'obv', 'mfi', 'cvd', 'bardelta'].includes(m.id));
     else if (['Trend', 'Momentum', 'Volatility', 'Volume', 'Structure'].includes(nav)) {
       list = list.filter((m) => m.cat === nav);
     }
@@ -129,8 +141,8 @@ export const IndicatorModal: React.FC<IndicatorModalProps> = ({
     {
       title: 'Built-in',
       items: [
-        { id: 'basic', label: 'Basic', cnt: IND_CATALOG.filter((m) => !['vwap', 'obv', 'mfi'].includes(m.id)).length },
-        { id: 'orderflow', label: 'Order flow', cnt: 3 },
+        { id: 'basic', label: 'Basic', cnt: IND_CATALOG.filter((m) => !['vwap', 'avwap', 'obv', 'mfi', 'cvd', 'bardelta'].includes(m.id)).length },
+        { id: 'orderflow', label: 'Order flow', cnt: 6 },
         { id: 'active', label: 'Active on chart', cnt: chart.indicators.length },
       ],
     },
@@ -277,7 +289,17 @@ export const IndicatorModal: React.FC<IndicatorModalProps> = ({
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                   {chart.indicators.length ? (
                     chart.indicators.map((ind, i) => {
+                      const isCustom = ind.kind === 'mevo-script';
                       const m = IND_CATALOG.find((x) => x.id === ind.id);
+                      const name = isCustom ? ind.scriptName || 'MEVO Script' : m?.full || ind.id;
+                      const cat = isCustom ? 'MEVO Script' : m?.cat || 'Custom';
+                      const overlayLabel = isCustom
+                        ? ind.scriptOverlay !== false
+                          ? 'Overlay'
+                          : 'Sub-pane'
+                        : m?.overlay
+                        ? 'Overlay'
+                        : 'Sub-pane';
                       return (
                         <div
                           key={ind.uid}
@@ -304,12 +326,12 @@ export const IndicatorModal: React.FC<IndicatorModalProps> = ({
                               style={{ width: 26, height: 22, padding: 0, border: 'none', background: 'none', cursor: 'pointer' }}
                             />
                             <div>
-                              <div style={{ fontWeight: 600, color: 'var(--text-primary)' }}>{m?.full || ind.id}</div>
+                              <div style={{ fontWeight: 600, color: 'var(--text-primary)' }}>{name}</div>
                               <div className="muted" style={{ fontSize: 10 }}>
-                                {m?.cat || 'Custom'} · {m?.overlay ? 'Overlay' : 'Sub-pane'}
+                                {cat} · {overlayLabel}
                               </div>
                             </div>
-                            {ind.period > 0 && (
+                            {ind.period > 0 && !isCustom && (
                               <label className="muted" style={{ fontSize: 10, marginLeft: 8 }}>
                                 Period{' '}
                                 <input
@@ -328,6 +350,18 @@ export const IndicatorModal: React.FC<IndicatorModalProps> = ({
                             )}
                           </div>
                           <div style={{ display: 'flex', gap: 6 }}>
+                            {isCustom && onOpenScriptStudio && (
+                              <button
+                                style={{ color: '#2EC4B6', borderColor: 'rgba(46,196,182,0.4)' }}
+                                onClick={() => {
+                                  onClose();
+                                  onOpenScriptStudio(ind.scriptId);
+                                }}
+                                title="Open this script in MEVO Script Studio"
+                              >
+                                Edit
+                              </button>
+                            )}
                             <button
                               className={ind.visible ? 'active' : ''}
                               onClick={() => {
@@ -387,8 +421,141 @@ export const IndicatorModal: React.FC<IndicatorModalProps> = ({
               </>
             ) : nav === 'scripts' || nav === 'bring' ? (
               <>
+                {/* MEVO Script Studio Launch Banner */}
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    padding: '14px 16px',
+                    background: 'linear-gradient(135deg, rgba(37,99,235,0.18), rgba(46,196,182,0.14))',
+                    border: '1px solid rgba(46,196,182,0.35)',
+                    borderRadius: 8,
+                    marginBottom: 12,
+                  }}
+                >
+                  <div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
+                      <span
+                        style={{
+                          background: 'rgba(46,196,182,0.2)',
+                          color: '#2EC4B6',
+                          padding: '2px 7px',
+                          borderRadius: 4,
+                          fontWeight: 'bold',
+                          fontSize: 11,
+                        }}
+                      >
+                        λ SCRIPT STUDIO
+                      </span>
+                      <strong style={{ color: '#FFFFFF', fontSize: 13 }}>MEVO Script Studio</strong>
+                      <span className="mono" style={{ fontSize: 10, color: '#38BDF8', background: 'rgba(56,189,248,0.15)', padding: '1px 5px', borderRadius: 3 }}>
+                        v1.0
+                      </span>
+                    </div>
+                    <p style={{ margin: '4px 0 0 0', fontSize: 11, color: '#94A3B8' }}>
+                      Develop, compile, debug, and test custom technical indicators using MEVO Script v1.0 with CodeMirror, live preview, and AI assistant.
+                    </p>
+                  </div>
+                  <button
+                    onClick={() => {
+                      onClose();
+                      onOpenScriptStudio?.();
+                    }}
+                    style={{
+                      background: '#2EC4B6',
+                      color: '#070B16',
+                      padding: '7px 16px',
+                      borderRadius: 6,
+                      fontWeight: 700,
+                      fontSize: 12,
+                      border: 'none',
+                      cursor: 'pointer',
+                      whiteSpace: 'nowrap',
+                    }}
+                  >
+                    Open Script Studio
+                  </button>
+                </div>
+
+                {/* Saved MEVO Scripts Library */}
                 <div className="ind-sec-hdr">
-                  <span>{nav === 'scripts' ? 'My Saved Custom Scripts' : 'Create / Import Custom Indicator'}</span>
+                  <span>Saved MEVO Scripts ({libraryScripts.length})</span>
+                  <span className="muted mono" style={{ fontSize: 10 }}>
+                    Deterministic AST Sandbox
+                  </span>
+                </div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 14 }}>
+                  {libraryScripts.slice(0, 15).map((s) => (
+                    <div
+                      key={s.id}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        padding: '8px 12px',
+                        background: '#0B0F19',
+                        border: '1px solid var(--border)',
+                        borderRadius: 6,
+                      }}
+                    >
+                      <div>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                          <strong style={{ color: 'var(--text-primary)' }}>{s.name}</strong>
+                          {s.isStarter && (
+                            <span style={{ fontSize: 9, padding: '1px 4px', borderRadius: 3, background: 'rgba(37,99,235,0.25)', color: '#60A5FA', fontFamily: 'monospace' }}>
+                              STARTER
+                            </span>
+                          )}
+                        </div>
+                        <div className="muted" style={{ fontSize: 10, marginTop: 2 }}>
+                          {s.category} · {s.overlay ? 'Overlay' : 'Sub-pane'} · v{s.version}
+                        </div>
+                      </div>
+                      <div style={{ display: 'flex', gap: 6 }}>
+                        <button
+                          className="active"
+                          onClick={() => {
+                            if (onAddCustomIndicatorConfig) {
+                              onAddCustomIndicatorConfig({
+                                uid: `ms_${s.id}_${Date.now().toString(36).slice(2, 6)}`,
+                                id: `mevo_${s.id}`,
+                                period: 14,
+                                color: s.overlay ? '#2EC4B6' : '#2563EB',
+                                width: 1.4,
+                                visible: true,
+                                kind: 'mevo-script',
+                                scriptId: s.id,
+                                scriptName: s.name,
+                                scriptSource: s.source,
+                                scriptLangVersion: s.langVersion || '1.0',
+                                scriptOverlay: s.overlay,
+                                params: s.inputs || {},
+                              });
+                            } else {
+                              onAddCustomScript('ema', 14, s.name);
+                            }
+                            onClose();
+                          }}
+                        >
+                          Add to Chart
+                        </button>
+                        <button
+                          onClick={() => {
+                            onClose();
+                            onOpenScriptStudio?.(s.id);
+                          }}
+                        >
+                          Edit
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
+                {/* Legacy Quick Presets */}
+                <div className="ind-sec-hdr">
+                  <span>Quick Formula Preset (Legacy Compatibility)</span>
                 </div>
                 <div className="p-card" style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: 12 }}>
                   <div style={{ display: 'grid', gridTemplateColumns: '1fr 120px 80px', gap: 6 }}>
@@ -417,10 +584,10 @@ export const IndicatorModal: React.FC<IndicatorModalProps> = ({
                     />
                   </div>
                   <textarea
-                    rows={3}
+                    rows={2}
                     value={csCode}
                     onChange={(e) => setCsCode(e.target.value)}
-                    placeholder="Optional formula notes (e.g. ta.ema(close, 9))"
+                    placeholder="Optional formula notes"
                     style={{ fontFamily: 'var(--font-mono)', fontSize: 10.5 }}
                   />
                   <div style={{ display: 'flex', gap: 6 }}>

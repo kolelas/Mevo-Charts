@@ -6,6 +6,7 @@ import type {
   ContinuousContractType,
   DrawingObject,
   FeedMode,
+  FootprintSettings,
   IndicatorConfig,
   LayoutCount,
   MarketDataProviderId,
@@ -162,6 +163,38 @@ function sanitizePartialAppearance(raw: unknown): Partial<ChartAppearancePrefs> 
   }
   if (typeof obj.showTimeAxis === 'boolean') out.showTimeAxis = obj.showTimeAxis;
   if (typeof obj.showMarkers === 'boolean') out.showMarkers = obj.showMarkers;
+  return Object.keys(out).length ? out : undefined;
+}
+
+function sanitizePartialFootprintSettings(raw: unknown): Partial<FootprintSettings> | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const obj = raw as Record<string, unknown>;
+  const out: Partial<FootprintSettings> = {};
+  if (
+    obj.mode === 'bid-ask' ||
+    obj.mode === 'bid-ask-vol' ||
+    obj.mode === 'volume' ||
+    obj.mode === 'delta' ||
+    obj.mode === 'delta-pct'
+  ) {
+    out.mode = obj.mode;
+  }
+  if (isFiniteNum(obj.tickMultiplier)) out.tickMultiplier = clamp(obj.tickMultiplier, 1, 1000);
+  if (isFiniteNum(obj.imbalanceRatio)) out.imbalanceRatio = clamp(obj.imbalanceRatio, 1.2, 15);
+  if (isFiniteNum(obj.minVolumeFilter)) out.minVolumeFilter = Math.max(0, obj.minVolumeFilter);
+  if (isFiniteNum(obj.minLevelImbalanceVol)) out.minLevelImbalanceVol = Math.max(0, obj.minLevelImbalanceVol);
+  if (isFiniteNum(obj.stackedRunLength)) out.stackedRunLength = Math.round(clamp(obj.stackedRunLength, 2, 10));
+  if (isFiniteNum(obj.colorIntensity)) out.colorIntensity = Math.round(clamp(obj.colorIntensity, 10, 100));
+  if (typeof obj.showText === 'boolean') out.showText = obj.showText;
+  if (typeof obj.showPoc === 'boolean') out.showPoc = obj.showPoc;
+  if (typeof obj.showValueArea === 'boolean') out.showValueArea = obj.showValueArea;
+  if (typeof obj.showImbalances === 'boolean') out.showImbalances = obj.showImbalances;
+  if (isFiniteNum(obj.candleWidthPx)) out.candleWidthPx = Math.round(clamp(obj.candleWidthPx, 24, 180));
+  if (isFiniteNum(obj.candleSpacingPx)) out.candleSpacingPx = Math.round(clamp(obj.candleSpacingPx, 0, 40));
+  if (isFiniteNum(obj.valueAreaPct)) out.valueAreaPct = clamp(obj.valueAreaPct, 0.5, 0.95);
+  if (obj.sessionFilter === 'all' || obj.sessionFilter === 'utc-today') {
+    out.sessionFilter = obj.sessionFilter;
+  }
   return Object.keys(out).length ? out : undefined;
 }
 
@@ -458,6 +491,12 @@ function cloneIndicator(ind: IndicatorConfig): IndicatorConfig {
     width: isFiniteNum(ind.width) ? clamp(ind.width, 0.5, 5) : 1.3,
     visible: ind.visible !== false,
     ...(ind.params && typeof ind.params === 'object' ? { params: { ...ind.params } } : {}),
+    ...(ind.kind ? { kind: ind.kind } : {}),
+    ...(ind.scriptId ? { scriptId: ind.scriptId } : {}),
+    ...(ind.scriptName ? { scriptName: ind.scriptName } : {}),
+    ...(ind.scriptSource ? { scriptSource: ind.scriptSource } : {}),
+    ...(ind.scriptLangVersion ? { scriptLangVersion: ind.scriptLangVersion } : {}),
+    ...(typeof ind.scriptOverlay === 'boolean' ? { scriptOverlay: ind.scriptOverlay } : {}),
   };
 }
 
@@ -485,6 +524,7 @@ export function serializeChartConfig(chart: ChartConfig): SerializedChartConfig 
   const marketType = safeMarketType(chart.marketType, 'spot');
   const safeTf = normalizeTimeframe(chart.tf);
   const appearance = sanitizePartialAppearance(chart.appearance);
+  const footprintSettings = sanitizePartialFootprintSettings(chart.footprintSettings);
   return {
     id: chart.id || `c_${Math.random().toString(36).slice(2, 8)}`,
     symbol: String(chart.symbol || 'BTCUSDT').toUpperCase(),
@@ -506,6 +546,8 @@ export function serializeChartConfig(chart: ChartConfig): SerializedChartConfig 
     offset: isFiniteNum(chart.offset) ? Math.max(0, Math.round(chart.offset)) : 0,
     compareSym: typeof chart.compareSym === 'string' && chart.compareSym.trim() ? chart.compareSym.toUpperCase() : null,
     showStructure: Boolean(chart.showStructure),
+    ...(chart.showFootprint ? { showFootprint: true } : {}),
+    ...(footprintSettings ? { footprintSettings } : {}),
     ...(appearance ? { appearance } : {}),
     indicators: Array.isArray(chart.indicators) ? chart.indicators.map(cloneIndicator) : defaultIndicators(),
     drawings: Array.isArray(chart.drawings) ? chart.drawings.map(cloneDrawing) : [],
@@ -518,6 +560,7 @@ export function deserializeChartConfig(raw: Partial<SerializedChartConfig>): Cha
   const normTf = normalizeTimeframe(typeof raw.tf === 'string' ? raw.tf : '1h');
   const safeTf = isTimeframeSupportedOnMarket(normTf, marketType) ? normTf : '1m';
   const appearance = sanitizePartialAppearance(raw.appearance);
+  const footprintSettings = sanitizePartialFootprintSettings(raw.footprintSettings);
 
   return {
     id: typeof raw.id === 'string' && raw.id.trim() ? raw.id : `c_${Math.random().toString(36).slice(2, 8)}`,
@@ -544,6 +587,8 @@ export function deserializeChartConfig(raw: Partial<SerializedChartConfig>): Cha
     compareSym:
       typeof raw.compareSym === 'string' && raw.compareSym.trim() ? raw.compareSym.trim().toUpperCase() : null,
     showStructure: Boolean(raw.showStructure),
+    showFootprint: Boolean(raw.showFootprint),
+    ...(footprintSettings ? { footprintSettings } : {}),
     ...(appearance ? { appearance } : {}),
     indicators: Array.isArray(raw.indicators) ? raw.indicators.map(cloneIndicator) : defaultIndicators(),
     drawings: Array.isArray(raw.drawings) ? raw.drawings.map(cloneDrawing) : [],

@@ -23,6 +23,7 @@ interface TopBarProps {
   onOpenWorkspaces?: () => void;
   onOpenSettings?: () => void;
   onOpenShortcuts: () => void;
+  onOpenScriptStudio?: () => void;
   onToggleBottom: () => void;
   onToggleAi: () => void;
   onToggleRight: () => void;
@@ -50,6 +51,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   onOpenWorkspaces,
   onOpenSettings,
   onOpenShortcuts,
+  onOpenScriptStudio,
   onToggleBottom,
   onToggleAi,
   onToggleRight,
@@ -117,6 +119,21 @@ export const TopBar: React.FC<TopBarProps> = ({
         <button onClick={onOpenIndicators} title="Indicator Engineering Library">
           Indicators
         </button>
+        {onOpenScriptStudio && (
+          <button
+            onClick={onOpenScriptStudio}
+            title="MEVO Script Studio — Custom Indicator Development Environment"
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 5,
+              color: '#2EC4B6',
+              fontWeight: 600,
+            }}
+          >
+            <span style={{ fontSize: 13, color: '#2EC4B6' }}>λ</span> Script Studio
+          </button>
+        )}
         <button className={replayActive ? 'active' : ''} onClick={onToggleReplay} title="Historical Bar Replay">
           Replay
         </button>

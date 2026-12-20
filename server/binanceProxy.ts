@@ -487,7 +487,9 @@ export function createBinanceRouter(options: BinanceRouterOptions = {}): Router 
     const market = parseMarket(req.query.market);
     const symbol = String(req.query.symbol || '').toUpperCase();
     const limRaw = Number(req.query.limit || 20);
-    const lim = Math.max(5, Math.min(50, Math.floor(Number.isFinite(limRaw) ? limRaw : 20)));
+    const ALLOWED_DEPTH_LIMITS = [5, 10, 20, 50, 100, 500, 1000];
+    const requested = Math.max(5, Math.min(1000, Math.floor(Number.isFinite(limRaw) ? limRaw : 20)));
+    const lim = ALLOWED_DEPTH_LIMITS.find((v) => v >= requested) ?? 1000;
     if (!market || !SYMBOL_RE.test(symbol)) {
       res.status(400).json({ error: 'Invalid market or symbol for depth' });
       return;
@@ -502,11 +504,12 @@ export function createBinanceRouter(options: BinanceRouterOptions = {}): Router 
     const unbind = bindClientDisconnect(res, ctrl);
 
     try {
-      const { response } = await sharedRateLimiter.fetchWithGovernance(
+      const { response, note } = await sharedRateLimiter.fetchWithGovernance(
         market,
         `${REST_HOSTS[market]}${path}?symbol=${symbol}&limit=${lim}`,
         { timeoutMs: 8_000, maxRetries: 1, signal: ctrl.signal }
       );
+      if (note) res.setHeader('x-mevo-rate-limit-note', note);
       if (!response.ok) {
         res.status(response.status).json({ error: `Depth HTTP ${response.status}` });
         return;
@@ -521,14 +524,29 @@ export function createBinanceRouter(options: BinanceRouterOptions = {}): Router 
     }
   });
 
-  // 6. Live Recent Trades Tape (Spot, USD-M, COIN-M)
+  // 6. Live & Historical Aggregate Trades (Spot, USD-M, COIN-M)
   router.get('/trades', async (req: Request, res: Response) => {
     const market = parseMarket(req.query.market);
     const symbol = String(req.query.symbol || '').toUpperCase();
     const limRaw = Number(req.query.limit || 25);
-    const lim = Math.max(5, Math.min(50, Math.floor(Number.isFinite(limRaw) ? limRaw : 25)));
+    const lim = Math.max(1, Math.min(1000, Math.floor(Number.isFinite(limRaw) ? limRaw : 25)));
+    const startTime = parseOptionalTimestamp(req.query.startTime);
+    const endTime = parseOptionalTimestamp(req.query.endTime);
+    const fromIdRaw = req.query.fromId !== undefined && req.query.fromId !== '' ? Number(req.query.fromId) : undefined;
+    const fromId =
+      fromIdRaw !== undefined && Number.isFinite(fromIdRaw) && fromIdRaw >= 0 ? Math.floor(fromIdRaw) : undefined;
+
     if (!market || !SYMBOL_RE.test(symbol)) {
       res.status(400).json({ error: 'Invalid market or symbol for trades' });
+      return;
+    }
+    if (
+      startTime === null ||
+      endTime === null ||
+      (startTime != null && endTime != null && startTime > endTime) ||
+      (req.query.fromId !== undefined && req.query.fromId !== '' && fromId === undefined)
+    ) {
+      res.status(400).json({ error: 'Invalid aggTrades time or fromId parameter' });
       return;
     }
 
@@ -537,17 +555,24 @@ export function createBinanceRouter(options: BinanceRouterOptions = {}): Router 
 
     const path =
       market === 'spot' ? '/api/v3/aggTrades' : market === 'usdm' ? '/fapi/v1/aggTrades' : '/dapi/v1/aggTrades';
+    const qs = new URLSearchParams({ symbol, limit: String(lim) });
+    if (fromId != null) qs.set('fromId', String(fromId));
+    if (startTime != null) qs.set('startTime', String(startTime));
+    if (endTime != null) qs.set('endTime', String(endTime));
+
     const ctrl = new AbortController();
     const unbind = bindClientDisconnect(res, ctrl);
 
     try {
-      const { response } = await sharedRateLimiter.fetchWithGovernance(
+      const { response, note } = await sharedRateLimiter.fetchWithGovernance(
         market,
-        `${REST_HOSTS[market]}${path}?symbol=${symbol}&limit=${lim}`,
-        { timeoutMs: 8_000, maxRetries: 1, signal: ctrl.signal }
+        `${REST_HOSTS[market]}${path}?${qs.toString()}`,
+        { timeoutMs: 10_000, maxRetries: 1, signal: ctrl.signal }
       );
+      if (note) res.setHeader('x-mevo-rate-limit-note', note);
       if (!response.ok) {
-        res.status(response.status).json({ error: `Trades HTTP ${response.status}` });
+        const text = await response.text().catch(() => '');
+        res.status(response.status).json({ error: `Trades HTTP ${response.status}: ${text.slice(0, 140)}` });
         return;
       }
       const trades = await response.json();
