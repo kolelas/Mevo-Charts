@@ -1088,7 +1088,8 @@ export function calcTpoMarketProfile(
 
   const expectedBarsPerBracket = Math.max(1, Math.round(1_800_000 / sourceBarStepMs));
   const ibSlotSets: [Set<number>, Set<number>] = [new Set<number>(), new Set<number>()];
-  let ibIncompleteFlag = false;
+  const ibIncompleteFlags: [boolean, boolean] = [false, false];
+  const ibMisalignedCounts: [number, number] = [0, 0];
 
   const binSize = (hi - lo) / numBins;
   const binTpoSets: Array<Set<number>> = Array.from({ length: numBins }, () => new Set<number>());
@@ -1097,22 +1098,36 @@ export function calcTpoMarketProfile(
 
   for (const b of sessionBars) {
     const elapsedMs = b.t - sessionStartMs;
+    if (!Number.isFinite(elapsedMs) || elapsedMs < 0) continue;
     const bracket = Math.floor(elapsedMs / 1_800_000);
     if (bracket < 0) continue;
-    bracketHighs.set(bracket, Math.max(bracketHighs.get(bracket) ?? -Infinity, b.h));
-    bracketLows.set(bracket, Math.min(bracketLows.get(bracket) ?? Infinity, b.l));
 
     if (bracket === 0 || bracket === 1) {
+      const bracketOffsetMs = elapsedMs - bracket * 1_800_000;
+      const isAligned =
+        Number.isInteger(bracketOffsetMs) &&
+        bracketOffsetMs >= 0 &&
+        bracketOffsetMs < 1_800_000 &&
+        bracketOffsetMs % sourceBarStepMs === 0;
+
+      if (!isAligned) {
+        // Reject misaligned candles from Initial Balance coverage and range
+        ibMisalignedCounts[bracket]++;
+        continue;
+      }
+
       if (b.hasMissingBaseBars || b.isIncomplete || b.isClosed === false) {
-        ibIncompleteFlag = true;
+        ibIncompleteFlags[bracket] = true;
       } else {
-        const bracketOffsetMs = elapsedMs - bracket * 1_800_000;
-        const slotIdx = Math.floor(bracketOffsetMs / sourceBarStepMs);
-        if (slotIdx >= 0 && slotIdx < expectedBarsPerBracket) {
+        const slotIdx = bracketOffsetMs / sourceBarStepMs;
+        if (Number.isInteger(slotIdx) && slotIdx >= 0 && slotIdx < expectedBarsPerBracket) {
           ibSlotSets[bracket].add(slotIdx);
         }
       }
     }
+
+    bracketHighs.set(bracket, Math.max(bracketHighs.get(bracket) ?? -Infinity, b.h));
+    bracketLows.set(bracket, Math.min(bracketLows.get(bracket) ?? Infinity, b.l));
 
     for (let i = 0; i < numBins; i++) {
       const bLo = lo + i * binSize;
@@ -1132,8 +1147,8 @@ export function calcTpoMarketProfile(
 
   const b0Present = ibSlotSets[0].size;
   const b1Present = ibSlotSets[1].size;
-  const b0Complete = !ibIncompleteFlag && b0Present === expectedBarsPerBracket;
-  const b1Complete = !ibIncompleteFlag && b1Present === expectedBarsPerBracket;
+  const b0Complete = !ibIncompleteFlags[0] && b0Present === expectedBarsPerBracket;
+  const b1Complete = !ibIncompleteFlags[1] && b1Present === expectedBarsPerBracket;
   const missingIbBarCount =
     Math.max(0, expectedBarsPerBracket - b0Present) + Math.max(0, expectedBarsPerBracket - b1Present);
 
@@ -1212,7 +1227,14 @@ export function calcTpoMarketProfile(
     status,
     note:
       status === 'PARTIAL_IB'
-        ? `Partial Initial Balance (Bracket 0: ${b0Present}/${expectedBarsPerBracket}, Bracket 1: ${b1Present}/${expectedBarsPerBracket} source bars; missing ${missingIbBarCount}${ibIncompleteFlag ? ', incomplete bar flag' : ''}) anchored at ${sessionLabel}.`
+        ? (() => {
+            const extras: string[] = [];
+            if (ibIncompleteFlags[0]) extras.push('incomplete bar in bracket 0');
+            if (ibIncompleteFlags[1]) extras.push('incomplete bar in bracket 1');
+            const totalMisaligned = ibMisalignedCounts[0] + ibMisalignedCounts[1];
+            if (totalMisaligned > 0) extras.push(`excluded ${totalMisaligned} misaligned bar${totalMisaligned === 1 ? '' : 's'}`);
+            return `Partial Initial Balance (Bracket 0: ${b0Present}/${expectedBarsPerBracket}, Bracket 1: ${b1Present}/${expectedBarsPerBracket} source bars; missing ${missingIbBarCount}${extras.length ? `, ${extras.join(', ')}` : ''}) anchored at ${sessionLabel}.`;
+          })()
         : undefined,
     ibHigh,
     ibLow,

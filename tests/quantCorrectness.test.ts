@@ -783,3 +783,237 @@ describe('Follow-Up Priority 5: CVD provenance consistency, unit compatibility &
   });
 });
 
+describe('Outstanding Defect Priority 1: TPO Initial Balance timestamp alignment & per-bracket incompleteness', () => {
+  it('accepts correctly aligned 5m, 15m, and 30m candles as COMPLETE', () => {
+    const s = Date.UTC(2025, 0, 10, 0, 0, 0);
+
+    // Aligned 5m (6 + 6 = 12 IB slots + 1 post-IB bar)
+    const bars5m = Array.from({ length: 13 }, (_, i) =>
+      makeBar(s + i * 300_000, 100 + i, 101 + i, 99 + i, 100.5 + i, 10)
+    );
+    const tpo5m = calcTpoMarketProfile(bars5m, 24, { expectedStepMs: 300_000 })!;
+    assert.equal(tpo5m.status, 'COMPLETE');
+    assert.equal(tpo5m.expectedBarsPerBracket, 6);
+    assert.deepEqual(tpo5m.ibBracket0Coverage, { present: 6, expected: 6, complete: true });
+    assert.deepEqual(tpo5m.ibBracket1Coverage, { present: 6, expected: 6, complete: true });
+    assert.equal(tpo5m.missingIbBarCount, 0);
+
+    // Aligned 15m (2 + 2 = 4 IB slots + 1 post-IB bar)
+    const bars15m = Array.from({ length: 5 }, (_, i) =>
+      makeBar(s + i * 900_000, 200 + i, 202 + i, 198 + i, 201 + i, 20)
+    );
+    const tpo15m = calcTpoMarketProfile(bars15m, 24, { expectedStepMs: 900_000 })!;
+    assert.equal(tpo15m.status, 'COMPLETE');
+    assert.equal(tpo15m.expectedBarsPerBracket, 2);
+    assert.deepEqual(tpo15m.ibBracket0Coverage, { present: 2, expected: 2, complete: true });
+    assert.deepEqual(tpo15m.ibBracket1Coverage, { present: 2, expected: 2, complete: true });
+    assert.equal(tpo15m.missingIbBarCount, 0);
+
+    // Aligned 30m (1 + 1 = 2 IB slots + 1 post-IB bar)
+    const bars30m = Array.from({ length: 3 }, (_, i) =>
+      makeBar(s + i * 1_800_000, 300 + i, 304 + i, 298 + i, 302 + i, 30)
+    );
+    const tpo30m = calcTpoMarketProfile(bars30m, 24, { expectedStepMs: 1_800_000 })!;
+    assert.equal(tpo30m.status, 'COMPLETE');
+    assert.equal(tpo30m.expectedBarsPerBracket, 1);
+    assert.deepEqual(tpo30m.ibBracket0Coverage, { present: 1, expected: 1, complete: true });
+    assert.deepEqual(tpo30m.ibBracket1Coverage, { present: 1, expected: 1, complete: true });
+    assert.equal(tpo30m.missingIbBarCount, 0);
+  });
+
+  it('rejects misaligned timestamps inside bracket 0 and bracket 1 so they cannot inflate coverage or corrupt IB range', () => {
+    const s = Date.UTC(2025, 0, 10, 0, 0, 0);
+    const aligned5m = Array.from({ length: 13 }, (_, i) =>
+      makeBar(s + i * 300_000, 100, 105, 95, 102, 10)
+    );
+
+    // Replace slot 2 (00:10:00) in bracket 0 with misaligned 00:12:00 with extreme high/low
+    const misalignedB0 = aligned5m.map((b, i) =>
+      i === 2 ? makeBar(s + 12 * 60_000, 100, 999, 1, 100, 10) : b
+    );
+    const r0 = calcTpoMarketProfile(misalignedB0, 24, { expectedStepMs: 300_000 })!;
+    assert.equal(r0.status, 'PARTIAL_IB');
+    assert.deepEqual(r0.ibBracket0Coverage, { present: 5, expected: 6, complete: false });
+    assert.deepEqual(r0.ibBracket1Coverage, { present: 6, expected: 6, complete: true });
+    assert.equal(r0.missingIbBarCount, 1);
+    assert.equal(r0.ibHigh, 105);
+    assert.equal(r0.ibLow, 95);
+    assert.ok(r0.note?.includes('misaligned'));
+
+    // Replace slot 1 (00:35:00) in bracket 1 with misaligned 00:37:30 with extreme high/low
+    const misalignedB1 = aligned5m.map((b, i) =>
+      i === 7 ? makeBar(s + 37 * 60_000 + 30_000, 100, 888, 2, 100, 10) : b
+    );
+    const r1 = calcTpoMarketProfile(misalignedB1, 24, { expectedStepMs: 300_000 })!;
+    assert.equal(r1.status, 'PARTIAL_IB');
+    assert.deepEqual(r1.ibBracket0Coverage, { present: 6, expected: 6, complete: true });
+    assert.deepEqual(r1.ibBracket1Coverage, { present: 5, expected: 6, complete: false });
+    assert.equal(r1.missingIbBarCount, 1);
+    assert.equal(r1.ibHigh, 105);
+    assert.equal(r1.ibLow, 95);
+
+    // Sub-millisecond/non-integer misaligned timestamps also rejected
+    const floatMisaligned = aligned5m.map((b, i) =>
+      i === 0 ? makeBar(s + 1.5, 100, 105, 95, 102, 10) : b
+    );
+    const rFloat = calcTpoMarketProfile(floatMisaligned, 24, { expectedStepMs: 300_000 })!;
+    assert.equal(rFloat.status, 'PARTIAL_IB');
+    assert.equal(rFloat.ibBracket0Coverage?.present, 5);
+    assert.equal(rFloat.ibBracket0Coverage?.complete, false);
+
+    // Only misaligned bars in bracket 0 + bracket 1 => no valid IB => null
+    const allMisaligned = [
+      makeBar(s + 2 * 60_000, 100, 105, 95, 102, 10),
+      makeBar(s + 32 * 60_000, 100, 105, 95, 102, 10),
+    ];
+    assert.equal(calcTpoMarketProfile(allMisaligned, 24, { expectedStepMs: 300_000 }), null);
+  });
+
+  it('ensures duplicate timestamps and missing candles cannot inflate IB coverage to COMPLETE', () => {
+    const s = Date.UTC(2025, 0, 10, 0, 0, 0);
+
+    // 6 bars in bracket 0, but slot 0 duplicated and slot 5 (00:25) missing
+    const dupB0 = [
+      makeBar(s + 0 * 300_000, 100, 102, 99, 101, 10),
+      makeBar(s + 0 * 300_000, 100, 103, 98, 102, 10),
+      makeBar(s + 1 * 300_000, 101, 103, 100, 102, 10),
+      makeBar(s + 2 * 300_000, 102, 104, 101, 103, 10),
+      makeBar(s + 3 * 300_000, 103, 105, 102, 104, 10),
+      makeBar(s + 4 * 300_000, 104, 106, 103, 105, 10),
+      // Full bracket 1
+      ...Array.from({ length: 6 }, (_, i) =>
+        makeBar(s + (6 + i) * 300_000, 105, 107, 104, 106, 10)
+      ),
+    ];
+    const rDup = calcTpoMarketProfile(dupB0, 24, { expectedStepMs: 300_000 })!;
+    assert.equal(rDup.status, 'PARTIAL_IB');
+    assert.deepEqual(rDup.ibBracket0Coverage, { present: 5, expected: 6, complete: false });
+    assert.deepEqual(rDup.ibBracket1Coverage, { present: 6, expected: 6, complete: true });
+    assert.equal(rDup.missingIbBarCount, 1);
+
+    // Missing candle inside bracket 1 (15m slot 1 missing)
+    const missingB1 = [
+      makeBar(s + 0 * 900_000, 100, 104, 98, 102, 10),
+      makeBar(s + 1 * 900_000, 102, 105, 99, 103, 10),
+      makeBar(s + 2 * 900_000, 103, 106, 100, 104, 10),
+      // missing s + 3 * 900_000
+      makeBar(s + 4 * 900_000, 104, 108, 102, 107, 10),
+    ];
+    const rMissB1 = calcTpoMarketProfile(missingB1, 24, { expectedStepMs: 900_000 })!;
+    assert.equal(rMissB1.status, 'PARTIAL_IB');
+    assert.deepEqual(rMissB1.ibBracket0Coverage, { present: 2, expected: 2, complete: true });
+    assert.deepEqual(rMissB1.ibBracket1Coverage, { present: 1, expected: 2, complete: false });
+    assert.equal(rMissB1.missingIbBarCount, 1);
+  });
+
+  it('tracks incomplete candles independently between bracket 0 and bracket 1', () => {
+    const s = Date.UTC(2025, 0, 10, 0, 0, 0);
+    const base15m = [
+      makeBar(s + 0 * 900_000, 100, 103, 99, 102, 10),
+      makeBar(s + 1 * 900_000, 102, 105, 100, 103, 10),
+      makeBar(s + 2 * 900_000, 103, 106, 101, 104, 10),
+      makeBar(s + 3 * 900_000, 104, 107, 102, 105, 10),
+    ];
+
+    // Incomplete candle in bracket 0 ONLY
+    const incB0 = base15m.map((b, i) => (i === 1 ? { ...b, isIncomplete: true } : b));
+    const rIncB0 = calcTpoMarketProfile(incB0, 24, { expectedStepMs: 900_000 })!;
+    assert.equal(rIncB0.status, 'PARTIAL_IB');
+    assert.equal(rIncB0.ibBracket0Coverage?.complete, false);
+    assert.equal(rIncB0.ibBracket1Coverage?.complete, true);
+    assert.ok(rIncB0.note?.includes('bracket 0'));
+    assert.ok(!rIncB0.note?.includes('bracket 1'));
+
+    // Incomplete candle in bracket 1 ONLY
+    const incB1 = base15m.map((b, i) => (i === 2 ? { ...b, isClosed: false } : b));
+    const rIncB1 = calcTpoMarketProfile(incB1, 24, { expectedStepMs: 900_000 })!;
+    assert.equal(rIncB1.status, 'PARTIAL_IB');
+    assert.equal(rIncB1.ibBracket0Coverage?.complete, true);
+    assert.equal(rIncB1.ibBracket1Coverage?.complete, false);
+    assert.ok(rIncB1.note?.includes('bracket 1'));
+    assert.ok(!rIncB1.note?.includes('bracket 0'));
+
+    // Both brackets contain incomplete candles
+    const incBoth = base15m.map((b, i) =>
+      i === 0 ? { ...b, hasMissingBaseBars: true } : i === 3 ? { ...b, isClosed: false } : b
+    );
+    const rIncBoth = calcTpoMarketProfile(incBoth, 24, { expectedStepMs: 900_000 })!;
+    assert.equal(rIncBoth.status, 'PARTIAL_IB');
+    assert.equal(rIncBoth.ibBracket0Coverage?.complete, false);
+    assert.equal(rIncBoth.ibBracket1Coverage?.complete, false);
+    assert.ok(rIncBoth.note?.includes('bracket 0'));
+    assert.ok(rIncBoth.note?.includes('bracket 1'));
+  });
+
+  it('enforces exact session boundary timestamps and handles DST spring-forward and fall-back transitions', () => {
+    // UTC session boundary check
+    const s = Date.UTC(2025, 0, 10, 0, 0, 0);
+    const nextSession = s + 86_400_000;
+    const boundaryBars = [
+      makeBar(s - 1, 100, 999, 1, 100, 10), // prior session -> must be excluded
+      makeBar(s, 100, 104, 98, 103, 10), // bracket 0 slot 0 -> included
+      makeBar(s + 1_800_000, 103, 106, 101, 105, 10), // bracket 1 slot 0 -> included
+      makeBar(s + 3_600_000, 105, 110, 104, 109, 10), // bracket 2 -> range extension UP
+      makeBar(nextSession - 1_800_000, 108, 111, 107, 110, 10), // last bar inside session
+    ];
+    const rBound = calcTpoMarketProfile(boundaryBars, 24, { expectedStepMs: 1_800_000 })!;
+    assert.equal(rBound.status, 'COMPLETE');
+    assert.equal(rBound.ibHigh, 106);
+    assert.equal(rBound.ibLow, 98);
+    assert.equal(rBound.rangeExtension, 'UP');
+
+    // DST Spring Forward: 2025-03-08 09:30 EST (14:30 UTC) -> 2025-03-09 09:30 EDT (13:30 UTC) = 23h
+    const springStart = Date.UTC(2025, 2, 8, 14, 30, 0);
+    const springEnd = Date.UTC(2025, 2, 9, 13, 30, 0);
+    const springRes = calcTpoMarketProfile(
+      [
+        makeBar(springStart, 100, 104, 99, 103, 10),
+        makeBar(springStart + 900_000, 103, 105, 101, 104, 10),
+        makeBar(springStart + 1_800_000, 104, 106, 102, 105, 10),
+        makeBar(springStart + 2_700_000, 105, 107, 103, 106, 10),
+      ],
+      24,
+      { sessionTimezone: 'America/New_York', sessionStartHour: 9, sessionStartMinute: 30, expectedStepMs: 900_000 }
+    )!;
+    assert.equal(springRes.sessionStartMs, springStart);
+    assert.equal(springRes.sessionEndMs, springEnd);
+    assert.equal((springRes.sessionEndMs ?? 0) - springRes.sessionStartMs, 23 * 3_600_000);
+    assert.equal(springRes.status, 'COMPLETE');
+
+    // DST Fall Back: 2025-11-01 09:30 EDT (13:30 UTC) -> 2025-11-02 09:30 EST (14:30 UTC) = 25h
+    const fallStart = Date.UTC(2025, 10, 1, 13, 30, 0);
+    const fallEnd = Date.UTC(2025, 10, 2, 14, 30, 0);
+    const fallRes = calcTpoMarketProfile(
+      [
+        makeBar(fallStart, 100, 104, 99, 103, 10),
+        makeBar(fallStart + 1_800_000, 103, 106, 101, 105, 10),
+        makeBar(fallStart + 3_600_000, 105, 108, 104, 107, 10),
+      ],
+      24,
+      { sessionTimezone: 'America/New_York', sessionStartHour: 9, sessionStartMinute: 30, expectedStepMs: 1_800_000 }
+    )!;
+    assert.equal(fallRes.sessionStartMs, fallStart);
+    assert.equal(fallRes.sessionEndMs, fallEnd);
+    assert.equal((fallRes.sessionEndMs ?? 0) - fallRes.sessionStartMs, 25 * 3_600_000);
+    assert.equal(fallRes.status, 'COMPLETE');
+
+    // Misaligned bar relative to New York 09:30 open (09:33) is rejected
+    const nyMisaligned = calcTpoMarketProfile(
+      [
+        makeBar(springStart + 3 * 60_000, 100, 999, 1, 100, 10),
+        makeBar(springStart + 900_000, 103, 105, 101, 104, 10),
+        makeBar(springStart + 1_800_000, 104, 106, 102, 105, 10),
+        makeBar(springStart + 2_700_000, 105, 107, 103, 106, 10),
+      ],
+      24,
+      { sessionTimezone: 'America/New_York', sessionStartHour: 9, sessionStartMinute: 30, expectedStepMs: 900_000 }
+    )!;
+    assert.equal(nyMisaligned.status, 'PARTIAL_IB');
+    assert.deepEqual(nyMisaligned.ibBracket0Coverage, { present: 1, expected: 2, complete: false });
+    assert.deepEqual(nyMisaligned.ibBracket1Coverage, { present: 2, expected: 2, complete: true });
+    assert.equal(nyMisaligned.ibHigh, 107);
+    assert.equal(nyMisaligned.ibLow, 101);
+  });
+});
+
+

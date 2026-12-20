@@ -721,3 +721,379 @@ describe('Follow-Up Priority 6: Rate-limit deployment scope metadata & external 
   });
 });
 
+describe('Outstanding Defect Priority 2: Real @google/genai SDK HTTP/SSE cancellation integration tests', () => {
+  class RealSdkMockRes extends EventEmitter {
+    statusCode = 200;
+    headersSent = false;
+    writableEnded = false;
+    headers = new Map<string, string>();
+    chunks: string[] = [];
+    jsonBody: unknown = undefined;
+
+    setHeader(k: string, v: string) {
+      this.headers.set(k.toLowerCase(), v);
+      return this;
+    }
+    status(code: number) {
+      this.statusCode = code;
+      return this;
+    }
+    json(body: unknown) {
+      this.headersSent = true;
+      this.jsonBody = body;
+      this.writableEnded = true;
+      return this;
+    }
+    write(chunk: string) {
+      this.headersSent = true;
+      this.chunks.push(chunk);
+      return true;
+    }
+    end() {
+      this.writableEnded = true;
+      return this;
+    }
+    disconnectClient() {
+      this.emit('close');
+    }
+  }
+
+  function parseSse(chunks: string[]): Array<Record<string, unknown>> {
+    return chunks
+      .join('')
+      .split('\n\n')
+      .map((s) => s.trim())
+      .filter((s) => s.startsWith('data: '))
+      .map((s) => JSON.parse(s.slice(6)) as Record<string, unknown>);
+  }
+
+  function makeConnectedModels() {
+    return async () => ({
+      models: [
+        {
+          id: 'gemini-3.5-flash-lite',
+          label: 'Gemini 3.5 Flash Lite',
+          shortLabel: '3.5 Lite',
+          provider: 'Google Gemini',
+          tier: 'fast' as const,
+          badge: 'LITE',
+          thinkingLevel: 'minimal' as const,
+          connected: true,
+          description: 'Fast model',
+        },
+      ],
+      error: null,
+    });
+  }
+
+  async function startLocalSseServer(mode: 'hold-after-first' | 'stall-forever' | 'complete-normal') {
+    const http = await import('node:http');
+    let requestCount = 0;
+    let closedCount = 0;
+    const openTimers = new Set<ReturnType<typeof setTimeout>>();
+    const activeResponses = new Set<import('node:http').ServerResponse>();
+    const onCloseResolvers: Array<() => void> = [];
+
+    const waitForClosed = (target: number, timeoutMs = 2_000) =>
+      new Promise<boolean>((resolve) => {
+        if (closedCount >= target) {
+          resolve(true);
+          return;
+        }
+        const timer = setTimeout(() => resolve(false), timeoutMs);
+        const check = () => {
+          if (closedCount >= target) {
+            clearTimeout(timer);
+            resolve(true);
+          } else {
+            onCloseResolvers.push(check);
+          }
+        };
+        onCloseResolvers.push(check);
+      });
+
+    const server = http.createServer((req, res) => {
+      requestCount++;
+      activeResponses.add(res);
+      let cleaned = false;
+      const markClosed = () => {
+        if (cleaned) return;
+        cleaned = true;
+        activeResponses.delete(res);
+        closedCount++;
+        const pending = onCloseResolvers.splice(0);
+        for (const fn of pending) fn();
+      };
+
+      req.on('aborted', markClosed);
+      res.on('close', markClosed);
+
+      // Drain request body
+      req.resume();
+      req.on('end', () => {
+        if (mode === 'stall-forever') {
+          // Intentionally keep HTTP request hanging without sending headers until aborted
+          const t = setTimeout(() => {
+            openTimers.delete(t);
+            if (!res.writableEnded) res.end();
+          }, 15_000);
+          t.unref();
+          openTimers.add(t);
+          return;
+        }
+
+        res.writeHead(200, {
+          'Content-Type': 'text/event-stream; charset=utf-8',
+          'Cache-Control': 'no-cache',
+          Connection: 'keep-alive',
+        });
+
+        const firstEvent = JSON.stringify({
+          event_type: 'step.delta',
+          delta: { type: 'text', text: 'Real SDK chunk 1 ' },
+        });
+        res.write(`data: ${firstEvent}\n\n`);
+
+        if (mode === 'complete-normal') {
+          const secondEvent = JSON.stringify({
+            event_type: 'step.delta',
+            delta: { type: 'text', text: 'chunk 2' },
+          });
+          res.write(`data: ${secondEvent}\n\n`);
+          res.write('data: [DONE]\n\n');
+          res.end();
+          return;
+        }
+
+        // hold-after-first: stay open until client aborts or long safety timeout
+        const t = setTimeout(() => {
+          openTimers.delete(t);
+          if (!res.writableEnded) {
+            res.write('data: [DONE]\n\n');
+            res.end();
+          }
+        }, 15_000);
+        t.unref();
+        openTimers.add(t);
+      });
+    });
+
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+    const addr = server.address();
+    if (!addr || typeof addr === 'string') throw new Error('Expected TCP address');
+    const baseUrl = `http://127.0.0.1:${addr.port}`;
+
+    const close = async () => {
+      for (const t of openTimers) clearTimeout(t);
+      openTimers.clear();
+      for (const r of activeResponses) r.destroy();
+      activeResponses.clear();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    };
+
+    return {
+      baseUrl,
+      getRequestCount: () => requestCount,
+      getClosedCount: () => closedCount,
+      waitForClosed,
+      close,
+    };
+  }
+
+  it('cancels real @google/genai upstream HTTP SSE request on client disconnect and releases concurrency slot', async () => {
+    const { GoogleGenAI } = await import('@google/genai');
+    const { createAiChatHandler } = await import('../server/aiChatHandler');
+    const upstream = await startLocalSseServer('hold-after-first');
+    const guard = new ConcurrencyGuard(2, 1);
+
+    try {
+      const handler = createAiChatHandler({
+        concurrencyGuard: guard,
+        discoverConnectedModels: makeConnectedModels(),
+        formatErrorMessage: (err) => ({
+          status: 500,
+          message: err instanceof Error ? err.message : 'err',
+        }),
+        createGeminiClient: () =>
+          new GoogleGenAI({
+            apiKey: 'local-test-placeholder-not-secret',
+            httpOptions: { baseUrl: upstream.baseUrl },
+          }),
+      });
+
+      const res = new RealSdkMockRes();
+      const run = handler({ ip: '127.0.0.10', body: { prompt: 'Check real SDK cancel' } } as never, res as never);
+
+      // Wait until real HTTP SSE chunk 1 flows through GoogleGenAI -> createAiChatHandler
+      for (let i = 0; i < 60 && res.chunks.length < 2; i++) {
+        await new Promise((r) => setTimeout(r, 15));
+      }
+      assert.equal(upstream.getRequestCount(), 1);
+      assert.equal(guard.getStats().globalActive, 1);
+      assert.ok(res.chunks.some((c) => c.includes('Real SDK chunk 1')));
+
+      // Disconnect downstream client mid-stream
+      res.disconnectClient();
+      await run;
+
+      // Confirm REAL upstream TCP/HTTP request closed promptly (NOT held for 15s)
+      const closedPromptly = await upstream.waitForClosed(1, 2_000);
+      assert.equal(closedPromptly, true);
+      assert.equal(guard.getStats().globalActive, 0);
+      assert.equal(guard.getStats().activeClients, 0);
+      assert.equal(guard.getStats().waitingCount, 0);
+      assert.equal(res.listenerCount('close'), 0);
+    } finally {
+      await upstream.close();
+    }
+  });
+
+  it('cancels real @google/genai interactions.create directly via explicit AbortController signal', async () => {
+    const { GoogleGenAI } = await import('@google/genai');
+    const upstream = await startLocalSseServer('hold-after-first');
+    try {
+      const realAi = new GoogleGenAI({
+        apiKey: 'local-test-placeholder-not-secret',
+        httpOptions: { baseUrl: upstream.baseUrl },
+      });
+      const ctrl = new AbortController();
+      const stream = await realAi.interactions.create(
+        {
+          model: 'gemini-3.5-flash-lite',
+          input: [{ type: 'user_input', content: [{ type: 'text', text: 'Abort me' }] }],
+          stream: true,
+          store: false,
+        },
+        { signal: ctrl.signal }
+      );
+
+      let receivedFirst = false;
+      await assert.rejects(async () => {
+        for await (const ev of stream) {
+          if (ev.event_type === 'step.delta') {
+            receivedFirst = true;
+            ctrl.abort();
+          }
+        }
+      });
+
+      assert.equal(receivedFirst, true);
+      assert.equal(ctrl.signal.aborted, true);
+      assert.equal(await upstream.waitForClosed(1, 2_000), true);
+    } finally {
+      await upstream.close();
+    }
+  });
+
+  it('enforces request timeout with real @google/genai SDK, emits 504 without retries, closes upstream socket, and releases slot', async () => {
+    const { GoogleGenAI } = await import('@google/genai');
+    const { createAiChatHandler } = await import('../server/aiChatHandler');
+    const upstream = await startLocalSseServer('stall-forever');
+    const guard = new ConcurrencyGuard(1, 1);
+
+    try {
+      const handler = createAiChatHandler({
+        concurrencyGuard: guard,
+        discoverConnectedModels: makeConnectedModels(),
+        requestTimeoutMs: 120,
+        formatErrorMessage: (err) => ({
+          status: 500,
+          message: err instanceof Error ? err.message : 'err',
+        }),
+        createGeminiClient: () =>
+          new GoogleGenAI({
+            apiKey: 'local-test-placeholder-not-secret',
+            httpOptions: { baseUrl: upstream.baseUrl },
+          }),
+      });
+
+      const res = new RealSdkMockRes();
+      const startedAt = Date.now();
+      await handler({ ip: '127.0.0.11', body: { prompt: 'Trigger timeout' } } as never, res as never);
+      const elapsedMs = Date.now() - startedAt;
+
+      assert.ok(elapsedMs < 2_500);
+      assert.equal(upstream.getRequestCount(), 1, 'timeout abort must NOT trigger SDK retry loop');
+      assert.equal(await upstream.waitForClosed(1, 2_000), true);
+      assert.equal(res.writableEnded, true);
+      assert.equal(guard.getStats().globalActive, 0);
+      assert.equal(res.listenerCount('close'), 0);
+
+      const events = parseSse(res.chunks);
+      assert.equal(events.some((e) => e.type === 'error' && e.status === 504), true);
+    } finally {
+      await upstream.close();
+    }
+  });
+
+  it('streams normal responses end-to-end with real @google/genai SDK and leaves zero leaked resources across repeated cancellations', async () => {
+    const { GoogleGenAI } = await import('@google/genai');
+    const { createAiChatHandler } = await import('../server/aiChatHandler');
+
+    // 1. Normal completion
+    const normalUpstream = await startLocalSseServer('complete-normal');
+    const guard = new ConcurrencyGuard(2, 1);
+    try {
+      const handler = createAiChatHandler({
+        concurrencyGuard: guard,
+        discoverConnectedModels: makeConnectedModels(),
+        formatErrorMessage: (err) => ({ status: 500, message: err instanceof Error ? err.message : 'err' }),
+        createGeminiClient: () =>
+          new GoogleGenAI({
+            apiKey: 'local-test-placeholder-not-secret',
+            httpOptions: { baseUrl: normalUpstream.baseUrl },
+          }),
+      });
+      const res = new RealSdkMockRes();
+      await handler({ ip: '127.0.0.12', body: { prompt: 'Normal real SDK stream' } } as never, res as never);
+      res.disconnectClient(); // post-end close must not abort/error
+
+      const events = parseSse(res.chunks);
+      assert.equal(events[0]?.type, 'meta');
+      assert.equal(events.filter((e) => e.type === 'delta').map((e) => e.text).join(''), 'Real SDK chunk 1 chunk 2');
+      assert.equal(events[events.length - 1]?.type, 'done');
+      assert.equal(res.writableEnded, true);
+      assert.equal(res.listenerCount('close'), 0);
+      assert.equal(guard.getStats().globalActive, 0);
+    } finally {
+      await normalUpstream.close();
+    }
+
+    // 2. Repeated cancellation stress check (5 cycles)
+    const cancelUpstream = await startLocalSseServer('hold-after-first');
+    try {
+      const handler = createAiChatHandler({
+        concurrencyGuard: guard,
+        discoverConnectedModels: makeConnectedModels(),
+        formatErrorMessage: (err) => ({ status: 500, message: err instanceof Error ? err.message : 'err' }),
+        createGeminiClient: () =>
+          new GoogleGenAI({
+            apiKey: 'local-test-placeholder-not-secret',
+            httpOptions: { baseUrl: cancelUpstream.baseUrl },
+          }),
+      });
+
+      for (let cycle = 1; cycle <= 5; cycle++) {
+        const res = new RealSdkMockRes();
+        const run = handler({ ip: `127.0.0.${20 + cycle}`, body: { prompt: `Cancel cycle ${cycle}` } } as never, res as never);
+        for (let i = 0; i < 60 && res.chunks.length < 2; i++) {
+          await new Promise((r) => setTimeout(r, 10));
+        }
+        res.disconnectClient();
+        await run;
+        assert.equal(res.listenerCount('close'), 0);
+        assert.equal(guard.getStats().globalActive, 0);
+      }
+
+      assert.equal(cancelUpstream.getRequestCount(), 5);
+      assert.equal(await cancelUpstream.waitForClosed(5, 2_500), true);
+      assert.equal(guard.getStats().globalActive, 0);
+      assert.equal(guard.getStats().activeClients, 0);
+      assert.equal(guard.getStats().waitingCount, 0);
+    } finally {
+      await cancelUpstream.close();
+    }
+  });
+});
+
+

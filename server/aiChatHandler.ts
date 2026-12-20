@@ -45,10 +45,12 @@ export interface AiChatHandlerDeps {
   concurrencyGuard: ConcurrencyGuard;
   formatErrorMessage: (err: unknown) => { status: number; message: string };
   slotWaitMs?: number;
+  requestTimeoutMs?: number;
 }
 
 export function createAiChatHandler(deps: AiChatHandlerDeps) {
   const slotWaitMs = deps.slotWaitMs ?? 2_500;
+  const requestTimeoutMs = deps.requestTimeoutMs ?? 120_000;
 
   return async (req: Request, res: Response): Promise<void> => {
     const validation = validateAiChatRequest(req.body);
@@ -61,8 +63,29 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
       validation.value;
 
     const controller = new AbortController();
-    let unbindDisconnect: (() => void) | null = bindClientDisconnect(res, controller);
+    let timedOut = false;
+    let clientDisconnected = false;
+    let timeoutHandle: ReturnType<typeof setTimeout> | null = null;
+    let unbindDisconnect: (() => void) | null = bindClientDisconnect(res, controller, () => {
+      clientDisconnected = true;
+    });
     let releaseSlot: (() => void) | null = null;
+
+    if (requestTimeoutMs > 0) {
+      // NOTE: In @google/genai v2.32.0 (`_createRequest`), providing `options.signal` disables the SDK's
+      // internal `context.timeout_ms` attempt timer, and `TimeoutError` triggers retry attempts.
+      // Aborting our shared `AbortController` with standard `AbortError` cancels upstream immediately
+      // without retries while `timedOut` lets us return HTTP/SSE 504 cleanly.
+      timeoutHandle = setTimeout(() => {
+        if (!clientDisconnected && !controller.signal.aborted) {
+          timedOut = true;
+          controller.abort();
+        }
+      }, requestTimeoutMs);
+      if (typeof timeoutHandle.unref === 'function') {
+        timeoutHandle.unref();
+      }
+    }
 
     try {
       releaseSlot = await deps.concurrencyGuard.acquire(getClientIdentifier(req), {
@@ -71,6 +94,10 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
       });
 
       if (!releaseSlot) {
+        if (timedOut && !res.writableEnded) {
+          res.status(504).json({ error: 'AI request timed out while waiting for an available slot.' });
+          return;
+        }
         if (controller.signal.aborted || res.writableEnded) {
           return;
         }
@@ -81,6 +108,9 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
       }
 
       if (controller.signal.aborted) {
+        if (timedOut && !res.writableEnded) {
+          res.status(504).json({ error: 'AI request timed out before generation started.' });
+        }
         return;
       }
 
@@ -94,6 +124,9 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
 
       const { models, error: probeError } = await deps.discoverConnectedModels(false);
       if (controller.signal.aborted) {
+        if (timedOut && !res.writableEnded) {
+          res.status(504).json({ error: 'AI request timed out during model discovery.' });
+        }
         return;
       }
 
@@ -130,6 +163,9 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
       }
 
       if (controller.signal.aborted) {
+        if (timedOut && !res.writableEnded) {
+          res.status(504).json({ error: 'AI request timed out before generation started.' });
+        }
         return;
       }
 
@@ -209,11 +245,24 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
         }
       }
 
-      if (!controller.signal.aborted && !res.writableEnded) {
+      if (timedOut && !res.writableEnded) {
+        sendEvent({ type: 'error', status: 504, message: 'AI generation request timed out.' });
+        res.end();
+      } else if (!controller.signal.aborted && !res.writableEnded) {
         sendEvent({ type: 'done' });
         res.end();
       }
     } catch (err) {
+      if (timedOut && !clientDisconnected && !res.writableEnded) {
+        const timeoutMsg = `AI generation request timed out after ${requestTimeoutMs}ms.`;
+        if (!res.headersSent) {
+          res.status(504).json({ error: timeoutMsg });
+        } else {
+          res.write(`data: ${JSON.stringify({ type: 'error', status: 504, message: timeoutMsg })}\n\n`);
+          res.end();
+        }
+        return;
+      }
       if (controller.signal.aborted) {
         if (!res.writableEnded) {
           res.end();
@@ -231,6 +280,10 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
         res.end();
       }
     } finally {
+      if (timeoutHandle) {
+        clearTimeout(timeoutHandle);
+        timeoutHandle = null;
+      }
       unbindDisconnect?.();
       unbindDisconnect = null;
       releaseSlot?.();
