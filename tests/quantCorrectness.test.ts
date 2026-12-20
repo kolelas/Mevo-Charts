@@ -1651,6 +1651,51 @@ describe('Final Timeframe Inference Correction: coverage-first candidate selecti
     // Invalid explicit expectedStepMs still returns null even when inference would succeed
     assert.equal(calcTpoMarketProfile(bars, 24, { expectedStepMs: 1_200_000 }), null);
   });
+
+  it('Test F: rejects ambiguous repeated non-multiple interval patterns (including 10, 10, 10, 10, 15, 15 minutes)', () => {
+    const s = Date.UTC(2025, 0, 16, 0, 0, 0);
+    const buildFromDiffs = (diffsMin: number[]) => {
+      const bars: Bar[] = [makeBar(s, 100, 102, 99, 101, 10)];
+      let cur = 0;
+      for (let i = 0; i < diffsMin.length; i++) {
+        cur += diffsMin[i];
+        bars.push(makeBar(s + cur * 60_000, 101 + i, 103 + i, 100 + i, 102 + i, 10));
+      }
+      return bars;
+    };
+
+    // Primary mandate pattern: 10, 10, 10, 10, 15, 15 minutes (could be 5m with missing bars)
+    const pattern10and15 = buildFromDiffs([10, 10, 10, 10, 15, 15]);
+    assert.equal(calcTpoMarketProfile(pattern10and15, 24), null, '10,10,10,10,15,15 must not infer 10m');
+
+    // Explicit expectedStepMs: 5m (300_000 ms) remains authoritative on the exact same bars
+    const explicit5m = calcTpoMarketProfile(pattern10and15, 24, { expectedStepMs: 300_000 })!;
+    assert.equal(explicit5m.sourceBarStepMs, 300_000);
+    assert.equal(explicit5m.expectedBarsPerBracket, 6);
+    assert.equal(explicit5m.status, 'PARTIAL_IB');
+
+    // Additional ambiguous competing repeated non-multiple combinations
+    assert.equal(
+      calcTpoMarketProfile(buildFromDiffs([10, 10, 10, 10, 15, 15, 20, 20]), 24),
+      null,
+      '10,10,10,10,15,15,20,20 must return null'
+    );
+    assert.equal(
+      calcTpoMarketProfile(buildFromDiffs([15, 15, 15, 15, 10, 10]), 24),
+      null,
+      '15,15,15,15,10,10 must return null'
+    );
+    assert.equal(
+      calcTpoMarketProfile(buildFromDiffs([10, 10, 10, 15, 15, 15]), 24),
+      null,
+      '10,10,10,15,15,15 must return null'
+    );
+    assert.equal(
+      calcTpoMarketProfile(buildFromDiffs([15, 15, 15, 15, 15, 15, 12, 12]), 24),
+      null,
+      '15x6 + 12x2 must return null'
+    );
+  });
 });
 
 

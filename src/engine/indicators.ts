@@ -1043,13 +1043,20 @@ function isValidTpoOhlcvBar(b: Bar): boolean {
 
 /**
  * Infers the source bar interval from validated, unique, chronologically sorted bars.
- * Evaluates the full set of valid positive timestamp differences, requiring repeated
- * exact-interval evidence (`count >= 2`) and >= 60% integer-multiple coverage.
- * Prioritises candidates that explain the largest proportion of observed intervals
- * (integer-multiple coverage), using exact frequency and smaller interval size as
- * secondary criteria so repeated missing-bar gaps cannot mask the true timeframe.
- * Returns `null` when evidence is insufficient or the winning interval cannot evenly
- * divide a 30-minute TPO bracket.
+ *
+ * Automatic inference requirements & limitations:
+ * - Evaluates all valid positive timestamp differences (no tail truncation).
+ * - Requires repeated exact-interval evidence (`count >= 2`) and >= 60% integer-multiple
+ *   coverage across all observed positive diffs.
+ * - Prioritises candidates explaining the largest proportion of intervals (integer-multiple
+ *   coverage), using exact frequency and smaller interval size as secondary criteria.
+ * - Rejects ambiguous evidence: if any other repeated exact interval (`count >= 2`) is NOT
+ *   an integer multiple of the winning candidate (e.g., `10, 10, 10, 10, 15, 15` minutes,
+ *   which could be a finer timeframe with missing bars), returns `null` rather than guessing.
+ * - Single isolated non-multiple anomalies (`count === 1`) remain tolerated.
+ * - Returns `null` when the winning interval cannot evenly divide a 30-minute TPO bracket.
+ * - Timestamp gaps alone cannot guarantee the true source timeframe when bars are missing;
+ *   supply `options.expectedStepMs` whenever the chart timeframe is known.
  */
 function inferRobustTpoStepMs(
   cleanUniqueBars: Bar[],
@@ -1121,6 +1128,13 @@ function inferRobustTpoStepMs(
     TPO_BRACKET_MS % bestStep !== 0
   ) {
     return null;
+  }
+
+  // Reject ambiguous series containing a competing repeated non-multiple interval
+  for (const [other, otherCount] of freq.entries()) {
+    if (other !== bestStep && otherCount >= 2 && other % bestStep !== 0) {
+      return null;
+    }
   }
 
   return bestStep;
