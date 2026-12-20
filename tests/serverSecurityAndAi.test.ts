@@ -364,3 +364,360 @@ describe('Priority 7: BinanceRateLimiter per-host queues & Archive streaming/val
     assert.throws(() => extractZipBuffer(badZip), /Unsafe ZIP entry filename/);
   });
 });
+
+describe('Follow-Up Priority 4: Gemini upstream SSE request cancellation & abort-aware slot queue', () => {
+  class MockExpressResponse extends EventEmitter {
+    statusCode = 200;
+    headersSent = false;
+    writableEnded = false;
+    headers = new Map<string, string>();
+    chunks: string[] = [];
+    jsonBody: unknown = undefined;
+
+    setHeader(k: string, v: string) {
+      this.headers.set(k.toLowerCase(), v);
+      return this;
+    }
+    status(code: number) {
+      this.statusCode = code;
+      return this;
+    }
+    json(body: unknown) {
+      this.headersSent = true;
+      this.jsonBody = body;
+      this.writableEnded = true;
+      return this;
+    }
+    write(chunk: string) {
+      this.headersSent = true;
+      this.chunks.push(chunk);
+      return true;
+    }
+    end() {
+      this.writableEnded = true;
+      return this;
+    }
+    disconnectClient() {
+      this.emit('close');
+    }
+  }
+
+  function makeConnectedDiscovery(models = [
+    {
+      id: 'gemini-3.5-flash-lite',
+      label: 'Gemini 3.5 Flash Lite',
+      shortLabel: '3.5 Lite',
+      provider: 'Google Gemini',
+      tier: 'fast' as const,
+      badge: 'LITE',
+      thinkingLevel: 'minimal' as const,
+      connected: true,
+      description: 'Fast model',
+    },
+  ]) {
+    return async () => ({ models, error: null });
+  }
+
+  function parseSseEvents(chunks: string[]): Array<Record<string, unknown>> {
+    return chunks
+      .join('')
+      .split('\n\n')
+      .map((line) => line.trim())
+      .filter((line) => line.startsWith('data: '))
+      .map((line) => JSON.parse(line.slice(6)) as Record<string, unknown>);
+  }
+
+  it('aborts upstream interactions.create AbortSignal on mid-stream client disconnect and releases concurrency slot', async () => {
+    const { createAiChatHandler } = await import('../server/aiChatHandler');
+    const guard = new ConcurrencyGuard(2, 1);
+    let capturedSignal: AbortSignal | null | undefined;
+    let upstreamAbortCallbackFired = false;
+    let releaseSecondChunk!: () => void;
+    const secondChunkGate = new Promise<void>((resolve) => {
+      releaseSecondChunk = resolve;
+    });
+
+    const handler = createAiChatHandler({
+      concurrencyGuard: guard,
+      discoverConnectedModels: makeConnectedDiscovery(),
+      formatErrorMessage: () => ({ status: 500, message: 'Internal error' }),
+      createGeminiClient: () => ({
+        interactions: {
+          async create(_params, options) {
+            capturedSignal = options?.signal;
+            capturedSignal?.addEventListener('abort', () => {
+              upstreamAbortCallbackFired = true;
+              releaseSecondChunk();
+            });
+            return {
+              async *[Symbol.asyncIterator]() {
+                yield { event_type: 'step.delta', delta: { type: 'text', text: 'First token ' } };
+                await secondChunkGate;
+                if (!capturedSignal?.aborted) {
+                  yield { event_type: 'step.delta', delta: { type: 'text', text: 'Second token' } };
+                }
+              },
+            };
+          },
+        },
+      }),
+    });
+
+    const req = { ip: '10.0.0.1', body: { prompt: 'Analyze BTCUSDT structure' } } as never;
+    const res = new MockExpressResponse();
+    const runPromise = handler(req, res as never);
+
+    // Wait until first SSE delta arrives
+    for (let i = 0; i < 30 && res.chunks.length < 2; i++) {
+      await new Promise((r) => setTimeout(r, 5));
+    }
+    assert.ok(capturedSignal);
+    assert.equal(capturedSignal.aborted, false);
+    assert.equal(guard.getStats().globalActive, 1);
+
+    // Client disconnects mid-stream
+    res.disconnectClient();
+    await runPromise;
+
+    assert.equal(capturedSignal.aborted, true);
+    assert.equal(upstreamAbortCallbackFired, true);
+    assert.equal(guard.getStats().globalActive, 0);
+    assert.equal(guard.getStats().waitingCount, 0);
+  });
+
+  it('cancels before generation starts when client disconnects during model discovery', async () => {
+    const { createAiChatHandler } = await import('../server/aiChatHandler');
+    const guard = new ConcurrencyGuard(2, 1);
+    let interactionsCalled = 0;
+    let resolveDiscovery!: () => void;
+    const discoveryGate = new Promise<void>((resolve) => {
+      resolveDiscovery = resolve;
+    });
+
+    const handler = createAiChatHandler({
+      concurrencyGuard: guard,
+      discoverConnectedModels: async () => {
+        await discoveryGate;
+        return makeConnectedDiscovery()();
+      },
+      formatErrorMessage: () => ({ status: 500, message: 'err' }),
+      createGeminiClient: () => ({
+        interactions: {
+          async create() {
+            interactionsCalled++;
+            return { async *[Symbol.asyncIterator]() {} };
+          },
+        },
+      }),
+    });
+
+    const req = { ip: '10.0.0.2', body: { prompt: 'Check ETHUSDT' } } as never;
+    const res = new MockExpressResponse();
+    const p = handler(req, res as never);
+    await Promise.resolve();
+    assert.equal(guard.getStats().globalActive, 1);
+
+    res.disconnectClient();
+    resolveDiscovery();
+    await p;
+
+    assert.equal(interactionsCalled, 0);
+    assert.equal(guard.getStats().globalActive, 0);
+  });
+
+  it('completes normally, emits meta/delta/done without false abort on post-end close, and cleans up listener/slot', async () => {
+    const { createAiChatHandler } = await import('../server/aiChatHandler');
+    const guard = new ConcurrencyGuard(2, 1);
+    let capturedSignal: AbortSignal | null | undefined;
+    let upstreamAbortFired = false;
+
+    const handler = createAiChatHandler({
+      concurrencyGuard: guard,
+      discoverConnectedModels: makeConnectedDiscovery(),
+      formatErrorMessage: () => ({ status: 500, message: 'err' }),
+      createGeminiClient: () => ({
+        interactions: {
+          async create(_params, options) {
+            capturedSignal = options?.signal;
+            capturedSignal?.addEventListener('abort', () => {
+              upstreamAbortFired = true;
+            });
+            return {
+              async *[Symbol.asyncIterator]() {
+                yield { event_type: 'step.delta', delta: { type: 'text', text: 'Complete analysis.' } };
+              },
+            };
+          },
+        },
+      }),
+    });
+
+    const req = { ip: '10.0.0.3', body: { prompt: 'Run quant audit' } } as never;
+    const res = new MockExpressResponse();
+    await handler(req, res as never);
+    // Simulate Node closing connection after res.end()
+    res.disconnectClient();
+
+    assert.equal(res.writableEnded, true);
+    assert.equal(capturedSignal?.aborted, false);
+    assert.equal(upstreamAbortFired, false);
+    assert.equal(res.listenerCount('close'), 0);
+    assert.equal(guard.getStats().globalActive, 0);
+
+    const events = parseSseEvents(res.chunks);
+    assert.equal(events[0]?.type, 'meta');
+    assert.equal(events[1]?.type, 'delta');
+    assert.equal(events[2]?.type, 'done');
+  });
+
+  it('handles upstream generation errors cleanly and always releases concurrency slot', async () => {
+    const { createAiChatHandler } = await import('../server/aiChatHandler');
+    const guard = new ConcurrencyGuard(1, 1);
+
+    const handler = createAiChatHandler({
+      concurrencyGuard: guard,
+      discoverConnectedModels: makeConnectedDiscovery(),
+      formatErrorMessage: () => ({ status: 502, message: 'Upstream failed cleanly' }),
+      createGeminiClient: () => ({
+        interactions: {
+          async create() {
+            throw new Error('upstream boom');
+          },
+        },
+      }),
+    });
+
+    const req = { ip: '10.0.0.4', body: { prompt: 'Test failure path' } } as never;
+    const res = new MockExpressResponse();
+    await handler(req, res as never);
+
+    const events = parseSseEvents(res.chunks);
+    assert.equal(events.some((e) => e.type === 'error' && e.status === 502), true);
+    assert.equal(res.writableEnded, true);
+    assert.equal(guard.getStats().globalActive, 0);
+  });
+
+  it('cancels queued request while waiting for concurrency slot without blocking active request or invoking Gemini', async () => {
+    const { createAiChatHandler } = await import('../server/aiChatHandler');
+    const guard = new ConcurrencyGuard(1, 1);
+    let releaseFirstStream!: () => void;
+    const firstGate = new Promise<void>((resolve) => {
+      releaseFirstStream = resolve;
+    });
+    const invokedPrompts: string[] = [];
+
+    const handler = createAiChatHandler({
+      concurrencyGuard: guard,
+      discoverConnectedModels: makeConnectedDiscovery(),
+      formatErrorMessage: () => ({ status: 500, message: 'err' }),
+      slotWaitMs: 5_000,
+      createGeminiClient: () => ({
+        interactions: {
+          async create(params) {
+            const text = params.input[params.input.length - 1]?.content[0]?.text ?? '';
+            invokedPrompts.push(text);
+            return {
+              async *[Symbol.asyncIterator]() {
+                if (text === 'first') await firstGate;
+                yield { event_type: 'step.delta', delta: { type: 'text', text: `ok:${text}` } };
+              },
+            };
+          },
+        },
+      }),
+    });
+
+    const res1 = new MockExpressResponse();
+    const res2 = new MockExpressResponse();
+    const p1 = handler({ ip: '10.0.0.10', body: { prompt: 'first' } } as never, res1 as never);
+    // Let first acquire active slot
+    await new Promise((r) => setTimeout(r, 15));
+    assert.equal(guard.getStats().globalActive, 1);
+
+    const p2 = handler({ ip: '10.0.0.10', body: { prompt: 'queued-second' } } as never, res2 as never);
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(guard.getStats().waitingCount, 1);
+
+    // Client 2 disconnects while queued
+    res2.disconnectClient();
+    await p2;
+    assert.equal(guard.getStats().waitingCount, 0);
+    assert.equal(guard.getStats().globalActive, 1);
+
+    // Complete request 1 normally
+    releaseFirstStream();
+    await p1;
+    assert.deepEqual(invokedPrompts, ['first']);
+    assert.equal(guard.getStats().globalActive, 0);
+    assert.equal(res1.writableEnded, true);
+  });
+});
+
+describe('Follow-Up Priority 6: Rate-limit deployment scope metadata & external shared store support', () => {
+  it('exposes explicit single-instance-memory scope in headers/429 responses and supports async shared-external stores', async () => {
+    const {
+      createRateLimitMiddleware,
+      RATE_LIMIT_DEPLOYMENT_LIMITATION,
+    } = await import('../server/requestProtection');
+    assert.ok(RATE_LIMIT_DEPLOYMENT_LIMITATION.toLowerCase().includes('single') || RATE_LIMIT_DEPLOYMENT_LIMITATION.toLowerCase().includes('per server process'));
+
+    const memStore = new InMemoryRateLimitStore();
+    assert.equal(memStore.scope, 'single-instance-memory');
+    const mwLocal = createRateLimitMiddleware({ name: 'test-ai', windowMs: 60_000, maxRequests: 1, store: memStore });
+
+    const makeMockRes = () => {
+      const headers = new Map<string, string>();
+      let status = 200;
+      let body: Record<string, unknown> | undefined;
+      return {
+        headers,
+        getStatus: () => status,
+        getBody: () => body,
+        setHeader(k: string, v: string) {
+          headers.set(k.toLowerCase(), v);
+        },
+        status(code: number) {
+          status = code;
+          return this;
+        },
+        json(payload: Record<string, unknown>) {
+          body = payload;
+          return this;
+        },
+      };
+    };
+
+    const resOk = makeMockRes();
+    let nextCalled = 0;
+    await mwLocal({ ip: '192.0.2.1' } as never, resOk as never, () => {
+      nextCalled++;
+    });
+    assert.equal(nextCalled, 1);
+    assert.equal(resOk.headers.get('x-ratelimit-scope'), 'single-instance-memory');
+
+    const resBlocked = makeMockRes();
+    await mwLocal({ ip: '192.0.2.1' } as never, resBlocked as never, () => {
+      nextCalled++;
+    });
+    assert.equal(resBlocked.getStatus(), 429);
+    assert.equal(resBlocked.getBody()?.scope, 'single-instance-memory');
+    assert.equal(resBlocked.headers.get('x-ratelimit-scope'), 'single-instance-memory');
+
+    // Async shared external store contract (e.g., Redis)
+    const externalStore: import('../server/requestProtection').RateLimitStore = {
+      scope: 'shared-external',
+      async hit() {
+        return { allowed: true, remaining: 42, resetAtMs: Date.now() + 60_000, retryAfterSec: 0 };
+      },
+    };
+    const mwShared = createRateLimitMiddleware({ name: 'test-shared', windowMs: 60_000, maxRequests: 50, store: externalStore });
+    const resShared = makeMockRes();
+    await mwShared({ ip: '192.0.2.2' } as never, resShared as never, () => {
+      nextCalled++;
+    });
+    assert.equal(nextCalled, 2);
+    assert.equal(resShared.headers.get('x-ratelimit-scope'), 'shared-external');
+    assert.equal(resShared.headers.get('x-ratelimit-remaining'), '42');
+  });
+});
+

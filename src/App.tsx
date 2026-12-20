@@ -260,9 +260,19 @@ export default function App() {
       includeArchive?: boolean;
     }> = [];
 
+    const loadSpecs: Array<{
+      symbol: string;
+      tf: Timeframe;
+      marketType?: MarketType;
+      seriesType?: 'kline' | 'continuous';
+      contractType?: 'PERPETUAL' | 'CURRENT_QUARTER' | 'NEXT_QUARTER';
+      pair?: string;
+      includeArchive?: boolean;
+    }> = [];
+
     visibleCharts.forEach((c) => {
       if (c.marketType === 'synthetic' || c.marketType === 'csv') return;
-      required.push({
+      const mainSpec = {
         symbol: c.symbol,
         tf: c.tf,
         marketType: c.marketType,
@@ -270,35 +280,26 @@ export default function App() {
         contractType: c.contractType,
         pair: c.pair,
         includeArchive: true,
-      });
-      void adapter.ensureSeriesLoaded({
-        symbol: c.symbol,
-        tf: c.tf,
-        marketType: c.marketType,
-        seriesType: c.seriesType,
-        contractType: c.contractType,
-        pair: c.pair,
-        includeArchive: true,
-      });
+      };
+      required.push(mainSpec);
+      loadSpecs.push(mainSpec);
       if (c.compareSym) {
-        required.push({
+        const cmpSpec = {
           symbol: c.compareSym,
           tf: c.tf,
           marketType: c.marketType,
-          seriesType: 'kline',
+          seriesType: 'kline' as const,
           includeArchive: false,
-        });
-        void adapter.ensureSeriesLoaded({
-          symbol: c.compareSym,
-          tf: c.tf,
-          marketType: c.marketType,
-          seriesType: 'kline',
-          includeArchive: false,
-        });
+        };
+        required.push(cmpSpec);
+        loadSpecs.push(cmpSpec);
       }
     });
 
     adapter.reconcileSubscriptions(required);
+    loadSpecs.forEach((spec) => {
+      void adapter.ensureSeriesLoaded(spec);
+    });
   }, [adapter, feedMode, visibleSeriesSignature, layout]);
 
   const getDisplayBars = useCallback(

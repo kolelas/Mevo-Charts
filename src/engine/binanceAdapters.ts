@@ -77,10 +77,20 @@ export function normalizeBinanceKline(
   if (marketType === 'coinm') {
     const contractVolume = col5;
     const baseAssetVolume = col7;
-    const takerBuyContractVolume = col9 != null && col9 >= 0 ? col9 : null;
-    const takerBuyBaseVolume = col10 != null && col10 >= 0 ? col10 : null;
-    const hasVerifiedTakerDelta = takerBuyContractVolume != null && contractVolume >= 0;
-    const buyVol = hasVerifiedTakerDelta ? takerBuyContractVolume! : 0;
+    const cTol = Math.max(1e-9, Math.abs(contractVolume) * 1e-6);
+    const bTol = baseAssetVolume != null ? Math.max(1e-9, Math.abs(baseAssetVolume) * 1e-6) : 0;
+
+    const invalidContractRelation =
+      contractVolume < 0 || (col9 != null && (col9 < 0 || col9 > contractVolume + cTol));
+    const invalidBaseSubRelation =
+      (baseAssetVolume != null && baseAssetVolume < 0) ||
+      (col10 != null && (col10 < 0 || (baseAssetVolume != null && col10 > baseAssetVolume + bTol)));
+
+    const invalidRelation = invalidContractRelation || invalidBaseSubRelation;
+    const takerBuyContractVolume = !invalidRelation && col9 != null && col9 >= 0 ? col9 : null;
+    const takerBuyBaseVolume = !invalidRelation && col10 != null && col10 >= 0 ? col10 : null;
+    const hasVerifiedTakerDelta = !invalidRelation && takerBuyContractVolume != null && contractVolume >= 0;
+    const buyVol = hasVerifiedTakerDelta ? Math.min(contractVolume, takerBuyContractVolume!) : 0;
     const sellVol = hasVerifiedTakerDelta ? Math.max(0, contractVolume - buyVol) : 0;
     const delta = hasVerifiedTakerDelta ? buyVol - sellVol : 0;
 
@@ -107,7 +117,18 @@ export function normalizeBinanceKline(
       takerBuyQuoteVolume: null,
       volumeClass: 'ACTUAL_EXCHANGE_CONTRACT',
       hasVerifiedTakerDelta,
-      deltaProvenance: hasVerifiedTakerDelta ? 'EXCHANGE_TAKER_CONTRACT' : 'UNAVAILABLE',
+      deltaProvenance: invalidRelation
+        ? 'INVALID_VOLUME_RELATION'
+        : hasVerifiedTakerDelta
+          ? 'EXCHANGE_TAKER_CONTRACT'
+          : 'UNAVAILABLE',
+      ...(invalidRelation
+        ? {
+            volumeValidationError: invalidContractRelation
+              ? `Invalid COIN-M taker contract volume (${col9}) vs total contract volume (${contractVolume})`
+              : `Invalid COIN-M taker base volume (${col10}) vs base volume (${baseAssetVolume})`,
+          }
+        : {}),
       marketType,
       seriesType,
       contractType,
@@ -122,10 +143,20 @@ export function normalizeBinanceKline(
   // Spot & USD-M share base volume (col 5), quote volume (col 7), taker buy base (col 9), taker buy quote (col 10)
   const baseAssetVolume = col5;
   const quoteAssetVolume = col7;
-  const takerBuyBaseVolume = col9 != null && col9 >= 0 ? col9 : null;
-  const takerBuyQuoteVolume = col10 != null && col10 >= 0 ? col10 : null;
-  const hasVerifiedTakerDelta = takerBuyBaseVolume != null && baseAssetVolume >= 0;
-  const buyVol = hasVerifiedTakerDelta ? takerBuyBaseVolume! : 0;
+  const vTol = Math.max(1e-9, Math.abs(baseAssetVolume) * 1e-6);
+  const qTol = quoteAssetVolume != null ? Math.max(1e-9, Math.abs(quoteAssetVolume) * 1e-6) : 0;
+
+  const invalidBaseRelation =
+    baseAssetVolume < 0 || (col9 != null && (col9 < 0 || col9 > baseAssetVolume + vTol));
+  const invalidQuoteSubRelation =
+    (quoteAssetVolume != null && quoteAssetVolume < 0) ||
+    (col10 != null && (col10 < 0 || (quoteAssetVolume != null && col10 > quoteAssetVolume + qTol)));
+
+  const invalidRelation = invalidBaseRelation || invalidQuoteSubRelation;
+  const takerBuyBaseVolume = !invalidRelation && col9 != null && col9 >= 0 ? col9 : null;
+  const takerBuyQuoteVolume = !invalidRelation && col10 != null && col10 >= 0 ? col10 : null;
+  const hasVerifiedTakerDelta = !invalidRelation && takerBuyBaseVolume != null && baseAssetVolume >= 0;
+  const buyVol = hasVerifiedTakerDelta ? Math.min(baseAssetVolume, takerBuyBaseVolume!) : 0;
   const sellVol = hasVerifiedTakerDelta ? Math.max(0, baseAssetVolume - buyVol) : 0;
   const delta = hasVerifiedTakerDelta ? buyVol - sellVol : 0;
 
@@ -152,7 +183,18 @@ export function normalizeBinanceKline(
     takerBuyContractVolume: null,
     volumeClass: 'ACTUAL_EXCHANGE_BASE',
     hasVerifiedTakerDelta,
-    deltaProvenance: hasVerifiedTakerDelta ? 'EXCHANGE_TAKER_BASE' : 'UNAVAILABLE',
+    deltaProvenance: invalidRelation
+      ? 'INVALID_VOLUME_RELATION'
+      : hasVerifiedTakerDelta
+        ? 'EXCHANGE_TAKER_BASE'
+        : 'UNAVAILABLE',
+    ...(invalidRelation
+      ? {
+          volumeValidationError: invalidBaseRelation
+            ? `Invalid taker buy base volume (${col9}) vs total base volume (${baseAssetVolume})`
+            : `Invalid taker buy quote volume (${col10}) vs total quote volume (${quoteAssetVolume})`,
+        }
+      : {}),
     marketType,
     seriesType,
     contractType,

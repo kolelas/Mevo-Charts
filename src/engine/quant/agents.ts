@@ -21,6 +21,300 @@ import { computeQuantStats } from './mathAndMl';
 import { runWalkForwardResearchBacktest } from './strategyResearch';
 import { analyzeMarketStructure } from './structure';
 
+export interface CvdWindowEvaluation {
+  cvd: number | null;
+  verified: boolean;
+  provenance:
+    | 'EXCHANGE_TAKER_SPOT'
+    | 'EXCHANGE_TAKER_USDM'
+    | 'EXCHANGE_TAKER_COINM'
+    | 'IMPORTED_TAKER_BASE'
+    | 'MIXED_VOLUME_UNITS'
+    | 'MIXED_PROVENANCE'
+    | 'INVALID_VOLUME_RELATION'
+    | 'SYNTHETIC'
+    | 'ESTIMATED'
+    | 'UNAVAILABLE';
+  volumeUnit: 'BASE_ASSET' | 'CONTRACTS' | 'IMPORTED_BASE' | 'MIXED' | 'SYNTHETIC' | 'UNAVAILABLE';
+  marketTypes: string[];
+  volumeClasses: string[];
+  provenances: string[];
+  invalidBars: number;
+  reason?: string;
+}
+
+/**
+ * Evaluates CVD over the trailing window only after verifying EVERY bar in the window
+ * has compatible volume units, uniform market/feed provenance (Spot vs USD-M vs COIN-M vs CSV),
+ * non-synthetic/non-estimated origin, and mathematically valid taker-buy <= totalVolume bounds.
+ */
+export function evaluateCvdWindow(
+  bars: Bar[],
+  defaultMarketType: MarketType = 'spot',
+  windowSize = 20
+): CvdWindowEvaluation {
+  const recent = bars.slice(-windowSize);
+  if (!recent.length) {
+    return {
+      cvd: null,
+      verified: false,
+      provenance: 'UNAVAILABLE',
+      volumeUnit: 'UNAVAILABLE',
+      marketTypes: [],
+      volumeClasses: [],
+      provenances: [],
+      invalidBars: 0,
+      reason: 'No bars in window',
+    };
+  }
+
+  const distinctMarkets = new Set<string>();
+  const distinctVolClasses = new Set<string>();
+  const distinctProvs = new Set<string>();
+  let invalidBars = 0;
+  let verifiedCount = 0;
+  let sumDelta = 0;
+
+  for (const b of recent) {
+    const provRaw = b.deltaProvenance;
+    const rawMkt: MarketType =
+      provRaw === 'SYNTHETIC' || b.volumeClass === 'SYNTHETIC_DEMO'
+        ? 'synthetic'
+        : provRaw === 'IMPORTED_TAKER_BASE' || b.volumeClass === 'IMPORTED_FILE'
+          ? 'csv'
+          : b.marketType ?? defaultMarketType;
+
+    const volClass =
+      b.volumeClass ??
+      (rawMkt === 'coinm'
+        ? 'ACTUAL_EXCHANGE_CONTRACT'
+        : rawMkt === 'synthetic'
+          ? 'SYNTHETIC_DEMO'
+          : rawMkt === 'csv'
+            ? 'IMPORTED_FILE'
+            : 'ACTUAL_EXCHANGE_BASE');
+
+    const prov =
+      provRaw ??
+      (rawMkt === 'synthetic'
+        ? 'SYNTHETIC'
+        : b.hasVerifiedTakerDelta === true
+          ? rawMkt === 'coinm'
+            ? 'EXCHANGE_TAKER_CONTRACT'
+            : rawMkt === 'csv'
+              ? 'IMPORTED_TAKER_BASE'
+              : 'EXCHANGE_TAKER_BASE'
+          : 'UNAVAILABLE');
+
+    distinctMarkets.add(rawMkt);
+    distinctVolClasses.add(volClass);
+    distinctProvs.add(prov);
+
+    const totalVol =
+      rawMkt === 'coinm' ? (b.contractVolume ?? b.v) : (b.baseAssetVolume ?? b.v);
+    const takerVol =
+      rawMkt === 'coinm'
+        ? (b.takerBuyContractVolume ?? (b.hasVerifiedTakerDelta === true ? b.buyVol : null))
+        : (b.takerBuyBaseVolume ?? (b.hasVerifiedTakerDelta === true ? b.buyVol : null));
+
+    const vTol = Number.isFinite(totalVol) ? Math.max(1e-9, Math.abs(totalVol) * 1e-6) : 0;
+    const invalidBaseSub =
+      b.takerBuyBaseVolume != null &&
+      b.baseAssetVolume != null &&
+      (b.takerBuyBaseVolume < 0 ||
+        b.baseAssetVolume < 0 ||
+        b.takerBuyBaseVolume > b.baseAssetVolume + Math.max(1e-9, Math.abs(b.baseAssetVolume) * 1e-6));
+    const invalidQuoteSub =
+      b.takerBuyQuoteVolume != null &&
+      b.quoteAssetVolume != null &&
+      (b.takerBuyQuoteVolume < 0 ||
+        b.quoteAssetVolume < 0 ||
+        b.takerBuyQuoteVolume > b.quoteAssetVolume + Math.max(1e-9, Math.abs(b.quoteAssetVolume) * 1e-6));
+
+    const hasInvalidRel =
+      Boolean(b.volumeValidationError) ||
+      prov === 'INVALID_VOLUME_RELATION' ||
+      !Number.isFinite(totalVol) ||
+      totalVol < 0 ||
+      (takerVol != null && (!Number.isFinite(takerVol) || takerVol < 0 || takerVol > totalVol + vTol)) ||
+      invalidBaseSub ||
+      invalidQuoteSub;
+
+    if (hasInvalidRel) {
+      invalidBars++;
+      continue;
+    }
+
+    const isNonSyntheticVerifiedOrigin =
+      rawMkt !== 'synthetic' &&
+      volClass !== 'SYNTHETIC_DEMO' &&
+      prov !== 'SYNTHETIC' &&
+      prov !== 'ESTIMATED' &&
+      prov !== 'UNAVAILABLE';
+
+    const barHasTaker =
+      isNonSyntheticVerifiedOrigin &&
+      b.hasVerifiedTakerDelta !== false &&
+      takerVol != null &&
+      Number.isFinite(b.delta);
+
+    if (barHasTaker) {
+      verifiedCount++;
+      sumDelta += b.delta;
+    }
+  }
+
+  const marketTypes = Array.from(distinctMarkets);
+  const volumeClasses = Array.from(distinctVolClasses);
+  const provenances = Array.from(distinctProvs);
+
+  if (distinctVolClasses.size > 1) {
+    return {
+      cvd: null,
+      verified: false,
+      provenance: 'MIXED_VOLUME_UNITS',
+      volumeUnit: 'MIXED',
+      marketTypes,
+      volumeClasses,
+      provenances,
+      invalidBars,
+      reason: `Incompatible volume units in CVD window (${volumeClasses.join(' vs ')}).`,
+    };
+  }
+
+  if (invalidBars > 0) {
+    return {
+      cvd: null,
+      verified: false,
+      provenance: 'INVALID_VOLUME_RELATION',
+      volumeUnit: volumeClasses[0] === 'ACTUAL_EXCHANGE_CONTRACT' ? 'CONTRACTS' : 'UNAVAILABLE',
+      marketTypes,
+      volumeClasses,
+      provenances,
+      invalidBars,
+      reason: `Detected ${invalidBars} bar(s) with invalid taker-buy vs total volume relationships.`,
+    };
+  }
+
+  if (verifiedCount < recent.length) {
+    if (distinctProvs.size === 1) {
+      const onlyProv = provenances[0];
+      if (onlyProv === 'SYNTHETIC') {
+        return {
+          cvd: null,
+          verified: false,
+          provenance: 'SYNTHETIC',
+          volumeUnit: 'SYNTHETIC',
+          marketTypes,
+          volumeClasses,
+          provenances,
+          invalidBars,
+          reason: 'Synthetic demo delta cannot produce verified CVD.',
+        };
+      }
+      if (onlyProv === 'ESTIMATED') {
+        return {
+          cvd: null,
+          verified: false,
+          provenance: 'ESTIMATED',
+          volumeUnit: 'UNAVAILABLE',
+          marketTypes,
+          volumeClasses,
+          provenances,
+          invalidBars,
+          reason: 'Estimated delta cannot produce verified CVD.',
+        };
+      }
+      if (onlyProv === 'UNAVAILABLE') {
+        return {
+          cvd: null,
+          verified: false,
+          provenance: 'UNAVAILABLE',
+          volumeUnit: 'UNAVAILABLE',
+          marketTypes,
+          volumeClasses,
+          provenances,
+          invalidBars,
+          reason: 'Taker-buy volume is missing in the window.',
+        };
+      }
+    }
+    return {
+      cvd: null,
+      verified: false,
+      provenance: 'MIXED_PROVENANCE',
+      volumeUnit: 'MIXED',
+      marketTypes,
+      volumeClasses,
+      provenances,
+      invalidBars,
+      reason: `Mixed delta provenance across CVD window (${provenances.join(', ')}).`,
+    };
+  }
+
+  if (distinctMarkets.size > 1 || distinctProvs.size > 1) {
+    return {
+      cvd: null,
+      verified: false,
+      provenance: 'MIXED_PROVENANCE',
+      volumeUnit: 'MIXED',
+      marketTypes,
+      volumeClasses,
+      provenances,
+      invalidBars,
+      reason: `Mixed market/feed provenance across CVD window (${marketTypes.join(', ')} / ${provenances.join(', ')}).`,
+    };
+  }
+
+  const homogeneousMarket = marketTypes[0];
+  if (homogeneousMarket === 'coinm') {
+    return {
+      cvd: sumDelta,
+      verified: true,
+      provenance: 'EXCHANGE_TAKER_COINM',
+      volumeUnit: 'CONTRACTS',
+      marketTypes,
+      volumeClasses,
+      provenances,
+      invalidBars,
+    };
+  }
+  if (homogeneousMarket === 'usdm') {
+    return {
+      cvd: sumDelta,
+      verified: true,
+      provenance: 'EXCHANGE_TAKER_USDM',
+      volumeUnit: 'BASE_ASSET',
+      marketTypes,
+      volumeClasses,
+      provenances,
+      invalidBars,
+    };
+  }
+  if (homogeneousMarket === 'csv' || provenances[0] === 'IMPORTED_TAKER_BASE') {
+    return {
+      cvd: sumDelta,
+      verified: true,
+      provenance: 'IMPORTED_TAKER_BASE',
+      volumeUnit: 'IMPORTED_BASE',
+      marketTypes,
+      volumeClasses,
+      provenances,
+      invalidBars,
+    };
+  }
+  return {
+    cvd: sumDelta,
+    verified: true,
+    provenance: 'EXCHANGE_TAKER_SPOT',
+    volumeUnit: 'BASE_ASSET',
+    marketTypes,
+    volumeClasses,
+    provenances,
+    invalidBars,
+  };
+}
+
 /**
  * Coordinated 8-Specialist Quantitative Analysis Engine.
  * Runs entirely deterministically over verified chart bars & metadata so both
@@ -101,31 +395,9 @@ export function runQuantAnalysis(params: {
   if (structure.mtfConfluence) structFindings.push(`MTF Alignment: ${structure.mtfConfluence}`);
 
   // Specialist 3: Order Flow & Volume
-  const recent20 = bars.slice(-20);
-  const allRecent20VerifiedTaker =
-    recent20.length > 0 &&
-    recent20.every((b) => {
-      if (b.hasVerifiedTakerDelta === true) return true;
-      if (b.hasVerifiedTakerDelta === false) return false;
-      return (
-        b.marketType !== 'synthetic' &&
-        b.marketType !== 'csv' &&
-        (b.takerBuyBaseVolume != null || b.takerBuyContractVolume != null)
-      );
-    });
-  const cvdProvenance = !recent20.length
-    ? 'UNAVAILABLE'
-    : allRecent20VerifiedTaker
-      ? recent20[recent20.length - 1].deltaProvenance ||
-        (marketType === 'coinm' ? 'EXCHANGE_TAKER_CONTRACT' : 'EXCHANGE_TAKER_BASE')
-      : recent20.some((b) => b.deltaProvenance === 'SYNTHETIC')
-        ? 'SYNTHETIC'
-        : recent20.some((b) => b.deltaProvenance === 'ESTIMATED')
-          ? 'ESTIMATED'
-          : 'UNAVAILABLE';
-  const cvd20: number | null = allRecent20VerifiedTaker
-    ? recent20.reduce((s, b) => s + (b.delta || 0), 0)
-    : null;
+  const cvdEval = evaluateCvdWindow(bars, marketType, 20);
+  const cvdProvenance = cvdEval.provenance;
+  const cvd20: number | null = cvdEval.cvd;
   const flowFindings: string[] = [];
   if (!bars.length) {
     flowFindings.push('Order flow metrics unavailable without OHLCV data.');
@@ -147,11 +419,11 @@ export function runQuantAnalysis(params: {
     }
     if (cvd20 != null) {
       flowFindings.push(
-        `20-bar Verified Taker Delta (${cvdProvenance})=${cvd20 >= 0 ? '+' : ''}${cvd20.toFixed(2)}. L2 DOM=${meta.hasL2 ? 'Live Snapshot Available' : 'UNAVAILABLE (not fabricated)'}.`
+        `20-bar Verified Taker Delta (${cvdProvenance} · Unit=${cvdEval.volumeUnit})=${cvd20 >= 0 ? '+' : ''}${cvd20.toFixed(2)}. L2 DOM=${meta.hasL2 ? 'Live Snapshot Available' : 'UNAVAILABLE (not fabricated)'}.`
       );
     } else {
       flowFindings.push(
-        `20-bar Taker Delta (CVD): ${cvdProvenance} (not verified exchange taker-buy volume; omitted to avoid misrepresentation). L2 DOM=${meta.hasL2 ? 'Live Snapshot Available' : 'UNAVAILABLE (not fabricated)'}.`
+        `20-bar Taker Delta (CVD): ${cvdProvenance}${cvdEval.reason ? ` — ${cvdEval.reason}` : ' (not verified exchange taker-buy volume; omitted to avoid misrepresentation)'}. L2 DOM=${meta.hasL2 ? 'Live Snapshot Available' : 'UNAVAILABLE (not fabricated)'}.`
       );
     }
   }
@@ -257,6 +529,7 @@ export function runQuantAnalysis(params: {
         val: volumeProfile?.val ?? null,
         cvd20,
         cvdProvenance,
+        cvdVolumeUnit: cvdEval.volumeUnit,
       },
     },
     {

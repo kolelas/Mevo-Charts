@@ -60,10 +60,20 @@ export function normalizeWsKline(
   if (marketType === 'coinm') {
     const contractVolume = colV;
     const baseAssetVolume = colQ;
-    const takerBuyContractVolume = colTakerV != null && colTakerV >= 0 ? colTakerV : null;
-    const takerBuyBaseVolume = colTakerQ != null && colTakerQ >= 0 ? colTakerQ : null;
-    const hasVerifiedTakerDelta = takerBuyContractVolume != null && contractVolume >= 0;
-    const buyVol = hasVerifiedTakerDelta ? takerBuyContractVolume! : 0;
+    const cTol = Math.max(1e-9, Math.abs(contractVolume) * 1e-6);
+    const bTol = baseAssetVolume != null ? Math.max(1e-9, Math.abs(baseAssetVolume) * 1e-6) : 0;
+
+    const invalidContractRelation =
+      contractVolume < 0 || (colTakerV != null && (colTakerV < 0 || colTakerV > contractVolume + cTol));
+    const invalidBaseSubRelation =
+      (baseAssetVolume != null && baseAssetVolume < 0) ||
+      (colTakerQ != null && (colTakerQ < 0 || (baseAssetVolume != null && colTakerQ > baseAssetVolume + bTol)));
+
+    const invalidRelation = invalidContractRelation || invalidBaseSubRelation;
+    const takerBuyContractVolume = !invalidRelation && colTakerV != null && colTakerV >= 0 ? colTakerV : null;
+    const takerBuyBaseVolume = !invalidRelation && colTakerQ != null && colTakerQ >= 0 ? colTakerQ : null;
+    const hasVerifiedTakerDelta = !invalidRelation && takerBuyContractVolume != null && contractVolume >= 0;
+    const buyVol = hasVerifiedTakerDelta ? Math.min(contractVolume, takerBuyContractVolume!) : 0;
     const sellVol = hasVerifiedTakerDelta ? Math.max(0, contractVolume - buyVol) : 0;
     const delta = hasVerifiedTakerDelta ? buyVol - sellVol : 0;
 
@@ -90,7 +100,18 @@ export function normalizeWsKline(
       takerBuyQuoteVolume: null,
       volumeClass: 'ACTUAL_EXCHANGE_CONTRACT',
       hasVerifiedTakerDelta,
-      deltaProvenance: hasVerifiedTakerDelta ? 'EXCHANGE_TAKER_CONTRACT' : 'UNAVAILABLE',
+      deltaProvenance: invalidRelation
+        ? 'INVALID_VOLUME_RELATION'
+        : hasVerifiedTakerDelta
+          ? 'EXCHANGE_TAKER_CONTRACT'
+          : 'UNAVAILABLE',
+      ...(invalidRelation
+        ? {
+            volumeValidationError: invalidContractRelation
+              ? `Invalid WS COIN-M taker contract volume (${colTakerV}) vs total (${contractVolume})`
+              : `Invalid WS COIN-M taker base volume (${colTakerQ}) vs base (${baseAssetVolume})`,
+          }
+        : {}),
       marketType,
       seriesType,
       contractType,
@@ -104,10 +125,20 @@ export function normalizeWsKline(
 
   const baseAssetVolume = colV;
   const quoteAssetVolume = colQ;
-  const takerBuyBaseVolume = colTakerV != null && colTakerV >= 0 ? colTakerV : null;
-  const takerBuyQuoteVolume = colTakerQ != null && colTakerQ >= 0 ? colTakerQ : null;
-  const hasVerifiedTakerDelta = takerBuyBaseVolume != null && baseAssetVolume >= 0;
-  const buyVol = hasVerifiedTakerDelta ? takerBuyBaseVolume! : 0;
+  const vTol = Math.max(1e-9, Math.abs(baseAssetVolume) * 1e-6);
+  const qTol = quoteAssetVolume != null ? Math.max(1e-9, Math.abs(quoteAssetVolume) * 1e-6) : 0;
+
+  const invalidBaseRelation =
+    baseAssetVolume < 0 || (colTakerV != null && (colTakerV < 0 || colTakerV > baseAssetVolume + vTol));
+  const invalidQuoteSubRelation =
+    (quoteAssetVolume != null && quoteAssetVolume < 0) ||
+    (colTakerQ != null && (colTakerQ < 0 || (quoteAssetVolume != null && colTakerQ > quoteAssetVolume + qTol)));
+
+  const invalidRelation = invalidBaseRelation || invalidQuoteSubRelation;
+  const takerBuyBaseVolume = !invalidRelation && colTakerV != null && colTakerV >= 0 ? colTakerV : null;
+  const takerBuyQuoteVolume = !invalidRelation && colTakerQ != null && colTakerQ >= 0 ? colTakerQ : null;
+  const hasVerifiedTakerDelta = !invalidRelation && takerBuyBaseVolume != null && baseAssetVolume >= 0;
+  const buyVol = hasVerifiedTakerDelta ? Math.min(baseAssetVolume, takerBuyBaseVolume!) : 0;
   const sellVol = hasVerifiedTakerDelta ? Math.max(0, baseAssetVolume - buyVol) : 0;
   const delta = hasVerifiedTakerDelta ? buyVol - sellVol : 0;
 
@@ -134,7 +165,18 @@ export function normalizeWsKline(
     takerBuyContractVolume: null,
     volumeClass: 'ACTUAL_EXCHANGE_BASE',
     hasVerifiedTakerDelta,
-    deltaProvenance: hasVerifiedTakerDelta ? 'EXCHANGE_TAKER_BASE' : 'UNAVAILABLE',
+    deltaProvenance: invalidRelation
+      ? 'INVALID_VOLUME_RELATION'
+      : hasVerifiedTakerDelta
+        ? 'EXCHANGE_TAKER_BASE'
+        : 'UNAVAILABLE',
+    ...(invalidRelation
+      ? {
+          volumeValidationError: invalidBaseRelation
+            ? `Invalid WS taker buy base volume (${colTakerV}) vs total (${baseAssetVolume})`
+            : `Invalid WS taker buy quote volume (${colTakerQ}) vs quote (${quoteAssetVolume})`,
+        }
+      : {}),
     marketType,
     seriesType,
     contractType,
@@ -189,9 +231,9 @@ export class BinanceWsStreamClient {
   private closedManually = false;
   private attempt = 0;
   private hadConnectedOnce = false;
-  private reconnectTimer: number | null = null;
-  private staleTimer: number | null = null;
-  private rotationTimer: number | null = null;
+  private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private staleTimer: ReturnType<typeof setTimeout> | null = null;
+  private rotationTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(
     private url: string,
@@ -225,17 +267,17 @@ export class BinanceWsStreamClient {
   }
 
   private clearTimers(): void {
-    if (this.reconnectTimer != null) window.clearTimeout(this.reconnectTimer);
-    if (this.staleTimer != null) window.clearTimeout(this.staleTimer);
-    if (this.rotationTimer != null) window.clearTimeout(this.rotationTimer);
+    if (this.reconnectTimer != null) globalThis.clearTimeout(this.reconnectTimer);
+    if (this.staleTimer != null) globalThis.clearTimeout(this.staleTimer);
+    if (this.rotationTimer != null) globalThis.clearTimeout(this.rotationTimer);
     this.reconnectTimer = null;
     this.staleTimer = null;
     this.rotationTimer = null;
   }
 
   private resetStaleWatchdog(): void {
-    if (this.staleTimer != null) window.clearTimeout(this.staleTimer);
-    this.staleTimer = window.setTimeout(() => {
+    if (this.staleTimer != null) globalThis.clearTimeout(this.staleTimer);
+    this.staleTimer = globalThis.setTimeout(() => {
       if (!this.closedManually && this.ws) {
         this.callbacks.onStatusChange(false, 'Heartbeat timeout — reconnecting');
         try {
@@ -266,7 +308,7 @@ export class BinanceWsStreamClient {
           this.callbacks.onReconnectNeedGapFill();
         }
 
-        this.rotationTimer = window.setTimeout(() => {
+        this.rotationTimer = globalThis.setTimeout(() => {
           if (!this.closedManually) {
             this.callbacks.onStatusChange(false, 'Proactive <24h rotation');
             try {
@@ -303,7 +345,7 @@ export class BinanceWsStreamClient {
         const baseDelay = Math.min(30_000, 1000 * Math.pow(2, this.attempt));
         const jitter = Math.floor(Math.random() * 600);
         this.attempt++;
-        this.reconnectTimer = window.setTimeout(() => this.connect(), baseDelay + jitter);
+        this.reconnectTimer = globalThis.setTimeout(() => this.connect(), baseDelay + jitter);
       };
     } catch {
       this.callbacks.onStatusChange(false, 'WebSocket init failed');

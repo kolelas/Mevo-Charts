@@ -364,3 +364,422 @@ describe('Priority 9: WebSocket subscription reconciliation lifecycle', () => {
     assert.equal(third.stoppedKeys.length, 2);
   });
 });
+
+describe('Follow-Up Priority 1: WebSocket subscription race prevention & authoritative reconciliation', () => {
+  class FakeWebSocket {
+    static OPEN = 1;
+    static instances: FakeWebSocket[] = [];
+    readyState = FakeWebSocket.OPEN;
+    onopen: (() => void) | null = null;
+    onmessage: ((ev: { data: string }) => void) | null = null;
+    onerror: (() => void) | null = null;
+    onclose: (() => void) | null = null;
+    closed = false;
+
+    constructor(public url: string) {
+      FakeWebSocket.instances.push(this);
+      queueMicrotask(() => {
+        if (!this.closed) this.onopen?.();
+      });
+    }
+
+    close() {
+      this.closed = true;
+      this.readyState = 3;
+    }
+  }
+
+  function installFakeWs(): () => void {
+    FakeWebSocket.instances = [];
+    const prevWs = (globalThis as { WebSocket?: unknown }).WebSocket;
+    (globalThis as { WebSocket: unknown }).WebSocket = FakeWebSocket;
+    return () => {
+      if (prevWs === undefined) delete (globalThis as { WebSocket?: unknown }).WebSocket;
+      else (globalThis as { WebSocket: unknown }).WebSocket = prevWs;
+    };
+  }
+
+  function makeLoadResult(tf: ChartConfig['tf'], px = 100) {
+    const baseBars = [makeBar(1700000000000, px, px + 2, px - 2, px + 1, 50)];
+    return {
+      bars: baseBars,
+      baseBars,
+      baseInterval: tf,
+      layersUsed: ['rest'],
+      hasMoreHistory: false,
+      rateLimitNote: null,
+    };
+  }
+
+  it('prevents stale ensureSeriesLoaded completion from restarting removed, symbol-changed, or tf-changed WS subscriptions', async () => {
+    const restoreWs = installFakeWs();
+    const adapter = new MarketDataAdapter('binance-spot');
+    try {
+      const deferred = new Map<string, (val: ReturnType<typeof makeLoadResult>) => void>();
+      let loadCalls = 0;
+
+      adapter.spotAdapter.loadBars = (async (opts) => {
+        loadCalls++;
+        const id = `${opts.symbol}:${opts.interval}:${loadCalls}`;
+        return new Promise((resolve) => {
+          deferred.set(id, resolve);
+        });
+      }) as typeof adapter.spotAdapter.loadBars;
+
+      // 1. Remove chart while ensureSeriesLoaded is pending
+      adapter.reconcileSubscriptions([{ symbol: 'BTCUSDT', tf: '1h', marketType: 'spot' }]);
+      const p1 = adapter.ensureSeriesLoaded({ symbol: 'BTCUSDT', tf: '1h', marketType: 'spot' });
+      // Reconcile closes BTCUSDT before load finishes
+      adapter.reconcileSubscriptions([]);
+      assert.equal(adapter.getActiveSubscriptionKeys().length, 0);
+      assert.equal(FakeWebSocket.instances[0].closed, true);
+
+      deferred.get('BTCUSDT:1h:1')!(makeLoadResult('1h'));
+      await p1;
+      assert.deepEqual(adapter.getActiveSubscriptionKeys(), []);
+      assert.equal(FakeWebSocket.instances.length, 1);
+
+      // 2. Symbol change while old request is pending (ADAUSDT -> ETHUSDT)
+      adapter.reconcileSubscriptions([{ symbol: 'ADAUSDT', tf: '1h', marketType: 'spot' }]);
+      const pOldSym = adapter.ensureSeriesLoaded({ symbol: 'ADAUSDT', tf: '1h', marketType: 'spot' });
+      adapter.reconcileSubscriptions([{ symbol: 'ETHUSDT', tf: '1h', marketType: 'spot' }]);
+      const pNewSym = adapter.ensureSeriesLoaded({ symbol: 'ETHUSDT', tf: '1h', marketType: 'spot' });
+
+      // Resolve new request first, then old request after ETHUSDT is already established
+      deferred.get('ETHUSDT:1h:3')!(makeLoadResult('1h', 2500));
+      await pNewSym;
+      deferred.get('ADAUSDT:1h:2')!(makeLoadResult('1h', 1.2));
+      await pOldSym;
+
+      assert.deepEqual(adapter.getActiveSubscriptionKeys(), ['spot:kline:ETHUSDT:1h']);
+
+      // 3. Timeframe change while old request is pending (XRPUSDT 1h -> XRPUSDT 4h)
+      adapter.reconcileSubscriptions([{ symbol: 'XRPUSDT', tf: '1h', marketType: 'spot' }]);
+      const pOldTf = adapter.ensureSeriesLoaded({ symbol: 'XRPUSDT', tf: '1h', marketType: 'spot' });
+      adapter.reconcileSubscriptions([{ symbol: 'XRPUSDT', tf: '4h', marketType: 'spot' }]);
+      const pNewTf = adapter.ensureSeriesLoaded({ symbol: 'XRPUSDT', tf: '4h', marketType: 'spot' });
+
+      deferred.get('XRPUSDT:4h:5')!(makeLoadResult('4h', 2.45));
+      await pNewTf;
+      deferred.get('XRPUSDT:1h:4')!(makeLoadResult('1h', 2.42));
+      await pOldTf;
+
+      assert.deepEqual(adapter.getActiveSubscriptionKeys(), ['spot:kline:XRPUSDT:4h']);
+
+      // 4. Layout / unmount cleanup stops active streams and ignores any future completions
+      const pBeforeUnmount = adapter.ensureSeriesLoaded({ symbol: 'SOLUSDT', tf: '15m', marketType: 'spot' });
+      adapter.stopAllStreams();
+      assert.deepEqual(adapter.getActiveSubscriptionKeys(), []);
+      deferred.get('SOLUSDT:15m:6')!(makeLoadResult('15m', 150));
+      await pBeforeUnmount;
+      assert.deepEqual(adapter.getActiveSubscriptionKeys(), []);
+    } finally {
+      adapter.stopAllStreams();
+      restoreWs();
+    }
+  });
+
+  it('deduplicates concurrent historical requests for the same symbol and timeframe without duplicate WS connections', async () => {
+    const restoreWs = installFakeWs();
+    const adapter = new MarketDataAdapter('binance-spot');
+    try {
+      let calls = 0;
+      let finishLoad!: () => void;
+      const gate = new Promise<void>((r) => {
+        finishLoad = r;
+      });
+      adapter.spotAdapter.loadBars = (async () => {
+        calls++;
+        await gate;
+        return makeLoadResult('1h');
+      }) as typeof adapter.spotAdapter.loadBars;
+
+      adapter.reconcileSubscriptions([{ symbol: 'BTCUSDT', tf: '1h', marketType: 'spot' }]);
+      const reqA = adapter.ensureSeriesLoaded({ symbol: 'BTCUSDT', tf: '1h', marketType: 'spot' });
+      const reqB = adapter.ensureSeriesLoaded({ symbol: 'BTCUSDT', tf: '1h', marketType: 'spot' });
+      finishLoad();
+      const [resA, resB] = await Promise.all([reqA, reqB]);
+
+      assert.equal(calls, 1);
+      assert.strictEqual(resA, resB);
+      assert.deepEqual(adapter.getActiveSubscriptionKeys(), ['spot:kline:BTCUSDT:1h']);
+      assert.equal(FakeWebSocket.instances.length, 1);
+    } finally {
+      adapter.stopAllStreams();
+      restoreWs();
+    }
+  });
+});
+
+describe('Follow-Up Priority 2: TPO session timezones, DST boundaries & IB bracket completeness', () => {
+  it('marks COMPLETE for full 30m and 5m opening brackets, and PARTIAL_IB when any 5m slot in bracket 0 or 1 is missing', () => {
+    const sessionStart = Date.UTC(2025, 0, 2, 0, 0, 0);
+    // Complete 30m brackets (0 and 1 present, each 1/1 slot)
+    const complete30m = [
+      makeBar(sessionStart + 0 * 1_800_000, 100, 104, 98, 103, 100),
+      makeBar(sessionStart + 1 * 1_800_000, 103, 106, 101, 105, 100),
+      makeBar(sessionStart + 2 * 1_800_000, 105, 108, 104, 107, 100),
+    ];
+    const tpo30m = calcTpoMarketProfile(complete30m, 24)!;
+    assert.equal(tpo30m.status, 'COMPLETE');
+    assert.equal(tpo30m.ibBracket0Coverage?.complete, true);
+    assert.equal(tpo30m.ibBracket1Coverage?.complete, true);
+    assert.equal(tpo30m.missingIbBarCount, 0);
+
+    // Complete 5m opening hour: 6 slots in bracket 0 + 6 slots in bracket 1
+    const fiveMinComplete = Array.from({ length: 14 }, (_, i) =>
+      makeBar(sessionStart + i * 300_000, 100 + i * 0.1, 102 + i * 0.1, 99 + i * 0.1, 101 + i * 0.1, 20)
+    );
+    const tpo5mComplete = calcTpoMarketProfile(fiveMinComplete, 24)!;
+    assert.equal(tpo5mComplete.status, 'COMPLETE');
+    assert.equal(tpo5mComplete.expectedBarsPerBracket, 6);
+    assert.equal(tpo5mComplete.ibBracket0Coverage?.present, 6);
+    assert.equal(tpo5mComplete.ibBracket1Coverage?.present, 6);
+
+    // Missing 1 candle inside first opening bracket (index 2 omitted -> 5/6)
+    const missingInB0 = fiveMinComplete.filter((_, idx) => idx !== 2);
+    const tpoMissingB0 = calcTpoMarketProfile(missingInB0, 24)!;
+    assert.equal(tpoMissingB0.status, 'PARTIAL_IB');
+    assert.equal(tpoMissingB0.ibBracket0Coverage?.complete, false);
+    assert.equal(tpoMissingB0.ibBracket0Coverage?.present, 5);
+    assert.equal(tpoMissingB0.missingIbBarCount, 1);
+
+    // Missing 1 candle inside second opening bracket (index 8 omitted -> 5/6)
+    const missingInB1 = fiveMinComplete.filter((_, idx) => idx !== 8);
+    const tpoMissingB1 = calcTpoMarketProfile(missingInB1, 24)!;
+    assert.equal(tpoMissingB1.status, 'PARTIAL_IB');
+    assert.equal(tpoMissingB1.ibBracket1Coverage?.complete, false);
+    assert.equal(tpoMissingB1.ibBracket1Coverage?.present, 5);
+    assert.equal(tpoMissingB1.missingIbBarCount, 1);
+
+    // Incomplete base/resampled flag in IB never marks COMPLETE
+    const incompleteFlag = fiveMinComplete.map((b, i) => (i === 1 ? { ...b, hasMissingBaseBars: true } : b));
+    const tpoFlagged = calcTpoMarketProfile(incompleteFlag, 24)!;
+    assert.equal(tpoFlagged.status, 'PARTIAL_IB');
+
+    // Unaligned 20m resolution cannot evenly divide 30m brackets -> null
+    const twentyMinBars = Array.from({ length: 6 }, (_, i) =>
+      makeBar(sessionStart + i * 1_200_000, 100, 102, 99, 101, 50)
+    );
+    assert.equal(calcTpoMarketProfile(twentyMinBars, 24), null);
+  });
+
+  it('handles genuine IANA session timezones and DST spring-forward transitions accurately', () => {
+    // Winter EST: 2025-01-15 09:30 America/New_York === 14:30 UTC (UTC-5)
+    const estOpen = Date.UTC(2025, 0, 15, 14, 30, 0);
+    const estBars = [
+      makeBar(estOpen + 0 * 1_800_000, 5900, 5910, 5895, 5908, 100),
+      makeBar(estOpen + 1 * 1_800_000, 5908, 5915, 5902, 5912, 100),
+      makeBar(estOpen + 2 * 1_800_000, 5912, 5920, 5909, 5918, 100),
+    ];
+    const estTpo = calcTpoMarketProfile(estBars, 24, {
+      sessionTimezone: 'America/New_York',
+      sessionStartHour: 9,
+      sessionStartMinute: 30,
+    })!;
+    assert.equal(estTpo.sessionStartMs, estOpen);
+    assert.equal(estTpo.sessionTimezone, 'America/New_York');
+    assert.equal(estTpo.status, 'COMPLETE');
+    assert.equal(estTpo.ibLow, 5895);
+    assert.equal(estTpo.ibHigh, 5915);
+
+    // DST Spring Forward in America/New_York: 2025-03-09 02:00 jumps to 03:00
+    // Session open at 2025-03-08 09:30 EST (14:30 UTC) ends at 2025-03-09 09:30 EDT (13:30 UTC) => 23 hours
+    const dstStart = Date.UTC(2025, 2, 8, 14, 30, 0);
+    const dstEnd = Date.UTC(2025, 2, 9, 13, 30, 0);
+    const springBars = [
+      makeBar(dstStart + 0 * 1_800_000, 100, 105, 99, 104, 100),
+      makeBar(dstStart + 1 * 1_800_000, 104, 107, 102, 106, 100),
+      makeBar(dstStart + 2 * 1_800_000, 106, 109, 105, 108, 100),
+    ];
+    const springTpo = calcTpoMarketProfile(springBars, 24, {
+      sessionTimezone: 'America/New_York',
+      sessionStartHour: 9,
+      sessionStartMinute: 30,
+    })!;
+    assert.equal(springTpo.sessionStartMs, dstStart);
+    assert.equal(springTpo.sessionEndMs, dstEnd);
+    assert.equal((springTpo.sessionEndMs ?? 0) - springTpo.sessionStartMs, 23 * 3_600_000);
+
+    // Asia/Tokyo (UTC+9): 09:00 JST === 00:00 UTC
+    const jstOpen = Date.UTC(2025, 0, 15, 0, 0, 0);
+    const tokyoTpo = calcTpoMarketProfile(
+      [
+        makeBar(jstOpen + 0 * 1_800_000, 150, 152, 149, 151, 80),
+        makeBar(jstOpen + 1 * 1_800_000, 151, 154, 150, 153, 80),
+      ],
+      24,
+      { sessionTimezone: 'Asia/Tokyo', sessionStartHour: 9, sessionStartMinute: 0 }
+    )!;
+    assert.equal(tokyoTpo.sessionStartMs, jstOpen);
+    assert.equal(tokyoTpo.status, 'COMPLETE');
+  });
+});
+
+describe('Follow-Up Priority 3: Walk-forward aggregate in-sample non-double-counting', () => {
+  it('never double-counts overlapping expanding training windows in fixed or IS-optimized modes', () => {
+    const start = Date.UTC(2025, 0, 1, 0, 0, 0);
+    const bars: Bar[] = [];
+    let px = 100;
+    for (let i = 0; i < 240; i++) {
+      // Multi-cycle regime swings so early folds generate multiple trades
+      const wave = Math.sin(i * 0.28) * 3.1 + (i % 45 > 22 ? 0.55 : -0.45);
+      const o = px;
+      const c = Math.max(20, o + wave);
+      bars.push(makeBar(start + i * 3_600_000, o, Math.max(o, c) + 0.8, Math.min(o, c) - 0.8, c, 100));
+      px = c;
+    }
+
+    const fixed = runWalkForwardResearchBacktest(bars, { folds: 3 })!;
+    assert.equal(fixed.evaluationMode, 'walk-forward-evaluation');
+    assert.ok(fixed.walkForwardWindows.length === 3);
+    assert.ok(fixed.walkForwardWindows.every((w) => typeof w.trainTrades === 'number' && w.selectedParams != null));
+
+    const sumOverlappingFoldTrainTrades = fixed.walkForwardWindows.reduce(
+      (s, w) => s + (w.trainTrades ?? 0),
+      0
+    );
+    const lastFoldTrainTrades = fixed.walkForwardWindows[fixed.walkForwardWindows.length - 1].trainTrades ?? 0;
+
+    // Crucial non-double-counting invariant:
+    // Fixed mode aggregate IS equals single continuous [warmup, maxTrainEnd) simulation === last expanding fold,
+    // and strictly less than summing overlapping folds when earlier folds have trades.
+    assert.equal(fixed.inSample.trades, lastFoldTrainTrades);
+    if ((fixed.walkForwardWindows[0].trainTrades ?? 0) > 0) {
+      assert.ok(fixed.inSample.trades < sumOverlappingFoldTrainTrades);
+    }
+
+    // Mutating the final OOS segment must leave both inSample metrics and selectedParams completely unchanged
+    const lastFold = fixed.walkForwardWindows[fixed.walkForwardWindows.length - 1];
+    const mutatedOos = bars.map((b, i) =>
+      i >= lastFold.testRange[0] ? { ...b, o: b.o * 2, h: b.h * 2.5, l: b.l * 0.5, c: b.c * 2.2 } : b
+    );
+    const fixedMutated = runWalkForwardResearchBacktest(mutatedOos, { folds: 3 })!;
+    assert.equal(fixedMutated.inSample.trades, fixed.inSample.trades);
+    assert.equal(fixedMutated.inSample.totalReturnPct, fixed.inSample.totalReturnPct);
+    assert.deepEqual(fixedMutated.walkForwardWindows.map((w) => w.selectedParams), fixed.walkForwardWindows.map((w) => w.selectedParams));
+
+    // IS-optimized mode aggregates disjoint slices [prevTrainEnd, trainEnd) and stays bounded vs naive sum
+    const opt = runWalkForwardResearchBacktest(bars, { folds: 3, optimizeInSample: true })!;
+    assert.equal(opt.evaluationMode, 'walk-forward-optimization');
+    assert.ok(opt.walkForwardWindows.every((w) => w.selectedParams != null));
+    const sumOptFoldTrainTrades = opt.walkForwardWindows.reduce((s, w) => s + (w.trainTrades ?? 0), 0);
+    if ((opt.walkForwardWindows[0].trainTrades ?? 0) > 0) {
+      assert.ok(opt.inSample.trades < sumOptFoldTrainTrades);
+    }
+  });
+});
+
+describe('Follow-Up Priority 5: CVD provenance consistency, unit compatibility & taker-volume validation', () => {
+  it('verifies homogeneous Spot/USD-M/COIN-M windows and rejects mixed provenance, mixed units, invalid bounds, and synthetic spoofed bars', async () => {
+    const { evaluateCvdWindow } = await import('../src/engine/quant/agents');
+    const t0 = 1700000000000;
+
+    // 1. Homogeneous verified Spot
+    const spotBars = [
+      normalizeBinanceKline([t0, '100', '105', '99', '103', '50', t0 + 59999, '5000', 10, '32', '3200', '0'], 'spot', 'rest')!,
+      normalizeBinanceKline([t0 + 60000, '103', '106', '101', '104', '40', t0 + 119999, '4100', 8, '15', '1550', '0'], 'spot', 'rest')!,
+    ];
+    const spotEval = evaluateCvdWindow(spotBars, 'spot');
+    assert.equal(spotEval.verified, true);
+    assert.equal(spotEval.provenance, 'EXCHANGE_TAKER_SPOT');
+    assert.equal(spotEval.volumeUnit, 'BASE_ASSET');
+    assert.equal(spotEval.cvd, (32 - 18) + (15 - 25));
+
+    // 2. Homogeneous verified USD-M
+    const usdmBars = [
+      normalizeBinanceKline([t0, '100', '105', '99', '103', '80', t0 + 59999, '8000', 20, '50', '5000', '0'], 'usdm', 'rest')!,
+    ];
+    const usdmEval = evaluateCvdWindow(usdmBars, 'usdm');
+    assert.equal(usdmEval.verified, true);
+    assert.equal(usdmEval.provenance, 'EXCHANGE_TAKER_USDM');
+    assert.equal(usdmEval.cvd, 20);
+
+    // 3. Homogeneous verified COIN-M contracts
+    const coinmBars = [
+      normalizeBinanceKline([t0, '50000', '50100', '49900', '50050', '1000', t0 + 59999, '2.0', 100, '600', '1.2', '0'], 'coinm', 'rest')!,
+    ];
+    const coinmEval = evaluateCvdWindow(coinmBars, 'coinm');
+    assert.equal(coinmEval.verified, true);
+    assert.equal(coinmEval.provenance, 'EXCHANGE_TAKER_COINM');
+    assert.equal(coinmEval.volumeUnit, 'CONTRACTS');
+    assert.equal(coinmEval.cvd, 200);
+
+    // 4. Mixed units (Spot base + COIN-M contracts) -> rejected
+    const mixedUnits = evaluateCvdWindow([...spotBars, ...coinmBars], 'spot');
+    assert.equal(mixedUnits.verified, false);
+    assert.equal(mixedUnits.cvd, null);
+    assert.equal(mixedUnits.provenance, 'MIXED_VOLUME_UNITS');
+
+    // 5. Mixed market provenance same unit (Spot + USD-M) -> rejected
+    const mixedMarkets = evaluateCvdWindow([...spotBars, ...usdmBars], 'spot');
+    assert.equal(mixedMarkets.verified, false);
+    assert.equal(mixedMarkets.cvd, null);
+    assert.equal(mixedMarkets.provenance, 'MIXED_PROVENANCE');
+
+    // 6. Earlier bar missing/unavailable while latest bar verified -> rejected (full window check)
+    const missingTakerBar = normalizeBinanceKline([t0, '100', '105', '99', '103', '50', t0 + 59999, '5000', 10, '', '', '0'], 'spot', 'rest')!;
+    const mixedMissing = evaluateCvdWindow([missingTakerBar, ...spotBars], 'spot');
+    assert.equal(mixedMissing.verified, false);
+    assert.equal(mixedMissing.cvd, null);
+    assert.equal(mixedMissing.provenance, 'MIXED_PROVENANCE');
+
+    // All missing -> UNAVAILABLE (never verified 0)
+    const allMissing = evaluateCvdWindow([missingTakerBar], 'spot');
+    assert.equal(allMissing.verified, false);
+    assert.equal(allMissing.cvd, null);
+    assert.equal(allMissing.provenance, 'UNAVAILABLE');
+
+    // 7. Invalid takerBuy > totalVolume on REST, WS, and raw Bar
+    const invalidRest = normalizeBinanceKline(
+      [t0, '100', '105', '99', '103', '50', t0 + 59999, '5000', 10, '75', '7500', '0'],
+      'spot',
+      'rest'
+    )!;
+    assert.equal(invalidRest.hasVerifiedTakerDelta, false);
+    assert.equal(invalidRest.deltaProvenance, 'INVALID_VOLUME_RELATION');
+    assert.ok(invalidRest.volumeValidationError);
+    assert.equal(evaluateCvdWindow([invalidRest], 'spot').cvd, null);
+    assert.equal(evaluateCvdWindow([invalidRest], 'spot').provenance, 'INVALID_VOLUME_RELATION');
+
+    const invalidWs = normalizeWsKline(
+      {
+        k: {
+          t: t0,
+          T: t0 + 59999,
+          i: '1m',
+          o: '100',
+          h: '105',
+          l: '99',
+          c: '103',
+          v: '20',
+          n: 5,
+          x: true,
+          q: '2000',
+          V: '-5',
+          Q: '0',
+        },
+      },
+      'spot'
+    )!;
+    assert.equal(invalidWs.hasVerifiedTakerDelta, false);
+    assert.equal(invalidWs.deltaProvenance, 'INVALID_VOLUME_RELATION');
+    assert.ok(invalidWs.volumeValidationError);
+
+    // 8. Spoofed synthetic bar with hasVerifiedTakerDelta: true is still rejected
+    const spoofedSynthetic = makeBar(t0, 100, 101, 99, 100, 50, {
+      marketType: 'synthetic',
+      volumeClass: 'SYNTHETIC_DEMO',
+      deltaProvenance: 'SYNTHETIC',
+      hasVerifiedTakerDelta: true,
+      buyVol: 30,
+      sellVol: 20,
+      delta: 10,
+    });
+    const synthEval = evaluateCvdWindow([spoofedSynthetic], 'synthetic');
+    assert.equal(synthEval.verified, false);
+    assert.equal(synthEval.cvd, null);
+    assert.equal(synthEval.provenance, 'SYNTHETIC');
+  });
+});
+

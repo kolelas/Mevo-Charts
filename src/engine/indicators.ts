@@ -869,9 +869,157 @@ export function calcVolumeProfile(
 }
 
 export interface TpoProfileOptions {
+  sessionStartHour?: number;
+  sessionStartMinute?: number;
   sessionStartHourUtc?: number;
   sessionTimezone?: string;
   expectedStepMs?: number;
+}
+
+const tpoDateFormatters = new Map<string, Intl.DateTimeFormat>();
+
+function getTpoDateFormatter(timeZone: string): Intl.DateTimeFormat | null {
+  const cached = tpoDateFormatters.get(timeZone);
+  if (cached) return cached;
+  try {
+    const fmt = new Intl.DateTimeFormat('en-US', {
+      timeZone,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hourCycle: 'h23',
+    });
+    tpoDateFormatters.set(timeZone, fmt);
+    return fmt;
+  } catch {
+    return null;
+  }
+}
+
+function getZonedClockParts(epochMs: number, fmt: Intl.DateTimeFormat): {
+  year: number;
+  month: number;
+  day: number;
+  hour: number;
+  minute: number;
+  second: number;
+} {
+  const parts = fmt.formatToParts(new Date(epochMs));
+  let year = 1970;
+  let month = 1;
+  let day = 1;
+  let hour = 0;
+  let minute = 0;
+  let second = 0;
+  for (const p of parts) {
+    if (p.type === 'year') year = Number(p.value);
+    else if (p.type === 'month') month = Number(p.value);
+    else if (p.type === 'day') day = Number(p.value);
+    else if (p.type === 'hour') {
+      const h = Number(p.value);
+      hour = h === 24 ? 0 : h;
+    } else if (p.type === 'minute') minute = Number(p.value);
+    else if (p.type === 'second') second = Number(p.value);
+  }
+  return { year, month, day, hour, minute, second };
+}
+
+function addCalendarDays(year: number, month: number, day: number, deltaDays: number): {
+  year: number;
+  month: number;
+  day: number;
+} {
+  const d = new Date(Date.UTC(year, month - 1, day + deltaDays, 12, 0, 0, 0));
+  return {
+    year: d.getUTCFullYear(),
+    month: d.getUTCMonth() + 1,
+    day: d.getUTCDate(),
+  };
+}
+
+function zonedWallClockToUtcMs(
+  year: number,
+  month: number,
+  day: number,
+  hour: number,
+  minute: number,
+  fmt: Intl.DateTimeFormat
+): number {
+  const targetAsUtc = Date.UTC(year, month - 1, day, hour, minute, 0, 0);
+  let guess = targetAsUtc;
+  for (let i = 0; i < 4; i++) {
+    const shown = getZonedClockParts(guess, fmt);
+    const shownAsUtc = Date.UTC(shown.year, shown.month - 1, shown.day, shown.hour, shown.minute, shown.second, 0);
+    const diff = targetAsUtc - shownAsUtc;
+    if (diff === 0) break;
+    guess += diff;
+  }
+  return guess;
+}
+
+function resolveTpoSessionBounds(
+  lastTs: number,
+  timeZone: string,
+  startHour: number,
+  startMinute: number
+): { sessionStartMs: number; sessionEndMs: number; tzAbbrev: string } | null {
+  if (timeZone === 'UTC' || timeZone === 'Etc/UTC' || timeZone === 'GMT') {
+    const offsetMs = (startHour * 60 + startMinute) * 60_000;
+    const shiftedDay = Math.floor((lastTs - offsetMs) / 86_400_000);
+    const sessionStartMs = shiftedDay * 86_400_000 + offsetMs;
+    return {
+      sessionStartMs,
+      sessionEndMs: sessionStartMs + 86_400_000,
+      tzAbbrev: timeZone,
+    };
+  }
+
+  const fmt = getTpoDateFormatter(timeZone);
+  if (!fmt) return null;
+
+  const localNow = getZonedClockParts(lastTs, fmt);
+  const nowMinutes = localNow.hour * 60 + localNow.minute;
+  const startMinutes = startHour * 60 + startMinute;
+  const startCal =
+    nowMinutes < startMinutes
+      ? addCalendarDays(localNow.year, localNow.month, localNow.day, -1)
+      : { year: localNow.year, month: localNow.month, day: localNow.day };
+  const nextCal = addCalendarDays(startCal.year, startCal.month, startCal.day, 1);
+
+  const sessionStartMs = zonedWallClockToUtcMs(
+    startCal.year,
+    startCal.month,
+    startCal.day,
+    startHour,
+    startMinute,
+    fmt
+  );
+  const sessionEndMs = zonedWallClockToUtcMs(
+    nextCal.year,
+    nextCal.month,
+    nextCal.day,
+    startHour,
+    startMinute,
+    fmt
+  );
+
+  let tzAbbrev = timeZone;
+  try {
+    const tzNamePart = new Intl.DateTimeFormat('en-US', {
+      timeZone,
+      timeZoneName: 'short',
+    })
+      .formatToParts(new Date(sessionStartMs))
+      .find((p) => p.type === 'timeZoneName')?.value;
+    if (tzNamePart) tzAbbrev = `${timeZone} (${tzNamePart})`;
+  } catch {
+    tzAbbrev = timeZone;
+  }
+
+  return { sessionStartMs, sessionEndMs, tzAbbrev };
 }
 
 function inferMedianPositiveStepMs(bars: Bar[]): number | null {
@@ -888,9 +1036,10 @@ function inferMedianPositiveStepMs(bars: Bar[]): number | null {
 
 /**
  * Session-anchored Market Profile / TPO (Time Price Opportunity) calculator:
- * Requires source bar resolution <= 30m so 30-minute TPO brackets are genuine.
- * Groups latest session bars anchored to explicit `sessionStartHourUtc` (default 00:00 UTC),
- * derives Initial Balance strictly from session brackets 0 and 1, TPO POC/VAH/VAL (70% VA),
+ * Requires source bar resolution <= 30m dividing 30-minute brackets evenly so TPO brackets are genuine.
+ * Groups latest session bars using genuine DST-aware IANA `sessionTimezone` session boundaries,
+ * verifies full source-bar slot coverage across opening brackets 0 and 1 before marking `COMPLETE`,
+ * derives Initial Balance strictly from opening brackets 0 and 1, TPO POC/VAH/VAL (70% VA),
  * Range Extension (brackets >= 2), Single Prints, and AMT balance/imbalance state.
  */
 export function calcTpoMarketProfile(
@@ -898,21 +1047,32 @@ export function calcTpoMarketProfile(
   numBins = 24,
   options: TpoProfileOptions = {}
 ): TpoProfileResult | null {
-  if (bars.length < 3 || numBins < 4) return null;
+  if (bars.length < 2 || numBins < 4) return null;
 
   const sourceBarStepMs = options.expectedStepMs ?? inferMedianPositiveStepMs(bars);
-  if (sourceBarStepMs == null || sourceBarStepMs <= 0 || sourceBarStepMs > 1_800_000) {
+  if (
+    sourceBarStepMs == null ||
+    !Number.isFinite(sourceBarStepMs) ||
+    sourceBarStepMs <= 0 ||
+    sourceBarStepMs > 1_800_000 ||
+    1_800_000 % sourceBarStepMs !== 0
+  ) {
     return null;
   }
 
-  const sessionStartHourUtc = Math.max(0, Math.min(23, Math.floor(options.sessionStartHourUtc ?? 0)));
   const sessionTimezone = options.sessionTimezone ?? 'UTC';
-  const sessionOffsetMs = sessionStartHourUtc * 3_600_000;
+  const sessionStartHour = Math.max(
+    0,
+    Math.min(23, Math.floor(options.sessionStartHour ?? options.sessionStartHourUtc ?? 0))
+  );
+  const sessionStartMinute = Math.max(0, Math.min(59, Math.floor(options.sessionStartMinute ?? 0)));
+
   const lastTs = bars[bars.length - 1].t;
-  const shiftedDay = Math.floor((lastTs - sessionOffsetMs) / 86_400_000);
-  const sessionStartMs = shiftedDay * 86_400_000 + sessionOffsetMs;
-  const sessionEndMs = sessionStartMs + 86_400_000;
-  const sessionLabel = `${String(sessionStartHourUtc).padStart(2, '0')}:00 ${sessionTimezone}`;
+  const bounds = resolveTpoSessionBounds(lastTs, sessionTimezone, sessionStartHour, sessionStartMinute);
+  if (!bounds || bounds.sessionEndMs <= bounds.sessionStartMs) return null;
+
+  const { sessionStartMs, sessionEndMs, tzAbbrev } = bounds;
+  const sessionLabel = `${String(sessionStartHour).padStart(2, '0')}:${String(sessionStartMinute).padStart(2, '0')} ${tzAbbrev}`;
 
   const sessionBars = bars.filter((b) => b.t >= sessionStartMs && b.t < sessionEndMs);
   if (sessionBars.length < 2) return null;
@@ -926,16 +1086,33 @@ export function calcTpoMarketProfile(
   if (!Number.isFinite(lo) || !Number.isFinite(hi)) return null;
   if (hi <= lo) hi = lo + Math.max(1e-6, Math.abs(lo) * 0.001);
 
+  const expectedBarsPerBracket = Math.max(1, Math.round(1_800_000 / sourceBarStepMs));
+  const ibSlotSets: [Set<number>, Set<number>] = [new Set<number>(), new Set<number>()];
+  let ibIncompleteFlag = false;
+
   const binSize = (hi - lo) / numBins;
   const binTpoSets: Array<Set<number>> = Array.from({ length: numBins }, () => new Set<number>());
   const bracketHighs = new Map<number, number>();
   const bracketLows = new Map<number, number>();
 
   for (const b of sessionBars) {
-    const bracket = Math.floor((b.t - sessionStartMs) / 1_800_000);
+    const elapsedMs = b.t - sessionStartMs;
+    const bracket = Math.floor(elapsedMs / 1_800_000);
     if (bracket < 0) continue;
     bracketHighs.set(bracket, Math.max(bracketHighs.get(bracket) ?? -Infinity, b.h));
     bracketLows.set(bracket, Math.min(bracketLows.get(bracket) ?? Infinity, b.l));
+
+    if (bracket === 0 || bracket === 1) {
+      if (b.hasMissingBaseBars || b.isIncomplete || b.isClosed === false) {
+        ibIncompleteFlag = true;
+      } else {
+        const bracketOffsetMs = elapsedMs - bracket * 1_800_000;
+        const slotIdx = Math.floor(bracketOffsetMs / sourceBarStepMs);
+        if (slotIdx >= 0 && slotIdx < expectedBarsPerBracket) {
+          ibSlotSets[bracket].add(slotIdx);
+        }
+      }
+    }
 
     for (let i = 0; i < numBins; i++) {
       const bLo = lo + i * binSize;
@@ -953,8 +1130,15 @@ export function calcTpoMarketProfile(
   const ibBrackets = orderedBrackets.filter((k) => k === 0 || k === 1);
   if (!ibBrackets.length) return null;
 
+  const b0Present = ibSlotSets[0].size;
+  const b1Present = ibSlotSets[1].size;
+  const b0Complete = !ibIncompleteFlag && b0Present === expectedBarsPerBracket;
+  const b1Complete = !ibIncompleteFlag && b1Present === expectedBarsPerBracket;
+  const missingIbBarCount =
+    Math.max(0, expectedBarsPerBracket - b0Present) + Math.max(0, expectedBarsPerBracket - b1Present);
+
   const status: TpoProfileResult['status'] =
-    ibBrackets.length === 2 ? 'COMPLETE' : 'PARTIAL_IB';
+    b0Complete && b1Complete ? 'COMPLETE' : 'PARTIAL_IB';
   const ibHigh = Math.max(...ibBrackets.map((k) => bracketHighs.get(k)!));
   const ibLow = Math.min(...ibBrackets.map((k) => bracketLows.get(k)!));
 
@@ -1014,14 +1198,21 @@ export function calcTpoMarketProfile(
 
   return {
     sessionStartMs,
+    sessionEndMs,
     sessionTimezone,
+    sessionStartHour,
+    sessionStartMinute,
     sessionLabel,
     sourceBarStepMs,
     isExact30m: sourceBarStepMs === 1_800_000,
+    expectedBarsPerBracket,
+    ibBracket0Coverage: { present: b0Present, expected: expectedBarsPerBracket, complete: b0Complete },
+    ibBracket1Coverage: { present: b1Present, expected: expectedBarsPerBracket, complete: b1Complete },
+    missingIbBarCount,
     status,
     note:
       status === 'PARTIAL_IB'
-        ? `Partial Initial Balance (${ibBrackets.length}/2 opening 30m brackets available) anchored at ${sessionLabel}.`
+        ? `Partial Initial Balance (Bracket 0: ${b0Present}/${expectedBarsPerBracket}, Bracket 1: ${b1Present}/${expectedBarsPerBracket} source bars; missing ${missingIbBarCount}${ibIncompleteFlag ? ', incomplete bar flag' : ''}) anchored at ${sessionLabel}.`
         : undefined,
     ibHigh,
     ibLow,

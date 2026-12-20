@@ -128,6 +128,7 @@ export interface Bar {
   volumeClass?: VolumeClass;
   hasVerifiedTakerDelta?: boolean;
   deltaProvenance?: DeltaProvenance;
+  volumeValidationError?: string;
   sourceLayer?: 'archive' | 'rest' | 'ws' | 'csv' | 'synthetic' | 'resampled';
 }
 
@@ -144,6 +145,9 @@ export type DeltaProvenance =
   | 'IMPORTED_TAKER_BASE'
   | 'ESTIMATED'
   | 'SYNTHETIC'
+  | 'INVALID_VOLUME_RELATION'
+  | 'MIXED_PROVENANCE'
+  | 'MIXED_VOLUME_UNITS'
   | 'UNAVAILABLE';
 
 export interface OrderBookLevel {
@@ -479,10 +483,17 @@ export interface DataIntegrityAudit {
 
 export interface TpoProfileResult {
   sessionStartMs: number;
+  sessionEndMs?: number;
   sessionTimezone?: string;
+  sessionStartHour?: number;
+  sessionStartMinute?: number;
   sessionLabel?: string;
   sourceBarStepMs?: number;
   isExact30m?: boolean;
+  expectedBarsPerBracket?: number;
+  ibBracket0Coverage?: { present: number; expected: number; complete: boolean };
+  ibBracket1Coverage?: { present: number; expected: number; complete: boolean };
+  missingIbBarCount?: number;
   status?: 'COMPLETE' | 'PARTIAL_IB' | 'NO_IB';
   note?: string;
   ibHigh: number;
@@ -573,6 +584,7 @@ export interface BacktestReport {
     trainRange: [number, number];
     testRange: [number, number];
     trainReturnPct: number;
+    trainTrades?: number;
     testReturnPct: number;
     testTrades: number;
     testWinRatePct: number;

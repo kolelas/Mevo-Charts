@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { fmtPx, MarketDataAdapter } from '../engine/marketData';
+import { evaluateCvdWindow } from '../engine/quant/agents';
 import type { Bar, ChartConfig, PaperTrade, RightTab } from '../types/mevo';
 
 function fmtCompactVol(v: number): string {
@@ -271,41 +272,32 @@ export const RightDock: React.FC<RightDockProps> = ({
 
   const renderFootprint = () => {
     const fp = adapter.getFootprint(chart.symbol, last, chart.marketType);
-    const recent20 = bars.slice(-20);
-    const isVerifiedBar = Boolean(
-      last &&
-        (last.hasVerifiedTakerDelta === true ||
-          (last.hasVerifiedTakerDelta !== false &&
-            last.marketType !== 'synthetic' &&
-            last.marketType !== 'csv' &&
-            (last.takerBuyBaseVolume != null || last.takerBuyContractVolume != null)))
-    );
-    const isVerifiedCvd =
-      recent20.length > 0 &&
-      recent20.every(
-        (b) =>
-          b.hasVerifiedTakerDelta === true ||
-          (b.hasVerifiedTakerDelta !== false &&
-            b.marketType !== 'synthetic' &&
-            b.marketType !== 'csv' &&
-            (b.takerBuyBaseVolume != null || b.takerBuyContractVolume != null))
-      );
-    const cvd = isVerifiedCvd ? recent20.reduce((s, b) => s + (b.delta || 0), 0) : null;
+    const cvdEval = evaluateCvdWindow(bars, chart.marketType || meta.marketType || 'spot', 20);
+    const lastEval = last ? evaluateCvdWindow([last], chart.marketType || meta.marketType || 'spot', 1) : null;
+    const isVerifiedBar = Boolean(last && lastEval?.verified);
+    const isVerifiedCvd = cvdEval.verified;
+    const cvd = cvdEval.cvd;
     const provLabel = !last
       ? 'UNAVAILABLE'
-      : isVerifiedBar
-        ? last.deltaProvenance === 'EXCHANGE_TAKER_CONTRACT'
-          ? 'CONTRACT TAKER'
-          : last.deltaProvenance === 'IMPORTED_TAKER_BASE'
-            ? 'IMPORTED TAKER'
-            : meta.wsConnected
-              ? 'WS LIVE'
-              : 'REST KLINE'
-        : last.deltaProvenance === 'SYNTHETIC'
-          ? 'SYNTHETIC'
-          : last.deltaProvenance === 'ESTIMATED'
-            ? 'ESTIMATED'
-            : 'UNAVAILABLE';
+      : isVerifiedCvd
+        ? cvdEval.provenance === 'EXCHANGE_TAKER_COINM'
+          ? 'COIN-M CONTRACT TAKER'
+          : cvdEval.provenance === 'EXCHANGE_TAKER_USDM'
+            ? meta.wsConnected
+              ? 'USD-M WS LIVE'
+              : 'USD-M REST KLINE'
+            : cvdEval.provenance === 'IMPORTED_TAKER_BASE'
+              ? 'IMPORTED TAKER'
+              : meta.wsConnected
+                ? 'SPOT WS LIVE'
+                : 'SPOT REST KLINE'
+        : cvdEval.provenance === 'MIXED_VOLUME_UNITS'
+          ? 'MIXED UNITS'
+          : cvdEval.provenance === 'MIXED_PROVENANCE'
+            ? 'MIXED PROVENANCE'
+            : cvdEval.provenance === 'INVALID_VOLUME_RELATION'
+              ? 'INVALID VOLUME'
+              : cvdEval.provenance;
     if (!fp || !last) {
       const recent = bars.slice(-12);
       const maxAbsDelta = Math.max(...recent.map((b) => Math.abs(b.delta || 0)), 1e-9);
@@ -429,7 +421,7 @@ export const RightDock: React.FC<RightDockProps> = ({
       );
     }
 
-    const simCvd = cvd ?? recent20.reduce((s, b) => s + (b.delta || 0), 0);
+    const simCvd = cvd ?? bars.slice(-20).reduce((s, b) => s + (b.delta || 0), 0);
     return (
       <div className="p-card">
         <div className="p-title">

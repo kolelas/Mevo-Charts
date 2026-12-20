@@ -243,19 +243,35 @@ export function resampleBars(
     let childMissingCount = 0;
     let hasChildMissing = false;
 
-    const firstVolClass = first.volumeClass;
-    let uniformVolClass = Boolean(firstVolClass);
+    const effectiveVolClass = (x: Bar) =>
+      x.volumeClass ??
+      (x.marketType === 'coinm'
+        ? 'ACTUAL_EXCHANGE_CONTRACT'
+        : x.marketType === 'synthetic'
+          ? 'SYNTHETIC_DEMO'
+          : x.marketType === 'csv'
+            ? 'IMPORTED_FILE'
+            : 'ACTUAL_EXCHANGE_BASE');
+
+    const firstVolClass = effectiveVolClass(first);
+    let uniformVolClass = true;
     const firstProv = first.deltaProvenance;
     let uniformDeltaProv = Boolean(firstProv);
+    const firstMarketType = first.marketType;
+    let uniformMarketType = Boolean(firstMarketType);
+    let anyInvalidRelation = false;
     let allVerifiedTaker = items.every((x) => {
+      if (x.deltaProvenance === 'INVALID_VOLUME_RELATION' || Boolean(x.volumeValidationError)) {
+        anyInvalidRelation = true;
+        return false;
+      }
+      if (x.marketType === 'synthetic' || x.volumeClass === 'SYNTHETIC_DEMO' || x.deltaProvenance === 'SYNTHETIC' || x.deltaProvenance === 'ESTIMATED') {
+        return false;
+      }
       if (x.hasVerifiedTakerDelta === true) return true;
       if (x.hasVerifiedTakerDelta === false) return false;
       // Backwards compatibility for legacy constructed fixtures with explicit taker-buy fields
-      return (
-        x.marketType !== 'synthetic' &&
-        x.marketType !== 'csv' &&
-        (x.takerBuyBaseVolume != null || x.takerBuyContractVolume != null)
-      );
+      return x.marketType !== 'csv' && (x.takerBuyBaseVolume != null || x.takerBuyContractVolume != null);
     });
 
     for (let j = 0; j < items.length; j++) {
@@ -273,8 +289,9 @@ export function resampleBars(
       bVol = sumNullable(bVol, b.baseAssetVolume);
       tbContract = sumNullable(tbContract, b.takerBuyContractVolume);
 
-      if (b.volumeClass !== firstVolClass) uniformVolClass = false;
+      if (effectiveVolClass(b) !== firstVolClass) uniformVolClass = false;
       if (b.deltaProvenance !== firstProv) uniformDeltaProv = false;
+      if (b.marketType !== firstMarketType) uniformMarketType = false;
       if (b.hasMissingBaseBars) {
         hasChildMissing = true;
         childMissingCount += b.missingBaseBarCount ?? 0;
@@ -295,6 +312,10 @@ export function resampleBars(
           }
         }
       }
+    }
+
+    if (!uniformVolClass || !uniformMarketType) {
+      allVerifiedTaker = false;
     }
 
     const isBucketClosedByClock = bucket.end < nowMs;
@@ -346,15 +367,21 @@ export function resampleBars(
       (idx === 0 && startsAfterBucketOpen) ||
       (isBucketClosedByClock && items.length < fullExpectedCount && idx === orderedKeys.length - 1);
 
-    const deltaProvenance = allVerifiedTaker
-      ? uniformDeltaProv && firstProv
-        ? firstProv
-        : first.marketType === 'coinm'
-          ? 'EXCHANGE_TAKER_CONTRACT'
-          : 'EXCHANGE_TAKER_BASE'
-      : uniformDeltaProv && (firstProv === 'SYNTHETIC' || firstProv === 'ESTIMATED')
-        ? firstProv
-        : 'UNAVAILABLE';
+    const deltaProvenance = !uniformVolClass
+      ? 'MIXED_VOLUME_UNITS'
+      : anyInvalidRelation
+        ? 'INVALID_VOLUME_RELATION'
+        : !uniformMarketType
+          ? 'MIXED_PROVENANCE'
+          : allVerifiedTaker
+            ? uniformDeltaProv && firstProv
+              ? firstProv
+              : first.marketType === 'coinm'
+                ? 'EXCHANGE_TAKER_CONTRACT'
+                : 'EXCHANGE_TAKER_BASE'
+            : uniformDeltaProv && (firstProv === 'SYNTHETIC' || firstProv === 'ESTIMATED')
+              ? firstProv
+              : 'UNAVAILABLE';
 
     const shouldPreserveDelta = allVerifiedTaker || deltaProvenance === 'SYNTHETIC' || deltaProvenance === 'ESTIMATED';
 
@@ -382,7 +409,7 @@ export function resampleBars(
       volumeClass: uniformVolClass ? firstVolClass : undefined,
       hasVerifiedTakerDelta: allVerifiedTaker,
       deltaProvenance,
-      marketType: first.marketType,
+      marketType: uniformMarketType ? first.marketType : undefined,
       seriesType: first.seriesType,
       contractType: first.contractType,
       isClosed: !isTrailingUnclosed,

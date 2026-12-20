@@ -8,17 +8,36 @@ export interface RateLimitResult {
 }
 
 /**
+ * Explicit operational disclosure for rate limiting & concurrency protection:
+ * `InMemoryRateLimitStore` and `ConcurrencyGuard` store counters strictly inside
+ * a single Node.js process (`scope: 'single-instance-memory'`).
+ * In horizontally scaled / multi-instance deployments, each instance maintains
+ * independent counters; production clusters requiring global enforcement must
+ * supply a shared external `RateLimitStore` (e.g., Redis atomic INCR/PEXPIRE)
+ * and external coordination.
+ */
+export const RATE_LIMIT_DEPLOYMENT_LIMITATION =
+  'In-memory rate limiting and concurrency guards apply per server process only; multi-instance production deployments require a shared external store (e.g., Redis) for cluster-wide enforcement.';
+
+/**
  * Storage contract for per-client rate limiting.
- * Default `InMemoryRateLimitStore` protects a single Node.js process;
- * for multi-instance deployments inject a shared external store (e.g. Redis).
+ * Default `InMemoryRateLimitStore` protects a single Node.js process (`single-instance-memory`);
+ * for multi-instance deployments inject a shared external store (`shared-external`, e.g., Redis).
  */
 export interface RateLimitStore {
-  hit(key: string, windowMs: number, maxRequests: number, nowMs?: number): RateLimitResult;
+  hit(
+    key: string,
+    windowMs: number,
+    maxRequests: number,
+    nowMs?: number
+  ): RateLimitResult | Promise<RateLimitResult>;
   readonly scope: 'single-instance-memory' | 'shared-external';
+  readonly description?: string;
 }
 
 export class InMemoryRateLimitStore implements RateLimitStore {
   readonly scope = 'single-instance-memory' as const;
+  readonly description = RATE_LIMIT_DEPLOYMENT_LIMITATION;
   private buckets = new Map<string, number[]>();
   private maxKeys: number;
 
@@ -74,31 +93,45 @@ export interface RateLimitMiddlewareOptions {
 
 export function createRateLimitMiddleware(opts: RateLimitMiddlewareOptions) {
   const store = opts.store ?? new InMemoryRateLimitStore();
-  return (req: Request, res: Response, next: NextFunction): void => {
-    const client = getClientIdentifier(req);
-    const result = store.hit(`${opts.name}:${client}`, opts.windowMs, opts.maxRequests);
-    res.setHeader('X-RateLimit-Limit', String(opts.maxRequests));
-    res.setHeader('X-RateLimit-Remaining', String(result.remaining));
-    res.setHeader('X-RateLimit-Scope', store.scope);
+  return async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const client = getClientIdentifier(req);
+      const result = await store.hit(`${opts.name}:${client}`, opts.windowMs, opts.maxRequests);
+      res.setHeader('X-RateLimit-Limit', String(opts.maxRequests));
+      res.setHeader('X-RateLimit-Remaining', String(result.remaining));
+      res.setHeader('X-RateLimit-Scope', store.scope);
 
-    if (!result.allowed) {
-      res.setHeader('Retry-After', String(result.retryAfterSec));
-      res.status(429).json({
-        error: opts.message || `Rate limit exceeded for ${opts.name}. Retry in ${result.retryAfterSec}s.`,
-        retryAfterSec: result.retryAfterSec,
-      });
-      return;
+      if (!result.allowed) {
+        res.setHeader('Retry-After', String(result.retryAfterSec));
+        res.status(429).json({
+          error: opts.message || `Rate limit exceeded for ${opts.name}. Retry in ${result.retryAfterSec}s.`,
+          retryAfterSec: result.retryAfterSec,
+          scope: store.scope,
+        });
+        return;
+      }
+      next();
+    } catch (err) {
+      next(err);
     }
-    next();
   };
 }
 
+interface PendingSlotWaiter {
+  clientKey: string;
+  resolve: (release: (() => void) | null) => void;
+  timer: ReturnType<typeof setTimeout> | null;
+  cleanupAbort: () => void;
+}
+
 /**
- * Tracks active concurrent requests with single-release safety.
+ * Tracks active concurrent requests per single server instance with single-release safety
+ * and abort-aware queue waiting. Note: global concurrency limits are process-local.
  */
 export class ConcurrencyGuard {
   private globalActive = 0;
   private perClientActive = new Map<string, number>();
+  private waiters: PendingSlotWaiter[] = [];
 
   constructor(
     private maxGlobal: number,
@@ -121,11 +154,88 @@ export class ConcurrencyGuard {
       const cur = (this.perClientActive.get(clientKey) ?? 1) - 1;
       if (cur <= 0) this.perClientActive.delete(clientKey);
       else this.perClientActive.set(clientKey, cur);
+      this.dispatchWaiters();
     };
   }
 
-  getStats(): { globalActive: number; activeClients: number } {
-    return { globalActive: this.globalActive, activeClients: this.perClientActive.size };
+  /**
+   * Attempts to acquire a concurrency slot immediately, or waits up to `maxWaitMs`
+   * until a slot opens or `signal` aborts. Returns `null` cleanly if canceled/aborted
+   * while waiting so abandoned requests never occupy a slot or start upstream work.
+   */
+  acquire(
+    clientKey: string,
+    opts?: { signal?: AbortSignal; maxWaitMs?: number }
+  ): Promise<(() => void) | null> {
+    if (opts?.signal?.aborted) {
+      return Promise.resolve(null);
+    }
+    const immediate = this.tryAcquire(clientKey);
+    if (immediate) {
+      return Promise.resolve(immediate);
+    }
+    const maxWaitMs = opts?.maxWaitMs ?? 0;
+    if (maxWaitMs <= 0) {
+      return Promise.resolve(null);
+    }
+
+    return new Promise((resolve) => {
+      let settled = false;
+      const finish = (release: (() => void) | null) => {
+        if (settled) return;
+        settled = true;
+        const idx = this.waiters.indexOf(waiter);
+        if (idx >= 0) this.waiters.splice(idx, 1);
+        if (waiter.timer) clearTimeout(waiter.timer);
+        waiter.cleanupAbort();
+        resolve(release);
+      };
+
+      const onAbort = () => {
+        finish(null);
+      };
+
+      const waiter: PendingSlotWaiter = {
+        clientKey,
+        resolve: finish,
+        timer: null,
+        cleanupAbort: () => {
+          opts?.signal?.removeEventListener('abort', onAbort);
+        },
+      };
+
+      opts?.signal?.addEventListener('abort', onAbort, { once: true });
+      waiter.timer = setTimeout(() => {
+        finish(null);
+      }, maxWaitMs);
+
+      this.waiters.push(waiter);
+      // Re-check synchronously in case signal aborted between listener attachment and enqueue
+      if (opts?.signal?.aborted) {
+        finish(null);
+      }
+    });
+  }
+
+  private dispatchWaiters(): void {
+    if (!this.waiters.length || this.globalActive >= this.maxGlobal) return;
+    for (let i = 0; i < this.waiters.length; i++) {
+      const waiter = this.waiters[i];
+      const rel = this.tryAcquire(waiter.clientKey);
+      if (rel) {
+        waiter.resolve(rel);
+        if (this.globalActive >= this.maxGlobal) break;
+        i--; // element removed inside waiter.resolve(rel)
+      }
+    }
+  }
+
+  getStats(): { globalActive: number; activeClients: number; waitingCount: number } {
+    return {
+      globalActive: this.globalActive,
+      activeClients: this.perClientActive.size,
+      waitingCount: this.waiters.length,
+    };
   }
 }
 

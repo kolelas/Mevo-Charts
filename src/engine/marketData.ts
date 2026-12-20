@@ -198,6 +198,8 @@ export class MarketDataAdapter {
   };
   private seriesStore = new Map<string, SeriesStoreEntry>();
   private wsClients = new Map<string, BinanceWsStreamClient>();
+  private requiredSubscriptionKeys = new Set<string>();
+  private inflightSeriesLoads = new Map<string, Promise<SeriesStoreEntry | null>>();
   private orderBooks = new Map<string, OrderBook>();
   private tapes = new Map<string, TapeEntry[]>();
   private tickerMaps: Record<BinanceMarket, Map<string, Ticker24h>> = {
@@ -473,12 +475,17 @@ export class MarketDataAdapter {
     const tf = normalizeTimeframe(params.tf);
     const key = seriesKeyOf(bMarket, params.symbol, tf, params.seriesType, params.contractType, params.pair);
 
-    let entry = this.seriesStore.get(key);
-    if (entry && (entry.loading || (entry.displayBars.length > 0 && entry.lastSyncMs && Date.now() - entry.lastSyncMs < 20_000))) {
+    const entry = this.seriesStore.get(key);
+    if (entry && !entry.loading && entry.displayBars.length > 0 && entry.lastSyncMs && Date.now() - entry.lastSyncMs < 20_000) {
       return entry;
     }
 
-    entry = entry || {
+    const existingLoad = this.inflightSeriesLoads.get(key);
+    if (existingLoad) {
+      return existingLoad;
+    }
+
+    const baseEntry: SeriesStoreEntry = entry || {
       baseBars: [],
       displayBars: [],
       baseInterval: getBaseSourceTimeframe(tf, bMarket),
@@ -492,57 +499,71 @@ export class MarketDataAdapter {
       wsNote: null,
       lastSyncMs: null,
     };
-    entry.loading = true;
-    entry.error = null;
-    this.seriesStore.set(key, entry);
+    baseEntry.loading = true;
+    baseEntry.error = null;
+    this.seriesStore.set(key, baseEntry);
     this.emitUpdate();
 
-    try {
-      const adapter = this.getBinanceAdapter(bMarket);
-      // Warm exchange metadata cleanly
-      void this.loadSymbolCatalog(bMarket, false);
+    const loadPromise = (async (): Promise<SeriesStoreEntry | null> => {
+      try {
+        const adapter = this.getBinanceAdapter(bMarket);
+        // Warm exchange metadata cleanly
+        void this.loadSymbolCatalog(bMarket, false);
 
-      const res = await adapter.loadBars({
-        symbol: params.symbol,
-        pair: params.pair,
-        interval: tf,
-        seriesType: params.seriesType,
-        contractType: params.contractType,
-        limit: 1000,
-        includeArchive: params.includeArchive ?? true,
-      });
+        const res = await adapter.loadBars({
+          symbol: params.symbol,
+          pair: params.pair,
+          interval: tf,
+          seriesType: params.seriesType,
+          contractType: params.contractType,
+          limit: 1000,
+          includeArchive: params.includeArchive ?? true,
+        });
 
-      const mergedBase = mergeAndSortBars(entry.baseBars, res.baseBars);
-      const displayBars =
-        tf === res.baseInterval ? mergedBase : resampleBars(mergedBase, tf, res.baseInterval, Date.now());
+        const latestBeforeSave = this.seriesStore.get(key) || baseEntry;
+        const mergedBase = mergeAndSortBars(latestBeforeSave.baseBars, res.baseBars);
+        const displayBars =
+          tf === res.baseInterval ? mergedBase : resampleBars(mergedBase, tf, res.baseInterval, Date.now());
 
-      const updated: SeriesStoreEntry = {
-        ...entry,
-        baseBars: mergedBase,
-        displayBars,
-        baseInterval: res.baseInterval,
-        layersLoaded: Array.from(new Set([...entry.layersLoaded, ...res.layersUsed])),
-        loading: false,
-        hasMoreHistory: res.hasMoreHistory,
-        rateLimitNote: res.rateLimitNote,
-        error: null,
-        lastSyncMs: Date.now(),
-      };
-      this.seriesStore.set(key, updated);
-      this.ensureWsSubscribed(bMarket, params.symbol, tf, params.seriesType, params.contractType, params.pair);
-      void this.refreshMicrostructure(bMarket, params.symbol);
-      this.emitUpdate();
-      return updated;
-    } catch (err) {
-      const failed: SeriesStoreEntry = {
-        ...entry,
-        loading: false,
-        error: err instanceof Error ? err.message : 'Failed to load Binance market data',
-      };
-      this.seriesStore.set(key, failed);
-      this.emitUpdate();
-      return failed;
-    }
+        const updated: SeriesStoreEntry = {
+          ...latestBeforeSave,
+          baseBars: mergedBase,
+          displayBars,
+          baseInterval: res.baseInterval,
+          layersLoaded: Array.from(new Set([...latestBeforeSave.layersLoaded, ...res.layersUsed])),
+          loading: false,
+          hasMoreHistory: res.hasMoreHistory,
+          rateLimitNote: res.rateLimitNote,
+          error: null,
+          lastSyncMs: Date.now(),
+        };
+        this.seriesStore.set(key, updated);
+
+        // Authoritative subscription rule: async historical completion NEVER independently starts
+        // or restarts a WebSocket unless `key` is still permitted by `reconcileSubscriptions()`.
+        if (this.isSubscriptionRequired(key)) {
+          this.ensureWsSubscribed(bMarket, params.symbol, tf, params.seriesType, params.contractType, params.pair);
+          void this.refreshMicrostructure(bMarket, params.symbol);
+        }
+        this.emitUpdate();
+        return updated;
+      } catch (err) {
+        const latestOnErr = this.seriesStore.get(key) || baseEntry;
+        const failed: SeriesStoreEntry = {
+          ...latestOnErr,
+          loading: false,
+          error: err instanceof Error ? err.message : 'Failed to load Binance market data',
+        };
+        this.seriesStore.set(key, failed);
+        this.emitUpdate();
+        return failed;
+      } finally {
+        this.inflightSeriesLoads.delete(key);
+      }
+    })();
+
+    this.inflightSeriesLoads.set(key, loadPromise);
+    return loadPromise;
   }
 
   /**
@@ -611,6 +632,14 @@ export class MarketDataAdapter {
     }
   }
 
+  private isSubscriptionRequired(key: string): boolean {
+    return (
+      this.mode !== 'disconnected' &&
+      this.mode !== 'synthetic' &&
+      this.requiredSubscriptionKeys.has(key)
+    );
+  }
+
   private ensureWsSubscribed(
     market: BinanceMarket,
     symbol: string,
@@ -620,6 +649,7 @@ export class MarketDataAdapter {
     pair?: string
   ): void {
     const key = seriesKeyOf(market, symbol, tf, seriesType, contractType, pair);
+    if (!this.isSubscriptionRequired(key)) return;
     if (this.wsClients.has(key)) return;
 
     const adapter = this.getBinanceAdapter(market);
@@ -628,6 +658,7 @@ export class MarketDataAdapter {
 
     const client = new BinanceWsStreamClient(url, market, seriesType, contractType, {
       onBar: (liveBar) => {
+        if (this.wsClients.get(key) !== client) return;
         const cur = this.seriesStore.get(key);
         if (!cur) return;
         const next = applyLiveBarUpdate(cur.baseBars, liveBar, tf, market);
@@ -643,6 +674,7 @@ export class MarketDataAdapter {
         this.emitUpdate();
       },
       onStatusChange: (connected, note) => {
+        if (this.wsClients.get(key) !== client && connected) return;
         const cur = this.seriesStore.get(key);
         if (!cur) return;
         this.seriesStore.set(key, {
@@ -653,6 +685,7 @@ export class MarketDataAdapter {
         this.emitUpdate();
       },
       onReconnectNeedGapFill: () => {
+        if (!this.isSubscriptionRequired(key) || this.wsClients.get(key) !== client) return;
         const cur = this.seriesStore.get(key);
         if (!cur) return;
         // Reconcile gap cleanly via REST after WebSocket drop
@@ -667,6 +700,7 @@ export class MarketDataAdapter {
             includeArchive: false,
           })
           .then((res) => {
+            if (!this.isSubscriptionRequired(key) || this.wsClients.get(key) !== client) return;
             const latest = this.seriesStore.get(key);
             if (!latest) return;
             const merged = mergeAndSortBars(latest.baseBars, res.baseBars);
@@ -707,9 +741,14 @@ export class MarketDataAdapter {
     return Array.from(this.wsClients.keys());
   }
 
+  getRequiredSubscriptionKeys(): string[] {
+    return Array.from(this.requiredSubscriptionKeys);
+  }
+
   /**
    * Reconciles active WebSocket stream subscriptions with the exact set of currently visible charts.
-   * Stops and removes obsolete streams, retains matching streams without reconnecting,
+   * Acts as the single authoritative owner of `requiredSubscriptionKeys`:
+   * stops and removes obsolete streams, retains matching streams without reconnecting,
    * and deduplicates identical subscription keys.
    */
   reconcileSubscriptions(required: SeriesSubscriptionSpec[]): {
@@ -736,9 +775,11 @@ export class MarketDataAdapter {
       }
     }
 
+    this.requiredSubscriptionKeys = new Set(desired.keys());
+
     const stoppedKeys: string[] = [];
     for (const [key, client] of Array.from(this.wsClients.entries())) {
-      if (!desired.has(key)) {
+      if (!this.requiredSubscriptionKeys.has(key)) {
         client.stop();
         this.wsClients.delete(key);
         stoppedKeys.push(key);
@@ -785,6 +826,7 @@ export class MarketDataAdapter {
   }
 
   stopAllStreams(): void {
+    this.requiredSubscriptionKeys.clear();
     this.wsClients.forEach((c) => c.stop());
     this.wsClients.clear();
   }
@@ -831,8 +873,12 @@ export class MarketDataAdapter {
         const rawTakerBuy = x.buyVol ?? x.takerBuyBaseVolume;
         const takerBuyNum =
           rawTakerBuy != null && String(rawTakerBuy).trim() !== '' ? Number(rawTakerBuy) : NaN;
+        const tol = Math.max(1e-9, Math.abs(v) * 1e-6);
+        const invalidRelation =
+          v < 0 ||
+          (Number.isFinite(takerBuyNum) && (takerBuyNum < 0 || takerBuyNum > v + tol));
         const hasVerifiedTakerDelta =
-          Number.isFinite(takerBuyNum) && takerBuyNum >= 0 && v >= 0 && takerBuyNum <= v * 1.000001;
+          !invalidRelation && Number.isFinite(takerBuyNum) && takerBuyNum >= 0 && v >= 0;
         const buyVol = hasVerifiedTakerDelta ? Math.min(v, takerBuyNum) : 0;
         const sellVol = hasVerifiedTakerDelta ? Math.max(0, v - buyVol) : 0;
         const delta = hasVerifiedTakerDelta ? buyVol - sellVol : 0;
@@ -851,7 +897,14 @@ export class MarketDataAdapter {
           takerBuyBaseVolume: hasVerifiedTakerDelta ? buyVol : null,
           volumeClass: 'IMPORTED_FILE',
           hasVerifiedTakerDelta,
-          deltaProvenance: hasVerifiedTakerDelta ? 'IMPORTED_TAKER_BASE' : 'UNAVAILABLE',
+          deltaProvenance: invalidRelation
+            ? 'INVALID_VOLUME_RELATION'
+            : hasVerifiedTakerDelta
+              ? 'IMPORTED_TAKER_BASE'
+              : 'UNAVAILABLE',
+          ...(invalidRelation
+            ? { volumeValidationError: `Invalid imported taker buy volume (${takerBuyNum}) vs volume (${v})` }
+            : {}),
           marketType: 'csv',
           sourceLayer: 'csv',
           isClosed: true,

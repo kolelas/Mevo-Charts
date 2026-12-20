@@ -252,8 +252,10 @@ export function runWalkForwardResearchBacktest(
   const splitSpan = Math.max(15, Math.floor(usable / (opts.folds + 1)));
 
   const wfWindows: BacktestReport['walkForwardWindows'] = [];
-  const allIsTrades: TradeRecord[] = [];
   const allOosTrades: TradeRecord[] = [];
+  const nonOverlappingIsTrades: TradeRecord[] = [];
+  let prevTrainEnd = warmup;
+  let maxTrainEnd = warmup;
 
   for (let fold = 0; fold < opts.folds; fold++) {
     const trainStart = warmup;
@@ -261,6 +263,7 @@ export function runWalkForwardResearchBacktest(
     const testStart = trainEnd;
     const testEnd = Math.min(closedBars.length, testStart + splitSpan);
     if (testEnd - testStart < 10) break;
+    maxTrainEnd = Math.max(maxTrainEnd, trainEnd);
 
     let foldFastSeries = fastEmaSeries;
     let foldSlowSeries = slowEmaSeries;
@@ -300,6 +303,24 @@ export function runWalkForwardResearchBacktest(
         }
       }
       isTrades = bestTrades;
+
+      // Aggregate IS without double-counting: only evaluate the newly added non-overlapping slice
+      // [prevTrainEnd, trainEnd) using parameters selected exclusively on <= trainEnd.
+      if (trainEnd > prevTrainEnd) {
+        nonOverlappingIsTrades.push(
+          ...simulateWindow(
+            closedBars,
+            foldFastSeries,
+            foldSlowSeries,
+            rsiSeries,
+            atrSeries,
+            prevTrainEnd,
+            trainEnd,
+            { ...opts, fastEma: foldFastP, slowEma: foldSlowP, atrStopMult: foldStopM }
+          )
+        );
+        prevTrainEnd = trainEnd;
+      }
     } else {
       isTrades = simulateWindow(
         closedBars,
@@ -324,7 +345,6 @@ export function runWalkForwardResearchBacktest(
       { ...opts, fastEma: foldFastP, slowEma: foldSlowP, atrStopMult: foldStopM }
     );
 
-    allIsTrades.push(...isTrades);
     allOosTrades.push(...oosTrades);
 
     const isSummary = summarizeTrades(isTrades);
@@ -334,6 +354,7 @@ export function runWalkForwardResearchBacktest(
       trainRange: [trainStart, trainEnd - 1],
       testRange: [testStart, testEnd - 1],
       trainReturnPct: isSummary.totalReturnPct,
+      trainTrades: isSummary.trades,
       testReturnPct: oosSummary.totalReturnPct,
       testTrades: oosSummary.trades,
       testWinRatePct: oosSummary.winRatePct,
@@ -345,7 +366,25 @@ export function runWalkForwardResearchBacktest(
     });
   }
 
-  const inSample = summarizeTrades(allIsTrades);
+  // In fixed-parameter mode, evaluate the union training span [warmup, maxTrainEnd) once
+  // so overlapping expanding training windows never double-count historical observations/trades.
+  const aggregateIsTrades =
+    wfWindows.length === 0
+      ? []
+      : opts.optimizeInSample
+        ? nonOverlappingIsTrades
+        : simulateWindow(
+            closedBars,
+            fastEmaSeries,
+            slowEmaSeries,
+            rsiSeries,
+            atrSeries,
+            warmup,
+            maxTrainEnd,
+            opts
+          );
+
+  const inSample = summarizeTrades(aggregateIsTrades);
   const outOfSample = summarizeTrades(allOosTrades);
 
   // Diagnostic sensitivity sweep across 4 parameter tuples on identical OOS slices

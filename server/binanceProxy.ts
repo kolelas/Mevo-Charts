@@ -15,6 +15,7 @@ import {
   ConcurrencyGuard,
   createRateLimitMiddleware,
   getClientIdentifier,
+  type RateLimitStore,
 } from './requestProtection.js';
 
 const VALID_MARKETS = new Set<ArchiveMarket>(['spot', 'usdm', 'coinm']);
@@ -114,7 +115,23 @@ function parseOptionalTimestamp(raw: unknown): number | undefined | null {
   return Math.floor(n);
 }
 
-export function createBinanceRouter(): Router {
+export interface BinanceRouterOptions {
+  /**
+   * Optional shared external `RateLimitStore` (e.g., Redis-backed) for multi-instance production deployments.
+   * Defaults to process-local `InMemoryRateLimitStore`, which limits each server instance independently.
+   */
+  rateLimitStore?: RateLimitStore;
+}
+
+/**
+ * Binance public market-data and archive proxy router.
+ *
+ * Deployment limitation: default `marketLimiter`, `archiveLimiter`, `proxyConcurrency`,
+ * `archiveConcurrency`, and upstream caches live in process memory (`single-instance-memory` scope).
+ * Multi-instance production deployments must inject a shared external `rateLimitStore`
+ * and coordinate concurrency externally if cluster-wide limits are required.
+ */
+export function createBinanceRouter(options: BinanceRouterOptions = {}): Router {
   const router = Router();
   const proxyConcurrency = new ConcurrencyGuard(24, 8);
   const archiveConcurrency = new ConcurrencyGuard(4, 2);
@@ -123,12 +140,14 @@ export function createBinanceRouter(): Router {
     name: 'binance-proxy',
     windowMs: 60_000,
     maxRequests: 240,
+    store: options.rateLimitStore,
     message: 'Binance market-data request rate limit exceeded. Please slow polling and retry shortly.',
   });
   const archiveLimiter = createRateLimitMiddleware({
     name: 'binance-archive',
     windowMs: 60_000,
     maxRequests: 15,
+    store: options.rateLimitStore,
     message: 'Binance archive download rate limit exceeded. Please retry shortly.',
   });
 
