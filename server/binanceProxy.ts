@@ -2,11 +2,20 @@ import { Router, type Request, type Response } from 'express';
 import {
   buildBinanceVisionArchiveUrl,
   extractZipBuffer,
+  isValidArchivePeriod,
+  MAX_COMPRESSED_BYTES,
+  readResponseBufferWithLimit,
   verifySha256Checksum,
   type ArchiveCadence,
   type ArchiveMarket,
 } from './binanceArchive.js';
 import { sharedRateLimiter, type RateLimitError } from './binanceRateLimiter.js';
+import {
+  bindClientDisconnect,
+  ConcurrencyGuard,
+  createRateLimitMiddleware,
+  getClientIdentifier,
+} from './requestProtection.js';
 
 const VALID_MARKETS = new Set<ArchiveMarket>(['spot', 'usdm', 'coinm']);
 const VALID_INTERVALS = new Set([
@@ -98,8 +107,47 @@ function sendProxyError(res: Response, err: unknown, fallbackStatus = 502): void
   }
 }
 
+function parseOptionalTimestamp(raw: unknown): number | undefined | null {
+  if (raw === undefined || raw === null || raw === '') return undefined;
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n < 0 || n > 4_102_444_800_000) return null;
+  return Math.floor(n);
+}
+
 export function createBinanceRouter(): Router {
   const router = Router();
+  const proxyConcurrency = new ConcurrencyGuard(24, 8);
+  const archiveConcurrency = new ConcurrencyGuard(4, 2);
+
+  const marketLimiter = createRateLimitMiddleware({
+    name: 'binance-proxy',
+    windowMs: 60_000,
+    maxRequests: 240,
+    message: 'Binance market-data request rate limit exceeded. Please slow polling and retry shortly.',
+  });
+  const archiveLimiter = createRateLimitMiddleware({
+    name: 'binance-archive',
+    windowMs: 60_000,
+    maxRequests: 15,
+    message: 'Binance archive download rate limit exceeded. Please retry shortly.',
+  });
+
+  const acquireSlot = (req: Request, res: Response, guard: ConcurrencyGuard, label: string): (() => void) | null => {
+    const release = guard.tryAcquire(getClientIdentifier(req));
+    if (!release) {
+      res.status(429).json({ error: `Too many concurrent ${label} requests. Retry shortly.` });
+      return null;
+    }
+    return release;
+  };
+
+  router.use((req: Request, res: Response, next) => {
+    if (req.path === '/archive') {
+      archiveLimiter(req, res, next);
+      return;
+    }
+    marketLimiter(req, res, next);
+  });
 
   // 1. Dynamic Exchange Metadata (Spot, USD-M, COIN-M)
   router.get('/exchangeInfo', async (req: Request, res: Response) => {
@@ -115,6 +163,9 @@ export function createBinanceRouter(): Router {
       return;
     }
 
+    const release = acquireSlot(req, res, proxyConcurrency, 'exchangeInfo');
+    if (!release) return;
+
     const path =
       market === 'spot'
         ? '/api/v3/exchangeInfo'
@@ -123,7 +174,7 @@ export function createBinanceRouter(): Router {
           : '/dapi/v1/exchangeInfo';
 
     const ctrl = new AbortController();
-    req.on('close', () => ctrl.abort());
+    const unbind = bindClientDisconnect(res, ctrl);
 
     try {
       const { response, note } = await sharedRateLimiter.fetchWithGovernance(
@@ -185,6 +236,9 @@ export function createBinanceRouter(): Router {
       res.json({ market, symbols, cached: false });
     } catch (err) {
       sendProxyError(res, err);
+    } finally {
+      unbind();
+      release();
     }
   });
 
@@ -194,11 +248,15 @@ export function createBinanceRouter(): Router {
     const symbol = String(req.query.symbol || '').toUpperCase();
     const interval = String(req.query.interval || '');
     const limitRaw = Number(req.query.limit || 500);
-    const startTime = req.query.startTime ? Number(req.query.startTime) : undefined;
-    const endTime = req.query.endTime ? Number(req.query.endTime) : undefined;
+    const startTime = parseOptionalTimestamp(req.query.startTime);
+    const endTime = parseOptionalTimestamp(req.query.endTime);
 
     if (!market || !SYMBOL_RE.test(symbol) || !VALID_INTERVALS.has(interval)) {
       res.status(400).json({ error: 'Invalid market, symbol, or interval' });
+      return;
+    }
+    if (startTime === null || endTime === null || (startTime != null && endTime != null && startTime > endTime)) {
+      res.status(400).json({ error: 'Invalid startTime or endTime parameter' });
       return;
     }
     if (market !== 'spot' && interval === '1s') {
@@ -212,8 +270,8 @@ export function createBinanceRouter(): Router {
     const path =
       market === 'spot' ? '/api/v3/klines' : market === 'usdm' ? '/fapi/v1/klines' : '/dapi/v1/klines';
     const qs = new URLSearchParams({ symbol, interval, limit: String(limit) });
-    if (startTime != null && Number.isFinite(startTime)) qs.set('startTime', String(Math.floor(startTime)));
-    if (endTime != null && Number.isFinite(endTime)) qs.set('endTime', String(Math.floor(endTime)));
+    if (startTime != null) qs.set('startTime', String(startTime));
+    if (endTime != null) qs.set('endTime', String(endTime));
 
     const cacheKey = `k:${market}:${qs.toString()}`;
     if (endTime != null && endTime < Date.now() - 120_000) {
@@ -224,8 +282,11 @@ export function createBinanceRouter(): Router {
       }
     }
 
+    const release = acquireSlot(req, res, proxyConcurrency, 'klines');
+    if (!release) return;
+
     const ctrl = new AbortController();
-    req.on('close', () => ctrl.abort());
+    const unbind = bindClientDisconnect(res, ctrl);
 
     try {
       const { response, note } = await sharedRateLimiter.fetchWithGovernance(
@@ -246,6 +307,9 @@ export function createBinanceRouter(): Router {
       res.json({ market, symbol, interval, klines, cached: false });
     } catch (err) {
       sendProxyError(res, err);
+    } finally {
+      unbind();
+      release();
     }
   });
 
@@ -256,28 +320,34 @@ export function createBinanceRouter(): Router {
     const contractType = String(req.query.contractType || '').toUpperCase();
     const interval = String(req.query.interval || '');
     const limitRaw = Number(req.query.limit || 500);
-    const startTime = req.query.startTime ? Number(req.query.startTime) : undefined;
-    const endTime = req.query.endTime ? Number(req.query.endTime) : undefined;
+    const startTime = parseOptionalTimestamp(req.query.startTime);
+    const endTime = parseOptionalTimestamp(req.query.endTime);
 
     if (
       (market !== 'usdm' && market !== 'coinm') ||
       !SYMBOL_RE.test(pair) ||
       !VALID_CONTRACT_TYPES.has(contractType) ||
       !VALID_INTERVALS.has(interval) ||
-      interval === '1s'
+      interval === '1s' ||
+      startTime === null ||
+      endTime === null ||
+      (startTime != null && endTime != null && startTime > endTime)
     ) {
       res.status(400).json({ error: 'Invalid continuousKlines parameters' });
       return;
     }
 
+    const release = acquireSlot(req, res, proxyConcurrency, 'continuousKlines');
+    if (!release) return;
+
     const limit = Math.max(1, Math.min(1500, Math.floor(Number.isFinite(limitRaw) ? limitRaw : 500)));
     const path = market === 'usdm' ? '/fapi/v1/continuousKlines' : '/dapi/v1/continuousKlines';
     const qs = new URLSearchParams({ pair, contractType, interval, limit: String(limit) });
-    if (startTime != null && Number.isFinite(startTime)) qs.set('startTime', String(Math.floor(startTime)));
-    if (endTime != null && Number.isFinite(endTime)) qs.set('endTime', String(Math.floor(endTime)));
+    if (startTime != null) qs.set('startTime', String(startTime));
+    if (endTime != null) qs.set('endTime', String(endTime));
 
     const ctrl = new AbortController();
-    req.on('close', () => ctrl.abort());
+    const unbind = bindClientDisconnect(res, ctrl);
 
     try {
       const { response, note } = await sharedRateLimiter.fetchWithGovernance(
@@ -295,6 +365,9 @@ export function createBinanceRouter(): Router {
       res.json({ market, pair, contractType, interval, klines });
     } catch (err) {
       sendProxyError(res, err);
+    } finally {
+      unbind();
+      release();
     }
   });
 
@@ -306,12 +379,14 @@ export function createBinanceRouter(): Router {
     const interval = String(req.query.interval || '');
     const period = String(req.query.period || '');
 
-    const validPeriod =
-      (cadence === 'daily' && /^\d{4}-\d{2}-\d{2}$/.test(period)) ||
-      (cadence === 'monthly' && /^\d{4}-\d{2}$/.test(period));
+    const validPeriod = isValidArchivePeriod(cadence, period);
 
     if (!market || !SYMBOL_RE.test(symbol) || !VALID_INTERVALS.has(interval) || !validPeriod) {
       res.status(400).json({ error: 'Invalid Binance archive request parameters' });
+      return;
+    }
+    if (market !== 'spot' && interval === '1s') {
+      res.status(400).json({ error: '1s archives are only supported on Binance Spot' });
       return;
     }
 
@@ -322,9 +397,12 @@ export function createBinanceRouter(): Router {
       return;
     }
 
+    const release = acquireSlot(req, res, archiveConcurrency, 'archive');
+    if (!release) return;
+
     const zipUrl = buildBinanceVisionArchiveUrl({ market, cadence, symbol, interval, period });
     const ctrl = new AbortController();
-    req.on('close', () => ctrl.abort());
+    const unbind = bindClientDisconnect(res, ctrl);
 
     try {
       const { response } = await sharedRateLimiter.fetchWithGovernance('vision', zipUrl, {
@@ -342,7 +420,9 @@ export function createBinanceRouter(): Router {
         return;
       }
 
-      const zipBuf = Buffer.from(await response.arrayBuffer());
+      const zipBuf = await readResponseBufferWithLimit(response, MAX_COMPRESSED_BYTES, ctrl.signal, () =>
+        ctrl.abort()
+      );
 
       // Optional SHA-256 checksum verification when .CHECKSUM exists
       let checksumVerified = false;
@@ -353,7 +433,8 @@ export function createBinanceRouter(): Router {
           signal: ctrl.signal,
         });
         if (chkRes.response.ok) {
-          const chkText = await chkRes.response.text();
+          const chkBuf = await readResponseBufferWithLimit(chkRes.response, 64 * 1024, ctrl.signal);
+          const chkText = chkBuf.toString('utf8');
           if (!verifySha256Checksum(zipBuf, chkText)) {
             res.status(502).json({ error: 'Binance archive SHA-256 checksum verification failed' });
             return;
@@ -376,6 +457,9 @@ export function createBinanceRouter(): Router {
       res.json({ market, symbol, interval, period, csvText, checksumVerified, cached: false });
     } catch (err) {
       sendProxyError(res, err);
+    } finally {
+      unbind();
+      release();
     }
   });
 
@@ -383,16 +467,20 @@ export function createBinanceRouter(): Router {
   router.get('/depth', async (req: Request, res: Response) => {
     const market = parseMarket(req.query.market);
     const symbol = String(req.query.symbol || '').toUpperCase();
-    const lim = Math.max(5, Math.min(50, Number(req.query.limit || 20)));
+    const limRaw = Number(req.query.limit || 20);
+    const lim = Math.max(5, Math.min(50, Math.floor(Number.isFinite(limRaw) ? limRaw : 20)));
     if (!market || !SYMBOL_RE.test(symbol)) {
       res.status(400).json({ error: 'Invalid market or symbol for depth' });
       return;
     }
 
+    const release = acquireSlot(req, res, proxyConcurrency, 'depth');
+    if (!release) return;
+
     const path =
       market === 'spot' ? '/api/v3/depth' : market === 'usdm' ? '/fapi/v1/depth' : '/dapi/v1/depth';
     const ctrl = new AbortController();
-    req.on('close', () => ctrl.abort());
+    const unbind = bindClientDisconnect(res, ctrl);
 
     try {
       const { response } = await sharedRateLimiter.fetchWithGovernance(
@@ -408,6 +496,9 @@ export function createBinanceRouter(): Router {
       res.json(data);
     } catch (err) {
       sendProxyError(res, err);
+    } finally {
+      unbind();
+      release();
     }
   });
 
@@ -415,16 +506,20 @@ export function createBinanceRouter(): Router {
   router.get('/trades', async (req: Request, res: Response) => {
     const market = parseMarket(req.query.market);
     const symbol = String(req.query.symbol || '').toUpperCase();
-    const lim = Math.max(5, Math.min(50, Number(req.query.limit || 25)));
+    const limRaw = Number(req.query.limit || 25);
+    const lim = Math.max(5, Math.min(50, Math.floor(Number.isFinite(limRaw) ? limRaw : 25)));
     if (!market || !SYMBOL_RE.test(symbol)) {
       res.status(400).json({ error: 'Invalid market or symbol for trades' });
       return;
     }
 
+    const release = acquireSlot(req, res, proxyConcurrency, 'trades');
+    if (!release) return;
+
     const path =
       market === 'spot' ? '/api/v3/aggTrades' : market === 'usdm' ? '/fapi/v1/aggTrades' : '/dapi/v1/aggTrades';
     const ctrl = new AbortController();
-    req.on('close', () => ctrl.abort());
+    const unbind = bindClientDisconnect(res, ctrl);
 
     try {
       const { response } = await sharedRateLimiter.fetchWithGovernance(
@@ -440,6 +535,9 @@ export function createBinanceRouter(): Router {
       res.json({ market, symbol, trades });
     } catch (err) {
       sendProxyError(res, err);
+    } finally {
+      unbind();
+      release();
     }
   });
 
@@ -457,6 +555,9 @@ export function createBinanceRouter(): Router {
       return;
     }
 
+    const release = acquireSlot(req, res, proxyConcurrency, 'tickers');
+    if (!release) return;
+
     const endpoint =
       market === 'spot'
         ? '/api/v3/ticker/24hr'
@@ -465,7 +566,7 @@ export function createBinanceRouter(): Router {
           : '/dapi/v1/ticker/24hr';
 
     const ctrl = new AbortController();
-    req.on('close', () => ctrl.abort());
+    const unbind = bindClientDisconnect(res, ctrl);
 
     try {
       const { response, note } = await sharedRateLimiter.fetchWithGovernance(
@@ -514,6 +615,9 @@ export function createBinanceRouter(): Router {
       res.json({ market, updatedAt, tickers, cached: false });
     } catch (err) {
       sendProxyError(res, err);
+    } finally {
+      unbind();
+      release();
     }
   });
 

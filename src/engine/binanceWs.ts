@@ -29,6 +29,13 @@ export interface BinanceWsEnvelope {
   data?: BinanceWsEnvelope;
 }
 
+function parseOptionalWsNumber(raw: unknown): number | null {
+  if (raw == null) return null;
+  if (typeof raw === 'string' && raw.trim() === '') return null;
+  const n = Number(raw);
+  return Number.isFinite(n) ? n : null;
+}
+
 export function normalizeWsKline(
   envelope: BinanceWsEnvelope,
   marketType: BinanceMarket,
@@ -44,19 +51,21 @@ export function normalizeWsKline(
   const l = Number(k.l);
   const c = Number(k.c);
   const colV = Number(k.v);
-  const colQ = Number(k.q);
-  const colTakerV = Number(k.V);
-  const colTakerQ = Number(k.Q);
+  const colQ = parseOptionalWsNumber(k.q);
+  const colTakerV = parseOptionalWsNumber(k.V);
+  const colTakerQ = parseOptionalWsNumber(k.Q);
 
   if (![o, h, l, c, colV].every((n) => Number.isFinite(n))) return null;
 
   if (marketType === 'coinm') {
     const contractVolume = colV;
-    const baseAssetVolume = Number.isFinite(colQ) ? colQ : null;
-    const takerBuyContractVolume = Number.isFinite(colTakerV) ? colTakerV : null;
-    const takerBuyBaseVolume = Number.isFinite(colTakerQ) ? colTakerQ : null;
-    const buyVol = takerBuyContractVolume ?? 0;
-    const sellVol = Math.max(0, contractVolume - buyVol);
+    const baseAssetVolume = colQ;
+    const takerBuyContractVolume = colTakerV != null && colTakerV >= 0 ? colTakerV : null;
+    const takerBuyBaseVolume = colTakerQ != null && colTakerQ >= 0 ? colTakerQ : null;
+    const hasVerifiedTakerDelta = takerBuyContractVolume != null && contractVolume >= 0;
+    const buyVol = hasVerifiedTakerDelta ? takerBuyContractVolume! : 0;
+    const sellVol = hasVerifiedTakerDelta ? Math.max(0, contractVolume - buyVol) : 0;
+    const delta = hasVerifiedTakerDelta ? buyVol - sellVol : 0;
 
     return {
       t: k.t,
@@ -71,14 +80,17 @@ export function normalizeWsKline(
       v: contractVolume,
       buyVol,
       sellVol,
-      delta: buyVol - sellVol,
+      delta,
       contractVolume,
       baseAssetVolume,
       quoteAssetVolume: null,
-      numberOfTrades: Number.isFinite(k.n) ? k.n : null,
+      numberOfTrades: parseOptionalWsNumber(k.n),
       takerBuyContractVolume,
       takerBuyBaseVolume,
       takerBuyQuoteVolume: null,
+      volumeClass: 'ACTUAL_EXCHANGE_CONTRACT',
+      hasVerifiedTakerDelta,
+      deltaProvenance: hasVerifiedTakerDelta ? 'EXCHANGE_TAKER_CONTRACT' : 'UNAVAILABLE',
       marketType,
       seriesType,
       contractType,
@@ -91,11 +103,13 @@ export function normalizeWsKline(
   }
 
   const baseAssetVolume = colV;
-  const quoteAssetVolume = Number.isFinite(colQ) ? colQ : null;
-  const takerBuyBaseVolume = Number.isFinite(colTakerV) ? colTakerV : null;
-  const takerBuyQuoteVolume = Number.isFinite(colTakerQ) ? colTakerQ : null;
-  const buyVol = takerBuyBaseVolume ?? 0;
-  const sellVol = Math.max(0, baseAssetVolume - buyVol);
+  const quoteAssetVolume = colQ;
+  const takerBuyBaseVolume = colTakerV != null && colTakerV >= 0 ? colTakerV : null;
+  const takerBuyQuoteVolume = colTakerQ != null && colTakerQ >= 0 ? colTakerQ : null;
+  const hasVerifiedTakerDelta = takerBuyBaseVolume != null && baseAssetVolume >= 0;
+  const buyVol = hasVerifiedTakerDelta ? takerBuyBaseVolume! : 0;
+  const sellVol = hasVerifiedTakerDelta ? Math.max(0, baseAssetVolume - buyVol) : 0;
+  const delta = hasVerifiedTakerDelta ? buyVol - sellVol : 0;
 
   return {
     t: k.t,
@@ -110,14 +124,17 @@ export function normalizeWsKline(
     v: baseAssetVolume,
     buyVol,
     sellVol,
-    delta: buyVol - sellVol,
+    delta,
     contractVolume: null,
     baseAssetVolume,
     quoteAssetVolume,
-    numberOfTrades: Number.isFinite(k.n) ? k.n : null,
+    numberOfTrades: parseOptionalWsNumber(k.n),
     takerBuyBaseVolume,
     takerBuyQuoteVolume,
     takerBuyContractVolume: null,
+    volumeClass: 'ACTUAL_EXCHANGE_BASE',
+    hasVerifiedTakerDelta,
+    deltaProvenance: hasVerifiedTakerDelta ? 'EXCHANGE_TAKER_BASE' : 'UNAVAILABLE',
     marketType,
     seriesType,
     contractType,

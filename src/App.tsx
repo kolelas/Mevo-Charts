@@ -9,7 +9,7 @@ import { RightDock } from './components/RightDock';
 import { SubBar } from './components/SubBar';
 import { SymbolSelectorModal } from './components/SymbolSelectorModal';
 import { TopBar } from './components/TopBar';
-import { IND_CATALOG } from './engine/indicators';
+import { calcRSI, calcSessionVWAP, IND_CATALOG } from './engine/indicators';
 import {
   DEFAULT_BINANCE_SYMBOLS,
   feedModeToMarketType,
@@ -157,11 +157,23 @@ export default function App() {
     speed: 400,
   });
 
-  const [alerts, setAlerts] = useState<AlertItem[]>([
-    { id: 1, sym: 'BTCUSDT', cond: 'VWAP Cross', val: 95000, status: 'WATCHING', note: 'Intraday UTC VWAP reclaim check', ts: '21:10:04' },
-    { id: 2, sym: 'ETHUSDT', cond: 'RSI Above', val: 68, status: 'TRIGGERED', note: 'Momentum expansion', ts: '20:42:19' },
-    { id: 3, sym: 'SOLUSDT', cond: 'Price Below', val: 140, status: 'WATCHING', note: 'Range support test', ts: '19:55:31' },
-  ]);
+  const [alerts, setAlerts] = useState<AlertItem[]>(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem('mevo_alerts_v2') || 'null');
+      if (Array.isArray(saved)) return saved;
+    } catch {
+      // ignore
+    }
+    return [];
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('mevo_alerts_v2', JSON.stringify(alerts));
+    } catch {
+      // ignore
+    }
+  }, [alerts]);
 
   const [paperTrades, setPaperTrades] = useState<PaperTrade[]>([
     { id: 1, sym: 'BTCUSDT', side: 'LONG', qty: 0.25, entry: 94200, note: 'Sim breakout retest (Paper)', ts: '18:22' },
@@ -233,9 +245,32 @@ export default function App() {
     .join('|');
 
   useEffect(() => {
-    if (feedMode === 'synthetic' || feedMode === 'disconnected') return;
-    charts.slice(0, layout).forEach((c) => {
+    if (feedMode === 'synthetic' || feedMode === 'disconnected') {
+      adapter.reconcileSubscriptions([]);
+      return;
+    }
+    const visibleCharts = charts.slice(0, layout);
+    const required: Array<{
+      symbol: string;
+      tf: Timeframe;
+      marketType?: MarketType;
+      seriesType?: 'kline' | 'continuous';
+      contractType?: 'PERPETUAL' | 'CURRENT_QUARTER' | 'NEXT_QUARTER';
+      pair?: string;
+      includeArchive?: boolean;
+    }> = [];
+
+    visibleCharts.forEach((c) => {
       if (c.marketType === 'synthetic' || c.marketType === 'csv') return;
+      required.push({
+        symbol: c.symbol,
+        tf: c.tf,
+        marketType: c.marketType,
+        seriesType: c.seriesType,
+        contractType: c.contractType,
+        pair: c.pair,
+        includeArchive: true,
+      });
       void adapter.ensureSeriesLoaded({
         symbol: c.symbol,
         tf: c.tf,
@@ -246,6 +281,13 @@ export default function App() {
         includeArchive: true,
       });
       if (c.compareSym) {
+        required.push({
+          symbol: c.compareSym,
+          tf: c.tf,
+          marketType: c.marketType,
+          seriesType: 'kline',
+          includeArchive: false,
+        });
         void adapter.ensureSeriesLoaded({
           symbol: c.compareSym,
           tf: c.tf,
@@ -255,6 +297,8 @@ export default function App() {
         });
       }
     });
+
+    adapter.reconcileSubscriptions(required);
   }, [adapter, feedMode, visibleSeriesSignature, layout]);
 
   const getDisplayBars = useCallback(
@@ -314,6 +358,58 @@ export default function App() {
     }, replay.speed);
     return () => window.clearInterval(timer);
   }, [replay.active, replay.playing, replay.speed, totalReplayBars, showToast]);
+
+  // Real live alert evaluator against active WebSocket bars & 24h exchange tickers
+  useEffect(() => {
+    if (!alerts.some((a) => a.status === 'WATCHING')) return;
+    const effMkt = adapter.getEffectiveMarket(activeChart.marketType);
+    const activeCloses = activeBars.map((b) => b.c);
+    const activeRsi = activeCloses.length > 15 ? calcRSI(activeCloses, 14) : [];
+    const lastRsi = activeRsi[activeRsi.length - 1] ?? null;
+    const vwapRes = activeBars.length >= 2 ? calcSessionVWAP(activeBars) : null;
+    const lastBar = activeBars[activeBars.length - 1];
+    const prevBar = activeBars[activeBars.length - 2];
+
+    const triggeredNames: string[] = [];
+    setAlerts((prev) => {
+      let changed = false;
+      const next = prev.map((a) => {
+        if (a.status !== 'WATCHING') return a;
+        const isActiveSym = a.sym.toUpperCase() === activeChart.symbol.toUpperCase();
+        const livePx = isActiveSym
+          ? lastBar?.c
+          : adapter.getBars(a.sym, activeChart.tf, 60, effMkt).slice(-1)[0]?.c ??
+            adapter.getTicker24h(effMkt, a.sym)?.lastPrice;
+
+        let hit = false;
+        if (a.cond === 'Price Above' && livePx != null && livePx >= a.val) hit = true;
+        else if (a.cond === 'Price Below' && livePx != null && livePx <= a.val) hit = true;
+        else if (a.cond === 'RSI Above' && isActiveSym && lastRsi != null && lastRsi >= a.val) hit = true;
+        else if (a.cond === 'RSI Below' && isActiveSym && lastRsi != null && lastRsi <= a.val) hit = true;
+        else if (a.cond === 'VWAP Cross' && isActiveSym && vwapRes && lastBar && prevBar) {
+          const prevV = vwapRes.vwap[vwapRes.vwap.length - 2];
+          const curV = vwapRes.vwap[vwapRes.vwap.length - 1];
+          if ((prevBar.c < prevV && lastBar.c >= curV) || (prevBar.c > prevV && lastBar.c <= curV)) {
+            hit = true;
+          }
+        }
+
+        if (!hit) return a;
+        changed = true;
+        triggeredNames.push(`${a.sym} ${a.cond} ${a.val}`);
+        return {
+          ...a,
+          status: 'TRIGGERED' as const,
+          ts: new Date().toISOString().slice(11, 19),
+        };
+      });
+      return changed ? next : prev;
+    });
+
+    if (triggeredNames.length > 0) {
+      showToast(`Alert Triggered: ${triggeredNames[0]}`);
+    }
+  }, [dataRevision, activeBars, activeChart.symbol, activeChart.tf, activeChart.marketType, adapter, alerts.length, showToast]);
 
   // Panel resizers
   const dragModeRef = useRef<'right' | 'bottom' | null>(null);
@@ -473,17 +569,18 @@ export default function App() {
     const targetMkt = marketOverride || activeChart.marketType || feedModeToMarketType(feedMode);
     const metaMatch = adapter.resolveSymbolMeta(sym, targetMkt);
     setCharts((prev) =>
-      prev.map((c, i) =>
-        sync.symbol || i === safeFocusedIdx
-          ? {
-              ...c,
-              symbol: sym,
-              pair: metaMatch?.pair || sym.replace(/_PERP$|_\d+$/, ''),
-              marketType: targetMkt,
-              offset: 0,
-            }
-          : c
-      )
+      prev.map((c, i) => {
+        if (!sync.symbol && i !== safeFocusedIdx) return c;
+        const safeTf = isTimeframeSupportedOnMarket(c.tf, targetMkt) ? c.tf : '1m';
+        return {
+          ...c,
+          symbol: sym,
+          pair: metaMatch?.pair || sym.replace(/_PERP$|_\d+$/, ''),
+          marketType: targetMkt,
+          tf: safeTf,
+          offset: 0,
+        };
+      })
     );
   };
 
@@ -549,11 +646,21 @@ export default function App() {
     setCharts((prev) => prev.map((c, i) => (i === safeFocusedIdx ? { ...c, type } : c)));
   };
 
-  const handlePanZoom = useCallback((idx: number, updates: Partial<ChartConfig>, applySyncRange = false) => {
-    setCharts((prev) =>
-      prev.map((c, i) => (applySyncRange || i === idx ? { ...c, ...updates } : c))
-    );
-  }, []);
+  const handlePanZoom = useCallback(
+    (idx: number, updates: Partial<ChartConfig>, applySyncRange = false) => {
+      setCharts((prev) =>
+        prev.map((c, i) => {
+          if (!applySyncRange && i !== idx) return c;
+          if (updates.offset != null && applySyncRange && i !== idx) {
+            const maxOff = Math.max(0, getDisplayBars(c).length - 15);
+            return { ...c, ...updates, offset: Math.max(0, Math.min(maxOff, updates.offset)) };
+          }
+          return { ...c, ...updates };
+        })
+      );
+    },
+    [getDisplayBars]
+  );
 
   const handleHoverBarChange = useCallback((idx: number, barIdx: number | null, hoverY: number | null) => {
     setCharts((prev) =>
@@ -822,13 +929,25 @@ export default function App() {
             });
           }}
           onUndoDraw={() =>
-            setCharts((prev) =>
-              prev.map((c, i) => (i === safeFocusedIdx ? { ...c, drawings: c.drawings.slice(0, -1) } : c))
-            )
+            setCharts((prev) => {
+              const target = prev[safeFocusedIdx];
+              const lastId = target?.drawings[target.drawings.length - 1]?.id;
+              return prev.map((c, i) => {
+                if (sync.drawings && target && c.symbol === target.symbol && lastId != null) {
+                  return { ...c, drawings: c.drawings.filter((d) => d.id !== lastId) };
+                }
+                return i === safeFocusedIdx ? { ...c, drawings: c.drawings.slice(0, -1) } : c;
+              });
+            })
           }
           onClearDraw={() => {
-            setCharts((prev) => prev.map((c, i) => (i === safeFocusedIdx ? { ...c, drawings: [] } : c)));
-            showToast('Cleared drawings on active chart');
+            setCharts((prev) => {
+              const targetSym = prev[safeFocusedIdx]?.symbol;
+              return prev.map((c, i) =>
+                sync.drawings ? (c.symbol === targetSym ? { ...c, drawings: [] } : c) : i === safeFocusedIdx ? { ...c, drawings: [] } : c
+              );
+            });
+            showToast(sync.drawings ? 'Cleared drawings on synced charts' : 'Cleared drawings on active chart');
           }}
           onSnapshot={handleSnapshot}
         />
@@ -940,27 +1059,40 @@ export default function App() {
           onTabChange={setRightTab}
           onSelectSymbol={(sym) => handleSymbolChange(sym)}
           onDeleteDrawing={(drawIdx) =>
-            setCharts((prev) =>
-              prev.map((c, i) =>
-                i === safeFocusedIdx
+            setCharts((prev) => {
+              const target = prev[safeFocusedIdx];
+              const drawId = target?.drawings[drawIdx]?.id;
+              return prev.map((c, i) => {
+                if (sync.drawings && target && c.symbol === target.symbol && drawId != null) {
+                  return { ...c, drawings: c.drawings.filter((d) => d.id !== drawId) };
+                }
+                return i === safeFocusedIdx
                   ? { ...c, drawings: c.drawings.filter((_, di) => di !== drawIdx) }
-                  : c
-              )
-            )
+                  : c;
+              });
+            })
           }
           onEditDrawingText={(drawIdx, newText) =>
-            setCharts((prev) =>
-              prev.map((c, i) =>
-                i === safeFocusedIdx
+            setCharts((prev) => {
+              const target = prev[safeFocusedIdx];
+              const drawId = target?.drawings[drawIdx]?.id;
+              return prev.map((c, i) => {
+                if (sync.drawings && target && c.symbol === target.symbol && drawId != null) {
+                  return {
+                    ...c,
+                    drawings: c.drawings.map((d) => (d.id === drawId ? { ...d, text: newText } : d)),
+                  };
+                }
+                return i === safeFocusedIdx
                   ? {
                       ...c,
                       drawings: c.drawings.map((d, di) =>
                         di === drawIdx ? { ...d, text: newText } : d
                       ),
                     }
-                  : c
-              )
-            )
+                  : c;
+              });
+            })
           }
           onAddPaperTrade={(side, qty, note) => {
             const curPx = activeBars[activeBars.length - 1]?.c;

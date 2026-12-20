@@ -69,8 +69,26 @@ export function analyzeMarketStructure(
   let bias: 'BULLISH' | 'BEARISH' | null = null;
   const brokenSwingIndices = new Set<number>();
 
+  // Pre-confirmation breach detection: if any closed bar in (sw.index, sw.index + pivotRadius]
+  // already closed strictly beyond the swing level before confirmation completed, mark it
+  // pre-broken so a later candle never emits a delayed/stale fresh BOS or CHoCH.
+  for (const sw of swings) {
+    const confirmIdx = sw.index + pivotRadius;
+    for (let k = sw.index + 1; k <= Math.min(confirmIdx, closedEnd - 1); k++) {
+      if (sw.kind === 'HIGH' && bars[k].c > sw.price) {
+        brokenSwingIndices.add(sw.index);
+        break;
+      }
+      if (sw.kind === 'LOW' && bars[k].c < sw.price) {
+        brokenSwingIndices.add(sw.index);
+        break;
+      }
+    }
+  }
+
   for (let i = pivotRadius * 2; i < closedEnd; i++) {
     const bar = bars[i];
+    const prevBar = bars[i - 1];
     // Find latest confirmed swing prior to i - pivotRadius (strictly causal)
     let latestSH: SwingPoint | null = null;
     let latestSL: SwingPoint | null = null;
@@ -81,7 +99,12 @@ export function analyzeMarketStructure(
       if (latestSH && latestSL) break;
     }
 
-    if (latestSH && !brokenSwingIndices.has(latestSH.index) && bar.c > latestSH.price) {
+    if (
+      latestSH &&
+      !brokenSwingIndices.has(latestSH.index) &&
+      prevBar.c <= latestSH.price &&
+      bar.c > latestSH.price
+    ) {
       brokenSwingIndices.add(latestSH.index);
       const isShift = bias === 'BEARISH';
       const evType: StructureEvent['type'] = isShift ? 'CHoCH' : 'BOS';
@@ -92,7 +115,7 @@ export function analyzeMarketStructure(
         direction: 'BULLISH',
         level: latestSH.price,
         brokenSwingIndex: latestSH.index,
-        evidence: `Close ${bar.c.toFixed(4)} broke confirmed swing high ${latestSH.price.toFixed(4)} (bar #${latestSH.index})`,
+        evidence: `Close ${bar.c.toFixed(4)} crossed above confirmed swing high ${latestSH.price.toFixed(4)} (prev close ${prevBar.c.toFixed(4)}, swing bar #${latestSH.index})`,
       });
       if (isShift) {
         events.push({
@@ -106,8 +129,13 @@ export function analyzeMarketStructure(
         });
       }
       bias = 'BULLISH';
-    } else if (latestSH && bar.h > latestSH.price && bar.c < latestSH.price) {
-      // Wick sweep / False breakout above swing high
+    } else if (
+      latestSH &&
+      !brokenSwingIndices.has(latestSH.index) &&
+      bar.h > latestSH.price &&
+      bar.c < latestSH.price
+    ) {
+      // Wick sweep / False breakout above unbroken swing high
       if (!events.some((e) => e.brokenSwingIndex === latestSH!.index && e.type === 'FALSE_BREAKOUT' && Math.abs(e.index - i) < 4)) {
         events.push({
           index: i,
@@ -121,7 +149,12 @@ export function analyzeMarketStructure(
       }
     }
 
-    if (latestSL && !brokenSwingIndices.has(latestSL.index) && bar.c < latestSL.price) {
+    if (
+      latestSL &&
+      !brokenSwingIndices.has(latestSL.index) &&
+      prevBar.c >= latestSL.price &&
+      bar.c < latestSL.price
+    ) {
       brokenSwingIndices.add(latestSL.index);
       const isShift = bias === 'BULLISH';
       const evType: StructureEvent['type'] = isShift ? 'CHoCH' : 'BOS';
@@ -132,7 +165,7 @@ export function analyzeMarketStructure(
         direction: 'BEARISH',
         level: latestSL.price,
         brokenSwingIndex: latestSL.index,
-        evidence: `Close ${bar.c.toFixed(4)} broke confirmed swing low ${latestSL.price.toFixed(4)} (bar #${latestSL.index})`,
+        evidence: `Close ${bar.c.toFixed(4)} crossed below confirmed swing low ${latestSL.price.toFixed(4)} (prev close ${prevBar.c.toFixed(4)}, swing bar #${latestSL.index})`,
       });
       if (isShift) {
         events.push({
@@ -146,7 +179,12 @@ export function analyzeMarketStructure(
         });
       }
       bias = 'BEARISH';
-    } else if (latestSL && bar.l < latestSL.price && bar.c > latestSL.price) {
+    } else if (
+      latestSL &&
+      !brokenSwingIndices.has(latestSL.index) &&
+      bar.l < latestSL.price &&
+      bar.c > latestSL.price
+    ) {
       if (!events.some((e) => e.brokenSwingIndex === latestSL!.index && e.type === 'FALSE_BREAKOUT' && Math.abs(e.index - i) < 4)) {
         events.push({
           index: i,

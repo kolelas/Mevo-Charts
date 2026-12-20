@@ -101,7 +101,31 @@ export function runQuantAnalysis(params: {
   if (structure.mtfConfluence) structFindings.push(`MTF Alignment: ${structure.mtfConfluence}`);
 
   // Specialist 3: Order Flow & Volume
-  const cvd20 = bars.slice(-20).reduce((s, b) => s + (b.delta || 0), 0);
+  const recent20 = bars.slice(-20);
+  const allRecent20VerifiedTaker =
+    recent20.length > 0 &&
+    recent20.every((b) => {
+      if (b.hasVerifiedTakerDelta === true) return true;
+      if (b.hasVerifiedTakerDelta === false) return false;
+      return (
+        b.marketType !== 'synthetic' &&
+        b.marketType !== 'csv' &&
+        (b.takerBuyBaseVolume != null || b.takerBuyContractVolume != null)
+      );
+    });
+  const cvdProvenance = !recent20.length
+    ? 'UNAVAILABLE'
+    : allRecent20VerifiedTaker
+      ? recent20[recent20.length - 1].deltaProvenance ||
+        (marketType === 'coinm' ? 'EXCHANGE_TAKER_CONTRACT' : 'EXCHANGE_TAKER_BASE')
+      : recent20.some((b) => b.deltaProvenance === 'SYNTHETIC')
+        ? 'SYNTHETIC'
+        : recent20.some((b) => b.deltaProvenance === 'ESTIMATED')
+          ? 'ESTIMATED'
+          : 'UNAVAILABLE';
+  const cvd20: number | null = allRecent20VerifiedTaker
+    ? recent20.reduce((s, b) => s + (b.delta || 0), 0)
+    : null;
   const flowFindings: string[] = [];
   if (!bars.length) {
     flowFindings.push('Order flow metrics unavailable without OHLCV data.');
@@ -116,12 +140,20 @@ export function runQuantAnalysis(params: {
     }
     if (tpoProfile) {
       flowFindings.push(
-        `CME TPO Market Profile: POC=${tpoProfile.tpoPoc.toFixed(4)}, IB=[${tpoProfile.ibLow.toFixed(4)}..${tpoProfile.ibHigh.toFixed(4)}], RangeExt=${tpoProfile.rangeExtension}, AMT=${tpoProfile.amtState}, SinglePrints=${tpoProfile.singlePrintCount}.`
+        `Session TPO Market Profile (${tpoProfile.sessionLabel || '00:00 UTC'} · 30m brackets, ${tpoProfile.status || 'COMPLETE'}): POC=${tpoProfile.tpoPoc.toFixed(4)}, IB=[${tpoProfile.ibLow.toFixed(4)}..${tpoProfile.ibHigh.toFixed(4)}], RangeExt=${tpoProfile.rangeExtension}, AMT=${tpoProfile.amtState}, SinglePrints=${tpoProfile.singlePrintCount}.`
+      );
+    } else {
+      flowFindings.push('Session TPO Market Profile: UNAVAILABLE (requires ≤30m bars containing session-open IB brackets).');
+    }
+    if (cvd20 != null) {
+      flowFindings.push(
+        `20-bar Verified Taker Delta (${cvdProvenance})=${cvd20 >= 0 ? '+' : ''}${cvd20.toFixed(2)}. L2 DOM=${meta.hasL2 ? 'Live Snapshot Available' : 'UNAVAILABLE (not fabricated)'}.`
+      );
+    } else {
+      flowFindings.push(
+        `20-bar Taker Delta (CVD): ${cvdProvenance} (not verified exchange taker-buy volume; omitted to avoid misrepresentation). L2 DOM=${meta.hasL2 ? 'Live Snapshot Available' : 'UNAVAILABLE (not fabricated)'}.`
       );
     }
-    flowFindings.push(
-      `20-bar Taker Delta (CVD proxy)=${cvd20 >= 0 ? '+' : ''}${cvd20.toFixed(2)}. L2 DOM=${meta.hasL2 ? 'Live Snapshot Available' : 'UNAVAILABLE (not fabricated)'}.`
-    );
   }
 
   // Specialist 4: Indicator Engineering
@@ -137,7 +169,7 @@ export function runQuantAnalysis(params: {
   // Specialist 5: Strategy Research
   const stratFindings: string[] = backtest
     ? [
-        `Model: ${backtest.strategyName} (Next-bar-open + 13 bps round-trip friction).`,
+        `Mode: ${backtest.evaluationMode === 'walk-forward-optimization' ? 'IS-Only Walk-Forward Optimization' : 'Fixed-Parameter Walk-Forward Evaluation'} · ${backtest.strategyName} (Next-bar-open + ${((backtest.assumptions.commissionBpsPerSide + backtest.assumptions.slippageBpsPerSide) * 2 + backtest.assumptions.spreadBps)} bps round-trip friction).`,
         `OOS Metrics: ${backtest.outOfSample.trades} trades, Win=${backtest.outOfSample.winRatePct.toFixed(1)}%, Exp=${backtest.outOfSample.expectancyR.toFixed(2)}R, Net=${backtest.outOfSample.totalReturnPct.toFixed(2)}%, MaxDD=${backtest.outOfSample.maxDrawdownPct.toFixed(2)}%.`,
         `In-Sample Net=${backtest.inSample.totalReturnPct.toFixed(2)}% across ${backtest.walkForwardWindows.length} chronological TimeSeriesSplit folds.`,
         backtest.regimeComparison
@@ -170,7 +202,11 @@ export function runQuantAnalysis(params: {
     validationChallenges.push('CAUTION: Active series is SYNTHETIC DEMO DATA — findings do not reflect real exchange order flow.');
   }
   if (!meta.hasL2) {
-    validationChallenges.push('L2 Depth / Footprint clusters are unavailable on this view; order-flow inferences rely strictly on taker-buy bar volume.');
+    validationChallenges.push(
+      cvd20 != null
+        ? 'L2 Depth / Footprint clusters are unavailable on this view; order-flow inferences rely strictly on verified taker-buy bar volume.'
+        : `L2 Depth / Footprint clusters and verified taker-buy CVD are unavailable (${cvdProvenance}).`
+    );
   }
   if (bars.length < 100) {
     validationChallenges.push(`Sample size (${bars.length} bars) is small for regime or tail-risk conclusions.`);
@@ -213,9 +249,15 @@ export function runQuantAnalysis(params: {
     },
     {
       agent: 'Order Flow & Volume',
-      status: !bars.length ? 'INSUFFICIENT_DATA' : !meta.hasL2 ? 'CAUTION' : 'VERIFIED',
+      status: !bars.length ? 'INSUFFICIENT_DATA' : !meta.hasL2 || cvd20 == null ? 'CAUTION' : 'VERIFIED',
       findings: flowFindings,
-      metrics: { poc: volumeProfile?.poc ?? null, vah: volumeProfile?.vah ?? null, val: volumeProfile?.val ?? null, cvd20 },
+      metrics: {
+        poc: volumeProfile?.poc ?? null,
+        vah: volumeProfile?.vah ?? null,
+        val: volumeProfile?.val ?? null,
+        cvd20,
+        cvdProvenance,
+      },
     },
     {
       agent: 'Indicator Engineering',

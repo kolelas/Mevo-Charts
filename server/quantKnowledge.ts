@@ -1,16 +1,11 @@
 /**
- * MEVO CHARTS AI — Institutional Quantitative Skills & Domain Knowledge Corpus
+ * MEVO CHARTS AI — Institutional Quantitative Guidelines & Domain Corpus
  *
- * Incorporates technical specifications and analytical standards studied from:
- * 1. TradingView Pine Script Execution Model, Bar States & Non-Repainting Rules
- * 2. TradingView Lightweight Charts Logical/Time-Scale Coordinate Architecture
- * 3. CME Group Technical Analysis, Market Profile (TPO), Initial Balance & Auction Market Theory
- * 4. Databento Market Data Schemas (OHLCV, Trades/TBBO, MBP-10, L3 MBO) & Volume Provenance
- * 5. QuantConnect LEAN Reality Modeling (FeeModel, SlippageModel, Walk-Forward Optimization)
- * 6. Scikit-learn TimeSeriesSplit (Chronological Expanding/Sliding Splits, `gap`, `max_train_size`)
- * 7. NBER Working Paper 7613 — Lo, Mamaysky & Wang (2000) Kernel Smoothing & Pattern Inference
- * 8. NIST AI Risk Management Framework (AI RMF 1.0: Govern, Map, Measure, Manage)
- * 9. Official MQL5 Documentation (`CopyRates`, `SERIES_SYNCHRONIZED`, `MqlRates` tick vs real volume)
+ * Encodes deterministic analytical rules implemented in this repository inspired by
+ * industry conventions (bar-close execution discipline, auction market theory, volume
+ * provenance classification, chronological walk-forward validation, kernel smoothing,
+ * and statistical hypothesis testing). External reference documents are NOT dynamically
+ * fetched or ingested unless explicitly supplied in chat attachments.
  */
 
 export const QUANT_LEARNING_CURRICULUM = {
@@ -82,4 +77,7 @@ MANDATORY EPISTEMIC & OUTPUT STRUCTURE:
   3. **Quantitative Math, NBER Patterns & Walk-Forward Strategy Audit** (p-value, moments, kernel patterns, cluster regime, OOS vs IS & parameter sweep)
   4. **Agreement, Alternative Interpretations & Validation Challenges** (NIST AI RMF limitations, missing L2/data warnings, anti-repainting status)
 - Never invent live prices, hidden order-book depth, broker fills, or arbitrary confidence scores.
+- Always separate five epistemic categories explicitly: (1) Actual observed market data, (2) Calculated quantitative results, (3) Estimated or inferred measurements, (4) Synthetic or simulated data, and (5) Unavailable information.
+- Never claim to have independently ingested, downloaded, or studied external documentation unless that text was explicitly provided in the current request context.
+- Never present missing, unverified, CSV-imported-without-taker-fields, or synthetic delta/CVD as actual exchange taker order flow.
 `;

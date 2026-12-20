@@ -36,6 +36,13 @@ export function normalizeBinanceTimestamp(raw: string | number): {
   return { ms: Math.floor(num), unit: 'ms', raw: rawStr };
 }
 
+function parseOptionalFinite(raw: unknown): number | null {
+  if (raw == null) return null;
+  if (typeof raw === 'string' && raw.trim() === '') return null;
+  const n = Number(raw);
+  return Number.isFinite(n) ? n : null;
+}
+
 /**
  * Maps any 12-column Binance kline tuple (from REST or CSV archive) into normalized Bar model,
  * strictly separating Spot/USD-M base+quote volumes from COIN-M contract+base volumes.
@@ -58,10 +65,10 @@ export function normalizeBinanceKline(
   const l = Number(row[3]);
   const c = Number(row[4]);
   const col5 = Number(row[5]);
-  const col7 = Number(row[7]);
-  const trades = Number(row[8]);
-  const col9 = Number(row[9]);
-  const col10 = Number(row[10]);
+  const col7 = parseOptionalFinite(row[7]);
+  const trades = parseOptionalFinite(row[8]);
+  const col9 = parseOptionalFinite(row[9]);
+  const col10 = parseOptionalFinite(row[10]);
 
   if (![o, h, l, c, col5].every((n) => Number.isFinite(n))) return null;
 
@@ -69,11 +76,13 @@ export function normalizeBinanceKline(
 
   if (marketType === 'coinm') {
     const contractVolume = col5;
-    const baseAssetVolume = Number.isFinite(col7) ? col7 : null;
-    const takerBuyContractVolume = Number.isFinite(col9) ? col9 : null;
-    const takerBuyBaseVolume = Number.isFinite(col10) ? col10 : null;
-    const buyVol = takerBuyContractVolume ?? 0;
-    const sellVol = Math.max(0, contractVolume - buyVol);
+    const baseAssetVolume = col7;
+    const takerBuyContractVolume = col9 != null && col9 >= 0 ? col9 : null;
+    const takerBuyBaseVolume = col10 != null && col10 >= 0 ? col10 : null;
+    const hasVerifiedTakerDelta = takerBuyContractVolume != null && contractVolume >= 0;
+    const buyVol = hasVerifiedTakerDelta ? takerBuyContractVolume! : 0;
+    const sellVol = hasVerifiedTakerDelta ? Math.max(0, contractVolume - buyVol) : 0;
+    const delta = hasVerifiedTakerDelta ? buyVol - sellVol : 0;
 
     return {
       t: openTs.ms,
@@ -88,14 +97,17 @@ export function normalizeBinanceKline(
       v: contractVolume,
       buyVol,
       sellVol,
-      delta: buyVol - sellVol,
+      delta,
       contractVolume,
       baseAssetVolume,
       quoteAssetVolume: null,
-      numberOfTrades: Number.isFinite(trades) ? trades : null,
+      numberOfTrades: trades,
       takerBuyContractVolume,
       takerBuyBaseVolume,
       takerBuyQuoteVolume: null,
+      volumeClass: 'ACTUAL_EXCHANGE_CONTRACT',
+      hasVerifiedTakerDelta,
+      deltaProvenance: hasVerifiedTakerDelta ? 'EXCHANGE_TAKER_CONTRACT' : 'UNAVAILABLE',
       marketType,
       seriesType,
       contractType,
@@ -109,11 +121,13 @@ export function normalizeBinanceKline(
 
   // Spot & USD-M share base volume (col 5), quote volume (col 7), taker buy base (col 9), taker buy quote (col 10)
   const baseAssetVolume = col5;
-  const quoteAssetVolume = Number.isFinite(col7) ? col7 : null;
-  const takerBuyBaseVolume = Number.isFinite(col9) ? col9 : null;
-  const takerBuyQuoteVolume = Number.isFinite(col10) ? col10 : null;
-  const buyVol = takerBuyBaseVolume ?? 0;
-  const sellVol = Math.max(0, baseAssetVolume - buyVol);
+  const quoteAssetVolume = col7;
+  const takerBuyBaseVolume = col9 != null && col9 >= 0 ? col9 : null;
+  const takerBuyQuoteVolume = col10 != null && col10 >= 0 ? col10 : null;
+  const hasVerifiedTakerDelta = takerBuyBaseVolume != null && baseAssetVolume >= 0;
+  const buyVol = hasVerifiedTakerDelta ? takerBuyBaseVolume! : 0;
+  const sellVol = hasVerifiedTakerDelta ? Math.max(0, baseAssetVolume - buyVol) : 0;
+  const delta = hasVerifiedTakerDelta ? buyVol - sellVol : 0;
 
   return {
     t: openTs.ms,
@@ -128,14 +142,17 @@ export function normalizeBinanceKline(
     v: baseAssetVolume,
     buyVol,
     sellVol,
-    delta: buyVol - sellVol,
+    delta,
     contractVolume: null,
     baseAssetVolume,
     quoteAssetVolume,
-    numberOfTrades: Number.isFinite(trades) ? trades : null,
+    numberOfTrades: trades,
     takerBuyBaseVolume,
     takerBuyQuoteVolume,
     takerBuyContractVolume: null,
+    volumeClass: 'ACTUAL_EXCHANGE_BASE',
+    hasVerifiedTakerDelta,
+    deltaProvenance: hasVerifiedTakerDelta ? 'EXCHANGE_TAKER_BASE' : 'UNAVAILABLE',
     marketType,
     seriesType,
     contractType,

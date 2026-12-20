@@ -158,6 +158,33 @@ function sumNullable(a: number | null | undefined, b: number | null | undefined)
   return (a ?? 0) + (b ?? 0);
 }
 
+function expectedBarsInBucket(
+  bucketStart: number,
+  bucketEnd: number,
+  baseTf: Timeframe,
+  effectiveEndMs: number
+): number {
+  const windowEnd = Math.min(bucketEnd, effectiveEndMs);
+  if (windowEnd < bucketStart) return 0;
+
+  if (baseTf === '1mo') {
+    const startD = new Date(bucketStart);
+    const endD = new Date(windowEnd);
+    return (
+      (endD.getUTCFullYear() - startD.getUTCFullYear()) * 12 +
+      (endD.getUTCMonth() - startD.getUTCMonth()) +
+      1
+    );
+  }
+
+  if (baseTf === '1w') {
+    return Math.max(0, Math.floor((windowEnd - bucketStart) / TF_MS['1w']) + 1);
+  }
+
+  const baseStep = TF_MS[baseTf] || 60_000;
+  return Math.max(0, Math.floor((windowEnd - bucketStart + 1) / baseStep));
+}
+
 /**
  * Deterministic candle resampling engine.
  * Aggregates chronological base-timeframe candles into higher target-timeframe buckets.
@@ -212,7 +239,24 @@ export function resampleBars(
     let cVol: number | null = null;
     let bVol: number | null = null;
     let tbContract: number | null = null;
-    let hasMissingInternal = false;
+    let internalMissingCount = 0;
+    let childMissingCount = 0;
+    let hasChildMissing = false;
+
+    const firstVolClass = first.volumeClass;
+    let uniformVolClass = Boolean(firstVolClass);
+    const firstProv = first.deltaProvenance;
+    let uniformDeltaProv = Boolean(firstProv);
+    let allVerifiedTaker = items.every((x) => {
+      if (x.hasVerifiedTakerDelta === true) return true;
+      if (x.hasVerifiedTakerDelta === false) return false;
+      // Backwards compatibility for legacy constructed fixtures with explicit taker-buy fields
+      return (
+        x.marketType !== 'synthetic' &&
+        x.marketType !== 'csv' &&
+        (x.takerBuyBaseVolume != null || x.takerBuyContractVolume != null)
+      );
+    });
 
     for (let j = 0; j < items.length; j++) {
       const b = items[j];
@@ -229,27 +273,90 @@ export function resampleBars(
       bVol = sumNullable(bVol, b.baseAssetVolume);
       tbContract = sumNullable(tbContract, b.takerBuyContractVolume);
 
-      if (j > 0 && baseTf !== '1mo') {
-        const diff = b.t - items[j - 1].t;
-        if (diff > baseStep * 1.5) {
-          hasMissingInternal = true;
+      if (b.volumeClass !== firstVolClass) uniformVolClass = false;
+      if (b.deltaProvenance !== firstProv) uniformDeltaProv = false;
+      if (b.hasMissingBaseBars) {
+        hasChildMissing = true;
+        childMissingCount += b.missingBaseBarCount ?? 0;
+      }
+
+      if (j > 0) {
+        if (baseTf === '1mo') {
+          const prevD = new Date(items[j - 1].t);
+          const curD = new Date(b.t);
+          const monthDiff =
+            (curD.getUTCFullYear() - prevD.getUTCFullYear()) * 12 +
+            (curD.getUTCMonth() - prevD.getUTCMonth());
+          if (monthDiff > 1) internalMissingCount += monthDiff - 1;
+        } else {
+          const diff = b.t - items[j - 1].t;
+          if (diff > baseStep * 1.5) {
+            internalMissingCount += Math.max(1, Math.round(diff / baseStep) - 1);
+          }
         }
       }
     }
 
-    const expectedCount =
-      baseTf === '1mo' ? items.length : Math.max(1, Math.round((bucket.end - bucket.start + 1) / baseStep));
-    const missingFromStartOrEnd =
-      idx > 0 &&
-      idx < orderedKeys.length - 1 &&
-      baseTf !== '1mo' &&
-      items.length < expectedCount;
-
-    const hasMissingBaseBars = hasMissingInternal || missingFromStartOrEnd || items.some((x) => x.hasMissingBaseBars);
-    const missingBaseBarCount = Math.max(0, expectedCount - items.length);
     const isBucketClosedByClock = bucket.end < nowMs;
     const isTrailingUnclosed = !isBucketClosedByClock || items.some((x) => x.isClosed === false);
-    const isIncomplete = isTrailingUnclosed || (idx === 0 && items[0].t > bucket.start + baseStep * 0.5);
+    const fullExpectedCount = expectedBarsInBucket(bucket.start, bucket.end, baseTf, bucket.end);
+    const elapsedExpectedCount = isBucketClosedByClock
+      ? fullExpectedCount
+      : expectedBarsInBucket(bucket.start, bucket.end, baseTf, nowMs);
+
+    // Check missing bars at start/end of bucket cleanly without treating unelapsed future bars as missing.
+    // For the very first bucket in a partial history fetch, truncated leading history marks isIncomplete
+    // rather than inflating missingBaseBarCount unless there are internal or trailing gaps.
+    let leadingMissingCount = 0;
+    let trailingMissingCount = 0;
+    if (baseTf !== '1mo') {
+      if (idx > 0 && items[0].t > bucket.start + baseStep * 0.5) {
+        leadingMissingCount = Math.max(1, Math.round((items[0].t - bucket.start) / baseStep));
+      }
+      const expectedEndStart = isBucketClosedByClock
+        ? bucket.end + 1 - baseStep
+        : bucket.start + Math.max(0, elapsedExpectedCount - 1) * baseStep;
+      if (
+        (idx < orderedKeys.length - 1 || isBucketClosedByClock) &&
+        last.t < expectedEndStart - baseStep * 0.5
+      ) {
+        trailingMissingCount = Math.max(1, Math.round((expectedEndStart - last.t) / baseStep));
+      } else if (
+        !isBucketClosedByClock &&
+        elapsedExpectedCount > items.length &&
+        last.t < expectedEndStart - baseStep * 0.5
+      ) {
+        trailingMissingCount = Math.max(1, Math.round((expectedEndStart - last.t) / baseStep));
+      }
+    } else if (idx > 0 && elapsedExpectedCount > items.length) {
+      trailingMissingCount = Math.max(0, elapsedExpectedCount - items.length - internalMissingCount);
+    }
+
+    const missingBaseBarCount = leadingMissingCount + internalMissingCount + trailingMissingCount + childMissingCount;
+    const hasMissingBaseBars =
+      internalMissingCount > 0 ||
+      leadingMissingCount > 0 ||
+      trailingMissingCount > 0 ||
+      hasChildMissing;
+
+    const startsAfterBucketOpen =
+      baseTf !== '1mo' ? items[0].t > bucket.start + baseStep * 0.5 : false;
+    const isIncomplete =
+      isTrailingUnclosed ||
+      (idx === 0 && startsAfterBucketOpen) ||
+      (isBucketClosedByClock && items.length < fullExpectedCount && idx === orderedKeys.length - 1);
+
+    const deltaProvenance = allVerifiedTaker
+      ? uniformDeltaProv && firstProv
+        ? firstProv
+        : first.marketType === 'coinm'
+          ? 'EXCHANGE_TAKER_CONTRACT'
+          : 'EXCHANGE_TAKER_BASE'
+      : uniformDeltaProv && (firstProv === 'SYNTHETIC' || firstProv === 'ESTIMATED')
+        ? firstProv
+        : 'UNAVAILABLE';
+
+    const shouldPreserveDelta = allVerifiedTaker || deltaProvenance === 'SYNTHETIC' || deltaProvenance === 'ESTIMATED';
 
     out.push({
       t: bucket.start,
@@ -262,16 +369,19 @@ export function resampleBars(
       l: lo,
       c: last.c,
       v,
-      buyVol,
-      sellVol,
-      delta: buyVol - sellVol,
+      buyVol: shouldPreserveDelta ? buyVol : 0,
+      sellVol: shouldPreserveDelta ? sellVol : 0,
+      delta: shouldPreserveDelta ? buyVol - sellVol : 0,
       quoteAssetVolume: qVol,
       numberOfTrades: trades,
-      takerBuyBaseVolume: tbBase,
-      takerBuyQuoteVolume: tbQuote,
-      takerBuyContractVolume: tbContract,
+      takerBuyBaseVolume: allVerifiedTaker ? tbBase : null,
+      takerBuyQuoteVolume: allVerifiedTaker ? tbQuote : null,
+      takerBuyContractVolume: allVerifiedTaker ? tbContract : null,
       contractVolume: cVol,
       baseAssetVolume: bVol,
+      volumeClass: uniformVolClass ? firstVolClass : undefined,
+      hasVerifiedTakerDelta: allVerifiedTaker,
+      deltaProvenance,
       marketType: first.marketType,
       seriesType: first.seriesType,
       contractType: first.contractType,
@@ -279,7 +389,7 @@ export function resampleBars(
       isResampled: true,
       isIncomplete,
       hasMissingBaseBars,
-      missingBaseBarCount: hasMissingBaseBars ? missingBaseBarCount : 0,
+      missingBaseBarCount,
       sourceLayer: 'resampled',
     });
   }

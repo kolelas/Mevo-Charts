@@ -868,20 +868,54 @@ export function calcVolumeProfile(
   };
 }
 
-/**
- * CME-aligned Market Profile / TPO (Time Price Opportunity) calculator:
- * Groups latest UTC session bars into sequential 30-minute TPO brackets (A, B, C...),
- * derives Initial Balance (first 2 brackets), TPO POC/VAH/VAL (70% VA), Range Extension,
- * Single Prints, and Auction Market Theory balance/imbalance classification.
- */
-export function calcTpoMarketProfile(bars: Bar[], numBins = 24): TpoProfileResult | null {
-  if (bars.length < 3 || numBins < 4) return null;
-  const latestDayKey = Math.floor(bars[bars.length - 1].t / 86_400_000);
-  const sessionStartMs = latestDayKey * 86_400_000;
-  let sessionBars = bars.filter((b) => Math.floor(b.t / 86_400_000) === latestDayKey);
-  if (sessionBars.length < 3) {
-    sessionBars = bars.slice(-Math.min(bars.length, 48));
+export interface TpoProfileOptions {
+  sessionStartHourUtc?: number;
+  sessionTimezone?: string;
+  expectedStepMs?: number;
+}
+
+function inferMedianPositiveStepMs(bars: Bar[]): number | null {
+  const diffs: number[] = [];
+  const start = Math.max(1, bars.length - 64);
+  for (let i = start; i < bars.length; i++) {
+    const d = bars[i].t - bars[i - 1].t;
+    if (d > 0 && Number.isFinite(d)) diffs.push(d);
   }
+  if (!diffs.length) return null;
+  diffs.sort((a, b) => a - b);
+  return diffs[Math.floor(diffs.length / 2)];
+}
+
+/**
+ * Session-anchored Market Profile / TPO (Time Price Opportunity) calculator:
+ * Requires source bar resolution <= 30m so 30-minute TPO brackets are genuine.
+ * Groups latest session bars anchored to explicit `sessionStartHourUtc` (default 00:00 UTC),
+ * derives Initial Balance strictly from session brackets 0 and 1, TPO POC/VAH/VAL (70% VA),
+ * Range Extension (brackets >= 2), Single Prints, and AMT balance/imbalance state.
+ */
+export function calcTpoMarketProfile(
+  bars: Bar[],
+  numBins = 24,
+  options: TpoProfileOptions = {}
+): TpoProfileResult | null {
+  if (bars.length < 3 || numBins < 4) return null;
+
+  const sourceBarStepMs = options.expectedStepMs ?? inferMedianPositiveStepMs(bars);
+  if (sourceBarStepMs == null || sourceBarStepMs <= 0 || sourceBarStepMs > 1_800_000) {
+    return null;
+  }
+
+  const sessionStartHourUtc = Math.max(0, Math.min(23, Math.floor(options.sessionStartHourUtc ?? 0)));
+  const sessionTimezone = options.sessionTimezone ?? 'UTC';
+  const sessionOffsetMs = sessionStartHourUtc * 3_600_000;
+  const lastTs = bars[bars.length - 1].t;
+  const shiftedDay = Math.floor((lastTs - sessionOffsetMs) / 86_400_000);
+  const sessionStartMs = shiftedDay * 86_400_000 + sessionOffsetMs;
+  const sessionEndMs = sessionStartMs + 86_400_000;
+  const sessionLabel = `${String(sessionStartHourUtc).padStart(2, '0')}:00 ${sessionTimezone}`;
+
+  const sessionBars = bars.filter((b) => b.t >= sessionStartMs && b.t < sessionEndMs);
+  if (sessionBars.length < 2) return null;
 
   let lo = Infinity;
   let hi = -Infinity;
@@ -897,9 +931,9 @@ export function calcTpoMarketProfile(bars: Bar[], numBins = 24): TpoProfileResul
   const bracketHighs = new Map<number, number>();
   const bracketLows = new Map<number, number>();
 
-  const firstT = sessionBars[0].t;
   for (const b of sessionBars) {
-    const bracket = Math.floor((b.t - firstT) / 1_800_000);
+    const bracket = Math.floor((b.t - sessionStartMs) / 1_800_000);
+    if (bracket < 0) continue;
     bracketHighs.set(bracket, Math.max(bracketHighs.get(bracket) ?? -Infinity, b.h));
     bracketLows.set(bracket, Math.min(bracketLows.get(bracket) ?? Infinity, b.l));
 
@@ -913,11 +947,18 @@ export function calcTpoMarketProfile(bars: Bar[], numBins = 24): TpoProfileResul
   }
 
   const orderedBrackets = Array.from(bracketHighs.keys()).sort((a, b) => a - b);
-  const ibBrackets = orderedBrackets.slice(0, Math.min(2, orderedBrackets.length));
+  if (!orderedBrackets.length) return null;
+
+  // Initial Balance strictly requires session-open brackets 0 and/or 1 — never later hours
+  const ibBrackets = orderedBrackets.filter((k) => k === 0 || k === 1);
+  if (!ibBrackets.length) return null;
+
+  const status: TpoProfileResult['status'] =
+    ibBrackets.length === 2 ? 'COMPLETE' : 'PARTIAL_IB';
   const ibHigh = Math.max(...ibBrackets.map((k) => bracketHighs.get(k)!));
   const ibLow = Math.min(...ibBrackets.map((k) => bracketLows.get(k)!));
 
-  const postIb = orderedBrackets.slice(ibBrackets.length);
+  const postIb = orderedBrackets.filter((k) => k >= 2);
   const postMax = postIb.length ? Math.max(...postIb.map((k) => bracketHighs.get(k)!)) : ibHigh;
   const postMin = postIb.length ? Math.min(...postIb.map((k) => bracketLows.get(k)!)) : ibLow;
   const extUp = postMax > ibHigh;
@@ -973,6 +1014,15 @@ export function calcTpoMarketProfile(bars: Bar[], numBins = 24): TpoProfileResul
 
   return {
     sessionStartMs,
+    sessionTimezone,
+    sessionLabel,
+    sourceBarStepMs,
+    isExact30m: sourceBarStepMs === 1_800_000,
+    status,
+    note:
+      status === 'PARTIAL_IB'
+        ? `Partial Initial Balance (${ibBrackets.length}/2 opening 30m brackets available) anchored at ${sessionLabel}.`
+        : undefined,
     ibHigh,
     ibLow,
     tpoPoc,

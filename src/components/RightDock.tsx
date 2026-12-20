@@ -271,22 +271,63 @@ export const RightDock: React.FC<RightDockProps> = ({
 
   const renderFootprint = () => {
     const fp = adapter.getFootprint(chart.symbol, last, chart.marketType);
-    const cvd = bars.slice(-20).reduce((s, b) => s + (b.delta || 0), 0);
+    const recent20 = bars.slice(-20);
+    const isVerifiedBar = Boolean(
+      last &&
+        (last.hasVerifiedTakerDelta === true ||
+          (last.hasVerifiedTakerDelta !== false &&
+            last.marketType !== 'synthetic' &&
+            last.marketType !== 'csv' &&
+            (last.takerBuyBaseVolume != null || last.takerBuyContractVolume != null)))
+    );
+    const isVerifiedCvd =
+      recent20.length > 0 &&
+      recent20.every(
+        (b) =>
+          b.hasVerifiedTakerDelta === true ||
+          (b.hasVerifiedTakerDelta !== false &&
+            b.marketType !== 'synthetic' &&
+            b.marketType !== 'csv' &&
+            (b.takerBuyBaseVolume != null || b.takerBuyContractVolume != null))
+      );
+    const cvd = isVerifiedCvd ? recent20.reduce((s, b) => s + (b.delta || 0), 0) : null;
+    const provLabel = !last
+      ? 'UNAVAILABLE'
+      : isVerifiedBar
+        ? last.deltaProvenance === 'EXCHANGE_TAKER_CONTRACT'
+          ? 'CONTRACT TAKER'
+          : last.deltaProvenance === 'IMPORTED_TAKER_BASE'
+            ? 'IMPORTED TAKER'
+            : meta.wsConnected
+              ? 'WS LIVE'
+              : 'REST KLINE'
+        : last.deltaProvenance === 'SYNTHETIC'
+          ? 'SYNTHETIC'
+          : last.deltaProvenance === 'ESTIMATED'
+            ? 'ESTIMATED'
+            : 'UNAVAILABLE';
     if (!fp || !last) {
       const recent = bars.slice(-12);
       const maxAbsDelta = Math.max(...recent.map((b) => Math.abs(b.delta || 0)), 1e-9);
       const totalV = last ? last.v || last.buyVol + last.sellVol || 1 : 1;
-      const buyPct = last ? Math.max(0, Math.min(100, (last.buyVol / totalV) * 100)) : 50;
+      const buyPct = last && isVerifiedBar ? Math.max(0, Math.min(100, (last.buyVol / totalV) * 100)) : 50;
       return (
         <>
           <div className="p-card">
             <div className="p-title">
               <span>Live Taker Order Flow</span>
-              <span className="na-badge" style={{ color: 'var(--bull)', borderColor: 'rgba(46,196,182,.35)' }}>
-                {meta.wsConnected ? 'WS LIVE' : 'REST KLINE'}
+              <span
+                className="na-badge"
+                style={
+                  isVerifiedBar
+                    ? { color: 'var(--bull)', borderColor: 'rgba(46,196,182,.35)' }
+                    : undefined
+                }
+              >
+                {provLabel}
               </span>
             </div>
-            {last ? (
+            {last && isVerifiedBar ? (
               <>
                 <div className="kv-grid" style={{ marginBottom: 6 }}>
                   <div className="kv">
@@ -306,10 +347,14 @@ export const RightDock: React.FC<RightDockProps> = ({
                   </div>
                   <div className="kv">
                     <span>20-Bar Taker CVD</span>
-                    <span className={cvd >= 0 ? 'bull' : 'bear'}>
-                      {cvd >= 0 ? '+' : ''}
-                      {cvd.toFixed(2)}
-                    </span>
+                    {cvd != null ? (
+                      <span className={cvd >= 0 ? 'bull' : 'bear'}>
+                        {cvd >= 0 ? '+' : ''}
+                        {cvd.toFixed(2)}
+                      </span>
+                    ) : (
+                      <span className="muted">UNAVAILABLE</span>
+                    )}
                   </div>
                   <div className="kv">
                     <span>Trades</span>
@@ -326,10 +371,13 @@ export const RightDock: React.FC<RightDockProps> = ({
                 </div>
               </>
             ) : (
-              <span className="na-badge">N/A</span>
+              <p className="muted" style={{ fontSize: 10.5, lineHeight: 1.45 }}>
+                Verified taker-buy delta is <strong>{provLabel}</strong> for the active series ({meta.provider}).
+                Missing or unverified taker volume is not synthesized into buy/sell flow.
+              </p>
             )}
           </div>
-          {recent.length > 0 && (
+          {isVerifiedCvd && recent.length > 0 && (
             <div className="p-card">
               <div className="p-title">
                 <span>Recent {recent.length}-Bar Delta</span>
@@ -374,13 +422,14 @@ export const RightDock: React.FC<RightDockProps> = ({
             </div>
             <p className="muted" style={{ fontSize: 10.5, lineHeight: 1.45 }}>
               Tick-level price-bin bid×ask footprint histograms are not exposed by OHLCV klines ({meta.provider}) and are
-              not fabricated. Real taker-buy delta above comes directly from Binance kline column 9/10.
+              not fabricated. Real taker-buy delta requires Binance kline column 9/10 or explicit imported taker volume.
             </p>
           </div>
         </>
       );
     }
 
+    const simCvd = cvd ?? recent20.reduce((s, b) => s + (b.delta || 0), 0);
     return (
       <div className="p-card">
         <div className="p-title">
@@ -389,17 +438,17 @@ export const RightDock: React.FC<RightDockProps> = ({
         </div>
         <div className="kv-grid" style={{ marginBottom: 6 }}>
           <div className="kv">
-            <span>Bar Delta</span>
+            <span>Sim Bar Delta</span>
             <span className={last.delta >= 0 ? 'bull' : 'bear'}>
               {last.delta >= 0 ? '+' : ''}
               {last.delta.toFixed(1)}
             </span>
           </div>
           <div className="kv">
-            <span>20-Bar CVD</span>
-            <span className={cvd >= 0 ? 'bull' : 'bear'}>
-              {cvd >= 0 ? '+' : ''}
-              {cvd.toFixed(1)}
+            <span>20-Bar Sim CVD</span>
+            <span className={simCvd >= 0 ? 'bull' : 'bear'}>
+              {simCvd >= 0 ? '+' : ''}
+              {simCvd.toFixed(1)}
             </span>
           </div>
         </div>

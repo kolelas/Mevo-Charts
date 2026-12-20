@@ -1,0 +1,370 @@
+export interface ConnectedAiModel {
+  id: string;
+  label: string;
+  shortLabel: string;
+  provider: string;
+  tier: 'reasoning' | 'balanced' | 'fast';
+  badge: string;
+  description: string;
+  thinkingLevel?: 'minimal' | 'low' | 'medium' | 'high';
+  connected: boolean;
+}
+
+export const SUPPORTED_GEMINI_MODELS: Array<Omit<ConnectedAiModel, 'connected'>> = [
+  {
+    id: 'gemini-4-hydrogen',
+    label: 'Gemini 4 Hydrogen',
+    shortLabel: 'Gemini 4H',
+    provider: 'Google Gemini',
+    tier: 'reasoning',
+    badge: 'REASONING',
+    description: 'Deep quantitative reasoning, multi-timeframe structure, backtests & strategy synthesis',
+    thinkingLevel: 'high',
+  },
+  {
+    id: 'gemini-helium',
+    label: 'Gemini 4 Flash (Helium)',
+    shortLabel: 'Gemini Helium',
+    provider: 'Google Gemini',
+    tier: 'balanced',
+    badge: 'FAST',
+    description: 'Low-latency chart scans, indicator alignment, order-flow & alert evaluation',
+    thinkingLevel: 'low',
+  },
+  {
+    id: 'gemini-3.5-flash-lite',
+    label: 'Gemini 3.5 Flash Lite',
+    shortLabel: 'Flash Lite',
+    provider: 'Google Gemini',
+    tier: 'fast',
+    badge: 'LITE',
+    description: 'Ultra-fast telemetry checks, concise summaries & quick definitions',
+    thinkingLevel: 'minimal',
+  },
+];
+
+export const BLOCKED_OR_DEPRECATED = new Set([
+  'gemini-1.5-flash',
+  'gemini-1.5-pro',
+  'gemini-pro',
+  'gemini-2.0-flash',
+  'gemini-2.0-pro',
+  'gemini-2.0-flash-thinking',
+  'gemini-4-neon',
+  'gemini-4-carbon',
+  'gemini-4-argon',
+  'gemini-3-pro-image',
+  'gemini-nano-banana-3',
+  'gemini-3.1-flash-lite-image',
+  'gemini-omni-1.2-flash',
+  'genie-4',
+  'lyria-4',
+  'lyria-3.5',
+  'lyria-3-clip-preview',
+]);
+
+export interface ModelListClient {
+  models: {
+    list: (args: { config: { pageSize: number } }) => Promise<AsyncIterable<{ name?: string }>>;
+  };
+}
+
+/**
+ * Verifies which supported MEVO models are actually reported by the Gemini API.
+ * Never marks unmatched or missing models as connected.
+ */
+export async function probeSupportedGeminiModels(
+  client: ModelListClient | null,
+  maxInspect = 120
+): Promise<{ models: ConnectedAiModel[]; error: string | null }> {
+  if (!client) {
+    return {
+      models: [],
+      error: 'GEMINI_API_KEY is not configured in Settings > Secrets.',
+    };
+  }
+
+  try {
+    const discoveredIds = new Set<string>();
+    const pager = await client.models.list({ config: { pageSize: 50 } });
+    let count = 0;
+    for await (const m of pager) {
+      const rawName = (m.name || '').replace(/^models\//, '').trim();
+      if (rawName && !BLOCKED_OR_DEPRECATED.has(rawName)) {
+        discoveredIds.add(rawName);
+      }
+      if (++count >= maxInspect) break;
+    }
+
+    if (discoveredIds.size === 0) {
+      return {
+        models: [],
+        error: 'Gemini model list returned no active models for the configured API key.',
+      };
+    }
+
+    const verified = SUPPORTED_GEMINI_MODELS.filter((def) => discoveredIds.has(def.id)).map((def) => ({
+      ...def,
+      connected: true,
+    }));
+
+    if (verified.length === 0) {
+      return {
+        models: [],
+        error: `None of the supported MEVO models (${SUPPORTED_GEMINI_MODELS.map((m) => m.id).join(', ')}) were reported as available by the Gemini endpoint.`,
+      };
+    }
+
+    return { models: verified, error: null };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Unable to query connected AI models.';
+    return { models: [], error: msg };
+  }
+}
+
+export function selectOptimumModel(
+  prompt: string,
+  connectedModels: ConnectedAiModel[],
+  hasAttachment: boolean,
+  historyCount: number
+): { model: ConnectedAiModel; reason: string } | null {
+  const available = connectedModels.filter((m) => m.connected);
+  if (!available.length) return null;
+
+  const ql = prompt.toLowerCase();
+  const byId = (id: string) => available.find((m) => m.id === id);
+
+  const needsDeepQuant =
+    hasAttachment ||
+    prompt.length > 95 ||
+    historyCount >= 6 ||
+    /\b(backtest|strategy|test strategy|blueprint|structure|bos|multi-timeframe|mtf|order flow|cvd|poc|divergence|indicator|pine|drawdown|risk|sharpe|volatility|sigma|stress-test|explain|plan)\b/i.test(
+      ql
+    );
+
+  const isUltraShortLookup =
+    !hasAttachment &&
+    prompt.length <= 36 &&
+    !/\b(backtest|strategy|structure|scan|analyze|ema|rsi|atr|alert|volume|footprint)\b/i.test(ql);
+
+  if (needsDeepQuant) {
+    const preferred = byId('gemini-4-hydrogen') || available[0];
+    return {
+      model: preferred,
+      reason: hasAttachment
+        ? 'Attached dataset/context routed to deep quantitative reasoning'
+        : 'Strategy, structure, or multi-factor analysis routed for deep reasoning',
+    };
+  }
+
+  if (isUltraShortLookup) {
+    const preferred = byId('gemini-3.5-flash-lite') || byId('gemini-helium') || available[0];
+    return {
+      model: preferred,
+      reason: 'Short lookup routed to ultra-low-latency response model',
+    };
+  }
+
+  const preferred = byId('gemini-helium') || available[0];
+  return {
+    model: preferred,
+    reason: 'Live desk scan & indicator check routed to fast balanced model',
+  };
+}
+
+export interface ReducedReportResult {
+  json: string;
+  reduced: boolean;
+  omittedFields: string[];
+}
+
+/**
+ * Safely reduces a quantitative report so serialized output is ALWAYS valid JSON
+ * within `maxBytes`, preserving core data quality, provenance, structure, stats,
+ * volume profile, TPO, backtest summary, and validation challenges.
+ */
+export function reduceQuantReport(report: unknown, maxBytes = 14_000): ReducedReportResult {
+  if (report === null || report === undefined) {
+    return { json: '', reduced: false, omittedFields: [] };
+  }
+
+  const trySerialize = (val: unknown): string | null => {
+    try {
+      const s = JSON.stringify(val);
+      return Buffer.byteLength(s, 'utf8') <= maxBytes ? s : null;
+    } catch {
+      return null;
+    }
+  };
+
+  const full = trySerialize(report);
+  if (full !== null) {
+    return { json: full, reduced: false, omittedFields: [] };
+  }
+
+  if (typeof report !== 'object' || Array.isArray(report)) {
+    const fallback = {
+      _reduction: { reduced: true, omittedFields: ['root'], reason: `Payload exceeded ${maxBytes} bytes` },
+    };
+    return { json: JSON.stringify(fallback), reduced: true, omittedFields: ['root'] };
+  }
+
+  const src = report as Record<string, unknown>;
+  const omitted: string[] = [];
+  const clone: Record<string, unknown> = { ...src };
+
+  const stampReduction = () => {
+    clone._reduction = {
+      reduced: true,
+      omittedFields: Array.from(new Set(omitted)),
+      maxBytes,
+    };
+  };
+
+  // Stage 1: Trim dense histogram bins in volumeProfile while keeping POC/VAH/VAL/totals
+  if (clone.volumeProfile && typeof clone.volumeProfile === 'object') {
+    const vp = { ...(clone.volumeProfile as Record<string, unknown>) };
+    if ('bins' in vp) {
+      delete vp.bins;
+      omitted.push('volumeProfile.bins');
+      clone.volumeProfile = vp;
+      stampReduction();
+      const s = trySerialize(clone);
+      if (s !== null) return { json: s, reduced: true, omittedFields: Array.from(new Set(omitted)) };
+    }
+  }
+
+  // Stage 2: Trim historical structure arrays to most recent confirmed entries
+  if (clone.structure && typeof clone.structure === 'object') {
+    const st = { ...(clone.structure as Record<string, unknown>) };
+    for (const [k, cap] of [
+      ['swings', 12],
+      ['events', 10],
+      ['zones', 6],
+      ['fvgs', 5],
+      ['orderBlocks', 4],
+    ] as const) {
+      if (Array.isArray(st[k]) && st[k].length > cap) {
+        st[k] = st[k].slice(-cap);
+        omitted.push(`structure.${k} (trimmed to last ${cap})`);
+      }
+    }
+    clone.structure = st;
+    stampReduction();
+    const s = trySerialize(clone);
+    if (s !== null) return { json: s, reduced: true, omittedFields: Array.from(new Set(omitted)) };
+  }
+
+  // Stage 3: Trim dataQuality gapIntervals & specialist verbose text
+  if (clone.dataQuality && typeof clone.dataQuality === 'object') {
+    const dq = { ...(clone.dataQuality as Record<string, unknown>) };
+    if (dq.integrityAudit && typeof dq.integrityAudit === 'object') {
+      const ia = { ...(dq.integrityAudit as Record<string, unknown>) };
+      if (Array.isArray(ia.gapIntervals) && ia.gapIntervals.length > 5) {
+        ia.gapIntervals = ia.gapIntervals.slice(-5);
+        omitted.push('dataQuality.integrityAudit.gapIntervals (trimmed to last 5)');
+      }
+      dq.integrityAudit = ia;
+      clone.dataQuality = dq;
+    }
+    stampReduction();
+    const s = trySerialize(clone);
+    if (s !== null) return { json: s, reduced: true, omittedFields: Array.from(new Set(omitted)) };
+  }
+
+  // Stage 4: Drop detailed specialist findings arrays while preserving statuses & metrics
+  if (Array.isArray(clone.specialists)) {
+    clone.specialists = clone.specialists.map((sp) => {
+      if (!sp || typeof sp !== 'object') return sp;
+      const obj = sp as Record<string, unknown>;
+      return {
+        agent: obj.agent,
+        status: obj.status,
+        metrics: obj.metrics,
+      };
+    });
+    omitted.push('specialists[].findings');
+    stampReduction();
+    const s = trySerialize(clone);
+    if (s !== null) return { json: s, reduced: true, omittedFields: Array.from(new Set(omitted)) };
+  }
+
+  // Stage 5: Compact backtest folds & structure lists while preserving key summary metrics
+  if (clone.backtest && typeof clone.backtest === 'object') {
+    const bt = { ...(clone.backtest as Record<string, unknown>) };
+    if (Array.isArray(bt.walkForwardWindows)) {
+      bt.walkForwardWindowsCount = bt.walkForwardWindows.length;
+      delete bt.walkForwardWindows;
+      omitted.push('backtest.walkForwardWindows');
+    }
+    if (Array.isArray(bt.parameterSweep)) {
+      delete bt.parameterSweep;
+      omitted.push('backtest.parameterSweep');
+    }
+    clone.backtest = bt;
+    stampReduction();
+    const s = trySerialize(clone);
+    if (s !== null) return { json: s, reduced: true, omittedFields: Array.from(new Set(omitted)) };
+  }
+
+  // Stage 6: Compact structure arrays down to counts + regime + latest event
+  if (clone.structure && typeof clone.structure === 'object') {
+    const st = clone.structure as Record<string, unknown>;
+    clone.structure = {
+      regime: st.regime,
+      compressionRatio: st.compressionRatio,
+      mtfConfluence: st.mtfConfluence,
+      counts: {
+        swings: Array.isArray(st.swings) ? st.swings.length : 0,
+        events: Array.isArray(st.events) ? st.events.length : 0,
+        fvgs: Array.isArray(st.fvgs) ? st.fvgs.length : 0,
+        orderBlocks: Array.isArray(st.orderBlocks) ? st.orderBlocks.length : 0,
+        zones: Array.isArray(st.zones) ? st.zones.length : 0,
+      },
+      latestEvent: Array.isArray(st.events) && st.events.length > 0 ? st.events[st.events.length - 1] : null,
+    };
+    omitted.push('structure detail arrays');
+    stampReduction();
+    const s = trySerialize(clone);
+    if (s !== null) return { json: s, reduced: true, omittedFields: Array.from(new Set(omitted)) };
+  }
+
+  // Stage 7: Minimal guaranteed-valid summary
+  const minimal = {
+    symbol: src.symbol ?? null,
+    timeframe: src.timeframe ?? null,
+    marketType: src.marketType ?? null,
+    sampleBars: src.sampleBars ?? null,
+    dataQuality:
+      src.dataQuality && typeof src.dataQuality === 'object'
+        ? {
+            volumeProvenance: (src.dataQuality as Record<string, unknown>).volumeProvenance,
+            missingBarsDetected: (src.dataQuality as Record<string, unknown>).missingBarsDetected,
+            incompleteTrailingBar: (src.dataQuality as Record<string, unknown>).incompleteTrailingBar,
+            volumeClass: ((src.dataQuality as Record<string, unknown>).integrityAudit as Record<string, unknown> | undefined)
+              ?.volumeClass,
+          }
+        : null,
+    validationChallenges: Array.isArray(src.validationChallenges) ? src.validationChallenges.slice(0, 6) : [],
+    _reduction: {
+      reduced: true,
+      omittedFields: [...Array.from(new Set(omitted)), 'remaining detail fields'],
+      maxBytes,
+    },
+  };
+  const minStr = trySerialize(minimal);
+  if (minStr !== null) {
+    return {
+      json: minStr,
+      reduced: true,
+      omittedFields: minimal._reduction.omittedFields,
+    };
+  }
+
+  const ultraMinimal = JSON.stringify({
+    symbol: typeof src.symbol === 'string' ? src.symbol.slice(0, 32) : null,
+    timeframe: typeof src.timeframe === 'string' ? src.timeframe.slice(0, 16) : null,
+    _reduction: { reduced: true, omittedFields: ['all optional fields'], maxBytes },
+  });
+  return { json: ultraMinimal, reduced: true, omittedFields: ['all optional fields'] };
+}

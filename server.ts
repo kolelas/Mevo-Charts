@@ -1,79 +1,29 @@
 import 'dotenv/config';
-import express, { type Request, type Response } from 'express';
+import express, { type NextFunction, type Request, type Response } from 'express';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI } from '@google/genai';
+import {
+  probeSupportedGeminiModels,
+  reduceQuantReport,
+  selectOptimumModel,
+  type ConnectedAiModel,
+} from './server/aiModels.js';
 import { createBinanceRouter } from './server/binanceProxy.js';
 import { QUANT_SPECIALIST_SYSTEM_PROMPT } from './server/quantKnowledge.js';
+import {
+  bindClientDisconnect,
+  ConcurrencyGuard,
+  createRateLimitMiddleware,
+  getClientIdentifier,
+  validateAiChatRequest,
+} from './server/requestProtection.js';
+
+export type { ConnectedAiModel };
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-
-export interface ConnectedAiModel {
-  id: string;
-  label: string;
-  shortLabel: string;
-  provider: string;
-  tier: 'reasoning' | 'balanced' | 'fast';
-  badge: string;
-  description: string;
-  thinkingLevel?: 'minimal' | 'low' | 'medium' | 'high';
-  connected: boolean;
-}
-
-const SUPPORTED_GEMINI_MODELS: Array<Omit<ConnectedAiModel, 'connected'>> = [
-  {
-    id: 'gemini-4-hydrogen',
-    label: 'Gemini 4 Hydrogen',
-    shortLabel: 'Gemini 4H',
-    provider: 'Google Gemini',
-    tier: 'reasoning',
-    badge: 'REASONING',
-    description: 'Deep quantitative reasoning, multi-timeframe structure, backtests & strategy synthesis',
-    thinkingLevel: 'high',
-  },
-  {
-    id: 'gemini-helium',
-    label: 'Gemini 4 Flash (Helium)',
-    shortLabel: 'Gemini Helium',
-    provider: 'Google Gemini',
-    tier: 'balanced',
-    badge: 'FAST',
-    description: 'Low-latency chart scans, indicator alignment, order-flow & alert evaluation',
-    thinkingLevel: 'low',
-  },
-  {
-    id: 'gemini-3.5-flash-lite',
-    label: 'Gemini 3.5 Flash Lite',
-    shortLabel: 'Flash Lite',
-    provider: 'Google Gemini',
-    tier: 'fast',
-    badge: 'LITE',
-    description: 'Ultra-fast telemetry checks, concise summaries & quick definitions',
-    thinkingLevel: 'minimal',
-  },
-];
-
-const BLOCKED_OR_DEPRECATED = new Set([
-  'gemini-1.5-flash',
-  'gemini-1.5-pro',
-  'gemini-pro',
-  'gemini-2.0-flash',
-  'gemini-2.0-pro',
-  'gemini-2.0-flash-thinking',
-  'gemini-4-neon',
-  'gemini-4-carbon',
-  'gemini-4-argon',
-  'gemini-3-pro-image',
-  'gemini-nano-banana-3',
-  'gemini-3.1-flash-lite-image',
-  'gemini-omni-1.2-flash',
-  'genie-4',
-  'lyria-4',
-  'lyria-3.5',
-  'lyria-3-clip-preview',
-]);
 
 let cachedProbe: { ts: number; models: ConnectedAiModel[]; error: string | null } | null = null;
 const PROBE_TTL_MS = 45_000;
@@ -96,101 +46,9 @@ async function discoverConnectedModels(force = false): Promise<{
   }
 
   const ai = createGeminiClient();
-  if (!ai) {
-    const result = {
-      models: [] as ConnectedAiModel[],
-      error: 'GEMINI_API_KEY is not configured in Settings > Secrets.',
-    };
-    cachedProbe = { ts: Date.now(), ...result };
-    return result;
-  }
-
-  try {
-    const discoveredIds = new Set<string>();
-    const pager = await ai.models.list({ config: { pageSize: 50 } });
-    let count = 0;
-    for await (const m of pager) {
-      const rawName = (m.name || '').replace(/^models\//, '');
-      if (rawName && !BLOCKED_OR_DEPRECATED.has(rawName)) {
-        discoveredIds.add(rawName);
-      }
-      if (++count >= 60) break;
-    }
-
-    // Match verified catalog models first; if list succeeded and a verified alias
-    // resolves on the endpoint, expose the verified models cleanly.
-    const matched = SUPPORTED_GEMINI_MODELS.filter(
-      (def) => discoveredIds.size === 0 || discoveredIds.has(def.id)
-    ).map((def) => ({ ...def, connected: true }));
-
-    // Fallback to all verified non-paid Gemini text models if the API key authenticated
-    // cleanly via models.list() (some endpoints alias preview model names).
-    const models: ConnectedAiModel[] =
-      matched.length > 0
-        ? matched
-        : SUPPORTED_GEMINI_MODELS.map((def) => ({ ...def, connected: true }));
-
-    const result = { models, error: null };
-    cachedProbe = { ts: Date.now(), ...result };
-    return result;
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : 'Unable to query connected AI models.';
-    const result = { models: [] as ConnectedAiModel[], error: msg };
-    cachedProbe = { ts: Date.now(), ...result };
-    return result;
-  }
-}
-
-function selectOptimumModel(
-  prompt: string,
-  connectedModels: ConnectedAiModel[],
-  hasAttachment: boolean,
-  historyCount: number
-): { model: ConnectedAiModel; reason: string } {
-  const ql = prompt.toLowerCase();
-  const byId = (id: string) => connectedModels.find((m) => m.id === id);
-
-  const needsDeepQuant =
-    hasAttachment ||
-    prompt.length > 95 ||
-    historyCount >= 6 ||
-    /\b(backtest|strategy|test strategy|blueprint|structure|bos|multi-timeframe|mtf|order flow|cvd|poc|divergence|indicator|pine|drawdown|risk|sharpe|volatility|sigma|stress-test|explain|plan)\b/i.test(
-      ql
-    );
-
-  const isUltraShortLookup =
-    !hasAttachment &&
-    prompt.length <= 36 &&
-    !/\b(backtest|strategy|structure|scan|analyze|ema|rsi|atr|alert|volume|footprint)\b/i.test(ql);
-
-  if (needsDeepQuant) {
-    const preferred = byId('gemini-4-hydrogen') || connectedModels[0];
-    return {
-      model: preferred,
-      reason: hasAttachment
-        ? 'Attached dataset/context routed to deep quantitative reasoning'
-        : 'Strategy, structure, or multi-factor analysis routed for deep reasoning',
-    };
-  }
-
-  if (isUltraShortLookup) {
-    const preferred = byId('gemini-3.5-flash-lite') || byId('gemini-helium') || connectedModels[0];
-    return {
-      model: preferred,
-      reason: 'Short lookup routed to ultra-low-latency response model',
-    };
-  }
-
-  const preferred = byId('gemini-helium') || connectedModels[0];
-  return {
-    model: preferred,
-    reason: 'Live desk scan & indicator check routed to fast balanced model',
-  };
-}
-
-interface ChatHistoryTurn {
-  role: 'user' | 'assistant';
-  text: string;
+  const result = await probeSupportedGeminiModels(ai);
+  cachedProbe = { ts: Date.now(), ...result };
+  return result;
 }
 
 function formatErrorMessage(err: unknown): { status: number; message: string } {
@@ -218,10 +76,53 @@ function formatErrorMessage(err: unknown): { status: number; message: string } {
 
 async function startServer() {
   const app = express();
-  app.use(express.json({ limit: '4mb' }));
+  if (process.env.TRUST_PROXY === '1' || process.env.TRUST_PROXY === 'true') {
+    app.set('trust proxy', 1);
+  }
+
+  app.use(express.json({ limit: '512kb' }));
+  app.use((err: unknown, _req: Request, res: Response, next: NextFunction) => {
+    const e = (err && typeof err === 'object' ? err : {}) as {
+      type?: string;
+      status?: number;
+      message?: string;
+    };
+    const errType = e.type;
+    const errStatus = e.status;
+    if (errType === 'entity.parse.failed' || (err instanceof SyntaxError && errStatus === 400)) {
+      res.status(400).json({ error: 'Malformed JSON request body.' });
+      return;
+    }
+    if (errType === 'entity.too.large' || errStatus === 413) {
+      res.status(413).json({ error: 'Request payload exceeds the 512KB limit.' });
+      return;
+    }
+    next(err);
+  });
+
   app.use('/api/binance', createBinanceRouter());
 
-  app.get('/api/ai/models', async (req: Request, res: Response) => {
+  const aiModelsLimiter = createRateLimitMiddleware({
+    name: 'ai-models',
+    windowMs: 60_000,
+    maxRequests: 30,
+    message: 'AI model discovery rate limit exceeded. Retry shortly.',
+  });
+  const aiChatLimiter = createRateLimitMiddleware({
+    name: 'ai-chat',
+    windowMs: 60_000,
+    maxRequests: 15,
+    message: 'AI chat rate limit exceeded (15 requests/minute). Please wait before sending another prompt.',
+  });
+  const calendarLimiter = createRateLimitMiddleware({
+    name: 'calendar',
+    windowMs: 60_000,
+    maxRequests: 30,
+    message: 'Calendar request rate limit exceeded. Retry shortly.',
+  });
+  const aiChatConcurrency = new ConcurrencyGuard(8, 2);
+
+  app.get('/api/ai/models', aiModelsLimiter, async (req: Request, res: Response) => {
     const force = req.query.refresh === '1';
     const { models, error } = await discoverConnectedModels(force);
     res.json({
@@ -231,110 +132,265 @@ async function startServer() {
     });
   });
 
-  app.post('/api/ai/chat', async (req: Request, res: Response) => {
-    const body = req.body as {
-      prompt?: string;
-      requestedModel?: string;
-      history?: ChatHistoryTurn[];
-      chartContext?: string;
-      quantReport?: unknown;
-      attachmentText?: string;
-    };
+  // Live Economic Calendar + Binance USD-M Funding Schedule (30m cache for macro events, 15s for funding)
+  let calendarCache: {
+    ts: number;
+    eventsTs: number;
+    eventsStatus: number | null;
+    events: Array<{
+      title: string;
+      country: string;
+      dateIso: string;
+      timestampMs: number;
+      impact: string;
+      forecast: string;
+      previous: string;
+    }>;
+    funding: { symbol: string; markPrice: number; lastFundingRate: number; nextFundingTime: number } | null;
+    fundingList: Array<{ symbol: string; markPrice: number; indexPrice: number; lastFundingRate: number; nextFundingTime: number }>;
+  } | null = null;
 
-    const prompt = (body?.prompt || '').trim();
-    if (!prompt) {
-      res.status(400).json({ error: 'Prompt is required.' });
-      return;
-    }
+  app.get('/api/calendar', calendarLimiter, async (req: Request, res: Response) => {
+    const force = req.query.refresh === '1';
+    const now = Date.now();
+    const fundingFresh = calendarCache && now - calendarCache.ts < 15_000;
+    const eventsFresh =
+      calendarCache &&
+      ((calendarCache.events.length > 0 && now - calendarCache.eventsTs < 1_800_000) ||
+        (calendarCache.events.length === 0 && now - calendarCache.eventsTs < 60_000));
 
-    const ai = createGeminiClient();
-    if (!ai) {
-      res.status(503).json({
-        error: 'GEMINI_API_KEY is not configured in Settings > Secrets.',
+    if (!force && fundingFresh && eventsFresh && calendarCache) {
+      res.json({
+        updatedAt: calendarCache.ts,
+        source: 'ForexFactory Weekly Feed + Binance USD-M Funding',
+        events: calendarCache.events,
+        eventsStatus: calendarCache.eventsStatus,
+        funding: calendarCache.funding,
+        fundingList: calendarCache.fundingList,
+        cached: true,
       });
       return;
     }
 
-    const { models, error: probeError } = await discoverConnectedModels(false);
-    if (!models.length) {
-      res.status(503).json({
-        error: probeError || 'No AI models are currently connected.',
+    try {
+      const MAJOR_PERPS = new Set(['BTCUSDT', 'ETHUSDT', 'SOLUSDT', 'BNBUSDT', 'XRPUSDT', 'DOGEUSDT', 'ADAUSDT', 'AVAXUSDT']);
+      const shouldFetchEvents = force || !eventsFresh;
+
+      const [ffRes, fundRes] = await Promise.allSettled([
+        shouldFetchEvents
+          ? fetch('https://nfs.faireconomy.media/ff_calendar_thisweek.json', {
+              signal: AbortSignal.timeout(10_000),
+            })
+          : Promise.resolve(null),
+        fetch('https://fapi.binance.com/fapi/v1/premiumIndex', {
+          signal: AbortSignal.timeout(8_000),
+        }),
+      ]);
+
+      let events = calendarCache?.events || [];
+      let eventsTs = calendarCache?.eventsTs || 0;
+      let eventsStatus: number | null = calendarCache?.eventsStatus ?? null;
+      if (shouldFetchEvents && ffRes.status === 'fulfilled' && ffRes.value) {
+        eventsStatus = ffRes.value.status;
+        if (ffRes.value.ok) {
+          const raw = (await ffRes.value.json()) as Array<{
+            title?: string;
+            country?: string;
+            date?: string;
+            impact?: string;
+            forecast?: string;
+            previous?: string;
+          }>;
+          if (Array.isArray(raw)) {
+            events = raw
+              .map((e) => {
+                const ts = e.date ? Date.parse(e.date) : NaN;
+                if (!e.title || !Number.isFinite(ts)) return null;
+                return {
+                  title: e.title,
+                  country: e.country || 'GLB',
+                  dateIso: new Date(ts).toISOString(),
+                  timestampMs: ts,
+                  impact: e.impact || 'Low',
+                  forecast: e.forecast || '—',
+                  previous: e.previous || '—',
+                };
+              })
+              .filter((x): x is NonNullable<typeof x> => x !== null)
+              .sort((a, b) => a.timestampMs - b.timestampMs);
+            eventsTs = now;
+          }
+        } else {
+          // Record failed attempt timestamp so we retry after 60s without spamming upstream
+          eventsTs = now;
+        }
+      }
+
+      let funding = calendarCache?.funding || null;
+      let fundingList = calendarCache?.fundingList || [];
+      if (fundRes.status === 'fulfilled' && fundRes.value.ok) {
+        const rawList = (await fundRes.value.json()) as Array<{
+          symbol?: string;
+          markPrice?: string;
+          indexPrice?: string;
+          lastFundingRate?: string;
+          nextFundingTime?: number;
+        }>;
+        if (Array.isArray(rawList)) {
+          fundingList = rawList
+            .filter((pm) => pm.symbol && MAJOR_PERPS.has(pm.symbol))
+            .map((pm) => ({
+              symbol: pm.symbol!,
+              markPrice: Number(pm.markPrice),
+              indexPrice: Number(pm.indexPrice),
+              lastFundingRate: Number(pm.lastFundingRate),
+              nextFundingTime: typeof pm.nextFundingTime === 'number' ? pm.nextFundingTime : 0,
+            }))
+            .filter((x) => Number.isFinite(x.markPrice) && Number.isFinite(x.lastFundingRate))
+            .sort((a, b) => a.symbol.localeCompare(b.symbol));
+          const btc = fundingList.find((x) => x.symbol === 'BTCUSDT') || fundingList[0];
+          if (btc) {
+            funding = {
+              symbol: btc.symbol,
+              markPrice: btc.markPrice,
+              lastFundingRate: btc.lastFundingRate,
+              nextFundingTime: btc.nextFundingTime,
+            };
+          }
+        }
+      }
+
+      if (!events.length && !fundingList.length) {
+        res.status(502).json({ error: 'Live economic calendar and funding endpoints are temporarily unavailable.' });
+        return;
+      }
+
+      calendarCache = { ts: now, eventsTs, eventsStatus, events, funding, fundingList };
+      res.json({
+        updatedAt: calendarCache.ts,
+        source: 'ForexFactory Weekly Feed + Binance USD-M Funding',
+        events,
+        eventsStatus,
+        funding,
+        fundingList,
+        cached: false,
+      });
+    } catch (err) {
+      res.status(502).json({
+        error: err instanceof Error ? err.message : 'Unable to reach live calendar feeds.',
+      });
+    }
+  });
+
+  app.post('/api/ai/chat', aiChatLimiter, async (req: Request, res: Response) => {
+    const validation = validateAiChatRequest(req.body);
+    if (!validation.ok) {
+      res.status(validation.status).json({ error: validation.error });
+      return;
+    }
+
+    const { prompt, requestedModel, history, chartContext, attachmentText, quantReport } = validation.value;
+
+    const releaseSlot = aiChatConcurrency.tryAcquire(getClientIdentifier(req));
+    if (!releaseSlot) {
+      res.status(429).json({
+        error: 'Too many concurrent AI requests in progress. Wait for the current response to complete.',
       });
       return;
     }
 
-    const requested = body?.requestedModel || 'auto';
-    const history = Array.isArray(body?.history) ? body.history.slice(-8) : [];
-    const hasAttachment = Boolean(body?.attachmentText && body.attachmentText.trim().length > 0);
+    let unbindDisconnect: (() => void) | null = null;
 
-    let chosen: ConnectedAiModel;
-    let routeReason: string;
-
-    if (requested === 'auto') {
-      const routed = selectOptimumModel(prompt, models, hasAttachment, history.length);
-      chosen = routed.model;
-      routeReason = routed.reason;
-    } else {
-      const exact = models.find((m) => m.id === requested);
-      if (!exact) {
-        res.status(400).json({
-          error: `Requested model "${requested}" is not among connected models.`,
+    try {
+      const ai = createGeminiClient();
+      if (!ai) {
+        res.status(503).json({
+          error: 'GEMINI_API_KEY is not configured in Settings > Secrets.',
         });
         return;
       }
-      chosen = exact;
-      routeReason = `Manually selected ${exact.label}`;
-    }
 
-    const quantSummary = body?.quantReport
-      ? JSON.stringify(body.quantReport).slice(0, 14_000)
-      : '';
-
-    const systemInstruction = [
-      QUANT_SPECIALIST_SYSTEM_PROMPT.trim(),
-      body?.chartContext ? `\nObserved Chart Telemetry:\n${body.chartContext}` : '',
-      quantSummary ? `\nDeterministic Quantitative Engine Output (JSON):\n${quantSummary}` : '',
-      hasAttachment ? `\nAttached Research File Context:\n${String(body.attachmentText).slice(0, 6000)}` : '',
-    ]
-      .filter(Boolean)
-      .join('\n');
-
-    const inputSteps = [
-      ...history
-        .filter((h) => h.text && (h.role === 'user' || h.role === 'assistant'))
-        .map((h) => ({
-          type: h.role === 'user' ? ('user_input' as const) : ('model_output' as const),
-          content: [{ type: 'text' as const, text: h.text.slice(0, 2000) }],
-        })),
-      {
-        type: 'user_input' as const,
-        content: [{ type: 'text' as const, text: prompt }],
-      },
-    ];
-
-    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
-    res.setHeader('Cache-Control', 'no-cache, no-transform');
-    res.setHeader('Connection', 'keep-alive');
-
-    const sendEvent = (payload: Record<string, unknown>) => {
-      if (!res.writableEnded) {
-        res.write(`data: ${JSON.stringify(payload)}\n\n`);
+      const { models, error: probeError } = await discoverConnectedModels(false);
+      const verifiedModels = models.filter((m) => m.connected);
+      if (!verifiedModels.length) {
+        res.status(503).json({
+          error: probeError || 'No supported AI models are currently verified as available.',
+        });
+        return;
       }
-    };
 
-    sendEvent({
-      type: 'meta',
-      requestedModel: requested,
-      routedModelId: chosen.id,
-      routedModelLabel: chosen.label,
-      routedModelShort: chosen.shortLabel,
-      routeReason,
-    });
+      const hasAttachment = attachmentText.trim().length > 0;
 
-    const controller = new AbortController();
-    req.on('close', () => controller.abort());
+      let chosen: ConnectedAiModel;
+      let routeReason: string;
 
-    try {
+      if (requestedModel === 'auto') {
+        const routed = selectOptimumModel(prompt, verifiedModels, hasAttachment, history.length);
+        if (!routed) {
+          res.status(503).json({ error: 'No verified AI model available for automatic routing.' });
+          return;
+        }
+        chosen = routed.model;
+        routeReason = routed.reason;
+      } else {
+        const exact = verifiedModels.find((m) => m.id === requestedModel);
+        if (!exact) {
+          res.status(400).json({
+            error: `Requested model "${requestedModel}" is not verified as available on the connected Gemini endpoint.`,
+          });
+          return;
+        }
+        chosen = exact;
+        routeReason = `Manually selected ${exact.label}`;
+      }
+
+      const reduced = reduceQuantReport(quantReport, 14_000);
+      const reductionNotice = reduced.reduced
+        ? `\nReport Size Notice: Optional fields omitted to stay within 14KB valid JSON (${reduced.omittedFields.join(', ')}).`
+        : '';
+
+      const systemInstruction = [
+        QUANT_SPECIALIST_SYSTEM_PROMPT.trim(),
+        chartContext ? `\nObserved Chart Telemetry:\n${chartContext}` : '',
+        reduced.json ? `\nDeterministic Quantitative Engine Output (Valid JSON):\n${reduced.json}${reductionNotice}` : '',
+        hasAttachment ? `\nAttached Research File Context:\n${attachmentText}` : '',
+      ]
+        .filter(Boolean)
+        .join('\n');
+
+      const inputSteps = [
+        ...history.map((h) => ({
+          type: h.role === 'user' ? ('user_input' as const) : ('model_output' as const),
+          content: [{ type: 'text' as const, text: h.text }],
+        })),
+        {
+          type: 'user_input' as const,
+          content: [{ type: 'text' as const, text: prompt }],
+        },
+      ];
+
+      res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-cache, no-transform');
+      res.setHeader('Connection', 'keep-alive');
+
+      const sendEvent = (payload: Record<string, unknown>) => {
+        if (!res.writableEnded) {
+          res.write(`data: ${JSON.stringify(payload)}\n\n`);
+        }
+      };
+
+      const controller = new AbortController();
+      unbindDisconnect = bindClientDisconnect(res, controller);
+
+      sendEvent({
+        type: 'meta',
+        requestedModel,
+        routedModelId: chosen.id,
+        routedModelLabel: chosen.label,
+        routedModelShort: chosen.shortLabel,
+        routeReason,
+      });
+
       const generationConfig =
         chosen.id === 'gemini-3.5-flash-lite'
           ? { thinking_level: 'minimal' as const }
@@ -358,16 +414,22 @@ async function startServer() {
         }
       }
 
-      sendEvent({ type: 'done' });
-      res.end();
-    } catch (err) {
-      if (controller.signal.aborted) {
+      if (!controller.signal.aborted && !res.writableEnded) {
+        sendEvent({ type: 'done' });
         res.end();
-        return;
       }
-      const formatted = formatErrorMessage(err);
-      sendEvent({ type: 'error', status: formatted.status, message: formatted.message });
-      res.end();
+    } catch (err) {
+      if (!res.headersSent) {
+        const formatted = formatErrorMessage(err);
+        res.status(formatted.status).json({ error: formatted.message });
+      } else if (!res.writableEnded) {
+        const formatted = formatErrorMessage(err);
+        res.write(`data: ${JSON.stringify({ type: 'error', status: formatted.status, message: formatted.message })}\n\n`);
+        res.end();
+      }
+    } finally {
+      unbindDisconnect?.();
+      releaseSlot();
     }
   });
 

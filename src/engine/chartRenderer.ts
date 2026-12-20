@@ -300,11 +300,22 @@ export function renderChartCanvas(
     ctx.fillText(lbl, x, h - 7);
   }
 
-  // Session Markers (00:00 UTC day boundaries)
-  if (options.showSessions) {
+  // Session Markers (00:00 UTC day boundaries on intraday timeframes only)
+  const isDailyOrHigher =
+    chart.tf === '1d' ||
+    chart.tf === '2d' ||
+    chart.tf === '3d' ||
+    chart.tf === '1w' ||
+    chart.tf === '10d' ||
+    chart.tf === '1mo';
+  if (options.showSessions && !isDailyOrHigher) {
     ctx.save();
-    ctx.strokeStyle = 'rgba(37, 99, 235, 0.18)';
+    ctx.strokeStyle = 'rgba(96, 165, 250, 0.28)';
+    ctx.fillStyle = 'rgba(147, 197, 253, 0.55)';
+    ctx.font = '9px JetBrains Mono, monospace';
+    ctx.textAlign = 'left';
     ctx.setLineDash([3, 4]);
+    let lastLblX = -999;
     for (let i = 1; i < slice.length; i++) {
       const d1 = Math.floor(slice[i - 1].t / 86_400_000);
       const d2 = Math.floor(slice[i].t / 86_400_000);
@@ -314,6 +325,10 @@ export function renderChartCanvas(
         ctx.moveTo(x, 0);
         ctx.lineTo(x, mainH);
         ctx.stroke();
+        if (x - lastLblX >= 44) {
+          ctx.fillText(new Date(slice[i].t).toISOString().slice(5, 10), x + 3, 11);
+          lastLblX = x;
+        }
       }
     }
     ctx.restore();
@@ -511,20 +526,21 @@ export function renderChartCanvas(
     // Draw Unmitigated Fair Value Gaps
     ctx.save();
     ms.fvgs.forEach((fvg) => {
-      if (fvg.index < startIdx - 10) return;
+      if (fvg.mitigated || fvg.index < startIdx - 10) return;
       const xStart = iToX(Math.max(0, fvg.index - startIdx));
       const yTop = yToPx(fvg.high);
       const yBot = yToPx(fvg.low);
-      ctx.fillStyle = fvg.direction === 'BULLISH' ? 'rgba(46, 196, 182, 0.10)' : 'rgba(224, 90, 90, 0.10)';
+      ctx.fillStyle = fvg.direction === 'BULLISH' ? 'rgba(46, 196, 182, 0.12)' : 'rgba(224, 90, 90, 0.12)';
       ctx.fillRect(xStart, yTop, plotW - xStart, Math.max(2, yBot - yTop));
-      ctx.strokeStyle = fvg.direction === 'BULLISH' ? 'rgba(46, 196, 182, 0.35)' : 'rgba(224, 90, 90, 0.35)';
+      ctx.strokeStyle = fvg.direction === 'BULLISH' ? 'rgba(46, 196, 182, 0.4)' : 'rgba(224, 90, 90, 0.4)';
       ctx.lineWidth = 0.8;
       ctx.strokeRect(xStart, yTop, plotW - xStart, Math.max(2, yBot - yTop));
     });
 
-    // Draw BOS / CHoCH horizontal break segments & badges
+    // Draw BOS / CHoCH horizontal break segments & badges (skip duplicate MSS at same bar/level as CHoCH)
+    const structuralBreaks = ms.events.filter((ev) => ev.type === 'BOS' || ev.type === 'CHoCH');
     ctx.font = '700 9px JetBrains Mono, monospace';
-    ms.events.slice(-8).forEach((ev) => {
+    structuralBreaks.slice(-8).forEach((ev) => {
       if (ev.index < startIdx) return;
       const x1 = iToX(Math.max(0, ev.brokenSwingIndex - startIdx));
       const x2 = iToX(ev.index - startIdx);
@@ -532,7 +548,7 @@ export function renderChartCanvas(
       const col = ev.direction === 'BULLISH' ? '#2EC4B6' : '#E05A5A';
       ctx.strokeStyle = col;
       ctx.lineWidth = 1.1;
-      ctx.setLineDash(ev.type === 'CHoCH' || ev.type === 'MSS' ? [2, 2] : [5, 2]);
+      ctx.setLineDash(ev.type === 'CHoCH' ? [2, 2] : [5, 2]);
       ctx.beginPath();
       ctx.moveTo(x1, y);
       ctx.lineTo(x2, y);

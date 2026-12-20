@@ -22,6 +22,7 @@ export interface StrategySimulationOptions {
   slippageBpsPerSide?: number;
   spreadBps?: number;
   folds?: number;
+  optimizeInSample?: boolean;
 }
 
 function summarizeTrades(trades: TradeRecord[]): StrategyMetrics {
@@ -96,7 +97,7 @@ function simulateWindow(
   atrSeries: (number | null)[],
   startIdx: number,
   endIdx: number,
-  opts: Required<Omit<StrategySimulationOptions, 'folds'>>
+  opts: Required<Omit<StrategySimulationOptions, 'folds' | 'optimizeInSample'>>
 ): TradeRecord[] {
   const trades: TradeRecord[] = [];
   const totalCostBps = (opts.commissionBpsPerSide + opts.slippageBpsPerSide) * 2 + opts.spreadBps;
@@ -222,6 +223,7 @@ export function runWalkForwardResearchBacktest(
     slippageBpsPerSide: options.slippageBpsPerSide ?? 2,
     spreadBps: options.spreadBps ?? 1,
     folds: options.folds ?? 3,
+    optimizeInSample: options.optimizeInSample ?? false,
   };
 
   const closes = closedBars.map((b) => b.c);
@@ -229,6 +231,20 @@ export function runWalkForwardResearchBacktest(
   const slowEmaSeries = calcEMA(closes, opts.slowEma);
   const rsiSeries = calcRSI(closes, 14);
   const atrSeries = calcATR(closedBars, opts.atrPeriod);
+
+  const sweepGrid: Array<[number, number, number]> = [
+    [8, 21, 1.25],
+    [12, 26, 1.5],
+    [16, 34, 1.75],
+    [20, 50, 2.0],
+  ];
+  const gridSeries = sweepGrid.map(([fP, sP, stopM]) => ({
+    fastEma: fP,
+    slowEma: sP,
+    atrStopMult: stopM,
+    fastSeries: calcEMA(closes, fP),
+    slowSeries: calcEMA(closes, sP),
+  }));
 
   // Expanding TimeSeriesSplit Walk-Forward folds
   const warmup = Math.max(opts.slowEma, opts.atrPeriod, 20);
@@ -246,8 +262,67 @@ export function runWalkForwardResearchBacktest(
     const testEnd = Math.min(closedBars.length, testStart + splitSpan);
     if (testEnd - testStart < 10) break;
 
-    const isTrades = simulateWindow(closedBars, fastEmaSeries, slowEmaSeries, rsiSeries, atrSeries, trainStart, trainEnd, opts);
-    const oosTrades = simulateWindow(closedBars, fastEmaSeries, slowEmaSeries, rsiSeries, atrSeries, testStart, testEnd, opts);
+    let foldFastSeries = fastEmaSeries;
+    let foldSlowSeries = slowEmaSeries;
+    let foldFastP = opts.fastEma;
+    let foldSlowP = opts.slowEma;
+    let foldStopM = opts.atrStopMult;
+    let isTrades: TradeRecord[];
+
+    if (opts.optimizeInSample) {
+      // Genuine walk-forward optimization: select parameters exclusively inside [trainStart, trainEnd)
+      // with zero access to [testStart, testEnd).
+      let bestScore = -Infinity;
+      let bestExp = -Infinity;
+      let bestTrades: TradeRecord[] = [];
+      for (const cand of gridSeries) {
+        const candIsTrades = simulateWindow(
+          closedBars,
+          cand.fastSeries,
+          cand.slowSeries,
+          rsiSeries,
+          atrSeries,
+          trainStart,
+          trainEnd,
+          { ...opts, fastEma: cand.fastEma, slowEma: cand.slowEma, atrStopMult: cand.atrStopMult }
+        );
+        const candSummary = summarizeTrades(candIsTrades);
+        const score = candIsTrades.length > 0 ? candSummary.totalReturnPct : -1e9;
+        if (score > bestScore || (score === bestScore && candSummary.expectancyR > bestExp)) {
+          bestScore = score;
+          bestExp = candSummary.expectancyR;
+          bestTrades = candIsTrades;
+          foldFastSeries = cand.fastSeries;
+          foldSlowSeries = cand.slowSeries;
+          foldFastP = cand.fastEma;
+          foldSlowP = cand.slowEma;
+          foldStopM = cand.atrStopMult;
+        }
+      }
+      isTrades = bestTrades;
+    } else {
+      isTrades = simulateWindow(
+        closedBars,
+        foldFastSeries,
+        foldSlowSeries,
+        rsiSeries,
+        atrSeries,
+        trainStart,
+        trainEnd,
+        opts
+      );
+    }
+
+    const oosTrades = simulateWindow(
+      closedBars,
+      foldFastSeries,
+      foldSlowSeries,
+      rsiSeries,
+      atrSeries,
+      testStart,
+      testEnd,
+      { ...opts, fastEma: foldFastP, slowEma: foldSlowP, atrStopMult: foldStopM }
+    );
 
     allIsTrades.push(...isTrades);
     allOosTrades.push(...oosTrades);
@@ -262,43 +337,41 @@ export function runWalkForwardResearchBacktest(
       testReturnPct: oosSummary.totalReturnPct,
       testTrades: oosSummary.trades,
       testWinRatePct: oosSummary.winRatePct,
+      selectedParams: {
+        fastEma: foldFastP,
+        slowEma: foldSlowP,
+        atrStopMult: foldStopM,
+      },
     });
   }
 
   const inSample = summarizeTrades(allIsTrades);
   const outOfSample = summarizeTrades(allOosTrades);
 
-  // Parameter sensitivity sweep across 4 parameter tuples on identical OOS slices
-  const sweepGrid: Array<[number, number, number]> = [
-    [8, 21, 1.25],
-    [12, 26, 1.5],
-    [16, 34, 1.75],
-    [20, 50, 2.0],
-  ];
-  const parameterSweep = sweepGrid.map(([fP, sP, stopM]) => {
-    const fS = calcEMA(closes, fP);
-    const sS = calcEMA(closes, sP);
+  // Diagnostic sensitivity sweep across 4 parameter tuples on identical OOS slices
+  // (explicitly NOT used for parameter selection unless optimizeInSample=true selects strictly on IS)
+  const parameterSweep = gridSeries.map((cand) => {
     const sweepTrades: TradeRecord[] = [];
     for (const w of wfWindows) {
       sweepTrades.push(
         ...simulateWindow(
           closedBars,
-          fS,
-          sS,
+          cand.fastSeries,
+          cand.slowSeries,
           rsiSeries,
           atrSeries,
           w.testRange[0],
           w.testRange[1] + 1,
-          { ...opts, fastEma: fP, slowEma: sP, atrStopMult: stopM }
+          { ...opts, fastEma: cand.fastEma, slowEma: cand.slowEma, atrStopMult: cand.atrStopMult }
         )
       );
     }
     const sm = summarizeTrades(sweepTrades);
     return {
-      label: `EMA(${fP}/${sP}) · ${stopM}x ATR`,
-      fastPeriod: fP,
-      slowPeriod: sP,
-      atrStopMult: stopM,
+      label: `EMA(${cand.fastEma}/${cand.slowEma}) · ${cand.atrStopMult}x ATR`,
+      fastPeriod: cand.fastEma,
+      slowPeriod: cand.slowEma,
+      atrStopMult: cand.atrStopMult,
       oosTrades: sm.trades,
       oosReturnPct: sm.totalReturnPct,
       oosExpectancyR: sm.expectancyR,
@@ -336,8 +409,28 @@ export function runWalkForwardResearchBacktest(
     auditFlags.push('Resampled source contains missing base bars; fills/ATR around gaps require inspection.');
   }
 
+  const evaluationMode: BacktestReport['evaluationMode'] = opts.optimizeInSample
+    ? 'walk-forward-optimization'
+    : 'walk-forward-evaluation';
+
+  const methodologyNote = opts.optimizeInSample
+    ? 'IS-only walk-forward optimization: each fold selects parameters exclusively on [trainStart, trainEnd), locks them, and evaluates strictly on [testStart, testEnd). parameterSweep is sensitivity-only diagnostic output.'
+    : `Fixed-parameter walk-forward evaluation: evaluates fixed EMA(${opts.fastEma}/${opts.slowEma}) + ${opts.atrStopMult}x ATR across expanding chronological splits without IS tuning. parameterSweep is sensitivity-only on OOS slices (not used to optimize reported results).`;
+
+  const limitations = [
+    'Constant bps friction approximation; excludes exchange tier dynamics, funding rates, borrow fees, and partial fills.',
+    'Single-position compounded equity model without portfolio sizing, liquidation checks, or intrabar tick path resolution.',
+    'Historical performance does not guarantee future results; expanding splits are correlated on a single asset series.',
+  ];
+
   return {
-    strategyName: `EMA(${opts.fastEma}/${opts.slowEma}) + RSI Filter · ${opts.atrStopMult}x ATR / ${opts.rewardRiskRatio}R`,
+    strategyName: opts.optimizeInSample
+      ? `IS-Optimized EMA/RSI/ATR Walk-Forward · ${opts.rewardRiskRatio}R`
+      : `Fixed EMA(${opts.fastEma}/${opts.slowEma}) + RSI Filter · ${opts.atrStopMult}x ATR / ${opts.rewardRiskRatio}R`,
+    evaluationMode,
+    parameterSweepScope: 'sensitivity-only-oos',
+    methodologyNote,
+    limitations,
     assumptions: {
       commissionBpsPerSide: opts.commissionBpsPerSide,
       slippageBpsPerSide: opts.slippageBpsPerSide,

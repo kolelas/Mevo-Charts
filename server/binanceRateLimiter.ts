@@ -32,15 +32,28 @@ export class BinanceRateLimiter {
     vision: { activeCount: 0, maxConcurrency: 2, backoffUntilMs: 0, banUntilMs: 0, usedWeight1m: 0, lastWeightUpdatedMs: 0, lastNote: null },
   };
 
-  private queue: Array<() => void> = [];
+  private queues: Record<BinanceHostKey, Array<() => void>> = {
+    spot: [],
+    usdm: [],
+    coinm: [],
+    vision: [],
+  };
 
   getHostState(host: BinanceHostKey): Readonly<HostBucketState> {
     return this.states[host];
   }
 
-  private async waitSlot(host: BinanceHostKey, signal?: AbortSignal): Promise<void> {
+  getQueueLength(host: BinanceHostKey): number {
+    return this.queues[host].length;
+  }
+
+  private async waitSlot(host: BinanceHostKey, signal?: AbortSignal): Promise<() => void> {
     const state = this.states[host];
     const now = Date.now();
+
+    if (signal?.aborted) {
+      throw new Error('Request aborted by caller');
+    }
 
     if (state.banUntilMs > now) {
       const waitSec = Math.ceil((state.banUntilMs - now) / 1000);
@@ -66,30 +79,47 @@ export class BinanceRateLimiter {
 
     while (state.activeCount >= state.maxConcurrency) {
       await new Promise<void>((resolve, reject) => {
-        const onAbort = () => reject(new Error('Request aborted'));
         if (signal?.aborted) {
-          onAbort();
+          reject(new Error('Request aborted by caller'));
           return;
         }
-        signal?.addEventListener('abort', onAbort, { once: true });
-        this.queue.push(() => {
+        const hostQueue = this.queues[host];
+        const grant = () => {
           signal?.removeEventListener('abort', onAbort);
           resolve();
-        });
+        };
+        const onAbort = () => {
+          const idx = hostQueue.indexOf(grant);
+          if (idx !== -1) hostQueue.splice(idx, 1);
+          reject(new Error('Request aborted by caller'));
+        };
+        signal?.addEventListener('abort', onAbort, { once: true });
+        hostQueue.push(grant);
       });
+      if (signal?.aborted) {
+        throw new Error('Request aborted by caller');
+      }
     }
+
     state.activeCount++;
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      this.releaseSlot(host);
+    };
   }
 
   private releaseSlot(host: BinanceHostKey): void {
     const state = this.states[host];
     state.activeCount = Math.max(0, state.activeCount - 1);
-    const next = this.queue.shift();
+    const next = this.queues[host].shift();
     if (next) next();
   }
 
   /**
    * Executes a fetch with centralized rate-limit governance:
+   * - Independent concurrency queues per host
    * - Respects x-mbx-used-weight-* headers
    * - Handles HTTP 429 with Retry-After / exponential backoff + jitter
    * - Handles HTTP 418 by opening an IP-ban circuit breaker immediately
@@ -111,7 +141,10 @@ export class BinanceRateLimiter {
 
     let attempt = 0;
     while (true) {
-      await this.waitSlot(host, options.signal);
+      if (options.signal?.aborted) {
+        throw new Error('Request aborted by caller');
+      }
+      const release = await this.waitSlot(host, options.signal);
       const ctrl = new AbortController();
       const timer = setTimeout(() => ctrl.abort(), timeoutMs);
       const onOuterAbort = () => ctrl.abort();
@@ -179,7 +212,7 @@ export class BinanceRateLimiter {
       } finally {
         clearTimeout(timer);
         options.signal?.removeEventListener('abort', onOuterAbort);
-        this.releaseSlot(host);
+        release();
       }
     }
   }

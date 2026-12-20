@@ -97,16 +97,32 @@ export function auditMarketDataIntegrity(
   }
 
   const gapIntervals: DataIntegrityAudit['gapIntervals'] = [];
-  let totalMissingBars = 0;
+  let timestampMissingBars = 0;
   let duplicateTimestamps = 0;
 
   for (let i = 1; i < bars.length; i++) {
     const diff = bars[i].t - bars[i - 1].t;
     if (diff === 0) {
       duplicateTimestamps++;
-    } else if (tf !== '1mo' && diff > expectedStepMs * 1.5) {
+    } else if (tf === '1mo') {
+      const prevD = new Date(bars[i - 1].t);
+      const curD = new Date(bars[i].t);
+      const monthDiff =
+        (curD.getUTCFullYear() - prevD.getUTCFullYear()) * 12 +
+        (curD.getUTCMonth() - prevD.getUTCMonth());
+      if (monthDiff > 1) {
+        const missingCount = monthDiff - 1;
+        timestampMissingBars += missingCount;
+        gapIntervals.push({
+          afterIndex: i - 1,
+          fromTs: bars[i - 1].t,
+          toTs: bars[i].t,
+          missingCount,
+        });
+      }
+    } else if (diff > expectedStepMs * 1.5) {
       const missingCount = Math.max(1, Math.round(diff / expectedStepMs) - 1);
-      totalMissingBars += missingCount;
+      timestampMissingBars += missingCount;
       gapIntervals.push({
         afterIndex: i - 1,
         fromTs: bars[i - 1].t,
@@ -116,12 +132,21 @@ export function auditMarketDataIntegrity(
     }
   }
 
-  // Also count missing intermediate base bars flagged on resampled candles
+  // Missing sub-bars inside present resampled candles are disjoint from whole-bucket
+  // timestamp gaps above; count them only on resampled bars with explicit counts.
+  let intraBucketMissingBars = 0;
+  const seenResampledTimestamps = new Set<number>();
   for (const b of bars) {
-    if (b.hasMissingBaseBars && b.missingBaseBarCount) {
-      totalMissingBars += b.missingBaseBarCount;
+    if (!b.isResampled || !b.hasMissingBaseBars) continue;
+    if (seenResampledTimestamps.has(b.t)) continue;
+    seenResampledTimestamps.add(b.t);
+    const cnt = b.missingBaseBarCount ?? 0;
+    if (cnt > 0) {
+      intraBucketMissingBars += cnt;
     }
   }
+
+  const totalMissingBars = timestampMissingBars + intraBucketMissingBars;
 
   const last = bars[bars.length - 1];
   const refClose = last.closeTime ?? last.t + expectedStepMs - 1;
@@ -129,7 +154,7 @@ export function auditMarketDataIntegrity(
 
   return {
     barCount: bars.length,
-    volumeClass,
+    volumeClass: last.volumeClass ?? volumeClass,
     expectedStepMs,
     gapIntervals: gapIntervals.slice(-12),
     totalMissingBars,

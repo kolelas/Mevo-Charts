@@ -1,0 +1,366 @@
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+import { EventEmitter } from 'node:events';
+
+import {
+  probeSupportedGeminiModels,
+  reduceQuantReport,
+  selectOptimumModel,
+  type ModelListClient,
+} from '../server/aiModels';
+import {
+  ArchiveSizeLimitError,
+  computeCrc32,
+  extractZipBuffer,
+  isValidArchivePeriod,
+  readResponseBufferWithLimit,
+  verifySha256Checksum,
+} from '../server/binanceArchive';
+import { BinanceRateLimiter } from '../server/binanceRateLimiter';
+import {
+  AI_REQUEST_LIMITS,
+  bindClientDisconnect,
+  ConcurrencyGuard,
+  InMemoryRateLimitStore,
+  validateAiChatRequest,
+} from '../server/requestProtection';
+
+function makeMockModelClient(ids: string[], shouldThrow?: Error): ModelListClient {
+  return {
+    models: {
+      list: async () => {
+        if (shouldThrow) throw shouldThrow;
+        return {
+          async *[Symbol.asyncIterator]() {
+            for (const id of ids) {
+              yield { name: `models/${id}` };
+            }
+          },
+        };
+      },
+    },
+  };
+}
+
+function makeZipBuffer(filename: string, payload: Buffer): Buffer {
+  const nameBuf = Buffer.from(filename, 'utf8');
+  const crc = computeCrc32(payload);
+
+  const localHeader = Buffer.alloc(30 + nameBuf.length);
+  localHeader.writeUInt32LE(0x04034b50, 0);
+  localHeader.writeUInt16LE(20, 4);
+  localHeader.writeUInt16LE(0, 8); // store
+  localHeader.writeUInt32LE(crc, 14);
+  localHeader.writeUInt32LE(payload.length, 18);
+  localHeader.writeUInt32LE(payload.length, 22);
+  localHeader.writeUInt16LE(nameBuf.length, 26);
+  nameBuf.copy(localHeader, 30);
+
+  const cdOffset = localHeader.length + payload.length;
+  const cdHeader = Buffer.alloc(46 + nameBuf.length);
+  cdHeader.writeUInt32LE(0x02014b50, 0);
+  cdHeader.writeUInt16LE(20, 4);
+  cdHeader.writeUInt16LE(20, 6);
+  cdHeader.writeUInt16LE(0, 10);
+  cdHeader.writeUInt32LE(crc, 16);
+  cdHeader.writeUInt32LE(payload.length, 20);
+  cdHeader.writeUInt32LE(payload.length, 24);
+  cdHeader.writeUInt16LE(nameBuf.length, 28);
+  cdHeader.writeUInt32LE(0, 42);
+  nameBuf.copy(cdHeader, 46);
+
+  const eocd = Buffer.alloc(22);
+  eocd.writeUInt32LE(0x06054b50, 0);
+  eocd.writeUInt16LE(1, 8);
+  eocd.writeUInt16LE(1, 10);
+  eocd.writeUInt32LE(cdHeader.length, 12);
+  eocd.writeUInt32LE(cdOffset, 16);
+
+  return Buffer.concat([localHeader, payload, cdHeader, eocd]);
+}
+
+describe('Priority 1 & 2: Request protection, disconnect cancellation, model discovery & report reduction', () => {
+  it('enforces per-client sliding-window rate limits and exposes scope', () => {
+    const store = new InMemoryRateLimitStore(10);
+    assert.equal(store.scope, 'single-instance-memory');
+    const t0 = 1_700_000_000_000;
+
+    assert.equal(store.hit('ai:ip1', 60_000, 2, t0).allowed, true);
+    assert.equal(store.hit('ai:ip1', 60_000, 2, t0 + 1000).allowed, true);
+    const blocked = store.hit('ai:ip1', 60_000, 2, t0 + 2000);
+    assert.equal(blocked.allowed, false);
+    assert.ok(blocked.retryAfterSec >= 1);
+
+    // Separate client unaffected
+    assert.equal(store.hit('ai:ip2', 60_000, 2, t0 + 2000).allowed, true);
+    // Window expires cleanly
+    assert.equal(store.hit('ai:ip1', 60_000, 2, t0 + 61_000).allowed, true);
+  });
+
+  it('enforces ConcurrencyGuard limits with single-release safety', () => {
+    const guard = new ConcurrencyGuard(2, 1);
+    const r1 = guard.tryAcquire('c1');
+    assert.ok(r1);
+    assert.equal(guard.tryAcquire('c1'), null); // per-client limit 1
+
+    const r2 = guard.tryAcquire('c2');
+    assert.ok(r2);
+    assert.equal(guard.tryAcquire('c3'), null); // global limit 2
+
+    // Double-release must NOT decrement below actual active count
+    r1!();
+    r1!();
+    assert.equal(guard.getStats().globalActive, 1);
+    const r3 = guard.tryAcquire('c3');
+    assert.ok(r3);
+    r2!();
+    r3!();
+    assert.equal(guard.getStats().globalActive, 0);
+  });
+
+  it('validates AI chat request payloads and rejects oversized/malformed inputs', () => {
+    assert.equal(validateAiChatRequest(null).ok, false);
+    assert.equal(validateAiChatRequest({ prompt: '   ' }).ok, false);
+
+    const longPrompt = validateAiChatRequest({ prompt: 'a'.repeat(AI_REQUEST_LIMITS.maxPromptChars + 1) });
+    assert.equal(longPrompt.ok, false);
+    if (!longPrompt.ok) assert.equal(longPrompt.status, 413);
+
+    const badHistory = validateAiChatRequest({
+      prompt: 'Check BTC',
+      history: [{ role: 'system', text: 'bad' }],
+    });
+    assert.equal(badHistory.ok, false);
+
+    const tooManyTurns = validateAiChatRequest({
+      prompt: 'Check BTC',
+      history: Array.from({ length: AI_REQUEST_LIMITS.maxHistoryTurns + 1 }, () => ({ role: 'user', text: 'x' })),
+    });
+    assert.equal(tooManyTurns.ok, false);
+    if (!tooManyTurns.ok) assert.equal(tooManyTurns.status, 413);
+
+    const hugeAttach = validateAiChatRequest({
+      prompt: 'Read CSV',
+      attachmentText: 'x'.repeat(AI_REQUEST_LIMITS.maxAttachmentChars + 1),
+    });
+    assert.equal(hugeAttach.ok, false);
+    if (!hugeAttach.ok) assert.equal(hugeAttach.status, 413);
+
+    const valid = validateAiChatRequest({
+      prompt: 'Analyze BTCUSDT 1h structure',
+      requestedModel: 'auto',
+      history: [{ role: 'user', text: 'hi' }],
+      attachmentText: 't,o,h,l,c',
+      chartContext: 'BTCUSDT 1h',
+      quantReport: { symbol: 'BTCUSDT' },
+    });
+    assert.equal(valid.ok, true);
+  });
+
+  it('bindClientDisconnect only aborts when response closes before writableEnded', () => {
+    // Case 1: Normal completion (writableEnded === true before close)
+    const resDone = Object.assign(new EventEmitter(), { writableEnded: false });
+    const ctrlDone = new AbortController();
+    const unbindDone = bindClientDisconnect(resDone as never, ctrlDone);
+    resDone.writableEnded = true;
+    resDone.emit('close');
+    assert.equal(ctrlDone.signal.aborted, false);
+    unbindDone();
+
+    // Case 2: Client disconnects mid-stream (writableEnded === false)
+    const resAbort = Object.assign(new EventEmitter(), { writableEnded: false });
+    const ctrlAbort = new AbortController();
+    let disconnectedCount = 0;
+    const unbindAbort = bindClientDisconnect(resAbort as never, ctrlAbort, () => {
+      disconnectedCount++;
+    });
+    resAbort.emit('close');
+    assert.equal(ctrlAbort.signal.aborted, true);
+    assert.equal(disconnectedCount, 1);
+    unbindAbort();
+  });
+
+  it('probeSupportedGeminiModels never marks missing, empty, or unmatched models as connected', async () => {
+    const noClient = await probeSupportedGeminiModels(null);
+    assert.equal(noClient.models.length, 0);
+    assert.ok(noClient.error);
+
+    const empty = await probeSupportedGeminiModels(makeMockModelClient([]));
+    assert.equal(empty.models.length, 0);
+    assert.ok(empty.error?.includes('no active models'));
+
+    const unmatched = await probeSupportedGeminiModels(makeMockModelClient(['gemini-2.0-flash', 'unknown-model-x']));
+    assert.equal(unmatched.models.length, 0);
+    assert.ok(unmatched.error?.includes('None of the supported'));
+
+    const matched = await probeSupportedGeminiModels(
+      makeMockModelClient(['gemini-2.0-flash', 'gemini-helium', 'gemini-4-hydrogen'])
+    );
+    assert.equal(matched.error, null);
+    assert.equal(matched.models.length, 2);
+    assert.ok(matched.models.every((m) => m.connected === true));
+
+    const errored = await probeSupportedGeminiModels(makeMockModelClient([], new Error('API quota exceeded')));
+    assert.equal(errored.models.length, 0);
+    assert.equal(errored.error, 'API quota exceeded');
+
+    assert.equal(selectOptimumModel('backtest BTC', [], false, 0), null);
+    const picked = selectOptimumModel('backtest BTC', matched.models, false, 0);
+    assert.equal(picked?.model.id, 'gemini-4-hydrogen');
+  });
+
+  it('reduceQuantReport always outputs valid JSON within maxBytes and flags reduction metadata', () => {
+    const small = reduceQuantReport({ symbol: 'BTCUSDT', sampleBars: 10 }, 1024);
+    assert.equal(small.reduced, false);
+    assert.deepEqual(JSON.parse(small.json), { symbol: 'BTCUSDT', sampleBars: 10 });
+
+    const oversized = {
+      symbol: 'BTCUSDT',
+      timeframe: '1h',
+      marketType: 'spot',
+      sampleBars: 1000,
+      dataQuality: {
+        missingBarsDetected: 0,
+        incompleteTrailingBar: false,
+        volumeProvenance: 'Actual Traded Base Asset Volume',
+        integrityAudit: {
+          volumeClass: 'ACTUAL_EXCHANGE_BASE',
+          gapIntervals: Array.from({ length: 20 }, (_, i) => ({ afterIndex: i, fromTs: i, toTs: i + 1, missingCount: 1 })),
+        },
+      },
+      volumeProfile: {
+        poc: 100,
+        vah: 110,
+        val: 90,
+        bins: Array.from({ length: 200 }, (_, i) => ({ low: i, high: i + 1, totalVolume: 1234.567 })),
+      },
+      structure: {
+        regime: 'BULLISH_TREND',
+        swings: Array.from({ length: 120 }, (_, i) => ({ index: i, t: i, price: 100 + i, kind: 'HIGH', label: 'HH' })),
+        events: Array.from({ length: 80 }, (_, i) => ({ index: i, type: 'BOS', evidence: 'x'.repeat(200) })),
+        zones: [],
+        fvgs: [],
+        orderBlocks: [],
+      },
+      specialists: Array.from({ length: 8 }, (_, i) => ({
+        agent: `Agent ${i}`,
+        status: 'VERIFIED',
+        findings: Array.from({ length: 5 }, () => 'Long quantitative finding '.repeat(12)),
+        metrics: { idx: i },
+      })),
+      validationChallenges: ['Challenge 1'],
+    };
+
+    const reduced = reduceQuantReport(oversized, 3_000);
+    assert.equal(reduced.reduced, true);
+    assert.ok(Buffer.byteLength(reduced.json, 'utf8') <= 3_000);
+    const parsed = JSON.parse(reduced.json) as Record<string, unknown>;
+    assert.equal(parsed.symbol, 'BTCUSDT');
+    assert.ok(parsed._reduction && (parsed._reduction as { reduced: boolean }).reduced === true);
+    assert.ok(reduced.omittedFields.length > 0);
+  });
+});
+
+describe('Priority 7: BinanceRateLimiter per-host queues & Archive streaming/validation safety', () => {
+  it('isolates per-host concurrency queues and removes aborted waiters cleanly', async () => {
+    const limiter = new BinanceRateLimiter();
+    let releaseVisionBlock!: () => void;
+    const visionStarted = new Promise<void>((resolve) => {
+      releaseVisionBlock = resolve;
+    });
+    let unblockVision!: () => void;
+    const visionGate = new Promise<void>((resolve) => {
+      unblockVision = resolve;
+    });
+
+    const slowFetch: typeof fetch = async () => {
+      releaseVisionBlock();
+      await visionGate;
+      return new Response('ok', { status: 200 });
+    };
+    const fastFetch: typeof fetch = async () => new Response('fast-ok', { status: 200 });
+
+    // Saturate vision host (maxConcurrency = 2)
+    const v1 = limiter.fetchWithGovernance('vision', 'https://data.binance.vision/1', { fetchImpl: slowFetch, maxRetries: 0 });
+    const v2 = limiter.fetchWithGovernance('vision', 'https://data.binance.vision/2', { fetchImpl: slowFetch, maxRetries: 0 });
+    await visionStarted;
+
+    // Queue a 3rd vision call and abort it before slot opens
+    const abortCtrl = new AbortController();
+    const v3 = limiter.fetchWithGovernance('vision', 'https://data.binance.vision/3', {
+      fetchImpl: fastFetch,
+      signal: abortCtrl.signal,
+      maxRetries: 0,
+    });
+    await Promise.resolve();
+    assert.equal(limiter.getQueueLength('vision'), 1);
+
+    // Spot host MUST proceed immediately without being blocked by vision's saturated queue
+    const spotRes = await limiter.fetchWithGovernance('spot', 'https://api.binance.com/api/v3/ping', {
+      fetchImpl: fastFetch,
+      maxRetries: 0,
+    });
+    assert.equal(spotRes.response.status, 200);
+    assert.equal(limiter.getQueueLength('spot'), 0);
+
+    // Abort queued vision waiter and confirm removal
+    abortCtrl.abort();
+    await assert.rejects(() => v3, /aborted/i);
+    assert.equal(limiter.getQueueLength('vision'), 0);
+
+    unblockVision();
+    await Promise.all([v1, v2]);
+    assert.equal(limiter.getHostState('vision').activeCount, 0);
+  });
+
+  it('caps streaming archive downloads, validates calendar periods, and rejects path-traversal ZIP entries', async () => {
+    // Calendar period validation
+    assert.equal(isValidArchivePeriod('daily', '2025-02-28'), true);
+    assert.equal(isValidArchivePeriod('daily', '2025-02-29'), false);
+    assert.equal(isValidArchivePeriod('daily', '2024-02-29'), true);
+    assert.equal(isValidArchivePeriod('daily', '2025-13-01'), false);
+    assert.equal(isValidArchivePeriod('daily', '2016-12-31'), false);
+    assert.equal(isValidArchivePeriod('monthly', '2025-01'), true);
+    assert.equal(isValidArchivePeriod('monthly', '2025-00'), false);
+
+    // Streaming cap cancels reader once exceeded even without Content-Length
+    let cancelled = false;
+    let chunksSent = 0;
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        chunksSent++;
+        controller.enqueue(new Uint8Array(600));
+        if (chunksSent > 20) controller.close();
+      },
+      cancel() {
+        cancelled = true;
+      },
+    });
+    const fakeRes = new Response(stream, { status: 200 });
+    let limitHookFired = false;
+    await assert.rejects(
+      () =>
+        readResponseBufferWithLimit(fakeRes, 1_000, undefined, () => {
+          limitHookFired = true;
+        }),
+      ArchiveSizeLimitError
+    );
+    assert.equal(limitHookFired, true);
+    assert.equal(cancelled, true);
+
+    // Safe ZIP extraction + SHA-256 verification
+    const csvPayload = Buffer.from('1700000000000,100,101,99,100,10\n', 'utf8');
+    const validZip = makeZipBuffer('BTCUSDT-1h-2025-01-01.csv', csvPayload);
+    const extracted = extractZipBuffer(validZip);
+    assert.equal(extracted.length, 1);
+    assert.equal(extracted[0].content.toString('utf8'), csvPayload.toString('utf8'));
+
+    const { createHash } = await import('node:crypto');
+    const sha = createHash('sha256').update(validZip).digest('hex');
+    assert.equal(verifySha256Checksum(validZip, `${sha}  BTCUSDT-1h-2025-01-01.zip`), true);
+
+    // Traversal entry rejected
+    const badZip = makeZipBuffer('../evil.csv', csvPayload);
+    assert.throws(() => extractZipBuffer(badZip), /Unsafe ZIP entry filename/);
+  });
+});

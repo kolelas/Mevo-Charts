@@ -1,9 +1,86 @@
 import { createHash } from 'crypto';
 import { inflateRawSync } from 'zlib';
 
-const MAX_COMPRESSED_BYTES = 20 * 1024 * 1024;
-const MAX_UNCOMPRESSED_BYTES = 50 * 1024 * 1024;
-const MAX_ZIP_ENTRIES = 8;
+export const MAX_COMPRESSED_BYTES = 20 * 1024 * 1024;
+export const MAX_UNCOMPRESSED_BYTES = 50 * 1024 * 1024;
+export const MAX_ZIP_ENTRIES = 8;
+
+export class ArchiveSizeLimitError extends Error {
+  status = 413;
+  constructor(message: string) {
+    super(message);
+    this.name = 'ArchiveSizeLimitError';
+  }
+}
+
+/**
+ * Reads a fetch Response body incrementally while enforcing a strict byte cap.
+ * Immediately cancels the upstream reader and discards partial buffers once exceeded.
+ */
+export async function readResponseBufferWithLimit(
+  response: Response,
+  maxBytes: number = MAX_COMPRESSED_BYTES,
+  signal?: AbortSignal,
+  onLimitExceeded?: () => void
+): Promise<Buffer> {
+  const contentLenRaw = response.headers.get('content-length');
+  if (contentLenRaw) {
+    const contentLen = Number(contentLenRaw);
+    if (Number.isFinite(contentLen) && contentLen > maxBytes) {
+      onLimitExceeded?.();
+      try {
+        await response.body?.cancel();
+      } catch {
+        // ignore cancel error
+      }
+      throw new ArchiveSizeLimitError(`Archive Content-Length ${contentLen} exceeds ${maxBytes} byte cap`);
+    }
+  }
+
+  if (!response.body) {
+    const buf = Buffer.from(await response.arrayBuffer());
+    if (buf.length > maxBytes) {
+      throw new ArchiveSizeLimitError(`Archive exceeds ${maxBytes} byte cap`);
+    }
+    return buf;
+  }
+
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let totalBytes = 0;
+
+  try {
+    while (true) {
+      if (signal?.aborted) {
+        await reader.cancel().catch(() => undefined);
+        throw new Error('Archive download aborted');
+      }
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value) continue;
+
+      totalBytes += value.byteLength;
+      if (totalBytes > maxBytes) {
+        chunks.length = 0;
+        onLimitExceeded?.();
+        await reader.cancel().catch(() => undefined);
+        throw new ArchiveSizeLimitError(`Archive stream exceeded ${maxBytes} byte cap`);
+      }
+      chunks.push(value);
+    }
+  } catch (err) {
+    chunks.length = 0;
+    throw err;
+  } finally {
+    try {
+      reader.releaseLock();
+    } catch {
+      // ignore lock release errors
+    }
+  }
+
+  return Buffer.concat(chunks, totalBytes);
+}
 
 const CRC32_TABLE = (() => {
   const table = new Uint32Array(256);
@@ -82,6 +159,9 @@ export function extractZipBuffer(zipBuf: Buffer): ExtractedZipEntry[] {
     const commentLen = zipBuf.readUInt16LE(cursor + 32);
     const localHeaderOffset = zipBuf.readUInt32LE(cursor + 42);
     const filename = zipBuf.toString('utf8', cursor + 46, cursor + 46 + nameLen);
+    if (!filename || filename.includes('\0') || filename.startsWith('/') || filename.startsWith('\\') || /(^|[\\/])\.\.([\\/]|$)/.test(filename)) {
+      throw new Error(`Unsafe ZIP entry filename rejected: "${filename}"`);
+    }
 
     cursor += 46 + nameLen + extraLen + commentLen;
 
@@ -137,6 +217,27 @@ export function verifySha256Checksum(payload: Buffer, checksumFileText: string):
 
 export type ArchiveMarket = 'spot' | 'usdm' | 'coinm';
 export type ArchiveCadence = 'daily' | 'monthly';
+
+export function isValidArchivePeriod(cadence: string, period: string): boolean {
+  if (cadence === 'daily') {
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(period);
+    if (!m) return false;
+    const year = Number(m[1]);
+    const month = Number(m[2]);
+    const day = Number(m[3]);
+    if (year < 2017 || year > 2100 || month < 1 || month > 12 || day < 1 || day > 31) return false;
+    const d = new Date(Date.UTC(year, month - 1, day));
+    return d.getUTCFullYear() === year && d.getUTCMonth() === month - 1 && d.getUTCDate() === day;
+  }
+  if (cadence === 'monthly') {
+    const m = /^(\d{4})-(\d{2})$/.exec(period);
+    if (!m) return false;
+    const year = Number(m[1]);
+    const month = Number(m[2]);
+    return year >= 2017 && year <= 2100 && month >= 1 && month <= 12;
+  }
+  return false;
+}
 
 export function buildBinanceVisionArchiveUrl(params: {
   market: ArchiveMarket;

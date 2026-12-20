@@ -125,8 +125,26 @@ export interface Bar {
   isIncomplete?: boolean;
   hasMissingBaseBars?: boolean;
   missingBaseBarCount?: number;
+  volumeClass?: VolumeClass;
+  hasVerifiedTakerDelta?: boolean;
+  deltaProvenance?: DeltaProvenance;
   sourceLayer?: 'archive' | 'rest' | 'ws' | 'csv' | 'synthetic' | 'resampled';
 }
+
+export type VolumeClass =
+  | 'ACTUAL_EXCHANGE_BASE'
+  | 'ACTUAL_EXCHANGE_CONTRACT'
+  | 'SYNTHETIC_DEMO'
+  | 'IMPORTED_FILE'
+  | 'UNAVAILABLE';
+
+export type DeltaProvenance =
+  | 'EXCHANGE_TAKER_BASE'
+  | 'EXCHANGE_TAKER_CONTRACT'
+  | 'IMPORTED_TAKER_BASE'
+  | 'ESTIMATED'
+  | 'SYNTHETIC'
+  | 'UNAVAILABLE';
 
 export interface OrderBookLevel {
   px: number;
@@ -450,7 +468,7 @@ export interface MarketSessionInfo {
 
 export interface DataIntegrityAudit {
   barCount: number;
-  volumeClass: 'ACTUAL_EXCHANGE_BASE' | 'ACTUAL_EXCHANGE_CONTRACT' | 'SYNTHETIC_DEMO' | 'IMPORTED_FILE' | 'UNAVAILABLE';
+  volumeClass: VolumeClass;
   expectedStepMs: number;
   gapIntervals: Array<{ afterIndex: number; fromTs: number; toTs: number; missingCount: number }>;
   totalMissingBars: number;
@@ -461,6 +479,12 @@ export interface DataIntegrityAudit {
 
 export interface TpoProfileResult {
   sessionStartMs: number;
+  sessionTimezone?: string;
+  sessionLabel?: string;
+  sourceBarStepMs?: number;
+  isExact30m?: boolean;
+  status?: 'COMPLETE' | 'PARTIAL_IB' | 'NO_IB';
+  note?: string;
   ibHigh: number;
   ibLow: number;
   tpoPoc: number;
@@ -531,6 +555,10 @@ export interface StrategySweepEntry {
 
 export interface BacktestReport {
   strategyName: string;
+  evaluationMode?: 'walk-forward-evaluation' | 'walk-forward-optimization';
+  parameterSweepScope?: 'sensitivity-only-oos';
+  methodologyNote?: string;
+  limitations?: string[];
   assumptions: {
     commissionBpsPerSide: number;
     slippageBpsPerSide: number;
@@ -548,6 +576,11 @@ export interface BacktestReport {
     testReturnPct: number;
     testTrades: number;
     testWinRatePct: number;
+    selectedParams?: {
+      fastEma: number;
+      slowEma: number;
+      atrStopMult: number;
+    };
   }>;
   parameterSweep?: StrategySweepEntry[];
   regimeComparison?: {

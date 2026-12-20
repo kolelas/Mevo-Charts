@@ -160,6 +160,16 @@ export interface SeriesStoreEntry {
   lastSyncMs: number | null;
 }
 
+export interface SeriesSubscriptionSpec {
+  symbol: string;
+  tf: Timeframe;
+  marketType?: MarketType;
+  seriesType?: SeriesType;
+  contractType?: ContinuousContractType;
+  pair?: string;
+  includeArchive?: boolean;
+}
+
 export function seriesKeyOf(
   market: MarketType,
   symbol: string,
@@ -693,6 +703,87 @@ export class MarketDataAdapter {
     if (book || tape) this.emitUpdate();
   }
 
+  getActiveSubscriptionKeys(): string[] {
+    return Array.from(this.wsClients.keys());
+  }
+
+  /**
+   * Reconciles active WebSocket stream subscriptions with the exact set of currently visible charts.
+   * Stops and removes obsolete streams, retains matching streams without reconnecting,
+   * and deduplicates identical subscription keys.
+   */
+  reconcileSubscriptions(required: SeriesSubscriptionSpec[]): {
+    activeKeys: string[];
+    stoppedKeys: string[];
+    startedKeys: string[];
+  } {
+    if (this.mode === 'disconnected' || this.mode === 'synthetic') {
+      const stoppedKeys = Array.from(this.wsClients.keys());
+      this.stopAllStreams();
+      return { activeKeys: [], stoppedKeys, startedKeys: [] };
+    }
+
+    const desired = new Map<string, { bMarket: BinanceMarket; spec: SeriesSubscriptionSpec; tf: Timeframe }>();
+    for (const spec of required) {
+      const effMarket = this.getEffectiveMarket(spec.marketType);
+      if (effMarket === 'synthetic' || effMarket === 'csv') continue;
+      if (this.customSeries[spec.symbol]) continue;
+      const bMarket = effMarket as BinanceMarket;
+      const tf = normalizeTimeframe(spec.tf);
+      const key = seriesKeyOf(bMarket, spec.symbol, tf, spec.seriesType, spec.contractType, spec.pair);
+      if (!desired.has(key)) {
+        desired.set(key, { bMarket, spec, tf });
+      }
+    }
+
+    const stoppedKeys: string[] = [];
+    for (const [key, client] of Array.from(this.wsClients.entries())) {
+      if (!desired.has(key)) {
+        client.stop();
+        this.wsClients.delete(key);
+        stoppedKeys.push(key);
+      }
+    }
+
+    const startedKeys: string[] = [];
+    for (const [key, entry] of desired.entries()) {
+      if (!this.wsClients.has(key)) {
+        // Ensure store entry exists so incoming ticks are retained safely
+        if (!this.seriesStore.has(key)) {
+          this.seriesStore.set(key, {
+            baseBars: [],
+            displayBars: [],
+            baseInterval: getBaseSourceTimeframe(entry.tf, entry.bMarket),
+            layersLoaded: [],
+            loading: false,
+            loadingMore: false,
+            hasMoreHistory: true,
+            error: null,
+            rateLimitNote: null,
+            wsConnected: false,
+            wsNote: null,
+            lastSyncMs: null,
+          });
+        }
+        this.ensureWsSubscribed(
+          entry.bMarket,
+          entry.spec.symbol,
+          entry.tf,
+          entry.spec.seriesType,
+          entry.spec.contractType,
+          entry.spec.pair
+        );
+        startedKeys.push(key);
+      }
+    }
+
+    return {
+      activeKeys: Array.from(this.wsClients.keys()),
+      stoppedKeys,
+      startedKeys,
+    };
+  }
+
   stopAllStreams(): void {
     this.wsClients.forEach((c) => c.stop());
     this.wsClients.clear();
@@ -733,9 +824,19 @@ export class MarketDataAdapter {
         const h = Number(x.h ?? x.high);
         const l = Number(x.l ?? x.low);
         const c = Number(x.c ?? x.close);
-        const v = Number(x.v ?? x.volume ?? 0);
-        if (!Number.isFinite(t) || ![o, h, l, c].every(Number.isFinite)) continue;
+        const vRaw = x.v ?? x.volume;
+        const v = vRaw != null && String(vRaw).trim() !== '' ? Number(vRaw) : 0;
+        if (!Number.isFinite(t) || ![o, h, l, c].every(Number.isFinite) || !Number.isFinite(v)) continue;
         const normT = t > 1e14 ? Math.floor(t / 1000) : t;
+        const rawTakerBuy = x.buyVol ?? x.takerBuyBaseVolume;
+        const takerBuyNum =
+          rawTakerBuy != null && String(rawTakerBuy).trim() !== '' ? Number(rawTakerBuy) : NaN;
+        const hasVerifiedTakerDelta =
+          Number.isFinite(takerBuyNum) && takerBuyNum >= 0 && v >= 0 && takerBuyNum <= v * 1.000001;
+        const buyVol = hasVerifiedTakerDelta ? Math.min(v, takerBuyNum) : 0;
+        const sellVol = hasVerifiedTakerDelta ? Math.max(0, v - buyVol) : 0;
+        const delta = hasVerifiedTakerDelta ? buyVol - sellVol : 0;
+
         objs.push({
           t: normT,
           openTime: normT,
@@ -744,9 +845,13 @@ export class MarketDataAdapter {
           l,
           c,
           v,
-          buyVol: Number(x.buyVol ?? x.takerBuyBaseVolume ?? 0),
-          sellVol: Math.max(0, v - Number(x.buyVol ?? x.takerBuyBaseVolume ?? 0)),
-          delta: 0,
+          buyVol,
+          sellVol,
+          delta,
+          takerBuyBaseVolume: hasVerifiedTakerDelta ? buyVol : null,
+          volumeClass: 'IMPORTED_FILE',
+          hasVerifiedTakerDelta,
+          deltaProvenance: hasVerifiedTakerDelta ? 'IMPORTED_TAKER_BASE' : 'UNAVAILABLE',
           marketType: 'csv',
           sourceLayer: 'csv',
           isClosed: true,
@@ -799,6 +904,10 @@ export class MarketDataAdapter {
         buyVol: 0,
         sellVol: 0,
         delta: 0,
+        takerBuyBaseVolume: null,
+        volumeClass: 'IMPORTED_FILE',
+        hasVerifiedTakerDelta: false,
+        deltaProvenance: 'UNAVAILABLE',
         marketType: 'csv',
         sourceLayer: 'csv',
         isClosed: true,
@@ -847,6 +956,9 @@ export class MarketDataAdapter {
         buyVol,
         sellVol,
         delta: buyVol - sellVol,
+        volumeClass: 'SYNTHETIC_DEMO',
+        hasVerifiedTakerDelta: false,
+        deltaProvenance: 'SYNTHETIC',
         marketType: 'synthetic',
         isClosed: i > 0,
         sourceLayer: 'synthetic',
