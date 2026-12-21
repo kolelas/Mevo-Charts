@@ -24,6 +24,7 @@ interface TopBarProps {
   onOpenSettings?: () => void;
   onOpenShortcuts: () => void;
   onOpenScriptStudio?: () => void;
+  onOpenQuantLab?: () => void;
   onToggleBottom: () => void;
   onToggleAi: () => void;
   onToggleRight: () => void;
@@ -52,6 +53,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   onOpenSettings,
   onOpenShortcuts,
   onOpenScriptStudio,
+  onOpenQuantLab,
   onToggleBottom,
   onToggleAi,
   onToggleRight,
@@ -132,6 +134,21 @@ export const TopBar: React.FC<TopBarProps> = ({
             }}
           >
             <span style={{ fontSize: 13, color: '#2EC4B6' }}>λ</span> Script Studio
+          </button>
+        )}
+        {onOpenQuantLab && (
+          <button
+            onClick={onOpenQuantLab}
+            title="MEVO Quant Research Lab — Backtesting, Optimization, Walk-Forward & Monte Carlo"
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 5,
+              color: '#60A5FA',
+              fontWeight: 600,
+            }}
+          >
+            <span style={{ fontSize: 12, color: '#60A5FA' }}>∑</span> Quant Lab
           </button>
         )}
         <button className={replayActive ? 'active' : ''} onClick={onToggleReplay} title="Historical Bar Replay">

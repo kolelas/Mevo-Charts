@@ -12,6 +12,7 @@ import { SettingsModal } from './components/SettingsModal';
 import { SubBar } from './components/SubBar';
 import { SymbolSelectorModal } from './components/SymbolSelectorModal';
 import { ScriptStudioModal } from './components/ScriptStudioModal';
+import { QuantLabModal } from './components/quant/QuantLabModal';
 import { TopBar } from './components/TopBar';
 import { ChartHistoryManager } from './engine/drawings/history';
 import { calcRSI, calcSessionVWAP, IND_CATALOG } from './engine/indicators';
@@ -326,6 +327,7 @@ export default function App() {
   const [symbolModalOpen, setSymbolModalOpen] = useState(false);
   const [indOpen, setIndOpen] = useState(false);
   const [scriptStudioOpen, setScriptStudioOpen] = useState(false);
+  const [quantLabOpen, setQuantLabOpen] = useState(false);
   const [scriptStudioInitialId, setScriptStudioInitialId] = useState<string | undefined>(undefined);
   const [scriptStudioInitialSource, setScriptStudioInitialSource] = useState<string | undefined>(undefined);
 
@@ -1998,6 +2000,7 @@ export default function App() {
         onToggleInsert={() => setInsertOpen((v) => !v)}
         onOpenIndicators={() => setIndOpen(true)}
         onOpenScriptStudio={() => handleOpenScriptStudio(undefined)}
+        onOpenQuantLab={() => setQuantLabOpen(true)}
         onToggleReplay={() => {
           setReplay((prev) => {
             const nextActive = !prev.active;
@@ -2535,6 +2538,20 @@ export default function App() {
           );
           showToast(`Attached "${newInd.scriptName}" to ${activeChart.symbol}`);
         }}
+      />
+
+      <QuantLabModal
+        isOpen={quantLabOpen}
+        onClose={() => setQuantLabOpen(false)}
+        activeChart={activeChart}
+        activeBars={activeBars}
+        adapter={adapter}
+        onAskAi={(prompt) => {
+          setAiOpen(true);
+          setAiMinimized(false);
+          setExternalAiPrompt(prompt);
+        }}
+        onToast={showToast}
       />
 
       <AlertModal

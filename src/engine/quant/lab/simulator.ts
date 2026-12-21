@@ -1,0 +1,746 @@
+/**
+ * MEVO Charts — Universal Historical Backtesting Engine
+ *
+ * Strategy-agnostic chronological simulator executing any validated StrategyDefinition
+ * using causal closed-bar signals, explicit intrabar event ordering, market/limit/stop
+ * pending orders, partial exits, trailing stops, break-even transitions, reversals,
+ * multi-position management, execution costs, and shared risk decision logging.
+ */
+
+import type { Bar } from '../../../types/mevo';
+import { calcATR } from '../../indicators';
+import type { compileMevoScript } from '../../mevoscript/runtime';
+import { buildPerformanceReport } from './analytics';
+import {
+  computeHoldingCarryCosts,
+  computeLegExecutionCost,
+  evaluatePositionSizingAndRisk,
+  roundToTick,
+} from './costsAndRisk';
+import {
+  classifySessionUtc,
+  collectReferencedSecondarySymbols,
+  collectReferencedTimeframes,
+  compileConditionGroup,
+  createSeriesContext,
+  isSessionAllowed,
+  resolveParamMap,
+} from './seriesEngine';
+import type {
+  BacktestDatasetInfo,
+  BacktestRunConfig,
+  EquityPoint,
+  PartialFillEvent,
+  PerformanceReport,
+  RiskDecisionRecord,
+  SimulatedTrade,
+  StrategyDefinition,
+} from './types';
+
+interface OpenPosition {
+  id: number;
+  side: 'LONG' | 'SHORT';
+  entryIdx: number;
+  entryTs: number;
+  entryPx: number;
+  initialQty: number;
+  remainingQty: number;
+  initialNotional: number;
+  stopPx: number | null;
+  targetPx: number | null;
+  initialRiskDist: number;
+  trailAnchor: number;
+  breakEvenMoved: boolean;
+  firedPartials: Set<string>;
+  realizedGross: number;
+  totalFees: number;
+  totalSlippage: number;
+  maePct: number;
+  mfePct: number;
+  partialFills: PartialFillEvent[];
+  regimeAtEntry: SimulatedTrade['regimeAtEntry'];
+  sessionAtEntry: SimulatedTrade['sessionAtEntry'];
+  orderType: SimulatedTrade['orderType'];
+  weightedExitNum: number;
+  weightedExitDen: number;
+}
+
+interface PendingOrder {
+  side: 'LONG' | 'SHORT';
+  orderType: 'limit' | 'stop';
+  triggerPrice: number;
+  placedAtIdx: number;
+  expiresAtIdx: number;
+  stopDist: number | null;
+  atrVal: number | null;
+}
+
+export interface UniversalBacktestRuntimeCache {
+  seriesCache?: Map<string, (number | null)[]>;
+  compiledScriptCache?: Map<string, ReturnType<typeof compileMevoScript>>;
+}
+
+function getAtrVal(atrSeries: (number | null)[], i: number): number | null {
+  const v = atrSeries[i];
+  return v != null && Number.isFinite(v) && v > 0 ? v : null;
+}
+
+function checkBarHit(
+  bar: Bar,
+  side: 'LONG' | 'SHORT',
+  stopPx: number | null,
+  targetPx: number | null,
+  policy: BacktestRunConfig['intrabarPolicy']
+): 'stop_loss' | 'take_profit' | null {
+  const slHit = stopPx != null && (side === 'LONG' ? bar.l <= stopPx : bar.h >= stopPx);
+  const tpHit = targetPx != null && (side === 'LONG' ? bar.h >= targetPx : bar.l <= targetPx);
+  if (!slHit && !tpHit) return null;
+  if (slHit && !tpHit) return 'stop_loss';
+  if (tpHit && !slHit) return 'take_profit';
+  // Both touched in same OHLC bar — resolve by explicit policy
+  if (policy === 'optimistic_tp_first') return 'take_profit';
+  if (policy === 'ohlc_path_heuristic') {
+    const dOpenLow = Math.abs(bar.o - bar.l);
+    const dOpenHigh = Math.abs(bar.h - bar.o);
+    if (side === 'LONG') {
+      return dOpenLow <= dOpenHigh ? 'stop_loss' : 'take_profit';
+    }
+    return dOpenHigh <= dOpenLow ? 'stop_loss' : 'take_profit';
+  }
+  return 'stop_loss';
+}
+
+export function runUniversalBacktest(
+  rawBars: Bar[],
+  strategy: StrategyDefinition,
+  config: BacktestRunConfig,
+  runtimeCache?: UniversalBacktestRuntimeCache
+): PerformanceReport {
+  // Strip forming unclosed rightmost bar to guarantee strictly closed-bar simulation
+  const closedBars =
+    rawBars.length > 0 && rawBars[rawBars.length - 1].isClosed === false
+      ? rawBars.slice(0, -1)
+      : rawBars;
+
+  const symbol = config.symbol || 'UNKNOWN';
+  const timeframe = config.timeframe || '1h';
+  const provider = config.provider || 'MEVO Market Feed';
+  const marketType = config.costModel.marketType;
+
+  const startIdx = Math.max(0, Math.min(closedBars.length, config.startIdx ?? 0));
+  const endIdx = Math.max(startIdx, Math.min(closedBars.length, config.endIdx ?? closedBars.length));
+  const missingBarCount = closedBars.slice(startIdx, endIdx).filter((b) => b.hasMissingBaseBars).length;
+
+  const datasetInfo: BacktestDatasetInfo = {
+    symbol,
+    marketType,
+    timeframe,
+    provider,
+    barCount: rawBars.length,
+    closedBarCount: Math.max(0, endIdx - startIdx),
+    startTs: endIdx > startIdx ? closedBars[startIdx].t : null,
+    endTs: endIdx > startIdx ? closedBars[endIdx - 1].t : null,
+    missingBarCount,
+    freshnessLabel:
+      rawBars.length > 0 && rawBars[rawBars.length - 1].isClosed === false
+        ? 'Live forming bar excluded (closed-bar simulation)'
+        : 'Closed historical bars',
+    secondarySymbols: collectReferencedSecondarySymbols(strategy),
+    secondaryTimeframes: collectReferencedTimeframes(strategy),
+  };
+
+  const limitations: string[] = [
+    `Intrabar OHLC policy: ${config.intrabarPolicy}. Ordinary OHLC bars cannot establish true tick-level event order.`,
+    `Cost model provenance — Spread: ${config.costModel.provenance.spread}, Commission: ${config.costModel.provenance.commission}, Slippage: ${config.costModel.provenance.slippage}, Funding: ${config.costModel.provenance.funding}.`,
+  ];
+  if (marketType === 'synthetic') {
+    limitations.push('SYNTHETIC DEMO DATA: Results do not represent real historical exchange prices or fills.');
+  }
+  if (missingBarCount > 0) {
+    limitations.push(`Dataset contains ${missingBarCount} bar(s) flagged with missing base candles; fills/indicators near gaps should be audited.`);
+  }
+  if (strategy.risk.leverage > 1) {
+    limitations.push(`Leverage ${strategy.risk.leverage}x applied to sizing; exchange liquidation engine & ADL are not simulated.`);
+  }
+
+  if (endIdx - startIdx < 5) {
+    limitations.push('Insufficient bars (< 5) in selected window to execute simulation.');
+    return buildPerformanceReport({
+      startingCapital: config.startingCapital,
+      trades: [],
+      equityCurve: [],
+      riskDecisions: [],
+      intrabarPolicy: config.intrabarPolicy,
+      datasetInfo,
+      limitations,
+    });
+  }
+
+  const paramMap = resolveParamMap(strategy, config.paramOverrides);
+  const seriesCtx = createSeriesContext({
+    bars: closedBars,
+    baseTf: timeframe,
+    baseSymbol: symbol,
+    paramMap,
+    secondaryBarsBySymbol: config.secondaryBarsBySymbol,
+    scriptSourcesById: config.scriptSourcesById,
+    sharedCache: runtimeCache?.seriesCache,
+    sharedCompiledScripts: runtimeCache?.compiledScriptCache,
+  });
+
+  const entryLong = compileConditionGroup(seriesCtx, strategy.entryLong);
+  const entryShort = compileConditionGroup(seriesCtx, strategy.entryShort);
+  const exitLong = compileConditionGroup(seriesCtx, strategy.exitLong);
+  const exitShort = compileConditionGroup(seriesCtx, strategy.exitShort);
+
+  if (seriesCtx.scriptErrors.length > 0) {
+    const uniq = Array.from(new Set(seriesCtx.scriptErrors));
+    limitations.push(...uniq.slice(0, 3));
+  }
+
+  const atrKey = `ind:${symbol}:${timeframe}:atr:${strategy.exits.atrPeriod || 14}:1:value:${closedBars.length}`;
+  let atrSeries = seriesCtx.cache.get(atrKey);
+  if (!atrSeries) {
+    atrSeries = calcATR(closedBars, Math.max(2, strategy.exits.atrPeriod || 14));
+    seriesCtx.cache.set(atrKey, atrSeries);
+  }
+
+  const stopVal =
+    strategy.exits.stopLossParamId && paramMap[strategy.exits.stopLossParamId] != null
+      ? paramMap[strategy.exits.stopLossParamId]
+      : strategy.exits.stopLossValue;
+  const tpVal =
+    strategy.exits.takeProfitParamId && paramMap[strategy.exits.takeProfitParamId] != null
+      ? paramMap[strategy.exits.takeProfitParamId]
+      : strategy.exits.takeProfitValue;
+
+  const mult = config.costModel.contractMultiplier || 1;
+  const costMult = config.costMultiplier ?? 1;
+  const slipMult = config.slippageMultiplier ?? 1;
+  const stratId = config.strategyId || strategy.id;
+
+  let balance = config.startingCapital;
+  let peakEquity = config.startingCapital;
+  let curDayKey = -1;
+  let dailyStartEquity = config.startingCapital;
+  let nextTradeId = 1;
+
+  const positions: OpenPosition[] = [];
+  const pendingOrders: PendingOrder[] = [];
+  const trades: SimulatedTrade[] = [];
+  const riskDecisions: RiskDecisionRecord[] = [];
+  const equityCurve: EquityPoint[] = [];
+
+  const allowLong = strategy.directionMode === 'both' || strategy.directionMode === 'long';
+  const allowShort = strategy.directionMode === 'both' || strategy.directionMode === 'short';
+
+  const calcPortfolioNotional = (refPx: number) =>
+    positions.reduce((s, p) => s + p.remainingQty * refPx * mult, 0);
+
+  const calcUnrealized = (refPx: number) =>
+    positions.reduce((s, p) => {
+      const diff = p.side === 'LONG' ? refPx - p.entryPx : p.entryPx - refPx;
+      return s + diff * p.remainingQty * mult;
+    }, 0);
+
+  const computeStopDist = (entryPx: number, atrVal: number | null): number | null => {
+    if (strategy.exits.stopLossType === 'fixed_pct' && stopVal > 0) {
+      return entryPx * (stopVal / 100);
+    }
+    if (strategy.exits.stopLossType === 'atr_mult' && stopVal > 0 && atrVal != null) {
+      return atrVal * stopVal;
+    }
+    return null;
+  };
+
+  const computeTargetPx = (side: 'LONG' | 'SHORT', entryPx: number, stopDist: number | null, atrVal: number | null): number | null => {
+    let dist: number | null = null;
+    if (strategy.exits.takeProfitType === 'fixed_pct' && tpVal > 0) {
+      dist = entryPx * (tpVal / 100);
+    } else if (strategy.exits.takeProfitType === 'rr_mult' && tpVal > 0 && stopDist != null && stopDist > 0) {
+      dist = stopDist * tpVal;
+    } else if (strategy.exits.takeProfitType === 'atr_mult' && tpVal > 0 && atrVal != null) {
+      dist = atrVal * tpVal;
+    }
+    if (dist == null || dist <= 0) return null;
+    return roundToTick(side === 'LONG' ? entryPx + dist : Math.max(1e-12, entryPx - dist), config.costModel.tickSize);
+  };
+
+  const openPosition = (params: {
+    side: 'LONG' | 'SHORT';
+    barIdx: number;
+    ts: number;
+    refPrice: number;
+    barVolume: number;
+    isMaker: boolean;
+    stopDist: number | null;
+    atrVal: number | null;
+    orderType: SimulatedTrade['orderType'];
+    signalBarIdx: number;
+  }): boolean => {
+    const eqNow = balance + calcUnrealized(params.refPrice);
+    const decision = evaluatePositionSizingAndRisk({
+      barIdx: params.barIdx,
+      ts: params.ts,
+      symbol,
+      side: params.side,
+      entryPrice: params.refPrice,
+      stopDistance: params.stopDist,
+      atrValue: params.atrVal,
+      barVolume: params.barVolume,
+      equity: eqNow,
+      peakEquity,
+      dailyStartEquity,
+      currentOpenPositions: positions.length,
+      currentPortfolioNotional: calcPortfolioNotional(params.refPrice),
+      risk: strategy.risk,
+      costModel: config.costModel,
+    });
+    if (!config.suppressDiagnostics) {
+      riskDecisions.push(decision);
+    }
+    if (!decision.approved || decision.approvedQty <= 0) {
+      return false;
+    }
+
+    const fill = computeLegExecutionCost({
+      referencePrice: params.refPrice,
+      qty: decision.approvedQty,
+      action: params.side === 'LONG' ? 'BUY' : 'SELL',
+      isMaker: params.isMaker,
+      costModel: config.costModel,
+      costMultiplier: costMult,
+      slippageMultiplier: slipMult,
+    });
+
+    balance -= fill.totalFee;
+    const stopPx =
+      params.stopDist != null && params.stopDist > 0
+        ? roundToTick(
+            params.side === 'LONG'
+              ? fill.execPrice - params.stopDist
+              : fill.execPrice + params.stopDist,
+            config.costModel.tickSize
+          )
+        : null;
+    const targetPx = computeTargetPx(params.side, fill.execPrice, params.stopDist, params.atrVal);
+    const riskDist = params.stopDist != null && params.stopDist > 0 ? params.stopDist : fill.execPrice * 0.02;
+
+    positions.push({
+      id: nextTradeId++,
+      side: params.side,
+      entryIdx: params.barIdx,
+      entryTs: params.ts,
+      entryPx: fill.execPrice,
+      initialQty: decision.approvedQty,
+      remainingQty: decision.approvedQty,
+      initialNotional: fill.execPrice * decision.approvedQty * mult,
+      stopPx,
+      targetPx,
+      initialRiskDist: riskDist,
+      trailAnchor: fill.execPrice,
+      breakEvenMoved: false,
+      firedPartials: new Set(),
+      realizedGross: 0,
+      totalFees: fill.totalFee,
+      totalSlippage: fill.slippageCost,
+      maePct: 0,
+      mfePct: 0,
+      partialFills: [
+        {
+          barIdx: params.barIdx,
+          ts: params.ts,
+          price: fill.execPrice,
+          qty: decision.approvedQty,
+          reason: 'entry',
+          fee: fill.totalFee,
+          slippageCost: fill.slippageCost,
+        },
+      ],
+      regimeAtEntry: seriesCtx.regimes[Math.max(0, params.signalBarIdx)] || 'ranging',
+      sessionAtEntry: classifySessionUtc(params.ts),
+      orderType: params.orderType,
+      weightedExitNum: 0,
+      weightedExitDen: 0,
+    });
+    return true;
+  };
+
+  const reducePosition = (
+    pos: OpenPosition,
+    closeQty: number,
+    refPrice: number,
+    barIdx: number,
+    ts: number,
+    reason: PartialFillEvent['reason'],
+    isMaker: boolean
+  ): boolean => {
+    const qty = Math.min(pos.remainingQty, Math.max(0, closeQty));
+    if (qty <= 0) return false;
+
+    const fill = computeLegExecutionCost({
+      referencePrice: refPrice,
+      qty,
+      action: pos.side === 'LONG' ? 'SELL' : 'BUY',
+      isMaker,
+      costModel: config.costModel,
+      costMultiplier: costMult,
+      slippageMultiplier: slipMult,
+    });
+
+    const grossLeg =
+      (pos.side === 'LONG' ? fill.execPrice - pos.entryPx : pos.entryPx - fill.execPrice) *
+      qty *
+      mult;
+    pos.realizedGross += grossLeg;
+    pos.totalFees += fill.totalFee;
+    pos.totalSlippage += fill.slippageCost;
+    pos.remainingQty -= qty;
+    pos.weightedExitNum += fill.execPrice * qty;
+    pos.weightedExitDen += qty;
+    balance += grossLeg - fill.totalFee;
+
+    pos.partialFills.push({
+      barIdx,
+      ts,
+      price: fill.execPrice,
+      qty,
+      reason,
+      fee: fill.totalFee,
+      slippageCost: fill.slippageCost,
+    });
+
+    if (pos.remainingQty <= 1e-10) {
+      const holdMs = Math.max(0, ts - pos.entryTs);
+      const carry = computeHoldingCarryCosts({
+        notional: pos.initialNotional,
+        holdingMs,
+        side: pos.side,
+        costModel: config.costModel,
+        costMultiplier: costMult,
+        actualFundingRateBpsPer8h: config.useActualFundingRate,
+      });
+      balance -= carry.fundingCost + carry.borrowCost;
+      const netPnl = pos.realizedGross - pos.totalFees - carry.fundingCost - carry.borrowCost;
+      const avgExitPx = pos.weightedExitDen > 0 ? pos.weightedExitNum / pos.weightedExitDen : fill.execPrice;
+      const riskCash = Math.max(1e-8, pos.initialRiskDist * pos.initialQty * mult);
+
+      trades.push({
+        id: pos.id,
+        strategyId: stratId,
+        symbol,
+        side: pos.side,
+        entryIdx: pos.entryIdx,
+        exitIdx: barIdx,
+        entryTs: pos.entryTs,
+        exitTs: ts,
+        entryPx: pos.entryPx,
+        exitPx: avgExitPx,
+        qty: pos.initialQty,
+        initialNotional: pos.initialNotional,
+        grossPnl: pos.realizedGross,
+        netPnl,
+        netReturnPct: pos.initialNotional > 0 ? (netPnl / pos.initialNotional) * 100 : 0,
+        rMultiple: netPnl / riskCash,
+        fees: pos.totalFees,
+        slippageCost: pos.totalSlippage,
+        fundingCost: carry.fundingCost,
+        borrowCost: carry.borrowCost,
+        holdingBars: Math.max(1, barIdx - pos.entryIdx + 1),
+        holdingHours: holdMs / 3_600_000,
+        exitReason: reason,
+        regimeAtEntry: pos.regimeAtEntry,
+        sessionAtEntry: pos.sessionAtEntry,
+        wasPartialExit: pos.partialFills.filter((f) => f.reason === 'partial_tp').length > 0,
+        partialFills: pos.partialFills,
+        maePct: pos.maePct,
+        mfePct: pos.mfePct,
+        orderType: pos.orderType,
+      });
+      return true;
+    }
+    return false;
+  };
+
+  for (let i = startIdx; i < endIdx; i++) {
+    const bar = closedBars[i];
+    const dayKey = Math.floor(bar.t / 86_400_000);
+    if (dayKey !== curDayKey) {
+      curDayKey = dayKey;
+      dailyStartEquity = balance + calcUnrealized(bar.o);
+    }
+
+    // 1. Evaluate pending limit/stop entry orders against bar i OHLC
+    if (pendingOrders.length > 0) {
+      for (let oi = pendingOrders.length - 1; oi >= 0; oi--) {
+        const po = pendingOrders[oi];
+        if (i > po.expiresAtIdx) {
+          pendingOrders.splice(oi, 1);
+          continue;
+        }
+        let triggered = false;
+        if (po.orderType === 'limit') {
+          triggered = po.side === 'LONG' ? bar.l <= po.triggerPrice : bar.h >= po.triggerPrice;
+        } else {
+          triggered = po.side === 'LONG' ? bar.h >= po.triggerPrice : bar.l <= po.triggerPrice;
+        }
+        if (triggered) {
+          pendingOrders.splice(oi, 1);
+          openPosition({
+            side: po.side,
+            barIdx: i,
+            ts: bar.t,
+            refPrice: po.triggerPrice,
+            barVolume: bar.v,
+            isMaker: po.orderType === 'limit',
+            stopDist: po.stopDist,
+            atrVal: po.atrVal,
+            orderType: po.orderType,
+            signalBarIdx: po.placedAtIdx,
+          });
+        }
+      }
+    }
+
+    // 2. Manage open positions on bar i (MAE/MFE, partial exits, SL/TP, trailing, BE, time stop)
+    const curAtr = getAtrVal(atrSeries, i);
+    for (let pi = positions.length - 1; pi >= 0; pi--) {
+      const pos = positions[pi];
+
+      // Update MAE/MFE
+      const favMove =
+        pos.side === 'LONG'
+          ? (bar.h - pos.entryPx) / pos.entryPx
+          : (pos.entryPx - bar.l) / pos.entryPx;
+      const advMove =
+        pos.side === 'LONG'
+          ? (pos.entryPx - bar.l) / pos.entryPx
+          : (bar.h - pos.entryPx) / pos.entryPx;
+      if (favMove * 100 > pos.mfePct) pos.mfePct = favMove * 100;
+      if (advMove * 100 > pos.maePct) pos.maePct = advMove * 100;
+
+      // Check SL/TP hit via explicit intrabar policy
+      const hit = checkBarHit(bar, pos.side, pos.stopPx, pos.targetPx, config.intrabarPolicy);
+      if (hit === 'stop_loss' && pos.stopPx != null) {
+        const reason: PartialFillEvent['reason'] = pos.breakEvenMoved
+          ? 'break_even'
+          : strategy.exits.trailingStopType !== 'none'
+            ? 'trailing_stop'
+            : 'stop_loss';
+        reducePosition(pos, pos.remainingQty, pos.stopPx, i, bar.t, reason, false);
+        positions.splice(pi, 1);
+        continue;
+      }
+
+      // Partial take-profit triggers (only if SL did not hit first)
+      if (strategy.exits.partialExits.length > 0 && pos.remainingQty > 0) {
+        let closedFull = false;
+        for (const pe of strategy.exits.partialExits) {
+          if (pos.firedPartials.has(pe.id)) continue;
+          const targetPx =
+            pe.triggerType === 'rr'
+              ? pos.side === 'LONG'
+                ? pos.entryPx + pos.initialRiskDist * pe.triggerValue
+                : pos.entryPx - pos.initialRiskDist * pe.triggerValue
+              : pos.side === 'LONG'
+                ? pos.entryPx * (1 + pe.triggerValue / 100)
+                : pos.entryPx * (1 - pe.triggerValue / 100);
+          const touched = pos.side === 'LONG' ? bar.h >= targetPx : bar.l <= targetPx;
+          if (touched) {
+            pos.firedPartials.add(pe.id);
+            const qtyToClose = pos.initialQty * (Math.max(1, Math.min(100, pe.closePct)) / 100);
+            if (reducePosition(pos, qtyToClose, targetPx, i, bar.t, 'partial_tp', true)) {
+              closedFull = true;
+              break;
+            }
+          }
+        }
+        if (closedFull) {
+          positions.splice(pi, 1);
+          continue;
+        }
+      }
+
+      if (hit === 'take_profit' && pos.targetPx != null) {
+        reducePosition(pos, pos.remainingQty, pos.targetPx, i, bar.t, 'take_profit', true);
+        positions.splice(pi, 1);
+        continue;
+      }
+
+      // Max hold bars time stop
+      if (strategy.exits.maxHoldBars != null && strategy.exits.maxHoldBars > 0) {
+        const held = i - pos.entryIdx + 1;
+        if (held >= strategy.exits.maxHoldBars) {
+          reducePosition(pos, pos.remainingQty, bar.c, i, bar.t, 'time_stop', false);
+          positions.splice(pi, 1);
+          continue;
+        }
+      }
+
+      // Update break-even transition using closed bar i (takes effect bar i+1)
+      if (strategy.exits.breakEvenEnabled && !pos.breakEvenMoved && pos.initialRiskDist > 0) {
+        const curR =
+          pos.side === 'LONG'
+            ? (bar.h - pos.entryPx) / pos.initialRiskDist
+            : (pos.entryPx - bar.l) / pos.initialRiskDist;
+        if (curR >= strategy.exits.breakEvenTriggerR) {
+          const off = pos.entryPx * (strategy.exits.breakEvenOffsetBps / 10_000);
+          const bePx = pos.side === 'LONG' ? pos.entryPx + off : pos.entryPx - off;
+          if (pos.side === 'LONG' && (pos.stopPx == null || bePx > pos.stopPx)) {
+            pos.stopPx = roundToTick(bePx, config.costModel.tickSize);
+            pos.breakEvenMoved = true;
+          } else if (pos.side === 'SHORT' && (pos.stopPx == null || bePx < pos.stopPx)) {
+            pos.stopPx = roundToTick(bePx, config.costModel.tickSize);
+            pos.breakEvenMoved = true;
+          }
+        }
+      }
+
+      // Update trailing stop causally from closed bar i (takes effect bar i+1)
+      if (strategy.exits.trailingStopType !== 'none' && strategy.exits.trailingStopValue > 0) {
+        const trailDist =
+          strategy.exits.trailingStopType === 'fixed_pct'
+            ? bar.c * (strategy.exits.trailingStopValue / 100)
+            : curAtr != null
+              ? curAtr * strategy.exits.trailingStopValue
+              : null;
+        if (trailDist != null && trailDist > 0) {
+          if (pos.side === 'LONG') {
+            pos.trailAnchor = Math.max(pos.trailAnchor, bar.h);
+            const candidate = roundToTick(pos.trailAnchor - trailDist, config.costModel.tickSize);
+            if (pos.stopPx == null || candidate > pos.stopPx) pos.stopPx = candidate;
+          } else {
+            pos.trailAnchor = Math.min(pos.trailAnchor, bar.l);
+            const candidate = roundToTick(pos.trailAnchor + trailDist, config.costModel.tickSize);
+            if (pos.stopPx == null || candidate < pos.stopPx) pos.stopPx = candidate;
+          }
+        }
+      }
+    }
+
+    // 3. Evaluate causal signals on closed bar `i` -> execute at `i + 1` open
+    if (i < endIdx - 1) {
+      const nextBar = closedBars[i + 1];
+      const sigLong = allowLong && entryLong.evaluate(i);
+      const sigShort = allowShort && entryShort.evaluate(i);
+      const sigExitLong = exitLong.evaluate(i);
+      const sigExitShort = exitShort.evaluate(i);
+
+      // Process explicit exit rules & opposite-signal exits/reversals
+      for (let pi = positions.length - 1; pi >= 0; pi--) {
+        const pos = positions[pi];
+        const opp = pos.side === 'LONG' ? sigShort : sigLong;
+        const ruleExit = pos.side === 'LONG' ? sigExitLong : sigExitShort;
+        if (ruleExit || (opp && (strategy.exits.exitOnOppositeSignal || strategy.exits.reverseOnOppositeSignal))) {
+          reducePosition(
+            pos,
+            pos.remainingQty,
+            nextBar.o,
+            i + 1,
+            nextBar.t,
+            opp && strategy.exits.reverseOnOppositeSignal ? 'reversal' : 'signal_exit',
+            false
+          );
+          positions.splice(pi, 1);
+        }
+      }
+
+      // Apply session & regime entry filters
+      const sessOk = isSessionAllowed(nextBar.t, strategy.sessionFilter);
+      const regimeOk =
+        !strategy.regimeFilter.enabled ||
+        strategy.regimeFilter.allowedRegimes.includes(seriesCtx.regimes[i]);
+
+      if (sessOk && regimeOk && (sigLong !== sigShort)) {
+        const side: 'LONG' | 'SHORT' = sigLong ? 'LONG' : 'SHORT';
+        const sameSideCount = positions.filter((p) => p.side === side).length;
+        const canEnter =
+          positions.length < Math.max(1, strategy.risk.maxConcurrentPositions) &&
+          (sameSideCount === 0 || strategy.risk.allowPyramiding);
+
+        if (canEnter) {
+          const stopDist = computeStopDist(nextBar.o, curAtr);
+          if (strategy.orders.entryOrderType === 'market') {
+            openPosition({
+              side,
+              barIdx: i + 1,
+              ts: nextBar.t,
+              refPrice: nextBar.o,
+              barVolume: nextBar.v,
+              isMaker: false,
+              stopDist,
+              atrVal: curAtr,
+              orderType: 'market',
+              signalBarIdx: i,
+            });
+          } else {
+            const offFrac = (strategy.orders.entryOffsetBps || 0) / 10_000;
+            const trigPx =
+              strategy.orders.entryOrderType === 'limit'
+                ? side === 'LONG'
+                  ? bar.c * (1 - offFrac)
+                  : bar.c * (1 + offFrac)
+                : side === 'LONG'
+                  ? bar.c * (1 + offFrac)
+                  : bar.c * (1 - offFrac);
+            pendingOrders.push({
+              side,
+              orderType: strategy.orders.entryOrderType,
+              triggerPrice: roundToTick(Math.max(1e-12, trigPx), config.costModel.tickSize),
+              placedAtIdx: i,
+              expiresAtIdx: i + Math.max(1, strategy.orders.orderExpiryBars || 3),
+              stopDist,
+              atrVal: curAtr,
+            });
+          }
+        }
+      }
+    }
+
+    // 4. Record bar equity curve point
+    const unreal = calcUnrealized(bar.c);
+    const equity = balance + unreal;
+    if (equity > peakEquity) peakEquity = equity;
+    const ddPct = peakEquity > 0 ? ((peakEquity - equity) / peakEquity) * 100 : 0;
+    const portNotional = calcPortfolioNotional(bar.c);
+    const exposurePct = equity > 0 ? (portNotional / equity) * 100 : 0;
+
+    equityCurve.push({
+      barIdx: i,
+      ts: bar.t,
+      equity,
+      balance,
+      drawdownPct: ddPct,
+      exposurePct,
+      openPositions: positions.length,
+    });
+  }
+
+  // Close any remaining open positions at final bar close for accurate realized reporting
+  if (positions.length > 0 && endIdx > startIdx) {
+    const lastBar = closedBars[endIdx - 1];
+    for (let pi = positions.length - 1; pi >= 0; pi--) {
+      reducePosition(positions[pi], positions[pi].remainingQty, lastBar.c, endIdx - 1, lastBar.t, 'end_of_test', false);
+      positions.splice(pi, 1);
+    }
+    if (equityCurve.length > 0) {
+      const lastPt = equityCurve[equityCurve.length - 1];
+      lastPt.equity = balance;
+      lastPt.balance = balance;
+      lastPt.openPositions = 0;
+      lastPt.exposurePct = 0;
+      if (balance > peakEquity) peakEquity = balance;
+      lastPt.drawdownPct = peakEquity > 0 ? ((peakEquity - balance) / peakEquity) * 100 : 0;
+    }
+  }
+
+  return buildPerformanceReport({
+    startingCapital: config.startingCapital,
+    trades,
+    equityCurve,
+    riskDecisions,
+    intrabarPolicy: config.intrabarPolicy,
+    datasetInfo,
+    limitations,
+  });
+}

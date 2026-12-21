@@ -1,0 +1,1460 @@
+/**
+ * MEVO Charts — Visual Strategy Builder Panel
+ *
+ * Generates genuine, strategy-agnostic StrategyDefinition objects executed by
+ * the universal causal backtesting engine. Supports nested AND/OR/NOT rule
+ * groups, 23 built-in indicators, 12 price fields, literals, strategy params,
+ * sandboxed MEVO Script plot outputs, causal MTF timeframes, secondary symbol
+ * alignment, order/exit/trailing/BE/partial-TP config, risk sizing, session &
+ * regime filters, parameter CRUD, live readable preview, and validation.
+ */
+
+import React, { useMemo, useState } from 'react';
+import {
+  AlertTriangle,
+  CheckCircle2,
+  Copy,
+  Play,
+  Plus,
+  Save,
+  Trash2,
+} from 'lucide-react';
+import type { Timeframe } from '../../types/mevo';
+import { scriptLibrary } from '../../engine/scriptStorage';
+import {
+  createDefaultRule,
+  createEmptyConditionGroup,
+  describeConditionGroup,
+  INDICATOR_OPTIONS,
+  PRICE_FIELD_OPTIONS,
+  validateStrategyDefinition,
+} from '../../engine/quant/lab';
+import type {
+  ComparisonOp,
+  ConditionGroup,
+  DirectionMode,
+  IndicatorId,
+  MarketRegimeLabel,
+  OperandRef,
+  OrderType,
+  PartialExitLevel,
+  PositionSizingMode,
+  PriceField,
+  RuleCondition,
+  SessionBucket,
+  StrategyDefinition,
+  StrategyParamDef,
+} from '../../engine/quant/lab';
+
+const OP_OPTIONS: Array<{ value: ComparisonOp; label: string }> = [
+  { value: '>', label: '>' },
+  { value: '>=', label: '>=' },
+  { value: '<', label: '<' },
+  { value: '<=', label: '<=' },
+  { value: '==', label: '==' },
+  { value: '!=', label: '!=' },
+  { value: 'crosses_above', label: 'crosses above' },
+  { value: 'crosses_below', label: 'crosses below' },
+  { value: 'rising', label: 'is rising' },
+  { value: 'falling', label: 'is falling' },
+];
+
+const MTF_OPTIONS: Timeframe[] = ['5m', '15m', '30m', '1h', '2h', '4h', '6h', '12h', '1d', '1w'];
+const SESSIONS: SessionBucket[] = ['asia', 'london', 'overlap', 'ny', 'off_hours'];
+const REGIMES: MarketRegimeLabel[] = ['trending_up', 'trending_down', 'ranging', 'high_vol', 'low_vol'];
+const DAYS = [
+  { d: 0, label: 'Sun' },
+  { d: 1, label: 'Mon' },
+  { d: 2, label: 'Tue' },
+  { d: 3, label: 'Wed' },
+  { d: 4, label: 'Thu' },
+  { d: 5, label: 'Fri' },
+  { d: 6, label: 'Sat' },
+];
+
+interface OperandEditorProps {
+  operand: OperandRef;
+  params: StrategyParamDef[];
+  scripts: Array<{ id: string; name: string }>;
+  onChange: (next: OperandRef) => void;
+}
+
+const OperandEditor: React.FC<OperandEditorProps> = ({ operand, params, scripts, onChange }) => {
+  const indMeta = INDICATOR_OPTIONS.find((x) => x.id === operand.indicatorId) || INDICATOR_OPTIONS[0];
+  const selCls =
+    'rounded border border-[#1E293B] bg-[#0B1120] px-1.5 py-1 text-[11px] font-mono text-slate-200 focus:border-[#2EC4B6] focus:outline-none';
+  const numCls =
+    'w-16 rounded border border-[#1E293B] bg-[#0B1120] px-1.5 py-1 text-[11px] font-mono text-slate-200 focus:border-[#2EC4B6] focus:outline-none';
+
+  return (
+    <div className="flex flex-wrap items-center gap-1">
+      <select
+        className={selCls}
+        value={operand.kind}
+        onChange={(e) => {
+          const kind = e.target.value as OperandRef['kind'];
+          if (kind === 'price') onChange({ kind: 'price', priceField: 'close', offset: operand.offset ?? 0 });
+          else if (kind === 'indicator')
+            onChange({ kind: 'indicator', indicatorId: 'ema', period: 20, output: 'value', offset: operand.offset ?? 0 });
+          else if (kind === 'literal') onChange({ kind: 'literal', literalValue: 0 });
+          else if (kind === 'param') onChange({ kind: 'param', paramId: params[0]?.id || '' });
+          else onChange({ kind: 'mevo_script', scriptId: scripts[0]?.id || '', scriptPlotIdx: 0, offset: 0 });
+        }}
+      >
+        <option value="price">Price</option>
+        <option value="indicator">Indicator</option>
+        <option value="literal">Number</option>
+        <option value="param">Param</option>
+        <option value="mevo_script">MEVO Script</option>
+      </select>
+
+      {operand.kind === 'price' && (
+        <select
+          className={selCls}
+          value={operand.priceField || 'close'}
+          onChange={(e) => onChange({ ...operand, priceField: e.target.value as PriceField })}
+        >
+          {PRICE_FIELD_OPTIONS.map((p) => (
+            <option key={p.id} value={p.id}>
+              {p.label}
+            </option>
+          ))}
+        </select>
+      )}
+
+      {operand.kind === 'indicator' && (
+        <>
+          <select
+            className={selCls}
+            value={operand.indicatorId || 'ema'}
+            onChange={(e) => {
+              const id = e.target.value as IndicatorId;
+              const m = INDICATOR_OPTIONS.find((x) => x.id === id) || INDICATOR_OPTIONS[0];
+              onChange({
+                ...operand,
+                indicatorId: id,
+                period: m.defaultPeriod,
+                periodParamId: undefined,
+                mult: m.hasMult ? m.defaultMult : undefined,
+                multParamId: undefined,
+                output: m.outputs[0]?.key || 'value',
+              });
+            }}
+          >
+            {INDICATOR_OPTIONS.map((i) => (
+              <option key={i.id} value={i.id}>
+                {i.label}
+              </option>
+            ))}
+          </select>
+          {indMeta.outputs.length > 1 && (
+            <select
+              className={selCls}
+              value={operand.output || indMeta.outputs[0].key}
+              onChange={(e) => onChange({ ...operand, output: e.target.value })}
+            >
+              {indMeta.outputs.map((o) => (
+                <option key={o.key} value={o.key}>
+                  .{o.label}
+                </option>
+              ))}
+            </select>
+          )}
+          {indMeta.defaultPeriod > 0 && (
+            <>
+              <input
+                type="number"
+                className={numCls}
+                title="Period"
+                min={1}
+                max={400}
+                value={operand.period ?? indMeta.defaultPeriod}
+                disabled={Boolean(operand.periodParamId)}
+                onChange={(e) => onChange({ ...operand, period: Math.max(1, Number(e.target.value) || 1) })}
+              />
+              {params.length > 0 && (
+                <select
+                  className={selCls}
+                  title="Link period to parameter"
+                  value={operand.periodParamId || ''}
+                  onChange={(e) =>
+                    onChange({ ...operand, periodParamId: e.target.value || undefined })
+                  }
+                >
+                  <option value="">fixed</option>
+                  {params.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {'{' + p.id + '}'}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </>
+          )}
+          {indMeta.hasMult && (
+            <input
+              type="number"
+              step="0.1"
+              className="w-14 rounded border border-[#1E293B] bg-[#0B1120] px-1 py-1 text-[11px] font-mono text-slate-200 focus:border-[#2EC4B6] focus:outline-none"
+              title="Multiplier"
+              value={operand.mult ?? indMeta.defaultMult ?? 2}
+              onChange={(e) => onChange({ ...operand, mult: Number(e.target.value) || 1 })}
+            />
+          )}
+        </>
+      )}
+
+      {operand.kind === 'literal' && (
+        <input
+          type="number"
+          step="any"
+          className="w-20 rounded border border-[#1E293B] bg-[#0B1120] px-1.5 py-1 text-[11px] font-mono text-slate-200 focus:border-[#2EC4B6] focus:outline-none"
+          value={operand.literalValue ?? 0}
+          onChange={(e) => onChange({ ...operand, literalValue: Number(e.target.value) })}
+        />
+      )}
+
+      {operand.kind === 'param' && (
+        <select
+          className={selCls}
+          value={operand.paramId || ''}
+          onChange={(e) => onChange({ ...operand, paramId: e.target.value })}
+        >
+          <option value="">Select param…</option>
+          {params.map((p) => (
+            <option key={p.id} value={p.id}>
+              {p.label} ({p.value})
+            </option>
+          ))}
+        </select>
+      )}
+
+      {operand.kind === 'mevo_script' && (
+        <>
+          <select
+            className={selCls}
+            value={operand.scriptId || ''}
+            onChange={(e) => onChange({ ...operand, scriptId: e.target.value })}
+          >
+            <option value="">Select script…</option>
+            {scripts.map((sc) => (
+              <option key={sc.id} value={sc.id}>
+                {sc.name}
+              </option>
+            ))}
+          </select>
+          <input
+            type="number"
+            min={0}
+            max={15}
+            className="w-12 rounded border border-[#1E293B] bg-[#0B1120] px-1 py-1 text-[11px] font-mono text-slate-200"
+            title="Plot index (0-based)"
+            value={operand.scriptPlotIdx ?? 0}
+            onChange={(e) => onChange({ ...operand, scriptPlotIdx: Math.max(0, Number(e.target.value) || 0) })}
+          />
+        </>
+      )}
+
+      {operand.kind !== 'literal' && operand.kind !== 'param' && (
+        <>
+          <input
+            type="number"
+            min={0}
+            max={50}
+            className="w-12 rounded border border-[#1E293B] bg-[#070B14] px-1 py-1 text-[10px] font-mono text-slate-400"
+            title="Bar lag offset (0 = closed bar, 1 = prior bar)"
+            value={operand.offset ?? 0}
+            onChange={(e) => onChange({ ...operand, offset: Math.max(0, Math.floor(Number(e.target.value) || 0)) })}
+          />
+          <select
+            className="rounded border border-[#1E293B] bg-[#070B14] px-1 py-1 text-[10px] font-mono text-slate-400"
+            title="Higher timeframe (causal closed-bar aligned)"
+            value={operand.timeframe || ''}
+            onChange={(e) => onChange({ ...operand, timeframe: (e.target.value || undefined) as Timeframe | undefined })}
+          >
+            <option value="">Base TF</option>
+            {MTF_OPTIONS.map((tf) => (
+              <option key={tf} value={tf}>
+                @{tf}
+              </option>
+            ))}
+          </select>
+          <input
+            type="text"
+            placeholder="Sym"
+            title="Optional secondary instrument symbol (causal as-of aligned)"
+            className="w-16 rounded border border-[#1E293B] bg-[#070B14] px-1 py-1 text-[10px] font-mono text-slate-400 uppercase"
+            value={operand.symbol || ''}
+            onChange={(e) => onChange({ ...operand, symbol: e.target.value.trim().toUpperCase() || undefined })}
+          />
+        </>
+      )}
+    </div>
+  );
+};
+
+interface ConditionGroupEditorProps {
+  group: ConditionGroup;
+  params: StrategyParamDef[];
+  scripts: Array<{ id: string; name: string }>;
+  depth?: number;
+  onChange: (next: ConditionGroup) => void;
+  onRemove?: () => void;
+}
+
+const ConditionGroupEditor: React.FC<ConditionGroupEditorProps> = ({
+  group,
+  params,
+  scripts,
+  depth = 0,
+  onChange,
+  onRemove,
+}) => {
+  const updateItem = (idx: number, nextItem: RuleCondition | ConditionGroup) => {
+    const items = group.items.slice();
+    items[idx] = nextItem;
+    onChange({ ...group, items });
+  };
+  const removeItem = (idx: number) => {
+    onChange({ ...group, items: group.items.filter((_, i) => i !== idx) });
+  };
+
+  return (
+    <div
+      className={`rounded border p-2 space-y-2 ${
+        depth === 0 ? 'border-[#1E293B] bg-[#070B14]' : 'border-[#2D3B55] bg-[#0A101D]'
+      }`}
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => onChange({ ...group, logic: group.logic === 'AND' ? 'OR' : 'AND' })}
+            className={`rounded px-2 py-0.5 text-[10px] font-mono font-semibold border ${
+              group.logic === 'AND'
+                ? 'border-[#2563EB]/60 bg-[#2563EB]/20 text-blue-300'
+                : 'border-amber-500/50 bg-amber-500/15 text-amber-300'
+            }`}
+          >
+            {group.logic}
+          </button>
+          <label className="flex items-center gap-1 text-[10px] font-mono text-slate-400 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={Boolean(group.negate)}
+              onChange={(e) => onChange({ ...group, negate: e.target.checked })}
+            />
+            NOT
+          </label>
+          <span className="text-[10px] text-slate-500">({group.items.length} item{group.items.length === 1 ? '' : 's'})</span>
+        </div>
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            onClick={() => onChange({ ...group, items: [...group.items, createDefaultRule()] })}
+            className="flex items-center gap-1 rounded border border-[#1E293B] bg-[#0F172A] px-2 py-0.5 text-[10px] text-slate-200 hover:border-[#2EC4B6]"
+          >
+            <Plus className="h-3 w-3" /> Rule
+          </button>
+          {depth < 2 && (
+            <button
+              type="button"
+              onClick={() =>
+                onChange({
+                  ...group,
+                  items: [...group.items, createEmptyConditionGroup(group.logic === 'AND' ? 'OR' : 'AND')],
+                })
+              }
+              className="flex items-center gap-1 rounded border border-[#1E293B] bg-[#0F172A] px-2 py-0.5 text-[10px] text-slate-300 hover:border-[#2EC4B6]"
+            >
+              <Plus className="h-3 w-3" /> Group
+            </button>
+          )}
+          {onRemove && (
+            <button
+              type="button"
+              onClick={onRemove}
+              className="rounded p-1 text-slate-500 hover:text-rose-400"
+              title="Remove group"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+            </button>
+          )}
+        </div>
+      </div>
+
+      {group.items.length === 0 ? (
+        <div className="text-[11px] italic text-slate-500 px-1">
+          No conditions configured (evaluates to false).
+        </div>
+      ) : (
+        <div className="space-y-1.5">
+          {group.items.map((item, idx) =>
+            item.kind === 'group' ? (
+              <ConditionGroupEditor
+                key={item.id}
+                group={item}
+                params={params}
+                scripts={scripts}
+                depth={depth + 1}
+                onChange={(next) => updateItem(idx, next)}
+                onRemove={() => removeItem(idx)}
+              />
+            ) : (
+              <div
+                key={item.id}
+                className="flex flex-wrap items-center gap-1.5 rounded border border-[#1E293B]/80 bg-[#0B1120]/70 p-1.5"
+              >
+                <OperandEditor
+                  operand={item.left}
+                  params={params}
+                  scripts={scripts}
+                  onChange={(left) => updateItem(idx, { ...item, left })}
+                />
+                <select
+                  className="rounded border border-[#2D3B55] bg-[#0F172A] px-1.5 py-1 text-[11px] font-mono font-semibold text-[#2EC4B6]"
+                  value={item.op}
+                  onChange={(e) => updateItem(idx, { ...item, op: e.target.value as ComparisonOp })}
+                >
+                  {OP_OPTIONS.map((o) => (
+                    <option key={o.value} value={o.value}>
+                      {o.label}
+                    </option>
+                  ))}
+                </select>
+                {item.op !== 'rising' && item.op !== 'falling' && (
+                  <OperandEditor
+                    operand={item.right}
+                    params={params}
+                    scripts={scripts}
+                    onChange={(right) => updateItem(idx, { ...item, right })}
+                  />
+                )}
+                <button
+                  type="button"
+                  onClick={() => removeItem(idx)}
+                  className="ml-auto rounded p-1 text-slate-500 hover:text-rose-400"
+                  title="Remove condition"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            )
+          )}
+        </div>
+      )}
+    </div>
+  );
+};
+
+export interface StrategyBuilderPanelProps {
+  strategy: StrategyDefinition;
+  onChange: (next: StrategyDefinition) => void;
+  onSave: () => void;
+  onDuplicate: () => void;
+  onNew: () => void;
+  onDelete: () => void;
+  onRunBacktest: () => void;
+  busy: boolean;
+}
+
+export const StrategyBuilderPanel: React.FC<StrategyBuilderPanelProps> = ({
+  strategy,
+  onChange,
+  onSave,
+  onDuplicate,
+  onNew,
+  onDelete,
+  onRunBacktest,
+  busy,
+}) => {
+  const [section, setSection] = useState<'rules' | 'exits' | 'risk' | 'filters' | 'params'>('rules');
+  const scripts = useMemo(
+    () => scriptLibrary.loadScripts().map((s) => ({ id: s.id, name: s.name })),
+    []
+  );
+  const validation = useMemo(() => validateStrategyDefinition(strategy), [strategy]);
+
+  const inputCls =
+    'w-full rounded border border-[#1E293B] bg-[#0B1120] px-2 py-1 text-xs font-mono text-slate-100 focus:border-[#2EC4B6] focus:outline-none';
+  const labelCls = 'block text-[10px] font-mono uppercase tracking-wider text-slate-400 mb-1';
+
+  const updatePartial = (idx: number, patch: Partial<PartialExitLevel>) => {
+    const next = strategy.exits.partialExits.slice();
+    next[idx] = { ...next[idx], ...patch };
+    onChange({ ...strategy, exits: { ...strategy.exits, partialExits: next } });
+  };
+
+  const updateParam = (idx: number, patch: Partial<StrategyParamDef>) => {
+    const next = strategy.parameters.slice();
+    next[idx] = { ...next[idx], ...patch };
+    onChange({ ...strategy, parameters: next });
+  };
+
+  return (
+    <div className="flex flex-col gap-3">
+      {/* Header & Action Bar */}
+      <div className="flex flex-wrap items-end justify-between gap-3 rounded border border-[#1E293B] bg-[#090F1C] p-3">
+        <div className="grid flex-1 min-w-[260px] grid-cols-1 md:grid-cols-3 gap-2">
+          <div>
+            <label className={labelCls}>Strategy Name</label>
+            <input
+              type="text"
+              className={inputCls}
+              value={strategy.name}
+              onChange={(e) => onChange({ ...strategy, name: e.target.value })}
+            />
+          </div>
+          <div>
+            <label className={labelCls}>Category</label>
+            <select
+              className={inputCls}
+              value={strategy.category}
+              onChange={(e) =>
+                onChange({ ...strategy, category: e.target.value as StrategyDefinition['category'] })
+              }
+            >
+              <option value="trend">Trend</option>
+              <option value="mean_reversion">Mean Reversion</option>
+              <option value="breakout">Breakout</option>
+              <option value="momentum">Momentum</option>
+              <option value="hybrid">Hybrid</option>
+              <option value="custom_script">Custom Script</option>
+            </select>
+          </div>
+          <div>
+            <label className={labelCls}>Direction Mode</label>
+            <select
+              className={inputCls}
+              value={strategy.directionMode}
+              onChange={(e) =>
+                onChange({ ...strategy, directionMode: e.target.value as DirectionMode })
+              }
+            >
+              <option value="both">Long & Short</option>
+              <option value="long">Long Only</option>
+              <option value="short">Short Only</option>
+            </select>
+          </div>
+          <div className="md:col-span-3">
+            <input
+              type="text"
+              placeholder="Short research hypothesis or strategy description..."
+              className={inputCls}
+              value={strategy.description}
+              onChange={(e) => onChange({ ...strategy, description: e.target.value })}
+            />
+          </div>
+        </div>
+        <div className="flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            onClick={onNew}
+            className="flex items-center gap-1 rounded border border-[#1E293B] bg-[#0F172A] px-2.5 py-1.5 text-xs text-slate-200 hover:border-slate-500"
+          >
+            <Plus className="h-3.5 w-3.5" /> New
+          </button>
+          <button
+            type="button"
+            onClick={onDuplicate}
+            className="flex items-center gap-1 rounded border border-[#1E293B] bg-[#0F172A] px-2.5 py-1.5 text-xs text-slate-200 hover:border-slate-500"
+          >
+            <Copy className="h-3.5 w-3.5" /> Duplicate
+          </button>
+          <button
+            type="button"
+            onClick={onSave}
+            className="flex items-center gap-1 rounded border border-[#2563EB]/60 bg-[#2563EB]/20 px-2.5 py-1.5 text-xs font-medium text-blue-200 hover:bg-[#2563EB]/30"
+          >
+            <Save className="h-3.5 w-3.5" /> Save v{strategy.version}
+          </button>
+          {!strategy.isPreset && (
+            <button
+              type="button"
+              onClick={onDelete}
+              className="flex items-center gap-1 rounded border border-rose-500/40 bg-rose-500/10 px-2 py-1.5 text-xs text-rose-300 hover:bg-rose-500/20"
+              title="Delete strategy"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+            </button>
+          )}
+          <button
+            type="button"
+            disabled={busy || !validation.valid}
+            onClick={onRunBacktest}
+            className="flex items-center gap-1 rounded bg-[#2EC4B6] px-3 py-1.5 text-xs font-semibold text-[#041016] hover:bg-[#3ad4c5] disabled:opacity-40"
+          >
+            <Play className="h-3.5 w-3.5" /> Run Backtest
+          </button>
+        </div>
+      </div>
+
+      {/* Validation Status */}
+      <div
+        className={`rounded border px-3 py-1.5 text-[11px] flex flex-wrap items-center gap-2 ${
+          !validation.valid
+            ? 'border-rose-500/50 bg-rose-950/30 text-rose-200'
+            : validation.warnings.length > 0
+              ? 'border-amber-500/40 bg-amber-950/20 text-amber-200'
+              : 'border-emerald-500/40 bg-emerald-950/20 text-emerald-300'
+        }`}
+      >
+        {!validation.valid ? (
+          <>
+            <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+            <span>{validation.errors.join(' · ')}</span>
+          </>
+        ) : validation.warnings.length > 0 ? (
+          <>
+            <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+            <span>{validation.warnings.join(' · ')}</span>
+          </>
+        ) : (
+          <>
+            <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+            <span>Strategy definition valid (v{strategy.version}, causal closed-bar execution).</span>
+          </>
+        )}
+      </div>
+
+      {/* Section Tabs */}
+      <div className="flex flex-wrap gap-1 border-b border-[#1E293B] pb-1.5">
+        {(
+          [
+            ['rules', 'Entry & Exit Rules'],
+            ['exits', 'Stops, TP & Orders'],
+            ['risk', 'Position Sizing & Risk'],
+            ['filters', 'Sessions & Regimes'],
+            ['params', `Parameters (${strategy.parameters.length})`],
+          ] as const
+        ).map(([id, label]) => (
+          <button
+            key={id}
+            type="button"
+            onClick={() => setSection(id)}
+            className={`rounded px-2.5 py-1 text-xs font-medium ${
+              section === id
+                ? 'bg-[#1E293B] text-[#2EC4B6] border border-[#2EC4B6]/40'
+                : 'text-slate-400 hover:text-slate-200 border border-transparent'
+            }`}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
+      {/* Section Body */}
+      {section === 'rules' && (
+        <div className="space-y-3">
+          {(strategy.directionMode === 'both' || strategy.directionMode === 'long') && (
+            <div>
+              <div className="mb-1 flex items-center justify-between">
+                <span className="text-[11px] font-mono font-semibold text-emerald-400">ENTRY LONG</span>
+                <span className="text-[10px] font-mono text-slate-500 truncate max-w-[65%]">
+                  {describeConditionGroup(strategy.entryLong)}
+                </span>
+              </div>
+              <ConditionGroupEditor
+                group={strategy.entryLong}
+                params={strategy.parameters}
+                scripts={scripts}
+                onChange={(entryLong) => onChange({ ...strategy, entryLong })}
+              />
+            </div>
+          )}
+
+          {(strategy.directionMode === 'both' || strategy.directionMode === 'short') && (
+            <div>
+              <div className="mb-1 flex items-center justify-between">
+                <span className="text-[11px] font-mono font-semibold text-rose-400">ENTRY SHORT</span>
+                <span className="text-[10px] font-mono text-slate-500 truncate max-w-[65%]">
+                  {describeConditionGroup(strategy.entryShort)}
+                </span>
+              </div>
+              <ConditionGroupEditor
+                group={strategy.entryShort}
+                params={strategy.parameters}
+                scripts={scripts}
+                onChange={(entryShort) => onChange({ ...strategy, entryShort })}
+              />
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+            <div>
+              <div className="mb-1 flex items-center justify-between">
+                <span className="text-[11px] font-mono font-semibold text-blue-300">EXIT LONG (Optional)</span>
+              </div>
+              <ConditionGroupEditor
+                group={strategy.exitLong}
+                params={strategy.parameters}
+                scripts={scripts}
+                onChange={(exitLong) => onChange({ ...strategy, exitLong })}
+              />
+            </div>
+            <div>
+              <div className="mb-1 flex items-center justify-between">
+                <span className="text-[11px] font-mono font-semibold text-blue-300">EXIT SHORT (Optional)</span>
+              </div>
+              <ConditionGroupEditor
+                group={strategy.exitShort}
+                params={strategy.parameters}
+                scripts={scripts}
+                onChange={(exitShort) => onChange({ ...strategy, exitShort })}
+              />
+            </div>
+          </div>
+
+          <div className="text-[10px] text-slate-500 font-mono">
+            Tip: Set bar lag offset ≥ 1 to reference prior closed bars. Higher timeframes (@4h) expose only previously completed HTF bars to prevent repainting/look-ahead. Secondary symbols (e.g. ETHUSDT) align causally as-of bar timestamp.
+          </div>
+        </div>
+      )}
+
+      {section === 'exits' && (
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+          <div className="rounded border border-[#1E293B] bg-[#090F1C] p-3 space-y-2">
+            <div className="text-[11px] font-mono font-semibold text-rose-300">Stop Loss</div>
+            <select
+              className={inputCls}
+              value={strategy.exits.stopLossType}
+              onChange={(e) =>
+                onChange({
+                  ...strategy,
+                  exits: { ...strategy.exits, stopLossType: e.target.value as StrategyDefinition['exits']['stopLossType'] },
+                })
+              }
+            >
+              <option value="none">None</option>
+              <option value="fixed_pct">Fixed %</option>
+              <option value="atr_mult">ATR Multiple</option>
+            </select>
+            <div className="grid grid-cols-2 gap-2">
+              <div>
+                <label className={labelCls}>Value</label>
+                <input
+                  type="number"
+                  step="0.1"
+                  className={inputCls}
+                  value={strategy.exits.stopLossValue}
+                  onChange={(e) =>
+                    onChange({ ...strategy, exits: { ...strategy.exits, stopLossValue: Number(e.target.value) } })
+                  }
+                />
+              </div>
+              <div>
+                <label className={labelCls}>ATR Period</label>
+                <input
+                  type="number"
+                  min={2}
+                  className={inputCls}
+                  value={strategy.exits.atrPeriod}
+                  onChange={(e) =>
+                    onChange({ ...strategy, exits: { ...strategy.exits, atrPeriod: Math.max(2, Number(e.target.value) || 14) } })
+                  }
+                />
+              </div>
+            </div>
+            <div>
+              <label className={labelCls}>Link Stop Param</label>
+              <select
+                className={inputCls}
+                value={strategy.exits.stopLossParamId || ''}
+                onChange={(e) =>
+                  onChange({ ...strategy, exits: { ...strategy.exits, stopLossParamId: e.target.value || undefined } })
+                }
+              >
+                <option value="">Not linked</option>
+                {strategy.parameters.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.label} ({p.id})
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <div className="rounded border border-[#1E293B] bg-[#090F1C] p-3 space-y-2">
+            <div className="text-[11px] font-mono font-semibold text-emerald-300">Take Profit & Trailing</div>
+            <select
+              className={inputCls}
+              value={strategy.exits.takeProfitType}
+              onChange={(e) =>
+                onChange({
+                  ...strategy,
+                  exits: { ...strategy.exits, takeProfitType: e.target.value as StrategyDefinition['exits']['takeProfitType'] },
+                })
+              }
+            >
+              <option value="none">None</option>
+              <option value="fixed_pct">Fixed %</option>
+              <option value="rr_mult">Reward : Risk Multiple</option>
+              <option value="atr_mult">ATR Multiple</option>
+            </select>
+            <div className="grid grid-cols-2 gap-2">
+              <div>
+                <label className={labelCls}>TP Value</label>
+                <input
+                  type="number"
+                  step="0.1"
+                  className={inputCls}
+                  value={strategy.exits.takeProfitValue}
+                  onChange={(e) =>
+                    onChange({ ...strategy, exits: { ...strategy.exits, takeProfitValue: Number(e.target.value) } })
+                  }
+                />
+              </div>
+              <div>
+                <label className={labelCls}>Link TP Param</label>
+                <select
+                  className={inputCls}
+                  value={strategy.exits.takeProfitParamId || ''}
+                  onChange={(e) =>
+                    onChange({ ...strategy, exits: { ...strategy.exits, takeProfitParamId: e.target.value || undefined } })
+                  }
+                >
+                  <option value="">None</option>
+                  {strategy.parameters.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.id}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <div>
+                <label className={labelCls}>Trailing Stop</label>
+                <select
+                  className={inputCls}
+                  value={strategy.exits.trailingStopType}
+                  onChange={(e) =>
+                    onChange({
+                      ...strategy,
+                      exits: { ...strategy.exits, trailingStopType: e.target.value as StrategyDefinition['exits']['trailingStopType'] },
+                    })
+                  }
+                >
+                  <option value="none">None</option>
+                  <option value="fixed_pct">Fixed %</option>
+                  <option value="atr_mult">ATR Mult</option>
+                </select>
+              </div>
+              <div>
+                <label className={labelCls}>Trail Value</label>
+                <input
+                  type="number"
+                  step="0.1"
+                  className={inputCls}
+                  value={strategy.exits.trailingStopValue}
+                  onChange={(e) =>
+                    onChange({ ...strategy, exits: { ...strategy.exits, trailingStopValue: Number(e.target.value) } })
+                  }
+                />
+              </div>
+            </div>
+          </div>
+
+          <div className="rounded border border-[#1E293B] bg-[#090F1C] p-3 space-y-2">
+            <div className="text-[11px] font-mono font-semibold text-blue-300">Order & Behavior</div>
+            <div className="grid grid-cols-3 gap-2">
+              <div>
+                <label className={labelCls}>Entry Order</label>
+                <select
+                  className={inputCls}
+                  value={strategy.orders.entryOrderType}
+                  onChange={(e) =>
+                    onChange({ ...strategy, orders: { ...strategy.orders, entryOrderType: e.target.value as OrderType } })
+                  }
+                >
+                  <option value="market">Market</option>
+                  <option value="limit">Limit</option>
+                  <option value="stop">Stop</option>
+                </select>
+              </div>
+              <div>
+                <label className={labelCls}>Offset bps</label>
+                <input
+                  type="number"
+                  step="1"
+                  className={inputCls}
+                  value={strategy.orders.entryOffsetBps}
+                  onChange={(e) =>
+                    onChange({ ...strategy, orders: { ...strategy.orders, entryOffsetBps: Number(e.target.value) } })
+                  }
+                />
+              </div>
+              <div>
+                <label className={labelCls}>Expiry Bars</label>
+                <input
+                  type="number"
+                  min={1}
+                  className={inputCls}
+                  value={strategy.orders.orderExpiryBars}
+                  onChange={(e) =>
+                    onChange({
+                      ...strategy,
+                      orders: { ...strategy.orders, orderExpiryBars: Math.max(1, Number(e.target.value) || 3) },
+                    })
+                  }
+                />
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <div>
+                <label className={labelCls}>Max Hold Bars</label>
+                <input
+                  type="number"
+                  min={0}
+                  placeholder="Off"
+                  className={inputCls}
+                  value={strategy.exits.maxHoldBars ?? ''}
+                  onChange={(e) =>
+                    onChange({
+                      ...strategy,
+                      exits: {
+                        ...strategy.exits,
+                        maxHoldBars: e.target.value ? Math.max(1, Number(e.target.value)) : null,
+                      },
+                    })
+                  }
+                />
+              </div>
+              <div className="flex flex-col justify-end gap-1 text-[11px] text-slate-300">
+                <label className="flex items-center gap-1.5 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={strategy.exits.exitOnOppositeSignal}
+                    onChange={(e) =>
+                      onChange({ ...strategy, exits: { ...strategy.exits, exitOnOppositeSignal: e.target.checked } })
+                    }
+                  />
+                  Exit on opposite
+                </label>
+                <label className="flex items-center gap-1.5 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={strategy.exits.reverseOnOppositeSignal}
+                    onChange={(e) =>
+                      onChange({ ...strategy, exits: { ...strategy.exits, reverseOnOppositeSignal: e.target.checked } })
+                    }
+                  />
+                  Reverse on opposite
+                </label>
+              </div>
+            </div>
+            <div className="flex items-center gap-2 pt-1 border-t border-[#1E293B]">
+              <label className="flex items-center gap-1.5 text-[11px] text-slate-300 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={strategy.exits.breakEvenEnabled}
+                  onChange={(e) =>
+                    onChange({ ...strategy, exits: { ...strategy.exits, breakEvenEnabled: e.target.checked } })
+                  }
+                />
+                Break-Even
+              </label>
+              <input
+                type="number"
+                step="0.1"
+                className="w-16 rounded border border-[#1E293B] bg-[#0B1120] px-1.5 py-0.5 text-[11px] font-mono text-slate-200"
+                title="Trigger R-multiple"
+                value={strategy.exits.breakEvenTriggerR}
+                onChange={(e) =>
+                  onChange({ ...strategy, exits: { ...strategy.exits, breakEvenTriggerR: Number(e.target.value) } })
+                }
+              />
+              <span className="text-[10px] text-slate-500">R /</span>
+              <input
+                type="number"
+                step="1"
+                className="w-14 rounded border border-[#1E293B] bg-[#0B1120] px-1.5 py-0.5 text-[11px] font-mono text-slate-200"
+                title="Offset bps"
+                value={strategy.exits.breakEvenOffsetBps}
+                onChange={(e) =>
+                  onChange({ ...strategy, exits: { ...strategy.exits, breakEvenOffsetBps: Number(e.target.value) } })
+                }
+              />
+              <span className="text-[10px] text-slate-500">bps</span>
+            </div>
+          </div>
+
+          <div className="md:col-span-2 lg:col-span-3 rounded border border-[#1E293B] bg-[#090F1C] p-3 space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] font-mono font-semibold text-amber-300">Partial Exits</span>
+              <button
+                type="button"
+                onClick={() =>
+                  onChange({
+                    ...strategy,
+                    exits: {
+                      ...strategy.exits,
+                      partialExits: [
+                        ...strategy.exits.partialExits,
+                        { id: `pe_${Date.now().toString(36)}`, triggerType: 'rr', triggerValue: 1.5, closePct: 50 },
+                      ],
+                    },
+                  })
+                }
+                className="flex items-center gap-1 rounded border border-[#1E293B] bg-[#0F172A] px-2 py-0.5 text-[10px] text-slate-200 hover:border-[#2EC4B6]"
+              >
+                <Plus className="h-3 w-3" /> Add Level
+              </button>
+            </div>
+            {strategy.exits.partialExits.length === 0 ? (
+              <div className="text-[11px] text-slate-500">No partial take-profit legs configured.</div>
+            ) : (
+              <div className="space-y-1.5">
+                {strategy.exits.partialExits.map((pe, idx) => (
+                  <div key={pe.id} className="flex flex-wrap items-center gap-2 text-xs font-mono">
+                    <select
+                      className="rounded border border-[#1E293B] bg-[#0B1120] px-2 py-1 text-xs text-slate-200"
+                      value={pe.triggerType}
+                      onChange={(e) => updatePartial(idx, { triggerType: e.target.value as 'rr' | 'pct' })}
+                    >
+                      <option value="rr">At R-Mult</option>
+                      <option value="pct">At Move %</option>
+                    </select>
+                    <input
+                      type="number"
+                      step="0.1"
+                      className="w-20 rounded border border-[#1E293B] bg-[#0B1120] px-2 py-1 text-xs text-slate-200"
+                      value={pe.triggerValue}
+                      onChange={(e) => updatePartial(idx, { triggerValue: Number(e.target.value) })}
+                    />
+                    <span className="text-slate-400">close</span>
+                    <input
+                      type="number"
+                      min={1}
+                      max={99}
+                      className="w-20 rounded border border-[#1E293B] bg-[#0B1120] px-2 py-1 text-xs text-slate-200"
+                      value={pe.closePct}
+                      onChange={(e) => updatePartial(idx, { closePct: Number(e.target.value) })}
+                    />
+                    <span className="text-slate-400">% of initial qty</span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onChange({
+                          ...strategy,
+                          exits: {
+                            ...strategy.exits,
+                            partialExits: strategy.exits.partialExits.filter((_, i) => i !== idx),
+                          },
+                        })
+                      }
+                      className="text-slate-500 hover:text-rose-400"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {section === 'risk' && (
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-3 rounded border border-[#1E293B] bg-[#090F1C] p-3">
+          <div className="col-span-2">
+            <label className={labelCls}>Position Sizing Mode</label>
+            <select
+              className={inputCls}
+              value={strategy.risk.sizingMode}
+              onChange={(e) =>
+                onChange({ ...strategy, risk: { ...strategy.risk, sizingMode: e.target.value as PositionSizingMode } })
+              }
+            >
+              <option value="pct_equity_risk">% Equity Risk (Stop-Based)</option>
+              <option value="fixed_cash_risk">Fixed Cash Risk ($)</option>
+              <option value="fixed_qty">Fixed Quantity (Base Units)</option>
+              <option value="stop_distance">Stop-Distance Equalized Risk</option>
+              <option value="volatility_atr">Volatility Target (ATR)</option>
+            </select>
+          </div>
+          <div>
+            <label className={labelCls}>% Equity Risk</label>
+            <input
+              type="number"
+              step="0.1"
+              className={inputCls}
+              value={strategy.risk.pctEquityRisk}
+              onChange={(e) => onChange({ ...strategy, risk: { ...strategy.risk, pctEquityRisk: Number(e.target.value) } })}
+            />
+          </div>
+          <div>
+            <label className={labelCls}>Fixed Cash Risk ($)</label>
+            <input
+              type="number"
+              className={inputCls}
+              value={strategy.risk.fixedCashRisk}
+              onChange={(e) => onChange({ ...strategy, risk: { ...strategy.risk, fixedCashRisk: Number(e.target.value) } })}
+            />
+          </div>
+          <div>
+            <label className={labelCls}>Fixed Qty</label>
+            <input
+              type="number"
+              step="0.01"
+              className={inputCls}
+              value={strategy.risk.fixedQty}
+              onChange={(e) => onChange({ ...strategy, risk: { ...strategy.risk, fixedQty: Number(e.target.value) } })}
+            />
+          </div>
+          <div>
+            <label className={labelCls}>Vol Target %</label>
+            <input
+              type="number"
+              step="0.1"
+              className={inputCls}
+              value={strategy.risk.volatilityTargetPct}
+              onChange={(e) => onChange({ ...strategy, risk: { ...strategy.risk, volatilityTargetPct: Number(e.target.value) } })}
+            />
+          </div>
+          <div>
+            <label className={labelCls}>Max Pos Exposure %</label>
+            <input
+              type="number"
+              className={inputCls}
+              value={strategy.risk.maxPositionExposurePct}
+              onChange={(e) => onChange({ ...strategy, risk: { ...strategy.risk, maxPositionExposurePct: Number(e.target.value) } })}
+            />
+          </div>
+          <div>
+            <label className={labelCls}>Max Portfolio Exp %</label>
+            <input
+              type="number"
+              className={inputCls}
+              value={strategy.risk.maxPortfolioExposurePct}
+              onChange={(e) => onChange({ ...strategy, risk: { ...strategy.risk, maxPortfolioExposurePct: Number(e.target.value) } })}
+            />
+          </div>
+          <div>
+            <label className={labelCls}>Max Concurrent Pos</label>
+            <input
+              type="number"
+              min={1}
+              max={20}
+              className={inputCls}
+              value={strategy.risk.maxConcurrentPositions}
+              onChange={(e) =>
+                onChange({ ...strategy, risk: { ...strategy.risk, maxConcurrentPositions: Math.max(1, Number(e.target.value) || 1) } })
+              }
+            />
+          </div>
+          <div>
+            <label className={labelCls}>Leverage</label>
+            <input
+              type="number"
+              min={1}
+              max={125}
+              step="0.5"
+              className={inputCls}
+              value={strategy.risk.leverage}
+              onChange={(e) =>
+                onChange({ ...strategy, risk: { ...strategy.risk, leverage: Math.max(1, Number(e.target.value) || 1) } })
+              }
+            />
+          </div>
+          <div>
+            <label className={labelCls}>Max Daily Loss %</label>
+            <input
+              type="number"
+              placeholder="Off"
+              className={inputCls}
+              value={strategy.risk.maxDailyLossPct ?? ''}
+              onChange={(e) =>
+                onChange({
+                  ...strategy,
+                  risk: { ...strategy.risk, maxDailyLossPct: e.target.value ? Number(e.target.value) : null },
+                })
+              }
+            />
+          </div>
+          <div>
+            <label className={labelCls}>Circuit Breaker DD %</label>
+            <input
+              type="number"
+              placeholder="Off"
+              className={inputCls}
+              value={strategy.risk.maxDrawdownPct ?? ''}
+              onChange={(e) =>
+                onChange({
+                  ...strategy,
+                  risk: { ...strategy.risk, maxDrawdownPct: e.target.value ? Number(e.target.value) : null },
+                })
+              }
+            />
+          </div>
+          <label className="col-span-2 flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={strategy.risk.allowPyramiding}
+              onChange={(e) => onChange({ ...strategy, risk: { ...strategy.risk, allowPyramiding: e.target.checked } })}
+            />
+            Allow pyramiding into same-direction open position
+          </label>
+        </div>
+      )}
+
+      {section === 'filters' && (
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          <div className="rounded border border-[#1E293B] bg-[#090F1C] p-3 space-y-2">
+            <label className="flex items-center gap-2 text-xs font-mono font-semibold text-slate-200 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={strategy.sessionFilter.enabled}
+                onChange={(e) =>
+                  onChange({ ...strategy, sessionFilter: { ...strategy.sessionFilter, enabled: e.target.checked } })
+                }
+              />
+              UTC Time & Session Filter
+            </label>
+            <div className="flex flex-wrap gap-1.5">
+              {SESSIONS.map((ses) => {
+                const active = strategy.sessionFilter.allowedSessions.includes(ses);
+                return (
+                  <button
+                    key={ses}
+                    type="button"
+                    onClick={() => {
+                      const next = active
+                        ? strategy.sessionFilter.allowedSessions.filter((x) => x !== ses)
+                        : [...strategy.sessionFilter.allowedSessions, ses];
+                      onChange({ ...strategy, sessionFilter: { ...strategy.sessionFilter, allowedSessions: next } });
+                    }}
+                    className={`rounded px-2 py-0.5 text-[10px] font-mono uppercase border ${
+                      active
+                        ? 'border-[#2EC4B6] bg-[#2EC4B6]/20 text-[#2EC4B6]'
+                        : 'border-[#1E293B] text-slate-500'
+                    }`}
+                  >
+                    {ses.replace('_', ' ')}
+                  </button>
+                );
+              })}
+            </div>
+            <div className="flex flex-wrap gap-1">
+              {DAYS.map(({ d, label }) => {
+                const active = strategy.sessionFilter.allowedDaysUtc.includes(d);
+                return (
+                  <button
+                    key={d}
+                    type="button"
+                    onClick={() => {
+                      const next = active
+                        ? strategy.sessionFilter.allowedDaysUtc.filter((x) => x !== d)
+                        : [...strategy.sessionFilter.allowedDaysUtc, d];
+                      onChange({ ...strategy, sessionFilter: { ...strategy.sessionFilter, allowedDaysUtc: next } });
+                    }}
+                    className={`rounded px-2 py-0.5 text-[10px] font-mono border ${
+                      active
+                        ? 'border-[#2563EB] bg-[#2563EB]/20 text-blue-300'
+                        : 'border-[#1E293B] text-slate-500'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                );
+              })}
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <div>
+                <label className={labelCls}>Start Hour UTC</label>
+                <input
+                  type="number"
+                  min={0}
+                  max={23}
+                  className={inputCls}
+                  value={strategy.sessionFilter.startHourUtc}
+                  onChange={(e) =>
+                    onChange({
+                      ...strategy,
+                      sessionFilter: { ...strategy.sessionFilter, startHourUtc: Number(e.target.value) || 0 },
+                    })
+                  }
+                />
+              </div>
+              <div>
+                <label className={labelCls}>End Hour UTC (0=all)</label>
+                <input
+                  type="number"
+                  min={0}
+                  max={23}
+                  className={inputCls}
+                  value={strategy.sessionFilter.endHourUtc}
+                  onChange={(e) =>
+                    onChange({
+                      ...strategy,
+                      sessionFilter: { ...strategy.sessionFilter, endHourUtc: Number(e.target.value) || 0 },
+                    })
+                  }
+                />
+              </div>
+            </div>
+          </div>
+
+          <div className="rounded border border-[#1E293B] bg-[#090F1C] p-3 space-y-2">
+            <label className="flex items-center gap-2 text-xs font-mono font-semibold text-slate-200 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={strategy.regimeFilter.enabled}
+                onChange={(e) =>
+                  onChange({ ...strategy, regimeFilter: { ...strategy.regimeFilter, enabled: e.target.checked } })
+                }
+              />
+              Causal Market Regime Filter
+            </label>
+            <div className="flex flex-wrap gap-1.5">
+              {REGIMES.map((rg) => {
+                const active = strategy.regimeFilter.allowedRegimes.includes(rg);
+                return (
+                  <button
+                    key={rg}
+                    type="button"
+                    onClick={() => {
+                      const next = active
+                        ? strategy.regimeFilter.allowedRegimes.filter((x) => x !== rg)
+                        : [...strategy.regimeFilter.allowedRegimes, rg];
+                      onChange({ ...strategy, regimeFilter: { ...strategy.regimeFilter, allowedRegimes: next } });
+                    }}
+                    className={`rounded px-2 py-0.5 text-[10px] font-mono uppercase border ${
+                      active
+                        ? 'border-amber-400 bg-amber-500/20 text-amber-200'
+                        : 'border-[#1E293B] text-slate-500'
+                    }`}
+                  >
+                    {rg.replace('_', ' ')}
+                  </button>
+                );
+              })}
+            </div>
+            <p className="text-[11px] text-slate-500">
+              Regimes are classified causally on each closed bar from Kaufman efficiency ratio and trailing ATR ratio relative to prior bars.
+            </p>
+          </div>
+        </div>
+      )}
+
+      {section === 'params' && (
+        <div className="rounded border border-[#1E293B] bg-[#090F1C] p-3 space-y-2">
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-mono font-semibold text-slate-200">
+              Optimizable Strategy Parameters
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                const idx = strategy.parameters.length + 1;
+                onChange({
+                  ...strategy,
+                  parameters: [
+                    ...strategy.parameters,
+                    { id: `p${idx}`, label: `Param ${idx}`, type: 'int', value: 14, min: 5, max: 50, step: 5 },
+                  ],
+                });
+              }}
+              className="flex items-center gap-1 rounded border border-[#1E293B] bg-[#0F172A] px-2 py-0.5 text-[10px] text-slate-200 hover:border-[#2EC4B6]"
+            >
+              <Plus className="h-3 w-3" /> Add Parameter
+            </button>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-[11px] font-mono">
+              <thead className="text-slate-500 border-b border-[#1E293B]">
+                <tr>
+                  <th className="py-1 pr-2">ID</th>
+                  <th className="py-1 pr-2">Label</th>
+                  <th className="py-1 pr-2">Type</th>
+                  <th className="py-1 pr-2">Default</th>
+                  <th className="py-1 pr-2">Min</th>
+                  <th className="py-1 pr-2">Max</th>
+                  <th className="py-1 pr-2">Step</th>
+                  <th className="py-1" />
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#1E293B]/60">
+                {strategy.parameters.map((p, idx) => (
+                  <tr key={idx}>
+                    <td className="py-1 pr-2">
+                      <input
+                        className="w-24 rounded border border-[#1E293B] bg-[#0B1120] px-1.5 py-0.5 text-slate-200"
+                        value={p.id}
+                        onChange={(e) => updateParam(idx, { id: e.target.value.replace(/\s+/g, '') })}
+                      />
+                    </td>
+                    <td className="py-1 pr-2">
+                      <input
+                        className="w-32 rounded border border-[#1E293B] bg-[#0B1120] px-1.5 py-0.5 text-slate-200"
+                        value={p.label}
+                        onChange={(e) => updateParam(idx, { label: e.target.value })}
+                      />
+                    </td>
+                    <td className="py-1 pr-2">
+                      <select
+                        className="rounded border border-[#1E293B] bg-[#0B1120] px-1 py-0.5 text-slate-200"
+                        value={p.type}
+                        onChange={(e) => updateParam(idx, { type: e.target.value as 'int' | 'float' })}
+                      >
+                        <option value="int">int</option>
+                        <option value="float">float</option>
+                      </select>
+                    </td>
+                    <td className="py-1 pr-2">
+                      <input
+                        type="number"
+                        step="any"
+                        className="w-16 rounded border border-[#1E293B] bg-[#0B1120] px-1 py-0.5 text-slate-200"
+                        value={p.value}
+                        onChange={(e) => updateParam(idx, { value: Number(e.target.value) })}
+                      />
+                    </td>
+                    <td className="py-1 pr-2">
+                      <input
+                        type="number"
+                        step="any"
+                        className="w-16 rounded border border-[#1E293B] bg-[#0B1120] px-1 py-0.5 text-slate-200"
+                        value={p.min}
+                        onChange={(e) => updateParam(idx, { min: Number(e.target.value) })}
+                      />
+                    </td>
+                    <td className="py-1 pr-2">
+                      <input
+                        type="number"
+                        step="any"
+                        className="w-16 rounded border border-[#1E293B] bg-[#0B1120] px-1 py-0.5 text-slate-200"
+                        value={p.max}
+                        onChange={(e) => updateParam(idx, { max: Number(e.target.value) })}
+                      />
+                    </td>
+                    <td className="py-1 pr-2">
+                      <input
+                        type="number"
+                        step="any"
+                        className="w-16 rounded border border-[#1E293B] bg-[#0B1120] px-1 py-0.5 text-slate-200"
+                        value={p.step}
+                        onChange={(e) => updateParam(idx, { step: Number(e.target.value) })}
+                      />
+                    </td>
+                    <td className="py-1">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onChange({ ...strategy, parameters: strategy.parameters.filter((_, i) => i !== idx) })
+                        }
+                        className="text-slate-500 hover:text-rose-400"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
