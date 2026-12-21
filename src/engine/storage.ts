@@ -4,6 +4,7 @@ import type {
   ChartConfig,
   ChartType,
   ContinuousContractType,
+  DrawingGroup,
   DrawingObject,
   FeedMode,
   FootprintSettings,
@@ -15,10 +16,13 @@ import type {
   ResolvedChartPreferences,
   RightTab,
   SavedWorkspace,
+  ScaleConfig,
   SerializedChartConfig,
   SeriesType,
+  SessionOverlayConfig,
   SettingsCategory,
   SyncState,
+  TimeAxisConfig,
   Timeframe,
   WorkspaceDisplayPrefs,
   WorkspaceDockPrefs,
@@ -65,9 +69,15 @@ const VALID_CHART_TYPES: ChartType[] = [
   'line',
   'area',
   'baseline',
+  'step',
+  'hl',
+  'line-markers',
   'heikin',
   'renko',
   'range',
+  'linebreak',
+  'kagi',
+  'pnf',
 ];
 const VALID_FEED_MODES: FeedMode[] = [
   'binance-spot',
@@ -163,7 +173,119 @@ function sanitizePartialAppearance(raw: unknown): Partial<ChartAppearancePrefs> 
   }
   if (typeof obj.showTimeAxis === 'boolean') out.showTimeAxis = obj.showTimeAxis;
   if (typeof obj.showMarkers === 'boolean') out.showMarkers = obj.showMarkers;
+  // Batch 4 extended styling
+  if (isFiniteNum(obj.candleOpacity)) out.candleOpacity = clamp(obj.candleOpacity, 0.15, 1);
+  if (isColorStr(obj.wickUpColor)) out.wickUpColor = obj.wickUpColor;
+  if (isColorStr(obj.wickDownColor)) out.wickDownColor = obj.wickDownColor;
+  if (isColorStr(obj.borderUpColor)) out.borderUpColor = obj.borderUpColor;
+  if (isColorStr(obj.borderDownColor)) out.borderDownColor = obj.borderDownColor;
+  if (typeof obj.gridColor === 'string' && obj.gridColor.trim()) out.gridColor = obj.gridColor.trim().slice(0, 48);
+  if (typeof obj.crosshairColor === 'string' && obj.crosshairColor.trim()) out.crosshairColor = obj.crosshairColor.trim().slice(0, 48);
+  if (obj.crosshairStyle === 'solid' || obj.crosshairStyle === 'dashed' || obj.crosshairStyle === 'dotted') {
+    out.crosshairStyle = obj.crosshairStyle;
+  }
+  if (isColorStr(obj.axisTextColor)) out.axisTextColor = obj.axisTextColor;
+  if (typeof obj.showLastPriceLine === 'boolean') out.showLastPriceLine = obj.showLastPriceLine;
+  if (typeof obj.showLastPriceLabel === 'boolean') out.showLastPriceLabel = obj.showLastPriceLabel;
+  if (typeof obj.showPrevCloseLine === 'boolean') out.showPrevCloseLine = obj.showPrevCloseLine;
+  if (typeof obj.showBidAskLines === 'boolean') out.showBidAskLines = obj.showBidAskLines;
+  if (typeof obj.showWatermark === 'boolean') out.showWatermark = obj.showWatermark;
+  if (typeof obj.watermarkText === 'string') out.watermarkText = obj.watermarkText.slice(0, 64);
+  if (typeof obj.showTitle === 'boolean') out.showTitle = obj.showTitle;
+  if (typeof obj.showStatusLine === 'boolean') out.showStatusLine = obj.showStatusLine;
+  if (isFiniteNum(obj.sessionShadeOpacity)) out.sessionShadeOpacity = clamp(obj.sessionShadeOpacity, 0, 0.4);
+  if (isFiniteNum(obj.marginTopPct)) out.marginTopPct = clamp(obj.marginTopPct, 0, 35);
+  if (isFiniteNum(obj.marginBottomPct)) out.marginBottomPct = clamp(obj.marginBottomPct, 0, 35);
   return Object.keys(out).length ? out : undefined;
+}
+
+function sanitizePartialScaleConfig(raw: unknown): Partial<ScaleConfig> | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const obj = raw as Record<string, unknown>;
+  const out: Partial<ScaleConfig> = {};
+  if (obj.mode === 'normal' || obj.mode === 'log' || obj.mode === 'percent' || obj.mode === 'indexed100') {
+    out.mode = obj.mode;
+  }
+  if (typeof obj.inverted === 'boolean') out.inverted = obj.inverted;
+  if (typeof obj.autoScale === 'boolean') out.autoScale = obj.autoScale;
+  if (isFiniteNum(obj.scaleMult)) out.scaleMult = clamp(obj.scaleMult, 0.2, 6);
+  if (obj.manualMin === null || isFiniteNum(obj.manualMin)) out.manualMin = obj.manualMin;
+  if (obj.manualMax === null || isFiniteNum(obj.manualMax)) out.manualMax = obj.manualMax;
+  if (typeof obj.visible === 'boolean') out.visible = obj.visible;
+  if (isFiniteNum(obj.topMarginPct)) out.topMarginPct = clamp(obj.topMarginPct, 0, 35);
+  if (isFiniteNum(obj.bottomMarginPct)) out.bottomMarginPct = clamp(obj.bottomMarginPct, 0, 35);
+  if (typeof obj.independentOverlays === 'boolean') out.independentOverlays = obj.independentOverlays;
+  return Object.keys(out).length ? out : undefined;
+}
+
+function sanitizePartialTimeAxisConfig(raw: unknown): Partial<TimeAxisConfig> | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const obj = raw as Record<string, unknown>;
+  const out: Partial<TimeAxisConfig> = {};
+  if (typeof obj.timezone === 'string' && obj.timezone.trim()) out.timezone = obj.timezone.trim().slice(0, 64);
+  if (typeof obj.showTimeAxis === 'boolean') out.showTimeAxis = obj.showTimeAxis;
+  if (isFiniteNum(obj.rightMarginBars)) out.rightMarginBars = Math.round(clamp(obj.rightMarginBars, 0, 80));
+  if (obj.barSpacingPx === null || isFiniteNum(obj.barSpacingPx)) {
+    out.barSpacingPx = obj.barSpacingPx === null ? null : clamp(obj.barSpacingPx, 2, 48);
+  }
+  if (typeof obj.showSessionSeparators === 'boolean') out.showSessionSeparators = obj.showSessionSeparators;
+  return Object.keys(out).length ? out : undefined;
+}
+
+function sanitizePartialSessionConfig(raw: unknown): Partial<SessionOverlayConfig> | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const obj = raw as Record<string, unknown>;
+  const out: Partial<SessionOverlayConfig> = {};
+  const boolKeys = [
+    'showAsia',
+    'showLondon',
+    'showNewYork',
+    'showSeparators',
+    'showOpenCloseMarkers',
+    'showPrevSessionHL',
+    'showPDHL',
+    'showPWHL',
+    'showPMHL',
+    'showOpeningRange',
+    'showInitialBalance',
+  ] as const;
+  for (const k of boolKeys) {
+    if (typeof obj[k] === 'boolean') out[k] = obj[k];
+  }
+  if (isFiniteNum(obj.openingRangeMinutes)) out.openingRangeMinutes = Math.round(clamp(obj.openingRangeMinutes, 1, 180));
+  if (isFiniteNum(obj.initialBalanceMinutes)) out.initialBalanceMinutes = Math.round(clamp(obj.initialBalanceMinutes, 15, 240));
+  if (isFiniteNum(obj.shadeOpacity)) out.shadeOpacity = clamp(obj.shadeOpacity, 0, 0.4);
+  if (Array.isArray(obj.customSessions)) {
+    out.customSessions = obj.customSessions
+      .filter((s) => s && typeof s === 'object' && typeof s.id === 'string' && typeof s.name === 'string')
+      .slice(0, 12)
+      .map((s) => ({
+        id: String(s.id),
+        name: String(s.name).slice(0, 32),
+        startHour: Math.round(clamp(Number(s.startHour) || 0, 0, 23)),
+        startMinute: Math.round(clamp(Number(s.startMinute) || 0, 0, 59)),
+        endHour: Math.round(clamp(Number(s.endHour) || 0, 0, 23)),
+        endMinute: Math.round(clamp(Number(s.endMinute) || 0, 0, 59)),
+        timezone: typeof s.timezone === 'string' ? s.timezone : 'UTC',
+        color: isColorStr(s.color) ? s.color : '#60A5FA',
+        enabled: s.enabled !== false,
+      }));
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+
+function sanitizeDrawingGroups(raw: unknown): DrawingGroup[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const groups = raw
+    .filter((g) => g && typeof g === 'object' && typeof g.id === 'string' && typeof g.name === 'string')
+    .map((g) => ({
+      id: String(g.id),
+      name: String(g.name).slice(0, 48),
+      visible: g.visible !== false,
+      locked: Boolean(g.locked),
+      collapsed: Boolean(g.collapsed),
+    }));
+  return groups.length ? groups : undefined;
 }
 
 function sanitizePartialFootprintSettings(raw: unknown): Partial<FootprintSettings> | undefined {
@@ -504,27 +626,76 @@ function cloneDrawing(d: DrawingObject): DrawingObject {
   const out: DrawingObject = {
     id: isFiniteNum(d.id) ? d.id : Date.now(),
     tool: d.tool || 'trend',
-    i1: isFiniteNum(d.i1) ? Math.max(0, Math.round(d.i1)) : 0,
+    i1: isFiniteNum(d.i1) ? Math.round(d.i1) : 0,
     p1: isFiniteNum(d.p1) ? d.p1 : 0,
-    i2: isFiniteNum(d.i2) ? Math.max(0, Math.round(d.i2)) : 0,
+    i2: isFiniteNum(d.i2) ? Math.round(d.i2) : 0,
     p2: isFiniteNum(d.p2) ? d.p2 : 0,
   };
   if (isFiniteNum(d.t1)) out.t1 = d.t1;
   if (isFiniteNum(d.t2)) out.t2 = d.t2;
+  if (Array.isArray(d.points) && d.points.length > 0) {
+    out.points = d.points
+      .filter((pt) => pt && isFiniteNum(pt.p))
+      .map((pt) => ({
+        i: isFiniteNum(pt.i) ? Math.round(pt.i) : 0,
+        p: pt.p,
+        ...(isFiniteNum(pt.t) ? { t: pt.t } : {}),
+        ...(typeof pt.interpolated === 'boolean' ? { interpolated: pt.interpolated } : {}),
+      }));
+  }
+  if (typeof d.name === 'string' && d.name.trim()) out.name = d.name.trim().slice(0, 64);
+  if (d.groupId === null || typeof d.groupId === 'string') out.groupId = d.groupId;
   if (typeof d.visible === 'boolean') out.visible = d.visible;
+  if (typeof d.locked === 'boolean') out.locked = d.locked;
+  if (isFiniteNum(d.zIndex)) out.zIndex = d.zIndex;
   if (typeof d.color === 'string' && d.color.trim()) out.color = d.color;
+  if (typeof d.fillColor === 'string' && d.fillColor.trim()) out.fillColor = d.fillColor;
+  if (isFiniteNum(d.fillOpacity)) out.fillOpacity = clamp(d.fillOpacity, 0, 1);
+  if (isFiniteNum(d.lineWidth)) out.lineWidth = clamp(d.lineWidth, 0.5, 8);
+  if (d.lineStyle === 'solid' || d.lineStyle === 'dashed' || d.lineStyle === 'dotted') out.lineStyle = d.lineStyle;
   if (typeof d.text === 'string') out.text = d.text;
+  if (isFiniteNum(d.textSize)) out.textSize = clamp(d.textSize, 8, 28);
+  if (d.textAlign === 'left' || d.textAlign === 'center' || d.textAlign === 'right') out.textAlign = d.textAlign;
+  if (
+    d.labelPlacement === 'left' ||
+    d.labelPlacement === 'center' ||
+    d.labelPlacement === 'right' ||
+    d.labelPlacement === 'top' ||
+    d.labelPlacement === 'bottom'
+  ) {
+    out.labelPlacement = d.labelPlacement;
+  }
+  if (typeof d.showLabel === 'boolean') out.showLabel = d.showLabel;
+  if (typeof d.showPrice === 'boolean') out.showPrice = d.showPrice;
+  if (typeof d.showPercent === 'boolean') out.showPercent = d.showPercent;
+  if (typeof d.showCoords === 'boolean') out.showCoords = d.showCoords;
+  if (typeof d.extendLeft === 'boolean') out.extendLeft = d.extendLeft;
+  if (typeof d.extendRight === 'boolean') out.extendRight = d.extendRight;
+  if (Array.isArray(d.fibLevels) && d.fibLevels.length > 0) {
+    out.fibLevels = d.fibLevels.map((lv) => ({ ...lv }));
+  }
+  if (typeof d.fibTemplateId === 'string') out.fibTemplateId = d.fibTemplateId;
+  if (isFiniteNum(d.stopPrice)) out.stopPrice = d.stopPrice;
+  if (isFiniteNum(d.targetPrice)) out.targetPrice = d.targetPrice;
+  if (isFiniteNum(d.angle)) out.angle = d.angle;
+  if (d.visibility && typeof d.visibility === 'object') out.visibility = { ...d.visibility };
+  if (typeof d.usesInterpolatedTime === 'boolean') out.usesInterpolatedTime = d.usesInterpolatedTime;
+  if (isFiniteNum(d.createdAt)) out.createdAt = d.createdAt;
   return out;
 }
 
 /**
- * Explicitly strips transient runtime state (`geom`, `tempDraw`, `hoverBarIdx`, `hoverY`).
+ * Explicitly strips transient runtime state (`geom`, `tempDraw`, `hoverBarIdx`, `hoverY`, `selectedDrawingIds`).
  */
 export function serializeChartConfig(chart: ChartConfig): SerializedChartConfig {
   const marketType = safeMarketType(chart.marketType, 'spot');
   const safeTf = normalizeTimeframe(chart.tf);
   const appearance = sanitizePartialAppearance(chart.appearance);
   const footprintSettings = sanitizePartialFootprintSettings(chart.footprintSettings);
+  const scaleConfig = sanitizePartialScaleConfig(chart.scaleConfig);
+  const timeAxisConfig = sanitizePartialTimeAxisConfig(chart.timeAxisConfig);
+  const sessionConfig = sanitizePartialSessionConfig(chart.sessionConfig);
+  const drawingGroups = sanitizeDrawingGroups(chart.drawingGroups);
   return {
     id: chart.id || `c_${Math.random().toString(36).slice(2, 8)}`,
     symbol: String(chart.symbol || 'BTCUSDT').toUpperCase(),
@@ -544,11 +715,18 @@ export function serializeChartConfig(chart: ChartConfig): SerializedChartConfig 
     scaleMult: isFiniteNum(chart.scaleMult) ? clamp(chart.scaleMult, 0.3, 4.0) : 1,
     viewCount: isFiniteNum(chart.viewCount) ? Math.round(clamp(chart.viewCount, 20, 450)) : 140,
     offset: isFiniteNum(chart.offset) ? Math.max(0, Math.round(chart.offset)) : 0,
+    ...(isFiniteNum(chart.futureOffsetBars) && chart.futureOffsetBars > 0
+      ? { futureOffsetBars: Math.round(clamp(chart.futureOffsetBars, 0, 120)) }
+      : {}),
     compareSym: typeof chart.compareSym === 'string' && chart.compareSym.trim() ? chart.compareSym.toUpperCase() : null,
     showStructure: Boolean(chart.showStructure),
     ...(chart.showFootprint ? { showFootprint: true } : {}),
     ...(footprintSettings ? { footprintSettings } : {}),
     ...(appearance ? { appearance } : {}),
+    ...(scaleConfig ? { scaleConfig } : {}),
+    ...(timeAxisConfig ? { timeAxisConfig } : {}),
+    ...(sessionConfig ? { sessionConfig } : {}),
+    ...(drawingGroups ? { drawingGroups } : {}),
     indicators: Array.isArray(chart.indicators) ? chart.indicators.map(cloneIndicator) : defaultIndicators(),
     drawings: Array.isArray(chart.drawings) ? chart.drawings.map(cloneDrawing) : [],
   };
@@ -561,6 +739,10 @@ export function deserializeChartConfig(raw: Partial<SerializedChartConfig>): Cha
   const safeTf = isTimeframeSupportedOnMarket(normTf, marketType) ? normTf : '1m';
   const appearance = sanitizePartialAppearance(raw.appearance);
   const footprintSettings = sanitizePartialFootprintSettings(raw.footprintSettings);
+  const scaleConfig = sanitizePartialScaleConfig(raw.scaleConfig);
+  const timeAxisConfig = sanitizePartialTimeAxisConfig(raw.timeAxisConfig);
+  const sessionConfig = sanitizePartialSessionConfig(raw.sessionConfig);
+  const drawingGroups = sanitizeDrawingGroups(raw.drawingGroups);
 
   return {
     id: typeof raw.id === 'string' && raw.id.trim() ? raw.id : `c_${Math.random().toString(36).slice(2, 8)}`,
@@ -584,12 +766,18 @@ export function deserializeChartConfig(raw: Partial<SerializedChartConfig>): Cha
     scaleMult: isFiniteNum(raw.scaleMult) ? clamp(raw.scaleMult, 0.3, 4.0) : 1,
     viewCount: isFiniteNum(raw.viewCount) ? Math.round(clamp(raw.viewCount, 20, 450)) : 140,
     offset: isFiniteNum(raw.offset) ? Math.max(0, Math.round(raw.offset)) : 0,
+    futureOffsetBars: isFiniteNum(raw.futureOffsetBars) ? Math.round(clamp(raw.futureOffsetBars, 0, 120)) : 0,
     compareSym:
       typeof raw.compareSym === 'string' && raw.compareSym.trim() ? raw.compareSym.trim().toUpperCase() : null,
     showStructure: Boolean(raw.showStructure),
     showFootprint: Boolean(raw.showFootprint),
     ...(footprintSettings ? { footprintSettings } : {}),
     ...(appearance ? { appearance } : {}),
+    ...(scaleConfig ? { scaleConfig } : {}),
+    ...(timeAxisConfig ? { timeAxisConfig } : {}),
+    ...(sessionConfig ? { sessionConfig } : {}),
+    ...(drawingGroups ? { drawingGroups } : {}),
+    selectedDrawingIds: [],
     indicators: Array.isArray(raw.indicators) ? raw.indicators.map(cloneIndicator) : defaultIndicators(),
     drawings: Array.isArray(raw.drawings) ? raw.drawings.map(cloneDrawing) : [],
     tempDraw: null,

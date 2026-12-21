@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BottomDock } from './components/BottomDock';
+import { ChartConfigPopover } from './components/ChartConfigPopover';
 import { ChartGrid } from './components/ChartGrid';
+import { DrawingPropertiesPanel } from './components/DrawingPropertiesPanel';
 import { IndicatorModal } from './components/IndicatorModal';
 import { LeftRail } from './components/LeftRail';
 import { MevoAiDrawer } from './components/MevoAiDrawer';
@@ -11,6 +13,7 @@ import { SubBar } from './components/SubBar';
 import { SymbolSelectorModal } from './components/SymbolSelectorModal';
 import { ScriptStudioModal } from './components/ScriptStudioModal';
 import { TopBar } from './components/TopBar';
+import { ChartHistoryManager } from './engine/drawings/history';
 import { calcRSI, calcSessionVWAP, IND_CATALOG } from './engine/indicators';
 import {
   DEFAULT_BINANCE_SYMBOLS,
@@ -22,6 +25,13 @@ import {
 import { evictChartPerformanceState, perfDiagnostics } from './engine/perfCache';
 import { DEFAULT_FOOTPRINT_SETTINGS } from './engine/orderflow/footprint';
 import { marketTypeToProviderId, providerIdToMarketType } from './engine/providers';
+import {
+  DEFAULT_SHORTCUTS,
+  isEditableTarget,
+  loadShortcuts,
+  matchesShortcutEvent,
+  saveShortcuts,
+} from './engine/shortcuts';
 import {
   createWorkspaceRecord,
   deserializeChartConfig,
@@ -35,28 +45,46 @@ import {
 import {
   anchorDrawingWithTimestamps,
   computeSyncedRangeForChart,
+  findNearestBarIndexByTimestamp,
   sanitizeSharedCrosshair,
 } from './engine/sync';
+import {
+  applyTemplateToChart,
+  createTemplateFromChart,
+  loadChartTemplates,
+  resetTemplatesToDefaults,
+  saveChartTemplates,
+} from './engine/templates';
 import { isTimeframeSupportedOnMarket, normalizeTimeframe } from './engine/timeframes';
 import type {
   AlertItem,
   Bar,
   BottomTab,
+  ChartAppearancePrefs,
   ChartConfig,
+  ChartTemplateRecord,
   ChartType,
   ContinuousContractType,
+  DrawingGroup,
   DrawingObject,
   DrawingTool,
   FeedMode,
   LayoutCount,
+  MagnetMode,
   MarketType,
   MevoSettings,
   PaperTrade,
+  PriceScaleMode,
   RightTab,
   SavedWorkspace,
+  ScaleConfig,
   SeriesType,
+  SessionOverlayConfig,
   SharedCrosshairState,
+  ShortcutBinding,
+  SnapTarget,
   SyncState,
+  TimeAxisConfig,
   Timeframe,
   VisibleTimeRange,
   WorkspaceRecord,
@@ -89,6 +117,11 @@ function makeChart(
     showFootprint: extra.showFootprint ?? false,
     ...(extra.footprintSettings ? { footprintSettings: extra.footprintSettings } : {}),
     ...(extra.appearance ? { appearance: extra.appearance } : {}),
+    ...(extra.scaleConfig ? { scaleConfig: extra.scaleConfig } : {}),
+    ...(extra.timeAxisConfig ? { timeAxisConfig: extra.timeAxisConfig } : {}),
+    ...(extra.sessionConfig ? { sessionConfig: extra.sessionConfig } : {}),
+    ...(extra.drawingGroups ? { drawingGroups: extra.drawingGroups } : {}),
+    ...(extra.futureOffsetBars != null ? { futureOffsetBars: extra.futureOffsetBars } : {}),
     indicators: extra.indicators || [
       { uid: 'i1', id: 'ema', period: 20, color: '#2563EB', width: 1.4, visible: true },
       { uid: 'i2', id: 'vwap', period: 0, color: '#60A5FA', width: 1.2, visible: true },
@@ -315,6 +348,18 @@ export default function App() {
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [wsManagerOpen, setWsManagerOpen] = useState(false);
+  const [chartConfigOpen, setChartConfigOpen] = useState(false);
+
+  const historyRef = useRef<ChartHistoryManager>(new ChartHistoryManager(60));
+  const [, setHistoryNonce] = useState(0);
+  const [magnetMode, setMagnetMode] = useState<MagnetMode>('off');
+  const [snapTargets, setSnapTargets] = useState<SnapTarget[]>(['ohlc', 'anchors']);
+  const [stayInDrawMode, setStayInDrawMode] = useState(false);
+  const [selectedDrawingIdsByChart, setSelectedDrawingIdsByChart] = useState<Record<string, number[]>>({});
+  const [drawingClipboard, setDrawingClipboard] = useState<DrawingObject | null>(null);
+  const [maximizedChartId, setMaximizedChartId] = useState<string | null>(null);
+  const [templates, setTemplates] = useState<ChartTemplateRecord[]>(() => loadChartTemplates());
+  const [shortcuts, setShortcuts] = useState<ShortcutBinding[]>(() => loadShortcuts());
 
   const [aiOpen, setAiOpen] = useState(false);
   const [aiMinimized, setAiMinimized] = useState(false);
@@ -658,11 +703,590 @@ export default function App() {
     return () => document.removeEventListener('click', onClick);
   }, []);
 
-  // Keyboard shortcuts
+  // Batch 4 drawing, group, indicator, chart config, template & shortcut handlers
+  const activeSelectedIds = selectedDrawingIdsByChart[activeChart.id] || [];
+  const activeSelectedDrawing =
+    activeSelectedIds.length > 0
+      ? activeChart.drawings.find((d) => d.id === activeSelectedIds[activeSelectedIds.length - 1]) || null
+      : null;
+  const allDrawingsLocked =
+    activeChart.drawings.length > 0 && activeChart.drawings.every((d) => Boolean(d.locked));
+  const canUndoDraw = historyRef.current.canUndo(activeChart.id);
+  const canRedoDraw = historyRef.current.canRedo(activeChart.id);
+
+  const bumpHistory = useCallback(() => setHistoryNonce((n) => n + 1), []);
+
+  const handleSelectDrawings = useCallback(
+    (idx: number, ids: number[]) => {
+      const target = charts[idx];
+      if (!target) return;
+      setSelectedDrawingIdsByChart((prev) => ({ ...prev, [target.id]: ids }));
+    },
+    [charts]
+  );
+
+  const handleSelectDrawingSingle = useCallback(
+    (id: number, additive = false) => {
+      setSelectedDrawingIdsByChart((prev) => {
+        const cur = prev[activeChart.id] || [];
+        if (!additive) return { ...prev, [activeChart.id]: [id] };
+        const next = cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id];
+        return { ...prev, [activeChart.id]: next };
+      });
+    },
+    [activeChart.id]
+  );
+
+  const handleBeginDrawingEdit = useCallback(
+    (idx: number) => {
+      const target = charts[idx];
+      if (!target) return;
+      historyRef.current.pushBeforeChange(target.id, target.drawings, target.drawingGroups || [], 'Edit');
+      bumpHistory();
+    },
+    [charts, bumpHistory]
+  );
+
+  const handleUpdateDrawingLive = useCallback(
+    (idx: number, drawingId: number, updated: DrawingObject) => {
+      setCharts((prev) => {
+        const source = prev[idx];
+        const sourceSym = source?.symbol;
+        return prev.map((c, i) => {
+          const shouldApply = sync.drawings && sourceSym ? c.symbol === sourceSym : i === idx;
+          if (!shouldApply) return c;
+          return {
+            ...c,
+            drawings: c.drawings.map((d) => (d.id === drawingId ? { ...updated } : d)),
+          };
+        });
+      });
+    },
+    [sync.drawings]
+  );
+
+  const handleUpdateDrawingById = useCallback(
+    (id: number, patch: Partial<DrawingObject>) => {
+      const target = charts[safeFocusedIdx];
+      if (!target) return;
+      historyRef.current.pushBeforeChange(target.id, target.drawings, target.drawingGroups || [], 'Update');
+      bumpHistory();
+      setCharts((prev) => {
+        const srcSym = prev[safeFocusedIdx]?.symbol;
+        return prev.map((c, i) => {
+          const shouldApply = sync.drawings && srcSym ? c.symbol === srcSym : i === safeFocusedIdx;
+          if (!shouldApply) return c;
+          return {
+            ...c,
+            drawings: c.drawings.map((d) => (d.id === id ? { ...d, ...patch } : d)),
+          };
+        });
+      });
+    },
+    [charts, safeFocusedIdx, sync.drawings, bumpHistory]
+  );
+
+  const handleUpdateSelectedDrawings = useCallback(
+    (patch: Partial<DrawingObject>) => {
+      const target = charts[safeFocusedIdx];
+      const ids = selectedDrawingIdsByChart[target?.id || ''] || [];
+      if (!target || ids.length === 0) return;
+      const idSet = new Set(ids);
+      historyRef.current.pushBeforeChange(target.id, target.drawings, target.drawingGroups || [], 'Style');
+      bumpHistory();
+      setCharts((prev) => {
+        const srcSym = prev[safeFocusedIdx]?.symbol;
+        return prev.map((c, i) => {
+          const shouldApply = sync.drawings && srcSym ? c.symbol === srcSym : i === safeFocusedIdx;
+          if (!shouldApply) return c;
+          return {
+            ...c,
+            drawings: c.drawings.map((d) => (idSet.has(d.id) ? { ...d, ...patch } : d)),
+          };
+        });
+      });
+    },
+    [charts, safeFocusedIdx, selectedDrawingIdsByChart, sync.drawings, bumpHistory]
+  );
+
+  const handleDeleteDrawingById = useCallback(
+    (id: number) => {
+      const target = charts[safeFocusedIdx];
+      if (!target) return;
+      historyRef.current.pushBeforeChange(target.id, target.drawings, target.drawingGroups || [], 'Delete');
+      bumpHistory();
+      setCharts((prev) => {
+        const srcSym = prev[safeFocusedIdx]?.symbol;
+        return prev.map((c, i) => {
+          const shouldApply = sync.drawings && srcSym ? c.symbol === srcSym : i === safeFocusedIdx;
+          if (!shouldApply) return c;
+          return { ...c, drawings: c.drawings.filter((d) => d.id !== id) };
+        });
+      });
+      setSelectedDrawingIdsByChart((prev) => ({
+        ...prev,
+        [target.id]: (prev[target.id] || []).filter((x) => x !== id),
+      }));
+    },
+    [charts, safeFocusedIdx, sync.drawings, bumpHistory]
+  );
+
+  const handleDeleteSelectedDrawings = useCallback(() => {
+    const target = charts[safeFocusedIdx];
+    const ids = selectedDrawingIdsByChart[target?.id || ''] || [];
+    if (!target || ids.length === 0) return;
+    const idSet = new Set(ids);
+    historyRef.current.pushBeforeChange(target.id, target.drawings, target.drawingGroups || [], 'Delete');
+    bumpHistory();
+    setCharts((prev) => {
+      const srcSym = prev[safeFocusedIdx]?.symbol;
+      return prev.map((c, i) => {
+        const shouldApply = sync.drawings && srcSym ? c.symbol === srcSym : i === safeFocusedIdx;
+        if (!shouldApply) return c;
+        return { ...c, drawings: c.drawings.filter((d) => !idSet.has(d.id)) };
+      });
+    });
+    setSelectedDrawingIdsByChart((prev) => ({ ...prev, [target.id]: [] }));
+    showToast(`Deleted ${ids.length} drawing${ids.length > 1 ? 's' : ''}`);
+  }, [charts, safeFocusedIdx, selectedDrawingIdsByChart, sync.drawings, bumpHistory, showToast]);
+
+  const handleDuplicateSelectedDrawing = useCallback(() => {
+    if (!activeSelectedDrawing) return;
+    const target = charts[safeFocusedIdx];
+    if (!target) return;
+    historyRef.current.pushBeforeChange(target.id, target.drawings, target.drawingGroups || [], 'Duplicate');
+    bumpHistory();
+    const bumpPx = activeSelectedDrawing.p1 * 0.0025;
+    const copy: DrawingObject = {
+      ...activeSelectedDrawing,
+      id: Date.now() + Math.floor(Math.random() * 1000),
+      p1: activeSelectedDrawing.p1 + bumpPx,
+      p2: activeSelectedDrawing.p2 + bumpPx,
+      p3: activeSelectedDrawing.p3 != null ? activeSelectedDrawing.p3 + bumpPx : undefined,
+      points: activeSelectedDrawing.points?.map((p) => ({ ...p, p: p.p + bumpPx })),
+      fibLevels: activeSelectedDrawing.fibLevels?.map((l) => ({ ...l })),
+      visibility: activeSelectedDrawing.visibility ? { ...activeSelectedDrawing.visibility } : undefined,
+      name: activeSelectedDrawing.name ? `${activeSelectedDrawing.name} Copy` : undefined,
+    };
+    setCharts((prev) =>
+      prev.map((c, i) => {
+        const shouldApply = sync.drawings ? c.symbol === target.symbol : i === safeFocusedIdx;
+        return shouldApply ? { ...c, drawings: [...c.drawings, copy] } : c;
+      })
+    );
+    setSelectedDrawingIdsByChart((prev) => ({ ...prev, [target.id]: [copy.id] }));
+    showToast('Duplicated drawing');
+  }, [activeSelectedDrawing, charts, safeFocusedIdx, sync.drawings, bumpHistory, showToast]);
+
+  const handleZOrderDrawing = useCallback(
+    (dir: 'up' | 'down') => {
+      if (!activeSelectedDrawing) return;
+      const target = charts[safeFocusedIdx];
+      if (!target) return;
+      historyRef.current.pushBeforeChange(target.id, target.drawings, target.drawingGroups || [], 'Reorder');
+      bumpHistory();
+      setCharts((prev) =>
+        prev.map((c, i) => {
+          if (i !== safeFocusedIdx) return c;
+          const arr = c.drawings.slice();
+          const idx = arr.findIndex((d) => d.id === activeSelectedDrawing.id);
+          if (idx < 0) return c;
+          const nextIdx = dir === 'up' ? Math.min(arr.length - 1, idx + 1) : Math.max(0, idx - 1);
+          if (nextIdx === idx) return c;
+          const [item] = arr.splice(idx, 1);
+          arr.splice(nextIdx, 0, item);
+          return { ...c, drawings: arr };
+        })
+      );
+    },
+    [activeSelectedDrawing, charts, safeFocusedIdx, bumpHistory]
+  );
+
+  const handleUndoDraw = useCallback(() => {
+    const target = charts[safeFocusedIdx];
+    if (!target) return;
+    const snap = historyRef.current.undo(target.id, target.drawings, target.drawingGroups || []);
+    if (!snap) return;
+    bumpHistory();
+    setCharts((prev) =>
+      prev.map((c, i) =>
+        i === safeFocusedIdx ? { ...c, drawings: snap.drawings, drawingGroups: snap.groups } : c
+      )
+    );
+    showToast(`Undid ${snap.label}`);
+  }, [charts, safeFocusedIdx, bumpHistory, showToast]);
+
+  const handleRedoDraw = useCallback(() => {
+    const target = charts[safeFocusedIdx];
+    if (!target) return;
+    const snap = historyRef.current.redo(target.id, target.drawings, target.drawingGroups || []);
+    if (!snap) return;
+    bumpHistory();
+    setCharts((prev) =>
+      prev.map((c, i) =>
+        i === safeFocusedIdx ? { ...c, drawings: snap.drawings, drawingGroups: snap.groups } : c
+      )
+    );
+    showToast(`Redid ${snap.label}`);
+  }, [charts, safeFocusedIdx, bumpHistory, showToast]);
+
+  const handleToggleLockAll = useCallback(() => {
+    const target = charts[safeFocusedIdx];
+    if (!target || target.drawings.length === 0) return;
+    const nextLocked = !target.drawings.every((d) => Boolean(d.locked));
+    historyRef.current.pushBeforeChange(target.id, target.drawings, target.drawingGroups || [], 'Lock');
+    bumpHistory();
+    setCharts((prev) =>
+      prev.map((c, i) =>
+        i === safeFocusedIdx
+          ? { ...c, drawings: c.drawings.map((d) => ({ ...d, locked: nextLocked })) }
+          : c
+      )
+    );
+    showToast(nextLocked ? 'All drawings locked' : 'All drawings unlocked');
+  }, [charts, safeFocusedIdx, bumpHistory, showToast]);
+
+  const handleAddGroup = useCallback(
+    (name: string) => {
+      const target = charts[safeFocusedIdx];
+      if (!target) return;
+      const g: DrawingGroup = {
+        id: `grp_${Date.now().toString(36)}`,
+        name: name.trim() || 'Group',
+        visible: true,
+        locked: false,
+        collapsed: false,
+      };
+      historyRef.current.pushBeforeChange(target.id, target.drawings, target.drawingGroups || [], 'Group');
+      bumpHistory();
+      setCharts((prev) =>
+        prev.map((c, i) =>
+          i === safeFocusedIdx ? { ...c, drawingGroups: [...(c.drawingGroups || []), g] } : c
+        )
+      );
+    },
+    [charts, safeFocusedIdx, bumpHistory]
+  );
+
+  const handleUpdateGroup = useCallback(
+    (id: string, patch: Partial<DrawingGroup>) => {
+      setCharts((prev) =>
+        prev.map((c, i) =>
+          i === safeFocusedIdx
+            ? {
+                ...c,
+                drawingGroups: (c.drawingGroups || []).map((g) =>
+                  g.id === id ? { ...g, ...patch } : g
+                ),
+              }
+            : c
+        )
+      );
+    },
+    [safeFocusedIdx]
+  );
+
+  const handleDeleteGroup = useCallback(
+    (id: string) => {
+      const target = charts[safeFocusedIdx];
+      if (!target) return;
+      historyRef.current.pushBeforeChange(target.id, target.drawings, target.drawingGroups || [], 'Ungroup');
+      bumpHistory();
+      setCharts((prev) =>
+        prev.map((c, i) =>
+          i === safeFocusedIdx
+            ? {
+                ...c,
+                drawingGroups: (c.drawingGroups || []).filter((g) => g.id !== id),
+                drawings: c.drawings.map((d) => (d.groupId === id ? { ...d, groupId: undefined } : d)),
+              }
+            : c
+        )
+      );
+    },
+    [charts, safeFocusedIdx, bumpHistory]
+  );
+
+  const handleToggleIndicator = useCallback(
+    (uid: string) => {
+      setCharts((prev) =>
+        prev.map((c, i) =>
+          i === safeFocusedIdx
+            ? {
+                ...c,
+                indicators: c.indicators.map((ind) =>
+                  ind.uid === uid ? { ...ind, visible: !ind.visible } : ind
+                ),
+              }
+            : c
+        )
+      );
+    },
+    [safeFocusedIdx]
+  );
+
+  const handleRemoveIndicator = useCallback(
+    (uid: string) => {
+      setCharts((prev) =>
+        prev.map((c, i) =>
+          i === safeFocusedIdx
+            ? { ...c, indicators: c.indicators.filter((ind) => ind.uid !== uid) }
+            : c
+        )
+      );
+    },
+    [safeFocusedIdx]
+  );
+
+  // Per-chart config handlers
+  const handlePatchChart = useCallback(
+    (patch: Partial<ChartConfig>) => {
+      setCharts((prev) => prev.map((c, i) => (i === safeFocusedIdx ? { ...c, ...patch } : c)));
+    },
+    [safeFocusedIdx]
+  );
+
+  const handlePatchAppearance = useCallback(
+    (patch: Partial<ChartAppearancePrefs>) => {
+      setCharts((prev) =>
+        prev.map((c, i) =>
+          i === safeFocusedIdx ? { ...c, appearance: { ...(c.appearance || {}), ...patch } } : c
+        )
+      );
+    },
+    [safeFocusedIdx]
+  );
+
+  const handlePatchScale = useCallback(
+    (patch: Partial<ScaleConfig>) => {
+      setCharts((prev) =>
+        prev.map((c, i) => {
+          if (i !== safeFocusedIdx) return c;
+          const nextScale: ScaleConfig = { ...(c.scaleConfig || {}), ...patch };
+          return {
+            ...c,
+            scaleConfig: nextScale,
+            logScale: patch.mode != null ? patch.mode === 'log' : c.logScale,
+            autoScale: patch.autoScale != null ? patch.autoScale : c.autoScale,
+          };
+        })
+      );
+    },
+    [safeFocusedIdx]
+  );
+
+  const handlePatchTimeAxis = useCallback(
+    (patch: Partial<TimeAxisConfig>) => {
+      setCharts((prev) =>
+        prev.map((c, i) =>
+          i === safeFocusedIdx
+            ? { ...c, timeAxisConfig: { ...(c.timeAxisConfig || {}), ...patch } }
+            : c
+        )
+      );
+    },
+    [safeFocusedIdx]
+  );
+
+  const handlePatchSessions = useCallback(
+    (patch: Partial<SessionOverlayConfig>) => {
+      setCharts((prev) =>
+        prev.map((c, i) =>
+          i === safeFocusedIdx
+            ? { ...c, sessionConfig: { ...(c.sessionConfig || {}), ...patch } }
+            : c
+        )
+      );
+    },
+    [safeFocusedIdx]
+  );
+
+  const handleResetScale = useCallback(() => {
+    setCharts((prev) =>
+      prev.map((c, i) =>
+        i === safeFocusedIdx
+          ? {
+              ...c,
+              autoScale: true,
+              scaleMult: 1,
+              offset: 0,
+              futureOffsetBars: 0,
+              scaleConfig: {
+                ...(c.scaleConfig || {}),
+                autoScale: true,
+                manualMin: undefined,
+                manualMax: undefined,
+              },
+            }
+          : c
+      )
+    );
+  }, [safeFocusedIdx]);
+
+  const handleReturnToLatest = useCallback(() => {
+    setCharts((prev) =>
+      prev.map((c, i) => (i === safeFocusedIdx ? { ...c, offset: 0, futureOffsetBars: 0 } : c))
+    );
+  }, [safeFocusedIdx]);
+
+  const handleStepRange = useCallback(
+    (dir: -1 | 1) => {
+      setCharts((prev) =>
+        prev.map((c, i) => {
+          if (i !== safeFocusedIdx) return c;
+          const step = Math.max(5, Math.round(c.viewCount * 0.25));
+          const maxOff = Math.max(0, activeBars.length - 15);
+          const nextOff = Math.max(0, Math.min(maxOff, c.offset + (dir === -1 ? step : -step)));
+          return { ...c, offset: nextOff };
+        })
+      );
+    },
+    [safeFocusedIdx, activeBars.length]
+  );
+
+  const handleGoToDate = useCallback(
+    (ts: number) => {
+      if (!activeBars.length) {
+        showToast('No loaded bars to jump within');
+        return;
+      }
+      const match = findNearestBarIndexByTimestamp(activeBars, ts, Infinity);
+      if (!match) return;
+      const half = Math.floor(activeChart.viewCount / 2);
+      const maxOff = Math.max(0, activeBars.length - 15);
+      const nextOff = Math.max(0, Math.min(maxOff, activeBars.length - 1 - match.index - half));
+      setCharts((prev) =>
+        prev.map((c, i) => (i === safeFocusedIdx ? { ...c, offset: nextOff, futureOffsetBars: 0 } : c))
+      );
+      showToast(`Jumped to ${new Date(match.bar.t).toISOString().slice(0, 16).replace('T', ' ')} UTC`);
+    },
+    [activeBars, activeChart.viewCount, safeFocusedIdx, showToast]
+  );
+
+  // Template handlers
+  const handleSaveTemplate = useCallback(
+    (name: string) => {
+      const tpl = createTemplateFromChart(activeChart, name, { showDrawings, showVP, showSessions });
+      const next = [tpl, ...templates];
+      setTemplates(next);
+      saveChartTemplates(next);
+      showToast(`Saved template "${tpl.name}"`);
+    },
+    [activeChart, showDrawings, showVP, showSessions, templates, showToast]
+  );
+
+  const handleApplyTemplate = useCallback(
+    (tpl: ChartTemplateRecord) => {
+      setCharts((prev) =>
+        prev.map((c, i) => (i === safeFocusedIdx ? applyTemplateToChart(c, tpl) : c))
+      );
+      setShowVP(tpl.showVP);
+      setShowSessions(tpl.showSessions);
+      setShowDrawings(tpl.showDrawings);
+      showToast(`Applied template "${tpl.name}"`);
+    },
+    [safeFocusedIdx, showToast]
+  );
+
+  const handleRenameTemplate = useCallback(
+    (id: string, name: string) => {
+      const next = templates.map((t) =>
+        t.id === id ? { ...t, name: name.trim() || t.name, updatedAt: new Date().toISOString() } : t
+      );
+      setTemplates(next);
+      saveChartTemplates(next);
+    },
+    [templates]
+  );
+
+  const handleDuplicateTemplate = useCallback(
+    (id: string) => {
+      const src = templates.find((t) => t.id === id);
+      if (!src) return;
+      const now = new Date().toISOString();
+      const dup: ChartTemplateRecord = {
+        ...src,
+        id: `tpl_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+        name: `${src.name} Copy`,
+        isDefault: false,
+        createdAt: now,
+        updatedAt: now,
+        appearance: { ...src.appearance },
+        scaleConfig: { ...src.scaleConfig },
+        timeAxisConfig: { ...src.timeAxisConfig },
+        sessionConfig: { ...src.sessionConfig },
+        indicators: src.indicators.map((ind) => ({ ...ind })),
+      };
+      const next = [dup, ...templates];
+      setTemplates(next);
+      saveChartTemplates(next);
+      showToast(`Duplicated "${src.name}"`);
+    },
+    [templates, showToast]
+  );
+
+  const handleDeleteTemplate = useCallback(
+    (id: string) => {
+      if (templates.length <= 1) {
+        showToast('At least one chart template must remain');
+        return;
+      }
+      const next = templates.filter((t) => t.id !== id);
+      setTemplates(next);
+      saveChartTemplates(next);
+      showToast('Template deleted');
+    },
+    [templates, showToast]
+  );
+
+  const handleSetDefaultTemplate = useCallback(
+    (id: string) => {
+      const next = templates.map((t) => ({ ...t, isDefault: t.id === id }));
+      setTemplates(next);
+      saveChartTemplates(next);
+      showToast('Updated default chart template');
+    },
+    [templates, showToast]
+  );
+
+  const handleImportTemplates = useCallback(
+    (incoming: ChartTemplateRecord[]) => {
+      const next = [...incoming, ...templates];
+      setTemplates(next);
+      saveChartTemplates(next);
+    },
+    [templates]
+  );
+
+  const handleResetTemplates = useCallback(() => {
+    const fresh = resetTemplatesToDefaults();
+    setTemplates(fresh);
+    showToast('Reset chart templates to defaults');
+  }, [showToast]);
+
+  const handleUpdateShortcut = useCallback(
+    (id: string, key: string) => {
+      const next = shortcuts.map((s) => (s.id === id ? { ...s, key } : s));
+      setShortcuts(next);
+      saveShortcuts(next);
+    },
+    [shortcuts]
+  );
+
+  const handleResetShortcuts = useCallback(() => {
+    const fresh = DEFAULT_SHORTCUTS.map((s) => ({ ...s }));
+    setShortcuts(fresh);
+    saveShortcuts(fresh);
+    showToast('Reset shortcuts to defaults');
+  }, [showToast]);
+
+  // Keyboard shortcuts (registry-driven, editable & CodeMirror guarded)
   useEffect(() => {
+    const byId = new Map(shortcuts.map((s) => [s.id, s.key]));
+    const hit = (e: KeyboardEvent, id: string) => matchesShortcutEvent(e, byId.get(id) || '');
+
     const onKeyDown = (e: KeyboardEvent) => {
-      const tag = (document.activeElement as HTMLElement | null)?.tagName;
-      if (tag && ['INPUT', 'TEXTAREA', 'SELECT'].includes(tag)) return;
+      if (isEditableTarget(e.target) || isEditableTarget(document.activeElement)) return;
       if (e.key === 'Escape') {
         setTool('cursor');
         setInsertOpen(false);
@@ -673,24 +1297,132 @@ export default function App() {
         setShortcutsOpen(false);
         setSettingsOpen(false);
         setWsManagerOpen(false);
-      } else if (e.altKey && e.key.toLowerCase() === 'i') {
-        e.preventDefault();
-        setInsertOpen((v) => !v);
-      } else if (e.ctrlKey && e.key.toLowerCase() === 'z') {
-        e.preventDefault();
-        setCharts((prev) =>
-          prev.map((c, i) => (i === safeFocusedIdx ? { ...c, drawings: c.drawings.slice(0, -1) } : c))
-        );
-      } else if (e.key === '?') {
-        setShortcutsOpen((v) => !v);
-      } else if (e.key === ' ' && replay.active) {
+        setChartConfigOpen(false);
+        setSelectedDrawingIdsByChart((prev) => ({ ...prev, [activeChart.id]: [] }));
+        return;
+      }
+      if (e.key === ' ' && replay.active) {
         e.preventDefault();
         setReplay((prev) => ({ ...prev, playing: !prev.playing }));
+        return;
+      }
+      if (hit(e, 'undo')) {
+        e.preventDefault();
+        handleUndoDraw();
+      } else if (hit(e, 'redo')) {
+        e.preventDefault();
+        handleRedoDraw();
+      } else if (hit(e, 'copy_drawing') && activeSelectedDrawing) {
+        setDrawingClipboard({ ...activeSelectedDrawing });
+        showToast('Copied selected drawing');
+      } else if (hit(e, 'paste_drawing') && drawingClipboard) {
+        e.preventDefault();
+        const target = charts[safeFocusedIdx];
+        if (!target) return;
+        historyRef.current.pushBeforeChange(target.id, target.drawings, target.drawingGroups || [], 'Paste');
+        bumpHistory();
+        const bumpPx = drawingClipboard.p1 * 0.002;
+        const pasted: DrawingObject = {
+          ...drawingClipboard,
+          id: Date.now() + Math.floor(Math.random() * 1000),
+          p1: drawingClipboard.p1 + bumpPx,
+          p2: drawingClipboard.p2 + bumpPx,
+          p3: drawingClipboard.p3 != null ? drawingClipboard.p3 + bumpPx : undefined,
+          points: drawingClipboard.points?.map((p) => ({ ...p, p: p.p + bumpPx })),
+          fibLevels: drawingClipboard.fibLevels?.map((l) => ({ ...l })),
+        };
+        setCharts((prev) =>
+          prev.map((c, i) => (i === safeFocusedIdx ? { ...c, drawings: [...c.drawings, pasted] } : c))
+        );
+        setSelectedDrawingIdsByChart((prev) => ({ ...prev, [target.id]: [pasted.id] }));
+        showToast('Pasted drawing');
+      } else if (hit(e, 'delete_drawing') && activeSelectedIds.length > 0) {
+        e.preventDefault();
+        handleDeleteSelectedDrawings();
+      } else if (hit(e, 'tool_trend')) {
+        e.preventDefault();
+        setTool('trend');
+      } else if (hit(e, 'tool_hline')) {
+        e.preventDefault();
+        setTool('hline');
+      } else if (hit(e, 'tool_vline')) {
+        e.preventDefault();
+        setTool('vline');
+      } else if (hit(e, 'tool_rect')) {
+        e.preventDefault();
+        setTool('rect');
+      } else if (hit(e, 'tool_fib')) {
+        e.preventDefault();
+        setTool('fib');
+      } else if (hit(e, 'tool_text')) {
+        e.preventDefault();
+        setTool('text');
+      } else if (hit(e, 'toggle_magnet')) {
+        e.preventDefault();
+        setMagnetMode((m) => {
+          const next: MagnetMode = m === 'off' ? 'weak' : m === 'weak' ? 'strong' : 'off';
+          showToast(`Magnet mode: ${next.toUpperCase()}`);
+          return next;
+        });
+      } else if (hit(e, 'zoom_in')) {
+        e.preventDefault();
+        setCharts((prev) =>
+          prev.map((c, i) =>
+            i === safeFocusedIdx ? { ...c, viewCount: Math.max(20, Math.round(c.viewCount * 0.85)) } : c
+          )
+        );
+      } else if (hit(e, 'zoom_out')) {
+        e.preventDefault();
+        setCharts((prev) =>
+          prev.map((c, i) =>
+            i === safeFocusedIdx ? { ...c, viewCount: Math.min(450, Math.round(c.viewCount * 1.18)) } : c
+          )
+        );
+      } else if (hit(e, 'reset_view')) {
+        e.preventDefault();
+        handleResetScale();
+      } else if (hit(e, 'latest_bar')) {
+        e.preventDefault();
+        handleReturnToLatest();
+      } else if (hit(e, 'pan_left')) {
+        e.preventDefault();
+        handleStepRange(-1);
+      } else if (hit(e, 'pan_right')) {
+        e.preventDefault();
+        handleStepRange(1);
+      } else if (hit(e, 'toggle_maximize')) {
+        e.preventDefault();
+        setMaximizedChartId((cur) => (cur === activeChart.id ? null : activeChart.id));
+      } else if (hit(e, 'toggle_drawings')) {
+        e.preventDefault();
+        setShowDrawings((v) => !v);
+      } else if (hit(e, 'open_indicators')) {
+        e.preventDefault();
+        setIndOpen((v) => !v);
+      } else if (hit(e, 'open_shortcuts')) {
+        setShortcutsOpen((v) => !v);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [safeFocusedIdx, replay.active]);
+  }, [
+    shortcuts,
+    replay.active,
+    activeChart.id,
+    activeSelectedDrawing,
+    activeSelectedIds.length,
+    drawingClipboard,
+    charts,
+    safeFocusedIdx,
+    handleUndoDraw,
+    handleRedoDraw,
+    handleDeleteSelectedDrawings,
+    handleResetScale,
+    handleReturnToLatest,
+    handleStepRange,
+    bumpHistory,
+    showToast,
+  ]);
 
   const ensureChartsForLayout = (nextLayout: LayoutCount, current: ChartConfig[]) => {
     const copy = current.slice();
@@ -758,9 +1490,17 @@ export default function App() {
       contractType: src.contractType,
       pair: src.pair,
       type: src.type,
+      logScale: src.logScale,
+      autoScale: src.autoScale,
+      scaleMult: src.scaleMult,
+      futureOffsetBars: src.futureOffsetBars,
       showStructure: src.showStructure,
       showFootprint: src.showFootprint,
       footprintSettings: src.footprintSettings ? { ...src.footprintSettings } : undefined,
+      appearance: src.appearance ? { ...src.appearance } : undefined,
+      scaleConfig: src.scaleConfig ? { ...src.scaleConfig } : undefined,
+      timeAxisConfig: src.timeAxisConfig ? { ...src.timeAxisConfig } : undefined,
+      sessionConfig: src.sessionConfig ? { ...src.sessionConfig } : undefined,
       indicators: JSON.parse(JSON.stringify(src.indicators)),
     });
     setCharts((prev) => {
@@ -778,6 +1518,14 @@ export default function App() {
     const removedId = charts[idx]?.id;
     if (removedId) {
       evictChartPerformanceState(removedId);
+      historyRef.current.clearChart(removedId);
+      if (maximizedChartId === removedId) setMaximizedChartId(null);
+      setSelectedDrawingIdsByChart((prev) => {
+        if (!(removedId in prev)) return prev;
+        const copy = { ...prev };
+        delete copy[removedId];
+        return copy;
+      });
     }
     setCharts((prev) => {
       const next = prev.filter((_, i) => i !== idx);
@@ -912,6 +1660,15 @@ export default function App() {
   const handleAddDrawing = useCallback(
     (idx: number, d: DrawingObject, resetTool: boolean) => {
       const sourceChart = charts[idx];
+      if (sourceChart) {
+        historyRef.current.pushBeforeChange(
+          sourceChart.id,
+          sourceChart.drawings,
+          sourceChart.drawingGroups || [],
+          `Add ${d.tool.toUpperCase()}`
+        );
+        bumpHistory();
+      }
       const sourceBars = sourceChart ? getDisplayBars(sourceChart) : [];
       const anchored = anchorDrawingWithTimestamps(d, sourceBars);
       const targetSym = sourceChart?.symbol;
@@ -923,10 +1680,13 @@ export default function App() {
           return c;
         })
       );
-      if (resetTool) setTool('cursor');
+      if (sourceChart) {
+        setSelectedDrawingIdsByChart((prev) => ({ ...prev, [sourceChart.id]: [anchored.id] }));
+      }
+      if (resetTool && !stayInDrawMode) setTool('cursor');
       showToast(`Added ${d.tool.toUpperCase()} drawing`);
     },
-    [charts, getDisplayBars, sync.drawings, showToast]
+    [charts, getDisplayBars, sync.drawings, stayInDrawMode, bumpHistory, showToast]
   );
 
   const handleRequestMoreHistory = useCallback(
@@ -1276,26 +2036,26 @@ export default function App() {
         activeMarket={activeMarket}
         chartType={activeChart.type}
         logScale={activeChart.logScale}
+        scaleMode={activeChart.scaleConfig?.mode || (activeChart.logScale ? 'log' : 'normal')}
+        scaleInverted={Boolean(activeChart.scaleConfig?.inverted)}
         autoScale={activeChart.autoScale}
         showVP={showVP}
         showSessions={showSessions}
         showStructure={Boolean(activeChart.showStructure)}
         showFootprint={Boolean(activeChart.showFootprint)}
+        magnetMode={magnetMode}
+        isMaximized={maximizedChartId === activeChart.id}
         sync={sync}
         onTfChange={handleTfChange}
         onTypeChange={handleTypeChange}
         onToggleLog={() =>
-          setCharts((prev) =>
-            prev.map((c, i) => (i === safeFocusedIdx ? { ...c, logScale: !c.logScale } : c))
-          )
+          handlePatchScale({
+            mode: (activeChart.scaleConfig?.mode || (activeChart.logScale ? 'log' : 'normal')) === 'log' ? 'normal' : 'log',
+          })
         }
-        onResetAutoScale={() =>
-          setCharts((prev) =>
-            prev.map((c, i) =>
-              i === safeFocusedIdx ? { ...c, autoScale: true, scaleMult: 1, offset: 0 } : c
-            )
-          )
-        }
+        onScaleModeChange={(mode: PriceScaleMode) => handlePatchScale({ mode })}
+        onToggleInvert={() => handlePatchScale({ inverted: !activeChart.scaleConfig?.inverted })}
+        onResetAutoScale={handleResetScale}
         onToggleVP={() => setShowVP((v) => !v)}
         onToggleSessions={() => setShowSessions((v) => !v)}
         onToggleStructure={() =>
@@ -1315,12 +2075,22 @@ export default function App() {
           );
         }}
         onToggleSync={(k) => setSync((prev) => ({ ...prev, [k]: !prev[k] }))}
+        onOpenChartConfig={() => setChartConfigOpen((v) => !v)}
+        onToggleMaximize={() =>
+          setMaximizedChartId((cur) => (cur === activeChart.id ? null : activeChart.id))
+        }
       />
 
       <div className="mevo-workspace">
         <LeftRail
           tool={tool}
           showDrawings={showDrawings}
+          allLocked={allDrawingsLocked}
+          stayInDrawMode={stayInDrawMode}
+          magnetMode={magnetMode}
+          snapTargets={snapTargets}
+          canUndo={canUndoDraw}
+          canRedo={canRedoDraw}
           onSelectTool={setTool}
           onToggleDrawVis={() => {
             setShowDrawings((v) => {
@@ -1328,26 +2098,38 @@ export default function App() {
               return !v;
             });
           }}
-          onUndoDraw={() =>
-            setCharts((prev) => {
-              const target = prev[safeFocusedIdx];
-              const lastId = target?.drawings[target.drawings.length - 1]?.id;
-              return prev.map((c, i) => {
-                if (sync.drawings && target && c.symbol === target.symbol && lastId != null) {
-                  return { ...c, drawings: c.drawings.filter((d) => d.id !== lastId) };
-                }
-                return i === safeFocusedIdx ? { ...c, drawings: c.drawings.slice(0, -1) } : c;
-              });
-            })
+          onToggleLockAll={handleToggleLockAll}
+          onToggleStayInDraw={() => setStayInDrawMode((v) => !v)}
+          onChangeMagnetMode={(m) => {
+            setMagnetMode(m);
+            showToast(`Magnet mode: ${m.toUpperCase()}`);
+          }}
+          onToggleSnapTarget={(t) =>
+            setSnapTargets((prev) =>
+              prev.includes(t) ? prev.filter((x) => x !== t) : [...prev, t]
+            )
           }
+          onUndoDraw={handleUndoDraw}
+          onRedoDraw={handleRedoDraw}
           onClearDraw={() => {
+            const target = charts[safeFocusedIdx];
+            if (target) {
+              historyRef.current.pushBeforeChange(target.id, target.drawings, target.drawingGroups || [], 'Clear');
+              bumpHistory();
+            }
             setCharts((prev) => {
               const targetSym = prev[safeFocusedIdx]?.symbol;
               return prev.map((c, i) =>
                 sync.drawings ? (c.symbol === targetSym ? { ...c, drawings: [] } : c) : i === safeFocusedIdx ? { ...c, drawings: [] } : c
               );
             });
+            setSelectedDrawingIdsByChart((prev) => ({ ...prev, [activeChart.id]: [] }));
             showToast(sync.drawings ? 'Cleared drawings on synced charts' : 'Cleared drawings on active chart');
+          }}
+          onOpenObjectTree={() => {
+            setAiOpen(false);
+            setRightCollapsed(false);
+            setRightTab('data');
           }}
           onSnapshot={handleSnapshot}
         />
@@ -1357,12 +2139,17 @@ export default function App() {
             layout={layout}
             charts={charts}
             focusedIdx={safeFocusedIdx}
+            maximizedChartId={maximizedChartId}
             adapter={adapter}
             getDisplayBars={getDisplayBars}
             tool={tool}
+            magnetMode={magnetMode}
+            snapTargets={snapTargets}
+            stayInDrawMode={stayInDrawMode}
             showDrawings={showDrawings}
             showVP={showVP}
             showSessions={showSessions}
+            selectedDrawingIdsByChart={selectedDrawingIdsByChart}
             appearance={resolveChartPreferences(settings, { showDrawings, showVP, showSessions }).appearance}
             showDataFreshness={settings.data.showDataFreshness}
             showDataQualityFlags={settings.data.showDataQualityFlags}
@@ -1372,6 +2159,9 @@ export default function App() {
             renderNonce={dataRevision}
             registerCanvas={registerCanvas}
             onFocus={setFocusedIdx}
+            onToggleMaximize={(chartId) =>
+              setMaximizedChartId((cur) => (cur === chartId ? null : chartId))
+            }
             onOpenIndicators={(idx) => {
               setFocusedIdx(idx);
               setIndOpen(true);
@@ -1381,7 +2171,10 @@ export default function App() {
             onHoverBarChange={handleHoverBarChange}
             onSharedCrosshair={setSharedCrosshair}
             onPanZoom={handlePanZoom}
+            onSelectDrawings={handleSelectDrawings}
             onAddDrawing={handleAddDrawing}
+            onBeginDrawingEdit={handleBeginDrawingEdit}
+            onUpdateDrawingLive={handleUpdateDrawingLive}
             onRequestMoreHistory={(idx) => {
               void handleRequestMoreHistory(idx);
             }}
@@ -1521,6 +2314,15 @@ export default function App() {
               });
             })
           }
+          selectedDrawingIds={activeSelectedIds}
+          onSelectDrawing={handleSelectDrawingSingle}
+          onUpdateDrawingById={handleUpdateDrawingById}
+          onDeleteDrawingById={handleDeleteDrawingById}
+          onAddGroup={handleAddGroup}
+          onUpdateGroup={handleUpdateGroup}
+          onDeleteGroup={handleDeleteGroup}
+          onToggleIndicator={handleToggleIndicator}
+          onRemoveIndicator={handleRemoveIndicator}
           onAddPaperTrade={(side, qty, note) => {
             const curPx = activeBars[activeBars.length - 1]?.c;
             if (!curPx) {
@@ -1772,7 +2574,13 @@ export default function App() {
         }}
       />
 
-      <ShortcutsModal open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
+      <ShortcutsModal
+        open={shortcutsOpen}
+        shortcuts={shortcuts}
+        onUpdateShortcut={handleUpdateShortcut}
+        onResetShortcuts={handleResetShortcuts}
+        onClose={() => setShortcutsOpen(false)}
+      />
 
       <WorkspaceManagerModal
         open={wsManagerOpen}
@@ -1804,6 +2612,49 @@ export default function App() {
         onClose={() => setSettingsOpen(false)}
         onUpdateSettings={handleUpdateSettings}
       />
+
+      {activeSelectedDrawing && (
+        <DrawingPropertiesPanel
+          drawing={activeSelectedDrawing}
+          multiCount={activeSelectedIds.length}
+          groups={activeChart.drawingGroups || []}
+          currentTimeframe={activeChart.tf}
+          onUpdate={handleUpdateSelectedDrawings}
+          onDuplicate={handleDuplicateSelectedDrawing}
+          onDelete={handleDeleteSelectedDrawings}
+          onZOrder={handleZOrderDrawing}
+          onClose={() =>
+            setSelectedDrawingIdsByChart((prev) => ({ ...prev, [activeChart.id]: [] }))
+          }
+          onNotify={showToast}
+        />
+      )}
+
+      {chartConfigOpen && (
+        <ChartConfigPopover
+          chart={activeChart}
+          templates={templates}
+          onPatchChart={handlePatchChart}
+          onPatchAppearance={handlePatchAppearance}
+          onPatchScale={handlePatchScale}
+          onPatchTimeAxis={handlePatchTimeAxis}
+          onPatchSessions={handlePatchSessions}
+          onResetScale={handleResetScale}
+          onGoToDate={handleGoToDate}
+          onReturnToLatest={handleReturnToLatest}
+          onStepRange={handleStepRange}
+          onSaveTemplate={handleSaveTemplate}
+          onApplyTemplate={handleApplyTemplate}
+          onRenameTemplate={handleRenameTemplate}
+          onDuplicateTemplate={handleDuplicateTemplate}
+          onDeleteTemplate={handleDeleteTemplate}
+          onSetDefaultTemplate={handleSetDefaultTemplate}
+          onImportTemplates={handleImportTemplates}
+          onResetTemplates={handleResetTemplates}
+          onClose={() => setChartConfigOpen(false)}
+          onNotify={showToast}
+        />
+      )}
 
       {toastMsg && <div className="mevo-toast">{toastMsg}</div>}
     </div>

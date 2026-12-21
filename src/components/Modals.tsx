@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { instOf, INSTRUMENTS } from '../engine/marketData';
-import type { LayoutCount, SavedWorkspace, WorkspaceRecord } from '../types/mevo';
+import { DEFAULT_SHORTCUTS, detectShortcutConflicts, formatShortcutEvent } from '../engine/shortcuts';
+import type { LayoutCount, SavedWorkspace, ShortcutBinding, WorkspaceRecord } from '../types/mevo';
 
 interface InsertPopoverProps {
   open: boolean;
@@ -303,51 +304,178 @@ export const CompareModal: React.FC<CompareModalProps> = ({ open, catalogSymbols
   );
 };
 
-export const ShortcutsModal: React.FC<{ open: boolean; onClose: () => void }> = ({ open, onClose }) => {
+interface ShortcutsModalProps {
+  open: boolean;
+  shortcuts?: ShortcutBinding[];
+  onUpdateShortcut?: (id: string, key: string) => void;
+  onResetShortcuts?: () => void;
+  onClose: () => void;
+}
+
+export const ShortcutsModal: React.FC<ShortcutsModalProps> = ({
+  open,
+  shortcuts = DEFAULT_SHORTCUTS,
+  onUpdateShortcut,
+  onResetShortcuts,
+  onClose,
+}) => {
+  const [capturingId, setCapturingId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!open || !capturingId || !onUpdateShortcut) return;
+    const onKey = (e: KeyboardEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.key === 'Escape') {
+        setCapturingId(null);
+        return;
+      }
+      const combo = formatShortcutEvent(e);
+      if (!combo) return;
+      onUpdateShortcut(capturingId, combo);
+      setCapturingId(null);
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [open, capturingId, onUpdateShortcut]);
+
+  useEffect(() => {
+    if (!open) setCapturingId(null);
+  }, [open]);
+
   if (!open) return null;
+
+  const conflicts = detectShortcutConflicts(shortcuts);
+  const conflictIds = new Set(Object.values(conflicts).flat());
+  const categories = Array.from(new Set(shortcuts.map((s) => s.category)));
+
   return (
     <div
       className="modal-bg"
       onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
+        if (e.target === e.currentTarget) {
+          setCapturingId(null);
+          onClose();
+        }
       }}
     >
-      <div className="modal" style={{ maxWidth: 420 }}>
+      <div className="modal" style={{ maxWidth: 520, maxHeight: '82vh' }}>
         <div className="modal-hdr">
-          <h3>Keyboard Shortcuts</h3>
-          <button onClick={onClose}>✕</button>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <h3>Keyboard Shortcuts</h3>
+            {conflictIds.size > 0 && (
+              <span style={{ fontSize: 10, color: 'var(--bear)', fontWeight: 600 }}>
+                {Object.keys(conflicts).length} conflict{Object.keys(conflicts).length > 1 ? 's' : ''}
+              </span>
+            )}
+          </div>
+          <button
+            onClick={() => {
+              setCapturingId(null);
+              onClose();
+            }}
+          >
+            ✕
+          </button>
         </div>
-        <div className="modal-body">
-          <div className="kv-grid" style={{ gridTemplateColumns: '1fr' }}>
-            <div className="kv">
-              <span>Insert Chart Menu</span>
-              <span>Alt + I</span>
+        <div className="modal-body" style={{ overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <div className="muted" style={{ fontSize: 10 }}>
+            Click a shortcut badge to rebind. Shortcuts are automatically suppressed while typing in inputs or CodeMirror editors.
+          </div>
+          {categories.map((cat) => (
+            <div key={cat}>
+              <div
+                style={{
+                  fontSize: 9.5,
+                  textTransform: 'uppercase',
+                  letterSpacing: '0.06em',
+                  color: 'var(--text-muted)',
+                  marginBottom: 4,
+                  fontWeight: 600,
+                }}
+              >
+                {cat}
+              </div>
+              <div className="kv-grid" style={{ gridTemplateColumns: '1fr', gap: 3 }}>
+                {shortcuts
+                  .filter((s) => s.category === cat)
+                  .map((s) => {
+                    const isCapturing = capturingId === s.id;
+                    const isConflict = conflictIds.has(s.id);
+                    return (
+                      <div
+                        key={s.id}
+                        className="kv"
+                        style={{
+                          padding: '4px 6px',
+                          borderRadius: 4,
+                          border: isConflict
+                            ? '1px solid rgba(224,90,90,0.5)'
+                            : '1px solid rgba(148,180,230,0.08)',
+                        }}
+                      >
+                        <span style={{ fontSize: 11 }}>{s.label}</span>
+                        {onUpdateShortcut ? (
+                          <button
+                            onClick={() => setCapturingId(isCapturing ? null : s.id)}
+                            title={isCapturing ? 'Press new key combo (Esc to cancel)' : 'Click to rebind'}
+                            className="mono"
+                            style={{
+                              fontSize: 10,
+                              padding: '2px 8px',
+                              border: isCapturing
+                                ? '1px solid var(--brass)'
+                                : isConflict
+                                  ? '1px solid var(--bear)'
+                                  : '1px solid var(--border)',
+                              color: isCapturing
+                                ? 'var(--brass)'
+                                : isConflict
+                                  ? 'var(--bear)'
+                                  : 'var(--text-primary)',
+                            }}
+                          >
+                            {isCapturing ? 'Press key...' : s.key || 'Unbound'}
+                          </button>
+                        ) : (
+                          <span className="mono" style={{ fontSize: 10 }}>{s.key}</span>
+                        )}
+                      </div>
+                    );
+                  })}
+              </div>
             </div>
-            <div className="kv">
-              <span>Cancel Drawing Tool</span>
-              <span>Esc</span>
-            </div>
-            <div className="kv">
-              <span>Undo Last Drawing</span>
-              <span>Ctrl + Z</span>
-            </div>
-            <div className="kv">
-              <span>Play / Pause Replay</span>
-              <span>Space</span>
-            </div>
+          ))}
+          <div className="kv-grid" style={{ gridTemplateColumns: '1fr', gap: 3, opacity: 0.85 }}>
             <div className="kv">
               <span>Zoom Chart</span>
-              <span>Mouse Wheel</span>
+              <span className="mono">Mouse Wheel</span>
             </div>
             <div className="kv">
               <span>Pan Chart</span>
-              <span>Click + Drag</span>
+              <span className="mono">Click + Drag</span>
             </div>
             <div className="kv">
-              <span>Toggle Shortcuts</span>
-              <span>?</span>
+              <span>Play / Pause Replay</span>
+              <span className="mono">Space (Replay Mode)</span>
             </div>
           </div>
+          {onResetShortcuts && (
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingTop: 6, borderTop: '1px solid var(--border)' }}>
+              <button
+                style={{ border: '1px solid var(--border)', fontSize: 10.5 }}
+                onClick={() => {
+                  setCapturingId(null);
+                  onResetShortcuts();
+                }}
+              >
+                Reset Defaults
+              </button>
+              <button className="btn-insert" onClick={onClose}>
+                Done
+              </button>
+            </div>
+          )}
         </div>
       </div>
     </div>

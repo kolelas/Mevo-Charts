@@ -1,0 +1,758 @@
+/**
+ * MEVO Charts — Canvas 2D Drawing Object Renderer
+ * Renders every tool in DRAWING_TOOL_CATALOG cleanly onto the existing
+ * Canvas 2D context with selection highlights, anchor handles, coordinate
+ * tags, and customizable Fibonacci level templates.
+ */
+
+import type {
+  Bar,
+  ChartGeometry,
+  DrawingLineStyle,
+  DrawingObject,
+  FibLevelConfig,
+} from '../../types/mevo';
+import { fmtPx } from '../marketData';
+import { formatTimestampInTimezone } from '../sessions';
+import {
+  DEFAULT_FIB_EXTENSION_LEVELS,
+  DEFAULT_FIB_RETRACEMENT_LEVELS,
+  isToolVisibleForTimeframe,
+} from './catalog';
+import {
+  computeRegressionChannel,
+  getEditableHandles,
+  resolveDrawingScreenPoints,
+} from './geometry';
+
+function hexToRgba(hex: string, alpha: number): string {
+  const clean = hex.trim().replace('#', '');
+  if (clean.length === 3) {
+    const r = parseInt(clean[0] + clean[0], 16);
+    const g = parseInt(clean[1] + clean[1], 16);
+    const b = parseInt(clean[2] + clean[2], 16);
+    return `rgba(${r},${g},${b},${alpha})`;
+  }
+  if (clean.length >= 6) {
+    const r = parseInt(clean.slice(0, 2), 16);
+    const g = parseInt(clean.slice(2, 4), 16);
+    const b = parseInt(clean.slice(4, 6), 16);
+    if ([r, g, b].every(Number.isFinite)) {
+      return `rgba(${r},${g},${b},${alpha})`;
+    }
+  }
+  return `rgba(37,99,235,${alpha})`;
+}
+
+export function applyLineStyle(ctx: CanvasRenderingContext2D, style: DrawingLineStyle | undefined, lw = 1.4): void {
+  if (style === 'dashed') ctx.setLineDash([Math.max(4, lw * 3.5), Math.max(3, lw * 2.5)]);
+  else if (style === 'dotted') ctx.setLineDash([Math.max(1.5, lw), Math.max(3, lw * 2.2)]);
+  else ctx.setLineDash([]);
+}
+
+function drawArrowHead(
+  ctx: CanvasRenderingContext2D,
+  fromX: number,
+  fromY: number,
+  toX: number,
+  toY: number,
+  size = 9,
+  color = '#2EC4B6'
+): void {
+  const angle = Math.atan2(toY - fromY, toX - fromX);
+  ctx.save();
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.moveTo(toX, toY);
+  ctx.lineTo(toX - size * Math.cos(angle - Math.PI / 6), toY - size * Math.sin(angle - Math.PI / 6));
+  ctx.lineTo(toX - size * Math.cos(angle + Math.PI / 6), toY - size * Math.sin(angle + Math.PI / 6));
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+}
+
+function extendSegmentToBounds(
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number,
+  plotW: number,
+  mainH: number,
+  extendLeft: boolean,
+  extendRight: boolean
+): { sx: number; sy: number; ex: number; ey: number } {
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  if (Math.abs(dx) < 1e-6 && Math.abs(dy) < 1e-6) return { sx: x1, sy: y1, ex: x2, ey: y2 };
+  const scale = Math.max(plotW, mainH) * 4 / (Math.hypot(dx, dy) || 1);
+  return {
+    sx: extendLeft ? x1 - dx * scale : x1,
+    sy: extendLeft ? y1 - dy * scale : y1,
+    ex: extendRight ? x2 + dx * scale : x2,
+    ey: extendRight ? y2 + dy * scale : y2,
+  };
+}
+
+function drawTextPill(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  x: number,
+  y: number,
+  bgColor: string,
+  textColor: string,
+  font = '600 9.5px JetBrains Mono, monospace',
+  align: CanvasTextAlign = 'left'
+): void {
+  ctx.save();
+  ctx.font = font;
+  const tw = ctx.measureText(text).width;
+  const padX = 5;
+  const h = 15;
+  const boxX = align === 'center' ? x - tw / 2 - padX : align === 'right' ? x - tw - padX * 2 : x;
+  const boxY = y - h / 2;
+  ctx.fillStyle = bgColor;
+  ctx.fillRect(boxX, boxY, tw + padX * 2, h);
+  ctx.fillStyle = textColor;
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(text, boxX + padX, y + 0.5);
+  ctx.restore();
+}
+
+export interface DrawObjectsContext {
+  ctx: CanvasRenderingContext2D;
+  drawings: DrawingObject[];
+  tempDraw: DrawingObject | null;
+  bars: Bar[];
+  geom: ChartGeometry;
+  symbol: string;
+  timeframe: string;
+  overrideDec?: number;
+  selectedIds?: number[];
+  timezone?: string;
+  hiddenGroupIds?: Set<string>;
+}
+
+export function renderAllDrawings(params: DrawObjectsContext): void {
+  const {
+    ctx,
+    drawings,
+    tempDraw,
+    bars,
+    geom,
+    symbol,
+    timeframe,
+    overrideDec,
+    selectedIds = [],
+    timezone = 'UTC',
+    hiddenGroupIds,
+  } = params;
+
+  const selectedSet = new Set(selectedIds);
+  const sorted = drawings
+    .map((d, idx) => ({ d, idx, z: d.zIndex ?? idx }))
+    .sort((a, b) => a.z - b.z || a.idx - b.idx)
+    .map((item) => item.d);
+
+  const allToRender = tempDraw ? [...sorted, tempDraw] : sorted;
+  const plotW = geom.plotW;
+  const mainH = geom.mainH;
+
+  for (const d of allToRender) {
+    if (d.visible === false) continue;
+    if (d.groupId && hiddenGroupIds?.has(d.groupId)) continue;
+    if (!isToolVisibleForTimeframe(d.visibility, timeframe)) continue;
+
+    const isSelected = selectedSet.has(d.id);
+    const color = d.color || '#2563EB';
+    const fillColor = d.fillColor || color;
+    const fillOpacity = d.fillOpacity ?? 0.14;
+    const lw = d.lineWidth ?? 1.4;
+    const textSize = d.textSize ?? 11;
+    const textAlign = d.textAlign ?? 'left';
+
+    const { p1, p2, extra, all, resolvedI1, resolvedI2 } = resolveDrawingScreenPoints(d, bars, geom);
+
+    ctx.save();
+    // Clip main-pane tools cleanly except ext_vline & axis labels
+    if (d.tool !== 'ext_vline' && d.tool !== 'ext_hline') {
+      ctx.beginPath();
+      ctx.rect(0, 0, plotW, mainH);
+      ctx.clip();
+    }
+
+    ctx.strokeStyle = color;
+    ctx.fillStyle = color;
+    ctx.lineWidth = isSelected ? lw + 0.6 : lw;
+    applyLineStyle(ctx, d.lineStyle, lw);
+
+    const t = d.tool;
+
+    if (t === 'hline' || t === 'ext_hline') {
+      ctx.beginPath();
+      ctx.moveTo(0, p1.y);
+      ctx.lineTo(plotW, p1.y);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      if (d.showPrice !== false) {
+        const lbl = d.name && d.showLabel ? `${d.name} ${fmtPx(d.p1, symbol, overrideDec)}` : fmtPx(d.p1, symbol, overrideDec);
+        if (t === 'ext_hline') {
+          drawTextPill(ctx, lbl, plotW - 4, p1.y, hexToRgba(color, 0.9), '#090D16', '600 9.5px JetBrains Mono, monospace', 'right');
+        } else {
+          ctx.font = '10px JetBrains Mono, monospace';
+          ctx.textAlign = 'left';
+          ctx.fillStyle = color;
+          ctx.fillText(lbl, 8, p1.y - 4);
+        }
+      }
+      if (t === 'ext_hline') {
+        ctx.restore();
+        ctx.save();
+        drawTextPill(ctx, fmtPx(d.p1, symbol, overrideDec), plotW + 2, p1.y, color, '#090D16', '700 9.5px JetBrains Mono, monospace', 'left');
+      }
+    } else if (t === 'hray') {
+      ctx.beginPath();
+      ctx.moveTo(p1.x, p1.y);
+      ctx.lineTo(plotW, p1.y);
+      ctx.stroke();
+      if (d.showPrice !== false) {
+        ctx.setLineDash([]);
+        ctx.font = '10px JetBrains Mono, monospace';
+        ctx.textAlign = 'left';
+        ctx.fillText(fmtPx(d.p1, symbol, overrideDec), p1.x + 6, p1.y - 4);
+      }
+    } else if (t === 'vline' || t === 'ext_vline') {
+      ctx.beginPath();
+      ctx.moveTo(p1.x, 0);
+      ctx.lineTo(p1.x, t === 'ext_vline' ? mainH + geom.subH : mainH);
+      ctx.stroke();
+      if (d.showLabel !== false && (d.t1 || t === 'ext_vline')) {
+        const ts = d.t1 ?? bars[resolvedI1]?.t;
+        const lbl = ts ? formatTimestampInTimezone(ts, timezone, 'date-time') : `Bar #${resolvedI1}`;
+        drawTextPill(ctx, lbl, p1.x + 3, 12, hexToRgba(color, 0.85), '#090D16', '600 9px JetBrains Mono, monospace');
+      }
+    } else if (t === 'vray') {
+      ctx.beginPath();
+      ctx.moveTo(p1.x, p1.y);
+      ctx.lineTo(p1.x, 0);
+      ctx.stroke();
+    } else if (t === 'trend' || t === 'ext_trend' || t === 'ray' || t === 'arrow') {
+      const extL = t === 'ext_trend' || Boolean(d.extendLeft);
+      const extR = t === 'ext_trend' || t === 'ray' || Boolean(d.extendRight);
+      const seg = extendSegmentToBounds(p1.x, p1.y, p2.x, p2.y, plotW, mainH, extL, extR);
+      ctx.beginPath();
+      ctx.moveTo(seg.sx, seg.sy);
+      ctx.lineTo(seg.ex, seg.ey);
+      ctx.stroke();
+      if (t === 'arrow') {
+        drawArrowHead(ctx, p1.x, p1.y, p2.x, p2.y, Math.max(8, lw * 5), color);
+      }
+      if (d.showPercent && t !== 'arrow' && d.p1 !== 0) {
+        const pct = ((d.p2 - d.p1) / Math.abs(d.p1)) * 100;
+        const barsDiff = Math.abs(resolvedI2 - resolvedI1);
+        if (d.showCoords) {
+          drawTextPill(
+            ctx,
+            `${pct >= 0 ? '+' : ''}${pct.toFixed(2)}% · ${barsDiff}b`,
+            (p1.x + p2.x) * 0.5,
+            (p1.y + p2.y) * 0.5 - 10,
+            'rgba(9,14,27,0.88)',
+            '#E6EAF0',
+            '9px JetBrains Mono, monospace',
+            'center'
+          );
+        }
+      }
+    } else if (t === 'parallel_channel') {
+      const p3 = extra[0] || { x: p1.x, y: p1.y - 36 };
+      const slope = (p2.y - p1.y) / (p2.x - p1.x || 1);
+      const offY = p3.y - p1.y - slope * (p3.x - p1.x);
+      const s1 = extendSegmentToBounds(p1.x, p1.y, p2.x, p2.y, plotW, mainH, Boolean(d.extendLeft), Boolean(d.extendRight));
+      const s2 = extendSegmentToBounds(p1.x, p1.y + offY, p2.x, p2.y + offY, plotW, mainH, Boolean(d.extendLeft), Boolean(d.extendRight));
+      ctx.fillStyle = hexToRgba(fillColor, fillOpacity);
+      ctx.beginPath();
+      ctx.moveTo(s1.sx, s1.sy);
+      ctx.lineTo(s1.ex, s1.ey);
+      ctx.lineTo(s2.ex, s2.ey);
+      ctx.lineTo(s2.sx, s2.sy);
+      ctx.closePath();
+      ctx.fill();
+      ctx.beginPath();
+      ctx.moveTo(s1.sx, s1.sy);
+      ctx.lineTo(s1.ex, s1.ey);
+      ctx.moveTo(s2.sx, s2.sy);
+      ctx.lineTo(s2.ex, s2.ey);
+      ctx.stroke();
+      ctx.setLineDash([4, 4]);
+      ctx.lineWidth = Math.max(0.8, lw * 0.7);
+      ctx.beginPath();
+      ctx.moveTo(s1.sx, s1.sy + offY * 0.5);
+      ctx.lineTo(s1.ex, s1.ey + offY * 0.5);
+      ctx.stroke();
+    } else if (t === 'disjoint_channel') {
+      const p3 = extra[0] || { x: p1.x, y: p1.y - 36 };
+      const dy = p3.y - p1.y;
+      const p4 = { x: p2.x, y: p2.y + dy };
+      ctx.fillStyle = hexToRgba(fillColor, fillOpacity);
+      ctx.beginPath();
+      ctx.moveTo(p1.x, p1.y);
+      ctx.lineTo(p2.x, p2.y);
+      ctx.lineTo(p4.x, p4.y);
+      ctx.lineTo(p3.x, p3.y);
+      ctx.closePath();
+      ctx.fill();
+      ctx.beginPath();
+      ctx.moveTo(p1.x, p1.y);
+      ctx.lineTo(p2.x, p2.y);
+      ctx.moveTo(p3.x, p3.y);
+      ctx.lineTo(p4.x, p4.y);
+      ctx.stroke();
+    } else if (t === 'regression_channel') {
+      const reg = computeRegressionChannel(bars, resolvedI1, resolvedI2);
+      if (reg) {
+        const xOf = (idx: number) => (geom.idxToX ? geom.idxToX(idx) : (idx - geom.startIdx) * geom.stepX + geom.stepX * 0.5);
+        const sx = xOf(reg.startIdx);
+        const ex = xOf(reg.endIdx);
+        const span = reg.endIdx - reg.startIdx;
+        const yS = geom.yToPx(reg.intercept);
+        const yE = geom.yToPx(reg.intercept + reg.slope * span);
+        const ySU = geom.yToPx(reg.intercept + reg.stdDev * 2);
+        const yEU = geom.yToPx(reg.intercept + reg.slope * span + reg.stdDev * 2);
+        const ySL = geom.yToPx(reg.intercept - reg.stdDev * 2);
+        const yEL = geom.yToPx(reg.intercept + reg.slope * span - reg.stdDev * 2);
+        ctx.fillStyle = hexToRgba(fillColor, fillOpacity * 0.85);
+        ctx.beginPath();
+        ctx.moveTo(sx, ySU);
+        ctx.lineTo(ex, yEU);
+        ctx.lineTo(ex, yEL);
+        ctx.lineTo(sx, ySL);
+        ctx.closePath();
+        ctx.fill();
+        ctx.beginPath();
+        ctx.moveTo(sx, ySU);
+        ctx.lineTo(ex, yEU);
+        ctx.moveTo(sx, ySL);
+        ctx.lineTo(ex, yEL);
+        ctx.stroke();
+        ctx.setLineDash([4, 3]);
+        ctx.beginPath();
+        ctx.moveTo(sx, yS);
+        ctx.lineTo(ex, yE);
+        ctx.stroke();
+        drawTextPill(ctx, `OLS R²=${reg.r2.toFixed(2)} ±2σ`, sx + 4, ySU - 8, 'rgba(9,14,27,0.86)', color, '9px JetBrains Mono, monospace');
+      }
+    } else if (t === 'measure') {
+      const pct = ((d.p2 - d.p1) / (d.p1 || 1)) * 100;
+      const diff = d.p2 - d.p1;
+      const barDiff = Math.abs(resolvedI2 - resolvedI1);
+      const isUp = pct >= 0;
+      const mc = isUp ? '#2EC4B6' : '#E05A5A';
+      ctx.fillStyle = hexToRgba(mc, 0.13);
+      ctx.strokeStyle = mc;
+      ctx.fillRect(Math.min(p1.x, p2.x), Math.min(p1.y, p2.y), Math.abs(p2.x - p1.x), Math.abs(p2.y - p1.y));
+      ctx.strokeRect(Math.min(p1.x, p2.x), Math.min(p1.y, p2.y), Math.abs(p2.x - p1.x), Math.abs(p2.y - p1.y));
+      // Center arrows
+      ctx.setLineDash([2, 2]);
+      ctx.beginPath();
+      ctx.moveTo((p1.x + p2.x) * 0.5, p1.y);
+      ctx.lineTo((p1.x + p2.x) * 0.5, p2.y);
+      ctx.stroke();
+      const lbl = `${diff >= 0 ? '+' : ''}${fmtPx(diff, symbol, overrideDec)} (${pct >= 0 ? '+' : ''}${pct.toFixed(2)}%) · ${barDiff}b`;
+      drawTextPill(ctx, lbl, (p1.x + p2.x) * 0.5, isUp ? Math.min(p1.y, p2.y) - 10 : Math.max(p1.y, p2.y) + 10, mc, '#090D16', '700 9.5px JetBrains Mono, monospace', 'center');
+    } else if (t === 'polyline' || t === 'brush') {
+      if (all.length >= 2) {
+        ctx.beginPath();
+        ctx.moveTo(all[0].x, all[0].y);
+        for (let i = 1; i < all.length; i++) ctx.lineTo(all[i].x, all[i].y);
+        ctx.stroke();
+      }
+    } else if (t === 'rect') {
+      const rx = Math.min(p1.x, p2.x);
+      const ry = Math.min(p1.y, p2.y);
+      const rw = Math.abs(p2.x - p1.x);
+      const rh = Math.abs(p2.y - p1.y);
+      ctx.fillStyle = hexToRgba(fillColor, fillOpacity);
+      ctx.fillRect(rx, ry, rw, rh);
+      ctx.strokeRect(rx, ry, rw, rh);
+      if (d.text) {
+        ctx.setLineDash([]);
+        ctx.fillStyle = color;
+        ctx.font = `600 ${textSize}px Plus Jakarta Sans, sans-serif`;
+        ctx.textAlign = textAlign;
+        const tx = textAlign === 'center' ? rx + rw * 0.5 : textAlign === 'right' ? rx + rw - 6 : rx + 6;
+        ctx.fillText(d.text, tx, ry + Math.min(14, rh * 0.5));
+      }
+    } else if (t === 'rotated_rect') {
+      const p3 = extra[0] || { x: p2.x, y: p2.y - 30 };
+      const vx = p2.x - p1.x;
+      const vy = p2.y - p1.y;
+      const len = Math.hypot(vx, vy) || 1;
+      const nx = -vy / len;
+      const ny = vx / len;
+      const offset = (p3.x - p1.x) * nx + (p3.y - p1.y) * ny;
+      ctx.fillStyle = hexToRgba(fillColor, fillOpacity);
+      ctx.beginPath();
+      ctx.moveTo(p1.x, p1.y);
+      ctx.lineTo(p2.x, p2.y);
+      ctx.lineTo(p2.x + nx * offset, p2.y + ny * offset);
+      ctx.lineTo(p1.x + nx * offset, p1.y + ny * offset);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    } else if (t === 'ellipse') {
+      const cx = (p1.x + p2.x) * 0.5;
+      const cy = (p1.y + p2.y) * 0.5;
+      const rx = Math.max(2, Math.abs(p2.x - p1.x) * 0.5);
+      const ry = Math.max(2, Math.abs(p2.y - p1.y) * 0.5);
+      ctx.fillStyle = hexToRgba(fillColor, fillOpacity);
+      ctx.beginPath();
+      ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    } else if (t === 'triangle' || t === 'polygon') {
+      if (all.length >= 2) {
+        ctx.fillStyle = hexToRgba(fillColor, fillOpacity);
+        ctx.beginPath();
+        ctx.moveTo(all[0].x, all[0].y);
+        for (let i = 1; i < all.length; i++) ctx.lineTo(all[i].x, all[i].y);
+        if (all.length >= 3) {
+          ctx.closePath();
+          ctx.fill();
+        }
+        ctx.stroke();
+      }
+    } else if (t === 'callout') {
+      ctx.beginPath();
+      ctx.moveTo(p1.x, p1.y);
+      ctx.lineTo(p2.x, p2.y);
+      ctx.stroke();
+      drawArrowHead(ctx, p2.x, p2.y, p1.x, p1.y, 7, color);
+      const msg = d.text || 'Callout';
+      ctx.setLineDash([]);
+      ctx.font = `600 ${textSize}px Plus Jakarta Sans, sans-serif`;
+      const tw = ctx.measureText(msg).width + 14;
+      const bh = textSize + 12;
+      ctx.fillStyle = 'rgba(9,14,27,0.92)';
+      ctx.strokeStyle = color;
+      ctx.fillRect(p2.x, p2.y - bh * 0.5, tw, bh);
+      ctx.strokeRect(p2.x, p2.y - bh * 0.5, tw, bh);
+      ctx.fillStyle = '#E6EAF0';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(msg, p2.x + 7, p2.y);
+    } else if (t === 'text') {
+      ctx.setLineDash([]);
+      ctx.fillStyle = color;
+      ctx.font = `600 ${textSize}px Plus Jakarta Sans, sans-serif`;
+      ctx.textAlign = textAlign;
+      ctx.textBaseline = 'alphabetic';
+      ctx.fillText(d.text || 'Note', p1.x, p1.y);
+    } else if (t === 'price_label') {
+      const txt = d.text ? `${d.text} · ${fmtPx(d.p1, symbol, overrideDec)}` : fmtPx(d.p1, symbol, overrideDec);
+      drawTextPill(ctx, txt, p1.x + 4, p1.y, color, '#090D16', `700 ${Math.max(9, textSize - 1)}px JetBrains Mono, monospace`);
+    } else if (t === 'note') {
+      const txt = d.text || 'Note';
+      ctx.setLineDash([]);
+      ctx.beginPath();
+      ctx.arc(p1.x, p1.y, 4, 0, Math.PI * 2);
+      ctx.fill();
+      drawTextPill(ctx, `✎ ${txt}`, p1.x + 8, p1.y - 10, 'rgba(9,14,27,0.92)', '#E6EAF0', `600 ${Math.max(9.5, textSize - 0.5)}px Plus Jakarta Sans, sans-serif`);
+    } else if (t === 'arrow_marker') {
+      const isDown = (d.color || '').toUpperCase().includes('E05') || (d.text || '').toLowerCase().includes('sell');
+      ctx.setLineDash([]);
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      if (isDown) {
+        ctx.moveTo(p1.x, p1.y);
+        ctx.lineTo(p1.x - 6, p1.y - 12);
+        ctx.lineTo(p1.x + 6, p1.y - 12);
+      } else {
+        ctx.moveTo(p1.x, p1.y);
+        ctx.lineTo(p1.x - 6, p1.y + 12);
+        ctx.lineTo(p1.x + 6, p1.y + 12);
+      }
+      ctx.closePath();
+      ctx.fill();
+      if (d.text) {
+        ctx.font = `700 ${Math.max(9, textSize - 1)}px JetBrains Mono, monospace`;
+        ctx.textAlign = 'center';
+        ctx.fillText(d.text, p1.x, isDown ? p1.y - 16 : p1.y + 22);
+      }
+    } else if (t === 'fib' || t === 'fib_ext' || t === 'fib_proj') {
+      const defaultLevels =
+        t === 'fib_ext' || t === 'fib_proj' ? DEFAULT_FIB_EXTENSION_LEVELS : DEFAULT_FIB_RETRACEMENT_LEVELS;
+      const levels: FibLevelConfig[] = (d.fibLevels && d.fibLevels.length > 0 ? d.fibLevels : defaultLevels).filter(
+        (lv) => lv.visible
+      );
+      // Anchor swing line
+      ctx.save();
+      ctx.strokeStyle = hexToRgba(color, 0.55);
+      ctx.setLineDash([3, 3]);
+      ctx.beginPath();
+      ctx.moveTo(p1.x, p1.y);
+      ctx.lineTo(p2.x, p2.y);
+      if (t === 'fib_proj' && extra[0]) {
+        ctx.lineTo(extra[0].x, extra[0].y);
+      }
+      ctx.stroke();
+      ctx.restore();
+
+      const minX = Math.min(p1.x, p2.x);
+      const maxX = d.extendRight !== false ? plotW : Math.max(p1.x, p2.x);
+      const anchorC = t === 'fib_proj' && d.points?.[0] ? d.points[0].p : d.p1;
+      const diff = d.p2 - d.p1;
+
+      const sortedLv = [...levels].sort((a, b) => a.ratio - b.ratio);
+      for (let k = 0; k < sortedLv.length; k++) {
+        const lv = sortedLv[k];
+        const px = anchorC + diff * lv.ratio;
+        const y = geom.yToPx(px);
+        if (k > 0) {
+          const prevPx = anchorC + diff * sortedLv[k - 1].ratio;
+          const prevY = geom.yToPx(prevPx);
+          ctx.fillStyle = hexToRgba(lv.color || color, Math.min(0.18, fillOpacity * 0.65));
+          ctx.fillRect(minX, Math.min(prevY, y), maxX - minX, Math.abs(y - prevY));
+        }
+        ctx.save();
+        ctx.strokeStyle = lv.color || color;
+        ctx.lineWidth = lw;
+        applyLineStyle(ctx, lv.lineStyle || 'solid', lw);
+        ctx.beginPath();
+        ctx.moveTo(minX, y);
+        ctx.lineTo(maxX, y);
+        ctx.stroke();
+        ctx.restore();
+
+        if (d.showLabel !== false) {
+          const lblPos = lv.labelPos || 'left';
+          const lx = lblPos === 'right' ? maxX - 6 : lblPos === 'center' ? (minX + maxX) * 0.5 : minX + 4;
+          ctx.font = '9.5px JetBrains Mono, monospace';
+          ctx.textAlign = lblPos === 'right' ? 'right' : lblPos === 'center' ? 'center' : 'left';
+          ctx.fillStyle = lv.color || color;
+          const nameTxt = lv.label || `${(lv.ratio * 100).toFixed(1)}%`;
+          const fullTxt = d.showPrice !== false ? `${nameTxt} (${fmtPx(px, symbol, overrideDec)})` : nameTxt;
+          ctx.fillText(fullTxt, lx, y - 3);
+        }
+      }
+    } else if (t === 'fib_fan') {
+      const ratios = [0.236, 0.382, 0.5, 0.618, 0.786, 1];
+      ctx.save();
+      ctx.setLineDash([2, 3]);
+      ctx.beginPath();
+      ctx.moveTo(p1.x, p1.y);
+      ctx.lineTo(p2.x, p2.y);
+      ctx.stroke();
+      ctx.restore();
+      ratios.forEach((r) => {
+        const ty = p1.y + (p2.y - p1.y) * r;
+        const seg = extendSegmentToBounds(p1.x, p1.y, p2.x, ty, plotW, mainH, false, true);
+        ctx.save();
+        ctx.strokeStyle = r === 0.618 || r === 0.5 ? '#F59E0B' : hexToRgba(color, 0.68);
+        ctx.beginPath();
+        ctx.moveTo(seg.sx, seg.sy);
+        ctx.lineTo(seg.ex, seg.ey);
+        ctx.stroke();
+        ctx.fillStyle = r === 0.618 || r === 0.5 ? '#F59E0B' : color;
+        ctx.font = '9px JetBrains Mono, monospace';
+        ctx.fillText(`${(r * 100).toFixed(1)}%`, p2.x + 4, ty);
+        ctx.restore();
+      });
+    } else if (t === 'fib_arcs') {
+      const rad = Math.hypot(p2.x - p1.x, p2.y - p1.y);
+      const ratios = [0.236, 0.382, 0.5, 0.618, 0.786, 1];
+      const upper = p1.y > p2.y;
+      ratios.forEach((r) => {
+        ctx.save();
+        ctx.strokeStyle = r === 0.618 || r === 0.5 ? '#F59E0B' : hexToRgba(color, 0.62);
+        ctx.beginPath();
+        ctx.arc(p2.x, p2.y, Math.max(4, rad * r), upper ? 0 : Math.PI, upper ? Math.PI : Math.PI * 2);
+        ctx.stroke();
+        ctx.fillStyle = r === 0.618 || r === 0.5 ? '#F59E0B' : color;
+        ctx.font = '9px JetBrains Mono, monospace';
+        ctx.fillText(`${(r * 100).toFixed(1)}%`, p2.x + 4, p2.y + (upper ? 1 : -1) * rad * r);
+        ctx.restore();
+      });
+    } else if (t === 'fib_time') {
+      const dx = Math.max(3, Math.abs(p2.x - p1.x));
+      const dir = p2.x >= p1.x ? 1 : -1;
+      const seq = [0, 1, 2, 3, 5, 8, 13, 21, 34];
+      seq.forEach((n) => {
+        const lx = p1.x + n * dx * dir;
+        if (lx < 0 || lx > plotW) return;
+        ctx.save();
+        ctx.strokeStyle = n === 0 || n === 1 ? color : hexToRgba(color, 0.58);
+        ctx.beginPath();
+        ctx.moveTo(lx, 0);
+        ctx.lineTo(lx, mainH);
+        ctx.stroke();
+        ctx.fillStyle = color;
+        ctx.font = '9px JetBrains Mono, monospace';
+        ctx.fillText(String(n), lx + 3, 12);
+        ctx.restore();
+      });
+    } else if (t === 'pitchfork' || t === 'schiff_pitchfork' || t === 'mod_schiff_pitchfork') {
+      const p3 = extra[0] || { x: p2.x, y: p2.y + 40 };
+      const ox = t === 'mod_schiff_pitchfork' ? (p1.x + p2.x) * 0.5 : p1.x;
+      const oy = t === 'schiff_pitchfork' || t === 'mod_schiff_pitchfork' ? (p1.y + p2.y) * 0.5 : p1.y;
+      const mx = (p2.x + p3.x) * 0.5;
+      const my = (p2.y + p3.y) * 0.5;
+      const dx = mx - ox;
+      const dy = my - oy;
+      const med = extendSegmentToBounds(ox, oy, mx, my, plotW, mainH, false, true);
+      const t1 = extendSegmentToBounds(p2.x, p2.y, p2.x + dx, p2.y + dy, plotW, mainH, false, true);
+      const t2 = extendSegmentToBounds(p3.x, p3.y, p3.x + dx, p3.y + dy, plotW, mainH, false, true);
+      ctx.fillStyle = hexToRgba(fillColor, fillOpacity * 0.7);
+      ctx.beginPath();
+      ctx.moveTo(t1.sx, t1.sy);
+      ctx.lineTo(t1.ex, t1.ey);
+      ctx.lineTo(t2.ex, t2.ey);
+      ctx.lineTo(t2.sx, t2.sy);
+      ctx.closePath();
+      ctx.fill();
+      ctx.beginPath();
+      ctx.moveTo(med.sx, med.sy);
+      ctx.lineTo(med.ex, med.ey);
+      ctx.moveTo(t1.sx, t1.sy);
+      ctx.lineTo(t1.ex, t1.ey);
+      ctx.moveTo(t2.sx, t2.sy);
+      ctx.lineTo(t2.ex, t2.ey);
+      ctx.stroke();
+    } else if (t === 'gann_fan') {
+      const ratios = [
+        { r: 0.125, lbl: '1×8' },
+        { r: 0.25, lbl: '1×4' },
+        { r: 0.333, lbl: '1×3' },
+        { r: 0.5, lbl: '1×2' },
+        { r: 1, lbl: '1×1' },
+        { r: 2, lbl: '2×1' },
+        { r: 3, lbl: '3×1' },
+        { r: 4, lbl: '4×1' },
+        { r: 8, lbl: '8×1' },
+      ];
+      ratios.forEach(({ r, lbl }) => {
+        const ty = p1.y + (p2.y - p1.y) * r;
+        const seg = extendSegmentToBounds(p1.x, p1.y, p2.x, ty, plotW, mainH, false, true);
+        ctx.save();
+        ctx.strokeStyle = r === 1 ? '#F59E0B' : hexToRgba(color, 0.56);
+        ctx.lineWidth = r === 1 ? lw + 0.5 : lw * 0.85;
+        ctx.beginPath();
+        ctx.moveTo(seg.sx, seg.sy);
+        ctx.lineTo(seg.ex, seg.ey);
+        ctx.stroke();
+        ctx.fillStyle = r === 1 ? '#F59E0B' : color;
+        ctx.font = '9px JetBrains Mono, monospace';
+        const lx = Math.min(plotW - 24, p2.x + 3);
+        const ly = Math.max(10, Math.min(mainH - 6, ty));
+        ctx.fillText(lbl, lx, ly);
+        ctx.restore();
+      });
+    } else if (t === 'gann_box') {
+      const rx = Math.min(p1.x, p2.x);
+      const ry = Math.min(p1.y, p2.y);
+      const rw = Math.abs(p2.x - p1.x);
+      const rh = Math.abs(p2.y - p1.y);
+      ctx.fillStyle = hexToRgba(fillColor, fillOpacity * 0.4);
+      ctx.fillRect(rx, ry, rw, rh);
+      ctx.strokeRect(rx, ry, rw, rh);
+      [0.25, 0.5, 0.75].forEach((f) => {
+        ctx.save();
+        ctx.strokeStyle = f === 0.5 ? color : hexToRgba(color, 0.45);
+        ctx.setLineDash(f === 0.5 ? [] : [3, 3]);
+        ctx.beginPath();
+        ctx.moveTo(rx + rw * f, ry);
+        ctx.lineTo(rx + rw * f, ry + rh);
+        ctx.moveTo(rx, ry + rh * f);
+        ctx.lineTo(rx + rw, ry + rh * f);
+        ctx.stroke();
+        ctx.restore();
+      });
+      // Diagonals
+      ctx.save();
+      ctx.strokeStyle = hexToRgba(color, 0.55);
+      ctx.beginPath();
+      ctx.moveTo(rx, ry + rh);
+      ctx.lineTo(rx + rw, ry);
+      ctx.moveTo(rx, ry);
+      ctx.lineTo(rx + rw, ry + rh);
+      ctx.stroke();
+      ctx.restore();
+    } else if (t === 'long_pos' || t === 'short_pos') {
+      const isLong = t === 'long_pos';
+      const entryPx = d.p1;
+      const targetPx = d.targetPrice ?? d.p2;
+      const defaultRisk = Math.max(Math.abs(targetPx - entryPx) * 0.5, Math.abs(entryPx) * 0.005);
+      const stopPx = d.stopPrice ?? (isLong ? entryPx - defaultRisk : entryPx + defaultRisk);
+      const yEntry = geom.yToPx(entryPx);
+      const yTarget = geom.yToPx(targetPx);
+      const yStop = geom.yToPx(stopPx);
+      const leftX = Math.min(p1.x, p2.x);
+      const width = Math.max(40, Math.abs(p2.x - p1.x));
+
+      // Profit zone
+      ctx.fillStyle = 'rgba(46,196,182,0.18)';
+      ctx.fillRect(leftX, Math.min(yEntry, yTarget), width, Math.abs(yTarget - yEntry));
+      ctx.strokeStyle = '#2EC4B6';
+      ctx.strokeRect(leftX, Math.min(yEntry, yTarget), width, Math.abs(yTarget - yEntry));
+      // Loss zone
+      ctx.fillStyle = 'rgba(224,90,90,0.18)';
+      ctx.fillRect(leftX, Math.min(yEntry, yStop), width, Math.abs(yStop - yEntry));
+      ctx.strokeStyle = '#E05A5A';
+      ctx.strokeRect(leftX, Math.min(yEntry, yStop), width, Math.abs(yStop - yEntry));
+
+      const risk = Math.abs(entryPx - stopPx);
+      const reward = Math.abs(targetPx - entryPx);
+      const rr = risk > 1e-9 ? reward / risk : 0;
+      const tgtPct = ((targetPx - entryPx) / (entryPx || 1)) * 100;
+      const stpPct = ((stopPx - entryPx) / (entryPx || 1)) * 100;
+
+      drawTextPill(
+        ctx,
+        `${isLong ? 'LONG' : 'SHORT'} · R:R ${rr.toFixed(2)}`,
+        leftX + width * 0.5,
+        yEntry,
+        '#090D16',
+        '#E6EAF0',
+        '700 9.5px JetBrains Mono, monospace',
+        'center'
+      );
+      drawTextPill(
+        ctx,
+        `TP ${fmtPx(targetPx, symbol, overrideDec)} (${tgtPct >= 0 ? '+' : ''}${tgtPct.toFixed(2)}%)`,
+        leftX + 4,
+        yTarget + (yTarget < yEntry ? -8 : 8),
+        'rgba(46,196,182,0.9)',
+        '#090D16',
+        '600 9px JetBrains Mono, monospace'
+      );
+      drawTextPill(
+        ctx,
+        `SL ${fmtPx(stopPx, symbol, overrideDec)} (${stpPct >= 0 ? '+' : ''}${stpPct.toFixed(2)}%)`,
+        leftX + 4,
+        yStop + (yStop > yEntry ? 8 : -8),
+        'rgba(224,90,90,0.9)',
+        '#090D16',
+        '600 9px JetBrains Mono, monospace'
+      );
+    }
+
+    // Selected object anchor handles
+    if (isSelected && d.id !== tempDraw?.id) {
+      ctx.setLineDash([]);
+      const handles = getEditableHandles(d, bars, geom);
+      for (const h of handles) {
+        ctx.fillStyle = d.locked ? '#94A3B8' : h.kind === 'stop' ? '#E05A5A' : h.kind === 'target' ? '#2EC4B6' : '#090D16';
+        ctx.strokeStyle = d.locked ? '#64748B' : h.kind === 'stop' ? '#FCA5A5' : h.kind === 'target' ? '#99F6E4' : '#F59E0B';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.arc(h.x, h.y, 4.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      }
+      if (d.usesInterpolatedTime) {
+        drawTextPill(ctx, 'EXTRAPOLATED TIME', p1.x, Math.max(12, p1.y - 16), 'rgba(226,168,86,0.9)', '#090D16', '600 8.5px JetBrains Mono, monospace');
+      }
+    }
+
+    ctx.restore();
+  }
+}

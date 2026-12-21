@@ -1,31 +1,48 @@
 import React, { useEffect, useState } from 'react';
+import { Maximize2, Minimize2, SlidersHorizontal } from 'lucide-react';
+import { CHART_TYPE_DOCS, isTransformedChartType } from '../engine/chartTypes';
 import {
   ALL_TIMEFRAMES,
   CUSTOM_RESAMPLED_TIMEFRAMES,
   PRIMARY_UI_TIMEFRAMES,
 } from '../engine/timeframes';
-import type { ChartType, MarketType, SyncState, Timeframe } from '../types/mevo';
+import type {
+  ChartType,
+  MagnetMode,
+  MarketType,
+  PriceScaleMode,
+  SyncState,
+  Timeframe,
+} from '../types/mevo';
 
 interface SubBarProps {
   activeTf: Timeframe;
   activeMarket: MarketType;
   chartType: ChartType;
   logScale: boolean;
+  scaleMode?: PriceScaleMode;
+  scaleInverted?: boolean;
   autoScale: boolean;
   showVP: boolean;
   showSessions: boolean;
   showStructure: boolean;
   showFootprint: boolean;
+  magnetMode?: MagnetMode;
+  isMaximized?: boolean;
   sync: SyncState;
   onTfChange: (tf: Timeframe) => void;
   onTypeChange: (type: ChartType) => void;
   onToggleLog: () => void;
+  onScaleModeChange?: (mode: PriceScaleMode) => void;
+  onToggleInvert?: () => void;
   onResetAutoScale: () => void;
   onToggleVP: () => void;
   onToggleSessions: () => void;
   onToggleStructure: () => void;
   onToggleFootprint: () => void;
   onToggleSync: (key: keyof SyncState) => void;
+  onOpenChartConfig?: () => void;
+  onToggleMaximize?: () => void;
 }
 
 const UtcClock: React.FC = () => {
@@ -48,23 +65,33 @@ export const SubBar: React.FC<SubBarProps> = ({
   activeMarket,
   chartType,
   logScale,
+  scaleMode,
+  scaleInverted = false,
   autoScale,
   showVP,
   showSessions,
   showStructure,
   showFootprint,
+  magnetMode = 'off',
+  isMaximized = false,
   sync,
   onTfChange,
   onTypeChange,
   onToggleLog,
+  onScaleModeChange,
+  onToggleInvert,
   onResetAutoScale,
   onToggleVP,
   onToggleSessions,
   onToggleStructure,
   onToggleFootprint,
   onToggleSync,
+  onOpenChartConfig,
+  onToggleMaximize,
 }) => {
   const isResampledActive = CUSTOM_RESAMPLED_TIMEFRAMES.includes(activeTf);
+  const transformed = isTransformedChartType(chartType);
+  const effectiveMode: PriceScaleMode = scaleMode || (logScale ? 'log' : 'normal');
 
   return (
     <div className="mevo-subbar">
@@ -108,28 +135,49 @@ export const SubBar: React.FC<SubBarProps> = ({
         <select
           value={chartType}
           onChange={(e) => onTypeChange(e.target.value as ChartType)}
-          title="Chart Type"
+          title="Chart Type (all 15 rendering modes)"
         >
-          <option value="candle">Candles</option>
-          <option value="hollow">Hollow Candles</option>
-          <option value="ohlc">OHLC Bars</option>
-          <option value="line">Line</option>
-          <option value="area">Area</option>
-          <option value="baseline">Baseline</option>
-          <option value="heikin">Heikin-Ashi</option>
-          <option value="renko">Renko</option>
-          <option value="range">Range Bars</option>
+          {CHART_TYPE_DOCS.map((doc) => (
+            <option key={doc.id} value={doc.id}>
+              {doc.label}
+              {doc.isTransformed ? ' *' : ''}
+            </option>
+          ))}
         </select>
-        <button className={logScale ? 'active' : ''} onClick={onToggleLog} title="Toggle Logarithmic Scale">
-          Log
-        </button>
+        {transformed && (
+          <span className="na-badge" style={{ fontSize: 8.5, color: 'var(--warn)', borderColor: 'rgba(226,168,86,0.4)' }} title="Derived/transformed price series — non-native fills">
+            DERIVED
+          </span>
+        )}
+        {onScaleModeChange ? (
+          <select
+            value={effectiveMode}
+            onChange={(e) => onScaleModeChange(e.target.value as PriceScaleMode)}
+            title="Price Scale Mode"
+            style={{ fontSize: 10 }}
+          >
+            <option value="normal">Lin</option>
+            <option value="log">Log</option>
+            <option value="percent">%</option>
+            <option value="indexed100">Idx100</option>
+          </select>
+        ) : (
+          <button className={logScale ? 'active' : ''} onClick={onToggleLog} title="Toggle Logarithmic Scale">
+            Log
+          </button>
+        )}
+        {onToggleInvert && (
+          <button className={scaleInverted ? 'active' : ''} onClick={onToggleInvert} title="Invert Price Scale">
+            Inv
+          </button>
+        )}
         <button className={autoScale ? 'active' : ''} onClick={onResetAutoScale} title="Auto Scale">
           Auto
         </button>
         <button className={showVP ? 'active' : ''} onClick={onToggleVP} title="Toggle Range-Weighted Volume Profile + POC/VAH/VAL">
           VP
         </button>
-        <button className={showSessions ? 'active' : ''} onClick={onToggleSessions} title="Toggle UTC Session Boundaries">
+        <button className={showSessions ? 'active' : ''} onClick={onToggleSessions} title="Toggle Session Boundaries & Overlays">
           Sessions
         </button>
         <button className={showStructure ? 'active' : ''} onClick={onToggleStructure} title="Toggle Causal Market Structure (BOS / CHoCH / FVG)">
@@ -138,6 +186,11 @@ export const SubBar: React.FC<SubBarProps> = ({
         <button className={showFootprint ? 'active' : ''} onClick={onToggleFootprint} title="Toggle Trade-Derived Footprint Overlay (Real aggTrades)">
           FP
         </button>
+        {magnetMode !== 'off' && (
+          <span className="na-badge" style={{ fontSize: 8.5, color: '#2EC4B6', borderColor: 'rgba(46,196,182,0.4)' }}>
+            MAG:{magnetMode.toUpperCase()}
+          </span>
+        )}
       </div>
 
       <div className="tb-group">
@@ -161,6 +214,24 @@ export const SubBar: React.FC<SubBarProps> = ({
             {lbl}
           </button>
         ))}
+        {onOpenChartConfig && (
+          <button
+            onClick={onOpenChartConfig}
+            title="Per-Chart Scale, Time Axis, Style, Sessions & Templates"
+            style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}
+          >
+            <SlidersHorizontal size={12} /> Chart
+          </button>
+        )}
+        {onToggleMaximize && (
+          <button
+            onClick={onToggleMaximize}
+            title={isMaximized ? 'Restore Grid Layout (Alt+Enter)' : 'Maximize Active Chart (Alt+Enter)'}
+            style={{ display: 'inline-flex', alignItems: 'center' }}
+          >
+            {isMaximized ? <Minimize2 size={12} /> : <Maximize2 size={12} />}
+          </button>
+        )}
         <div className="divider-v" />
         <UtcClock />
       </div>

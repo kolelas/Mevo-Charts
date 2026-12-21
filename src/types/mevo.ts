@@ -34,20 +34,204 @@ export type ChartType =
   | 'line'
   | 'area'
   | 'baseline'
+  | 'step'
+  | 'hl'
+  | 'line-markers'
   | 'heikin'
   | 'renko'
-  | 'range';
+  | 'range'
+  | 'linebreak'
+  | 'kagi'
+  | 'pnf';
 
 export type DrawingTool =
   | 'cursor'
+  // Trend & Line Tools
   | 'trend'
+  | 'ext_trend'
   | 'ray'
+  | 'parallel_channel'
+  | 'disjoint_channel'
+  | 'hray'
+  | 'vray'
   | 'hline'
+  | 'ext_hline'
   | 'vline'
-  | 'rect'
-  | 'fib'
+  | 'ext_vline'
+  | 'regression_channel'
   | 'measure'
-  | 'text';
+  | 'polyline'
+  | 'brush'
+  | 'arrow'
+  // Geometric & Annotation Tools
+  | 'rect'
+  | 'rotated_rect'
+  | 'ellipse'
+  | 'triangle'
+  | 'polygon'
+  | 'callout'
+  | 'text'
+  | 'price_label'
+  | 'note'
+  | 'arrow_marker'
+  // Fibonacci & Advanced Analysis Tools
+  | 'fib'
+  | 'fib_ext'
+  | 'fib_proj'
+  | 'fib_fan'
+  | 'fib_arcs'
+  | 'fib_time'
+  | 'pitchfork'
+  | 'schiff_pitchfork'
+  | 'mod_schiff_pitchfork'
+  | 'gann_fan'
+  | 'gann_box'
+  | 'long_pos'
+  | 'short_pos';
+
+export type DrawingLineStyle = 'solid' | 'dashed' | 'dotted';
+export type DrawingTextAlign = 'left' | 'center' | 'right';
+export type DrawingLabelPlacement = 'left' | 'center' | 'right' | 'top' | 'bottom';
+export type MagnetMode = 'off' | 'weak' | 'strong';
+export type SnapTarget = 'ohlc' | 'hl' | 'oc' | 'nearest' | 'anchors';
+export type PriceScaleMode = 'normal' | 'log' | 'percent' | 'indexed100';
+
+export interface DrawingAnchor {
+  i: number;
+  p: number;
+  t?: number;
+  interpolated?: boolean;
+}
+
+export interface FibLevelConfig {
+  id: string;
+  ratio: number;
+  label?: string;
+  color: string;
+  lineStyle?: DrawingLineStyle;
+  visible: boolean;
+  labelPos?: 'left' | 'center' | 'right';
+}
+
+export interface FibTemplate {
+  id: string;
+  name: string;
+  levels: FibLevelConfig[];
+  extendRight?: boolean;
+  showPrices?: boolean;
+  isDefault?: boolean;
+}
+
+export interface DrawingVisibilityRules {
+  timeframes?: Timeframe[] | 'all';
+  minTfMs?: number;
+  maxTfMs?: number;
+  showOnAllSymbols?: boolean;
+}
+
+export interface DrawingGroup {
+  id: string;
+  name: string;
+  visible: boolean;
+  locked: boolean;
+  collapsed?: boolean;
+}
+
+export interface ScaleConfig {
+  mode: PriceScaleMode;
+  inverted: boolean;
+  autoScale: boolean;
+  scaleMult: number;
+  manualMin?: number | null;
+  manualMax?: number | null;
+  visible: boolean;
+  topMarginPct: number;
+  bottomMarginPct: number;
+  independentOverlays?: boolean;
+}
+
+export interface TimeAxisConfig {
+  timezone: string; // 'UTC' | 'local' | 'exchange' | IANA timezone string
+  showTimeAxis: boolean;
+  rightMarginBars: number;
+  barSpacingPx?: number | null;
+  showSessionSeparators: boolean;
+}
+
+export interface CustomSessionDef {
+  id: string;
+  name: string;
+  startHour: number;
+  startMinute: number;
+  endHour: number;
+  endMinute: number;
+  timezone: string;
+  color: string;
+  enabled: boolean;
+}
+
+export interface SessionOverlayConfig {
+  showAsia: boolean;
+  showLondon: boolean;
+  showNewYork: boolean;
+  showSeparators: boolean;
+  showOpenCloseMarkers: boolean;
+  showPrevSessionHL: boolean;
+  showPDHL: boolean;
+  showPWHL: boolean;
+  showPMHL: boolean;
+  showOpeningRange: boolean;
+  openingRangeMinutes: number;
+  showInitialBalance: boolean;
+  initialBalanceMinutes: number;
+  shadeOpacity: number;
+  customSessions: CustomSessionDef[];
+}
+
+export interface ChartTemplateRecord {
+  id: string;
+  name: string;
+  schemaVersion: 1;
+  createdAt: string;
+  updatedAt: string;
+  isDefault?: boolean;
+  chartType: ChartType;
+  appearance: Partial<ChartAppearancePrefs>;
+  scaleConfig: Partial<ScaleConfig>;
+  timeAxisConfig: Partial<TimeAxisConfig>;
+  sessionConfig: Partial<SessionOverlayConfig>;
+  indicators: IndicatorConfig[];
+  showDrawings: boolean;
+  showVP: boolean;
+  showSessions: boolean;
+  showStructure: boolean;
+  showFootprint: boolean;
+}
+
+export interface ShortcutBinding {
+  id: string;
+  label: string;
+  category: 'Tools' | 'Edit' | 'Chart' | 'View';
+  key: string; // e.g. 'Escape', 'Alt+t', 'Ctrl+z', 'Ctrl+Shift+z', '+'
+  defaultKey: string;
+}
+
+export interface DrawingToolDefault {
+  color: string;
+  lineWidth: number;
+  lineStyle: DrawingLineStyle;
+  fillColor?: string;
+  fillOpacity: number;
+  textSize: number;
+  textAlign: DrawingTextAlign;
+  labelPlacement: DrawingLabelPlacement;
+  showLabel: boolean;
+  showPrice: boolean;
+  showPercent: boolean;
+  showCoords: boolean;
+  extendLeft: boolean;
+  extendRight: boolean;
+}
 
 export type RightTab = 'scanner' | 'footprint' | 'book' | 'data' | 'journal';
 export type BottomTab = 'depth' | 'alerts' | 'analytics' | 'calendar';
@@ -250,9 +434,42 @@ export interface DrawingObject {
   p2: number;
   t1?: number;
   t2?: number;
+  /** Additional anchors for 3+ point tools (channels, pitchforks, triangle, fib_proj, polygon, polyline, brush) */
+  points?: DrawingAnchor[];
+  name?: string;
+  groupId?: string | null;
   visible?: boolean;
+  locked?: boolean;
+  zIndex?: number;
   color?: string;
+  fillColor?: string;
+  fillOpacity?: number;
+  lineWidth?: number;
+  lineStyle?: DrawingLineStyle;
   text?: string;
+  textSize?: number;
+  textAlign?: DrawingTextAlign;
+  labelPlacement?: DrawingLabelPlacement;
+  showLabel?: boolean;
+  showPrice?: boolean;
+  showPercent?: boolean;
+  showCoords?: boolean;
+  extendLeft?: boolean;
+  extendRight?: boolean;
+  /** Fib custom levels & settings */
+  fibLevels?: FibLevelConfig[];
+  fibTemplateId?: string;
+  /** Long/Short position parameters */
+  stopPrice?: number;
+  targetPrice?: number;
+  /** Rotation angle in radians for rotated_rect */
+  angle?: number;
+  /** Visibility rules per timeframe / symbol */
+  visibility?: DrawingVisibilityRules;
+  /** True if any anchor was placed in extrapolated future space */
+  usesInterpolatedTime?: boolean;
+  /** Explicit provenance tag */
+  createdAt?: number;
 }
 
 export interface ChartGeometry {
@@ -264,11 +481,23 @@ export interface ChartGeometry {
   startIdx: number;
   endIdx: number;
   sliceLen: number;
+  /** Total visible slots including right-side future margin */
+  totalSlots?: number;
+  rightMarginBars?: number;
+  futureOffsetBars?: number;
   pMin: number;
   pMax: number;
+  basePrice?: number;
+  scaleMode?: PriceScaleMode;
+  inverted?: boolean;
   stepX: number;
+  barStepMs?: number;
   yToPx: (p: number) => number;
   pxToY: (y: number) => number;
+  idxToX?: (barIdx: number) => number;
+  xToIdx?: (x: number) => number;
+  timeToX?: (ts: number) => number;
+  xToTime?: (x: number) => { ts: number; barIdx: number; interpolated: boolean };
 }
 
 export interface ChartAppearancePrefs {
@@ -279,6 +508,27 @@ export interface ChartAppearancePrefs {
   priceDecimalsMode: 'auto' | 'fixed2' | 'fixed4' | 'fixed6';
   showTimeAxis: boolean;
   showMarkers: boolean;
+  // Batch 4 Extended Styling (all optional for backward compatibility)
+  candleOpacity?: number;
+  wickUpColor?: string;
+  wickDownColor?: string;
+  borderUpColor?: string;
+  borderDownColor?: string;
+  gridColor?: string;
+  crosshairColor?: string;
+  crosshairStyle?: DrawingLineStyle;
+  axisTextColor?: string;
+  showLastPriceLine?: boolean;
+  showLastPriceLabel?: boolean;
+  showPrevCloseLine?: boolean;
+  showBidAskLines?: boolean;
+  showWatermark?: boolean;
+  watermarkText?: string;
+  showTitle?: boolean;
+  showStatusLine?: boolean;
+  sessionShadeOpacity?: number;
+  marginTopPct?: number;
+  marginBottomPct?: number;
 }
 
 export interface ChartConfig {
@@ -296,16 +546,24 @@ export interface ChartConfig {
   scaleMult?: number;
   viewCount: number;
   offset: number;
+  /** Future whitespace offset scrolled beyond latest bar (bars) */
+  futureOffsetBars?: number;
   compareSym: string | null;
   showStructure?: boolean;
   showFootprint?: boolean;
   footprintSettings?: Partial<FootprintSettings>;
   appearance?: Partial<ChartAppearancePrefs>;
+  scaleConfig?: Partial<ScaleConfig>;
+  timeAxisConfig?: Partial<TimeAxisConfig>;
+  sessionConfig?: Partial<SessionOverlayConfig>;
+  drawingGroups?: DrawingGroup[];
+  selectedDrawingIds?: number[];
   indicators: IndicatorConfig[];
   drawings: DrawingObject[];
   tempDraw: DrawingObject | null;
   hoverBarIdx: number | null;
   hoverY?: number | null;
+  hoverX?: number | null;
   geom?: ChartGeometry;
 }
 
@@ -455,11 +713,16 @@ export interface SerializedChartConfig {
   scaleMult: number;
   viewCount: number;
   offset: number;
+  futureOffsetBars?: number;
   compareSym: string | null;
   showStructure: boolean;
   showFootprint?: boolean;
   footprintSettings?: Partial<FootprintSettings>;
   appearance?: Partial<ChartAppearancePrefs>;
+  scaleConfig?: Partial<ScaleConfig>;
+  timeAxisConfig?: Partial<TimeAxisConfig>;
+  sessionConfig?: Partial<SessionOverlayConfig>;
+  drawingGroups?: DrawingGroup[];
   indicators: IndicatorConfig[];
   drawings: DrawingObject[];
 }

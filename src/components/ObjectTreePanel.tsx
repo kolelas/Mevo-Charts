@@ -1,0 +1,291 @@
+/**
+ * MEVO Charts — Hierarchical Object Tree & Layer Manager
+ * Clearly separates Drawing Groups & Drawings vs Built-in Indicators vs MEVO Script Outputs.
+ */
+
+import React, { useState } from 'react';
+import {
+  ChevronDown,
+  ChevronRight,
+  Code2,
+  Eye,
+  EyeOff,
+  FolderPlus,
+  Layers,
+  Lock,
+  Trash2,
+  Unlock,
+} from 'lucide-react';
+import { TOOL_META_MAP } from '../engine/drawings/catalog';
+import type { ChartConfig, DrawingGroup, DrawingObject, IndicatorConfig } from '../types/mevo';
+
+interface ObjectTreePanelProps {
+  chart: ChartConfig;
+  selectedDrawingIds: number[];
+  onSelectDrawing: (id: number, additive?: boolean) => void;
+  onUpdateDrawing: (id: number, patch: Partial<DrawingObject>) => void;
+  onDeleteDrawing: (id: number) => void;
+  onAddGroup: (name: string) => void;
+  onUpdateGroup: (id: string, patch: Partial<DrawingGroup>) => void;
+  onDeleteGroup: (id: string) => void;
+  onToggleIndicator: (uid: string) => void;
+  onRemoveIndicator: (uid: string) => void;
+}
+
+export const ObjectTreePanel: React.FC<ObjectTreePanelProps> = ({
+  chart,
+  selectedDrawingIds,
+  onSelectDrawing,
+  onUpdateDrawing,
+  onDeleteDrawing,
+  onAddGroup,
+  onUpdateGroup,
+  onDeleteGroup,
+  onToggleIndicator,
+  onRemoveIndicator,
+}) => {
+  const [newGroupName, setNewGroupName] = useState('');
+  const [editingDrawingId, setEditingDrawingId] = useState<number | null>(null);
+  const [editingName, setEditingName] = useState('');
+
+  const groups = chart.drawingGroups || [];
+  const drawings = chart.drawings || [];
+  const builtinInds: IndicatorConfig[] = chart.indicators.filter((i) => i.kind !== 'mevo-script');
+  const scriptInds: IndicatorConfig[] = chart.indicators.filter((i) => i.kind === 'mevo-script');
+
+  const ungrouped = drawings.filter((d) => !d.groupId || !groups.some((g) => g.id === d.groupId));
+  const selectedSet = new Set(selectedDrawingIds);
+
+  const commitRename = (id: number) => {
+    const trimmed = editingName.trim();
+    if (trimmed) onUpdateDrawing(id, { name: trimmed });
+    setEditingDrawingId(null);
+  };
+
+  const renderDrawingRow = (d: DrawingObject, indented = false) => {
+    const isSel = selectedSet.has(d.id);
+    const meta = TOOL_META_MAP[d.tool];
+    const displayName = d.name || meta?.name || d.tool;
+    return (
+      <div
+        key={d.id}
+        className={`flex items-center gap-1.5 px-2 py-1 rounded cursor-pointer text-[10.5px] group ${
+          indented ? 'pl-5' : ''
+        } ${isSel ? 'bg-[var(--brass)]/20 border border-[var(--brass)]/60' : 'hover:bg-white/5 border border-transparent'}`}
+        onClick={(e) => onSelectDrawing(d.id, e.shiftKey)}
+        onDoubleClick={() => {
+          setEditingDrawingId(d.id);
+          setEditingName(displayName);
+        }}
+      >
+        <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: d.color || '#2563EB' }} />
+        {editingDrawingId === d.id ? (
+          <input
+            autoFocus
+            value={editingName}
+            onChange={(e) => setEditingName(e.target.value)}
+            onBlur={() => commitRename(d.id)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') commitRename(d.id);
+              if (e.key === 'Escape') setEditingDrawingId(null);
+            }}
+            onClick={(e) => e.stopPropagation()}
+            className="flex-1 min-w-0 px-1 py-0 bg-black/40 border rounded text-[10px]"
+            style={{ borderColor: 'var(--brass)' }}
+          />
+        ) : (
+          <span className="flex-1 min-w-0 truncate">{displayName}</span>
+        )}
+        <div className="flex items-center gap-0.5 shrink-0" onClick={(e) => e.stopPropagation()}>
+          <button
+            className="p-0.5 rounded hover:bg-white/10 text-[var(--text-muted)]"
+            title={d.visible === false ? 'Show' : 'Hide'}
+            onClick={() => onUpdateDrawing(d.id, { visible: d.visible === false })}
+          >
+            {d.visible === false ? <EyeOff size={11} /> : <Eye size={11} />}
+          </button>
+          <button
+            className={`p-0.5 rounded hover:bg-white/10 ${d.locked ? 'text-[var(--warn)]' : 'text-[var(--text-muted)]'}`}
+            title={d.locked ? 'Unlock' : 'Lock'}
+            onClick={() => onUpdateDrawing(d.id, { locked: !d.locked })}
+          >
+            {d.locked ? <Lock size={11} /> : <Unlock size={11} />}
+          </button>
+          <button
+            className="p-0.5 rounded hover:bg-[var(--bear)]/20 text-[var(--text-muted)] hover:text-[var(--bear)]"
+            title="Delete"
+            onClick={() => onDeleteDrawing(d.id)}
+          >
+            <Trash2 size={11} />
+          </button>
+        </div>
+      </div>
+    );
+  };
+
+  return (
+    <div className="space-y-3 text-[11px]">
+      {/* Drawings & Groups Section */}
+      <div>
+        <div className="flex items-center justify-between mb-1">
+          <div className="flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-[var(--text-muted)]">
+            <Layers size={11} /> Drawings ({drawings.length})
+          </div>
+        </div>
+        <div className="flex gap-1 mb-1.5">
+          <input
+            type="text"
+            value={newGroupName}
+            onChange={(e) => setNewGroupName(e.target.value)}
+            placeholder="New group..."
+            className="flex-1 min-w-0 px-1.5 py-1 rounded border bg-black/25 text-[10px]"
+            style={{ borderColor: 'var(--border)' }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && newGroupName.trim()) {
+                onAddGroup(newGroupName.trim());
+                setNewGroupName('');
+              }
+            }}
+          />
+          <button
+            className="px-2 py-1 rounded border text-[10px] hover:bg-white/10 flex items-center gap-1"
+            style={{ borderColor: 'var(--border-strong)' }}
+            onClick={() => {
+              if (newGroupName.trim()) {
+                onAddGroup(newGroupName.trim());
+                setNewGroupName('');
+              }
+            }}
+            title="Create drawing group"
+          >
+            <FolderPlus size={11} />
+          </button>
+        </div>
+
+        <div className="space-y-0.5">
+          {groups.map((g) => {
+            const members = drawings.filter((d) => d.groupId === g.id);
+            return (
+              <div key={g.id} className="rounded border bg-black/15" style={{ borderColor: 'var(--border)' }}>
+                <div className="flex items-center gap-1 px-1.5 py-1 text-[10.5px] font-semibold">
+                  <button
+                    className="p-0.5 text-[var(--text-muted)]"
+                    onClick={() => onUpdateGroup(g.id, { collapsed: !g.collapsed })}
+                  >
+                    {g.collapsed ? <ChevronRight size={11} /> : <ChevronDown size={11} />}
+                  </button>
+                  <span className="flex-1 truncate">{g.name} ({members.length})</span>
+                  <button
+                    className="p-0.5 hover:bg-white/10 rounded text-[var(--text-muted)]"
+                    onClick={() => onUpdateGroup(g.id, { visible: !g.visible })}
+                  >
+                    {g.visible ? <Eye size={11} /> : <EyeOff size={11} />}
+                  </button>
+                  <button
+                    className={`p-0.5 hover:bg-white/10 rounded ${g.locked ? 'text-[var(--warn)]' : 'text-[var(--text-muted)]'}`}
+                    onClick={() => onUpdateGroup(g.id, { locked: !g.locked })}
+                  >
+                    {g.locked ? <Lock size={11} /> : <Unlock size={11} />}
+                  </button>
+                  <button
+                    className="p-0.5 hover:bg-[var(--bear)]/20 rounded text-[var(--text-muted)] hover:text-[var(--bear)]"
+                    onClick={() => onDeleteGroup(g.id)}
+                  >
+                    <Trash2 size={11} />
+                  </button>
+                </div>
+                {!g.collapsed && (
+                  <div className="pb-1 space-y-0.5">
+                    {members.length === 0 ? (
+                      <div className="pl-6 py-0.5 text-[9.5px] text-[var(--text-muted)]">Empty group</div>
+                    ) : (
+                      members.map((d) => renderDrawingRow(d, true))
+                    )}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+          {ungrouped.length > 0 ? (
+            ungrouped.map((d) => renderDrawingRow(d))
+          ) : (
+            groups.length === 0 && (
+              <div className="text-[10px] text-[var(--text-muted)] px-1 py-1.5">
+                No drawings on {chart.symbol}. Select a tool from the left rail to draw.
+              </div>
+            )
+          )}
+        </div>
+      </div>
+
+      {/* Built-in Indicators Section */}
+      <div className="pt-2 border-t" style={{ borderColor: 'var(--border)' }}>
+        <div className="text-[10px] font-bold uppercase tracking-wider text-[var(--text-muted)] mb-1">
+          Built-in Indicators ({builtinInds.length})
+        </div>
+        <div className="space-y-0.5">
+          {builtinInds.map((ind) => (
+            <div
+              key={ind.uid}
+              className="flex items-center gap-1.5 px-2 py-1 rounded hover:bg-white/5 text-[10.5px]"
+            >
+              <span className="w-2 h-2 rounded-sm shrink-0" style={{ backgroundColor: ind.color }} />
+              <span className="flex-1 truncate font-mono uppercase">
+                {ind.id} {ind.period > 0 ? `(${ind.period})` : ''}
+              </span>
+              <button
+                className="p-0.5 rounded hover:bg-white/10 text-[var(--text-muted)]"
+                onClick={() => onToggleIndicator(ind.uid)}
+              >
+                {ind.visible ? <Eye size={11} /> : <EyeOff size={11} />}
+              </button>
+              <button
+                className="p-0.5 rounded hover:bg-[var(--bear)]/20 text-[var(--text-muted)] hover:text-[var(--bear)]"
+                onClick={() => onRemoveIndicator(ind.uid)}
+              >
+                <Trash2 size={11} />
+              </button>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* MEVO Script Outputs Section */}
+      <div className="pt-2 border-t" style={{ borderColor: 'var(--border)' }}>
+        <div className="flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-[var(--text-muted)] mb-1">
+          <Code2 size={11} /> MEVO Script Outputs ({scriptInds.length})
+        </div>
+        {scriptInds.length === 0 ? (
+          <div className="text-[10px] text-[var(--text-muted)] px-1">No custom scripts attached.</div>
+        ) : (
+          <div className="space-y-0.5">
+            {scriptInds.map((ind) => (
+              <div
+                key={ind.uid}
+                className="flex items-center gap-1.5 px-2 py-1 rounded hover:bg-white/5 text-[10.5px]"
+              >
+                <span className="w-2 h-2 rounded-sm shrink-0" style={{ backgroundColor: ind.color }} />
+                <span className="flex-1 truncate">{ind.scriptName || 'MEVO Script'}</span>
+                <span className="text-[8.5px] font-mono text-[var(--text-muted)]">
+                  {ind.scriptOverlay !== false ? 'OVL' : 'SUB'}
+                </span>
+                <button
+                  className="p-0.5 rounded hover:bg-white/10 text-[var(--text-muted)]"
+                  onClick={() => onToggleIndicator(ind.uid)}
+                >
+                  {ind.visible ? <Eye size={11} /> : <EyeOff size={11} />}
+                </button>
+                <button
+                  className="p-0.5 rounded hover:bg-[var(--bear)]/20 text-[var(--text-muted)] hover:text-[var(--bear)]"
+                  onClick={() => onRemoveIndicator(ind.uid)}
+                >
+                  <Trash2 size={11} />
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};

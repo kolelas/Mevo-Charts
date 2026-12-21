@@ -1,145 +1,269 @@
-import React from 'react';
-import type { DrawingTool } from '../types/mevo';
+import React, { useState } from 'react';
+import {
+  Crosshair,
+  Eye,
+  EyeOff,
+  Layers,
+  Lock,
+  Magnet,
+  Pin,
+  Redo2,
+  Shapes,
+  TrendingUp,
+  Undo2,
+  Compass,
+  Percent,
+  Trash2,
+  Camera,
+} from 'lucide-react';
+import { DRAWING_TOOL_CATALOG, type DrawingCategory } from '../engine/drawings/catalog';
+import type { DrawingTool, MagnetMode, SnapTarget } from '../types/mevo';
 
 interface LeftRailProps {
   tool: DrawingTool;
   showDrawings: boolean;
+  allLocked?: boolean;
+  stayInDrawMode: boolean;
+  magnetMode: MagnetMode;
+  snapTargets: SnapTarget[];
+  canUndo: boolean;
+  canRedo: boolean;
   onSelectTool: (t: DrawingTool) => void;
   onToggleDrawVis: () => void;
+  onToggleLockAll: () => void;
+  onToggleStayInDraw: () => void;
+  onChangeMagnetMode: (m: MagnetMode) => void;
+  onToggleSnapTarget: (t: SnapTarget) => void;
   onUndoDraw: () => void;
+  onRedoDraw: () => void;
   onClearDraw: () => void;
+  onOpenObjectTree: () => void;
   onSnapshot: () => void;
 }
+
+const CATEGORIES: Array<{ id: Exclude<DrawingCategory, 'cursor'>; label: string; icon: React.ReactNode }> = [
+  { id: 'lines', label: 'Trend & Lines', icon: <TrendingUp size={15} /> },
+  { id: 'shapes', label: 'Shapes & Text', icon: <Shapes size={15} /> },
+  { id: 'fib', label: 'Fibonacci', icon: <Percent size={15} /> },
+  { id: 'analysis', label: 'Pitchfork, Gann & Pos', icon: <Compass size={15} /> },
+];
+
+const SNAP_TARGET_LABELS: Array<{ id: SnapTarget; label: string }> = [
+  { id: 'ohlc', label: 'OHLC' },
+  { id: 'hl', label: 'High / Low' },
+  { id: 'oc', label: 'Open / Close' },
+  { id: 'nearest', label: 'Nearest' },
+  { id: 'anchors', label: 'Anchors' },
+];
 
 export const LeftRail: React.FC<LeftRailProps> = ({
   tool,
   showDrawings,
+  allLocked = false,
+  stayInDrawMode,
+  magnetMode,
+  snapTargets,
+  canUndo,
+  canRedo,
   onSelectTool,
   onToggleDrawVis,
+  onToggleLockAll,
+  onToggleStayInDraw,
+  onChangeMagnetMode,
+  onToggleSnapTarget,
   onUndoDraw,
+  onRedoDraw,
   onClearDraw,
+  onOpenObjectTree,
   onSnapshot,
 }) => {
+  const [openCat, setOpenCat] = useState<Exclude<DrawingCategory, 'cursor'> | null>(null);
+  const [showMagnetPop, setShowMagnetPop] = useState(false);
+
+  const activeCategory = DRAWING_TOOL_CATALOG.find((t) => t.id === tool)?.category;
+
+  const pickTool = (id: DrawingTool) => {
+    onSelectTool(id);
+    setOpenCat(null);
+  };
+
   return (
-    <aside className="mevo-left-rail" title="Drawing Tools">
+    <aside className="mevo-left-rail relative" title="Drawing Tools">
+      {/* Cursor / Select */}
       <button
         className={`rail-btn ${tool === 'cursor' ? 'active' : ''}`}
-        onClick={() => onSelectTool('cursor')}
+        onClick={() => pickTool('cursor')}
         title="Crosshair / Select (Esc)"
       >
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
-          <path d="M12 2v20M2 12h20" />
-        </svg>
+        <Crosshair size={15} />
       </button>
-      <button
-        className={`rail-btn ${tool === 'trend' ? 'active' : ''}`}
-        onClick={() => onSelectTool('trend')}
-        title="Trendline"
-      >
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
-          <line x1="4" y1="20" x2="20" y2="4" />
-          <circle cx="4" cy="20" r="2" />
-          <circle cx="20" cy="4" r="2" />
-        </svg>
-      </button>
-      <button
-        className={`rail-btn ${tool === 'ray' ? 'active' : ''}`}
-        onClick={() => onSelectTool('ray')}
-        title="Ray"
-      >
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
-          <line x1="4" y1="18" x2="21" y2="5" />
-          <circle cx="4" cy="18" r="2" />
-        </svg>
-      </button>
-      <button
-        className={`rail-btn ${tool === 'hline' ? 'active' : ''}`}
-        onClick={() => onSelectTool('hline')}
-        title="Horizontal Line"
-      >
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
-          <line x1="2" y1="12" x2="22" y2="12" />
-          <circle cx="12" cy="12" r="2" />
-        </svg>
-      </button>
-      <button
-        className={`rail-btn ${tool === 'vline' ? 'active' : ''}`}
-        onClick={() => onSelectTool('vline')}
-        title="Vertical Line"
-      >
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
-          <line x1="12" y1="2" x2="12" y2="22" />
-          <circle cx="12" cy="12" r="2" />
-        </svg>
-      </button>
-      <button
-        className={`rail-btn ${tool === 'rect' ? 'active' : ''}`}
-        onClick={() => onSelectTool('rect')}
-        title="Rectangle Zone"
-      >
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
-          <rect x="4" y="6" width="16" height="12" />
-        </svg>
-      </button>
-      <button
-        className={`rail-btn ${tool === 'fib' ? 'active' : ''}`}
-        onClick={() => onSelectTool('fib')}
-        title="Fibonacci Retracement"
-      >
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
-          <line x1="3" y1="5" x2="21" y2="5" />
-          <line x1="3" y1="10" x2="21" y2="10" />
-          <line x1="3" y1="15" x2="21" y2="15" />
-          <line x1="3" y1="19" x2="21" y2="19" />
-        </svg>
-      </button>
-      <button
-        className={`rail-btn ${tool === 'measure' ? 'active' : ''}`}
-        onClick={() => onSelectTool('measure')}
-        title="Price / Range Measure"
-      >
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
-          <path d="M2 12h20M7 7v10M17 7v10" />
-        </svg>
-      </button>
-      <button
-        className={`rail-btn ${tool === 'text' ? 'active' : ''}`}
-        onClick={() => onSelectTool('text')}
-        title="Text Annotation"
-      >
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
-          <path d="M4 7V4h16v3M9 20h6M12 4v16" />
-        </svg>
-      </button>
+
+      {/* Categorized Flyouts covering every tool in DRAWING_TOOL_CATALOG */}
+      {CATEGORIES.map((cat) => {
+        const items = DRAWING_TOOL_CATALOG.filter((t) => t.category === cat.id);
+        const isOpen = openCat === cat.id;
+        const isActive = activeCategory === cat.id;
+        return (
+          <div key={cat.id} className="relative">
+            <button
+              className={`rail-btn ${isActive || isOpen ? 'active' : ''}`}
+              onClick={() => {
+                setShowMagnetPop(false);
+                setOpenCat(isOpen ? null : cat.id);
+              }}
+              title={`${cat.label} (${items.length} tools)`}
+            >
+              {cat.icon}
+            </button>
+            {isOpen && (
+              <div
+                className="fixed left-11 z-50 w-[210px] max-h-[68vh] overflow-y-auto rounded border shadow-2xl py-1"
+                style={{
+                  backgroundColor: 'var(--bg-panel)',
+                  borderColor: 'var(--border-strong)',
+                  marginTop: '-28px',
+                }}
+              >
+                <div
+                  className="px-2.5 py-1 text-[9px] font-bold uppercase tracking-wider border-b mb-0.5"
+                  style={{ borderColor: 'var(--border)', color: 'var(--text-muted)' }}
+                >
+                  {cat.label}
+                </div>
+                {items.map((item) => (
+                  <button
+                    key={item.id}
+                    className={`w-full text-left px-2.5 py-1.5 text-[11px] flex items-center justify-between gap-2 hover:bg-white/10 ${
+                      tool === item.id ? 'bg-[var(--brass)]/20 text-[var(--brass-bright)] font-semibold' : ''
+                    }`}
+                    onClick={() => pickTool(item.id)}
+                    title={item.description}
+                  >
+                    <span className="truncate">{item.name}</span>
+                    <span className="text-[9px] font-mono text-[var(--text-muted)] shrink-0">
+                      {item.shortcut || (item.multiVertex ? 'poly' : item.anchors === 3 ? '3pt' : '')}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        );
+      })}
+
       <div className="rail-sep" />
+
+      {/* Magnet Mode & Snap Targets */}
+      <div className="relative">
+        <button
+          className={`rail-btn ${magnetMode !== 'off' ? 'active' : ''}`}
+          onClick={() => {
+            setOpenCat(null);
+            setShowMagnetPop(!showMagnetPop);
+          }}
+          title={`Magnet Snapping: ${magnetMode.toUpperCase()} (Alt+M)`}
+        >
+          <Magnet size={14} />
+        </button>
+        {showMagnetPop && (
+          <div
+            className="fixed left-11 z-50 w-[180px] rounded border shadow-2xl p-2 space-y-2 text-[10.5px]"
+            style={{
+              backgroundColor: 'var(--bg-panel)',
+              borderColor: 'var(--border-strong)',
+              marginTop: '-30px',
+            }}
+          >
+            <div className="text-[9px] font-bold uppercase tracking-wider text-[var(--text-muted)]">
+              Magnet Mode
+            </div>
+            <div className="grid grid-cols-3 gap-1">
+              {(['off', 'weak', 'strong'] as MagnetMode[]).map((m) => (
+                <button
+                  key={m}
+                  className={`py-1 rounded border text-[9.5px] uppercase font-semibold ${
+                    magnetMode === m ? 'border-[var(--brass)] text-[var(--brass-bright)] bg-[var(--brass)]/15' : 'border-white/10 text-[var(--text-muted)]'
+                  }`}
+                  onClick={() => onChangeMagnetMode(m)}
+                >
+                  {m}
+                </button>
+              ))}
+            </div>
+            <div className="text-[9px] font-bold uppercase tracking-wider text-[var(--text-muted)] pt-1 border-t" style={{ borderColor: 'var(--border)' }}>
+              Snap Targets
+            </div>
+            <div className="space-y-1">
+              {SNAP_TARGET_LABELS.map((st) => (
+                <label key={st.id} className="flex items-center gap-1.5 cursor-pointer text-[10px]">
+                  <input
+                    type="checkbox"
+                    checked={snapTargets.includes(st.id)}
+                    onChange={() => onToggleSnapTarget(st.id)}
+                  />
+                  {st.label}
+                </label>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+
+      <button
+        className={`rail-btn ${stayInDrawMode ? 'active' : ''}`}
+        onClick={onToggleStayInDraw}
+        title={`Stay in Draw Mode: ${stayInDrawMode ? 'ON' : 'OFF'}`}
+      >
+        <Pin size={14} />
+      </button>
+
+      <button
+        className={`rail-btn ${allLocked ? 'active' : ''}`}
+        onClick={onToggleLockAll}
+        title={allLocked ? 'Unlock All Drawings' : 'Lock All Drawings'}
+      >
+        <Lock size={14} />
+      </button>
+
       <button
         className={`rail-btn ${showDrawings ? 'active' : ''}`}
         onClick={onToggleDrawVis}
-        title="Toggle Drawing Visibility"
+        title="Toggle Drawing Visibility (Alt+D)"
       >
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
-          <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
-          <circle cx="12" cy="12" r="3" />
-        </svg>
+        {showDrawings ? <Eye size={14} /> : <EyeOff size={14} />}
       </button>
-      <button className="rail-btn" onClick={onUndoDraw} title="Undo Last Drawing (Ctrl+Z)">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
-          <path d="M9 14L4 9l5-5" />
-          <path d="M20 20v-7a4 4 0 0 0-4-4H4" />
-        </svg>
+
+      <div className="rail-sep" />
+
+      <button
+        className="rail-btn"
+        disabled={!canUndo}
+        style={{ opacity: canUndo ? 1 : 0.35 }}
+        onClick={onUndoDraw}
+        title="Undo (Ctrl+Z)"
+      >
+        <Undo2 size={14} />
+      </button>
+      <button
+        className="rail-btn"
+        disabled={!canRedo}
+        style={{ opacity: canRedo ? 1 : 0.35 }}
+        onClick={onRedoDraw}
+        title="Redo (Ctrl+Y)"
+      >
+        <Redo2 size={14} />
+      </button>
+      <button className="rail-btn" onClick={onOpenObjectTree} title="Object Tree & Layers">
+        <Layers size={14} />
       </button>
       <button className="rail-btn" onClick={onClearDraw} title="Clear Chart Drawings">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
-          <polyline points="3 6 5 6 21 6" />
-          <path d="M19 6l-1 14H6L5 6" />
-        </svg>
+        <Trash2 size={14} />
       </button>
+
       <div className="rail-sep" />
+
       <button className="rail-btn" onClick={onSnapshot} title="Export Chart Snapshot (PNG)">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
-          <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z" />
-          <circle cx="12" cy="13" r="4" />
-        </svg>
+        <Camera size={14} />
       </button>
     </aside>
   );

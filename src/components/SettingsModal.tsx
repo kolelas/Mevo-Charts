@@ -1,9 +1,11 @@
 import React, { useState } from 'react';
+import { CHART_TYPE_DOCS } from '../engine/chartTypes';
 import { resetAllSettings, resetSettingsCategory } from '../engine/storage';
 import { ALL_TIMEFRAMES } from '../engine/timeframes';
 import type {
   BottomTab,
   ChartType,
+  DrawingLineStyle,
   LayoutCount,
   MarketDataProviderId,
   MevoSettings,
@@ -39,17 +41,10 @@ const PROVIDERS: Array<{ id: MarketDataProviderId; label: string }> = [
   { id: 'synthetic-demo', label: 'Synthetic Research Demo (Non-Live)' },
 ];
 
-const CHART_TYPES: Array<{ id: ChartType; label: string }> = [
-  { id: 'candle', label: 'Candles' },
-  { id: 'hollow', label: 'Hollow Candles' },
-  { id: 'ohlc', label: 'OHLC Bars' },
-  { id: 'line', label: 'Line' },
-  { id: 'area', label: 'Area' },
-  { id: 'baseline', label: 'Baseline' },
-  { id: 'heikin', label: 'Heikin-Ashi' },
-  { id: 'renko', label: 'Renko' },
-  { id: 'range', label: 'Range Bars' },
-];
+const CHART_TYPES: Array<{ id: ChartType; label: string }> = CHART_TYPE_DOCS.map((d) => ({
+  id: d.id,
+  label: d.isTransformed ? `${d.label} (Derived)` : d.label,
+}));
 
 const LAYOUTS: LayoutCount[] = [1, 2, 4, 6, 8];
 
@@ -400,6 +395,118 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     type="checkbox"
                     checked={settings.appearance.showMarkers}
                     onChange={(e) => update('appearance', { showMarkers: e.target.checked })}
+                  />
+                </div>
+
+                <div style={rowStyle}>
+                  <div style={labelStyle}>
+                    <span>Candle Body Opacity</span>
+                    <span style={subStyle}>0.2 – 1.0</span>
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                    <input
+                      type="range"
+                      min={0.2}
+                      max={1}
+                      step={0.05}
+                      value={settings.appearance.candleOpacity ?? 1}
+                      onChange={(e) =>
+                        update('appearance', { candleOpacity: Number(e.target.value) })
+                      }
+                      style={{ width: 96 }}
+                    />
+                    <span className="mono muted" style={{ fontSize: 10, width: 32, textAlign: 'right' }}>
+                      {Math.round((settings.appearance.candleOpacity ?? 1) * 100)}%
+                    </span>
+                  </div>
+                </div>
+
+                <div style={rowStyle}>
+                  <div style={labelStyle}>
+                    <span>Grid Line Style</span>
+                  </div>
+                  <select
+                    value={settings.appearance.gridStyle ?? 'solid'}
+                    onChange={(e) =>
+                      update('appearance', { gridStyle: e.target.value as DrawingLineStyle })
+                    }
+                  >
+                    <option value="solid">Solid</option>
+                    <option value="dashed">Dashed</option>
+                    <option value="dotted">Dotted</option>
+                  </select>
+                </div>
+
+                <div style={rowStyle}>
+                  <div style={labelStyle}>
+                    <span>Crosshair Line Style</span>
+                  </div>
+                  <select
+                    value={settings.appearance.crosshairStyle ?? 'dashed'}
+                    onChange={(e) =>
+                      update('appearance', { crosshairStyle: e.target.value as DrawingLineStyle })
+                    }
+                  >
+                    <option value="solid">Solid</option>
+                    <option value="dashed">Dashed</option>
+                    <option value="dotted">Dotted</option>
+                  </select>
+                </div>
+
+                <div style={rowStyle}>
+                  <div style={labelStyle}>
+                    <span>Last Price Line</span>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={settings.appearance.showLastPriceLine !== false}
+                    onChange={(e) => update('appearance', { showLastPriceLine: e.target.checked })}
+                  />
+                </div>
+
+                <div style={rowStyle}>
+                  <div style={labelStyle}>
+                    <span>Last Price Axis Label</span>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={settings.appearance.showLastPriceLabel !== false}
+                    onChange={(e) => update('appearance', { showLastPriceLabel: e.target.checked })}
+                  />
+                </div>
+
+                <div style={rowStyle}>
+                  <div style={labelStyle}>
+                    <span>Previous Close Reference Line</span>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={Boolean(settings.appearance.showPrevCloseLine)}
+                    onChange={(e) => update('appearance', { showPrevCloseLine: e.target.checked })}
+                  />
+                </div>
+
+                <div style={rowStyle}>
+                  <div style={labelStyle}>
+                    <span>Live Bid / Ask Lines</span>
+                    <span style={subStyle}>Shown only when a real order book snapshot exists</span>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={Boolean(settings.appearance.showBidAskLines)}
+                    onChange={(e) => update('appearance', { showBidAskLines: e.target.checked })}
+                  />
+                </div>
+
+                <div style={rowStyle}>
+                  <div style={labelStyle}>
+                    <span>Symbol Watermark</span>
+                    <span style={subStyle}>Displays faint symbol & interval behind candles</span>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={Boolean(settings.appearance.showWatermark)}
+                    onChange={(e) => update('appearance', { showWatermark: e.target.checked })}
                   />
                 </div>
               </>

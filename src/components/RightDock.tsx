@@ -10,9 +10,12 @@ import { DEFAULT_TAPE_FILTERS, filterAndEnrichTape } from '../engine/orderflow/t
 import { computeTradeVolumeProfile } from '../engine/orderflow/volumeProfile';
 import { evaluateCvdWindow } from '../engine/quant/agents';
 import { TF_MS } from '../engine/timeframes';
+import { ObjectTreePanel } from './ObjectTreePanel';
 import type {
   Bar,
   ChartConfig,
+  DrawingGroup,
+  DrawingObject,
   FootprintSettings,
   PaperTrade,
   RightTab,
@@ -43,6 +46,15 @@ interface RightDockProps {
   onUpdateFootprintSettings?: (partial: Partial<FootprintSettings>) => void;
   onDeleteDrawing: (drawIdx: number) => void;
   onEditDrawingText: (drawIdx: number, newText: string) => void;
+  selectedDrawingIds?: number[];
+  onSelectDrawing?: (id: number, additive?: boolean) => void;
+  onUpdateDrawingById?: (id: number, patch: Partial<DrawingObject>) => void;
+  onDeleteDrawingById?: (id: number) => void;
+  onAddGroup?: (name: string) => void;
+  onUpdateGroup?: (id: string, patch: Partial<DrawingGroup>) => void;
+  onDeleteGroup?: (id: string) => void;
+  onToggleIndicator?: (uid: string) => void;
+  onRemoveIndicator?: (uid: string) => void;
   onAddPaperTrade: (side: 'LONG' | 'SHORT', qty: number, note: string) => void;
   onClosePaperTrade: (idx: number) => void;
   onUpdateJournal: (text: string) => void;
@@ -63,6 +75,15 @@ export const RightDock: React.FC<RightDockProps> = ({
   onUpdateFootprintSettings,
   onDeleteDrawing,
   onEditDrawingText,
+  selectedDrawingIds = [],
+  onSelectDrawing,
+  onUpdateDrawingById,
+  onDeleteDrawingById,
+  onAddGroup,
+  onUpdateGroup,
+  onDeleteGroup,
+  onToggleIndicator,
+  onRemoveIndicator,
   onAddPaperTrade,
   onClosePaperTrade,
   onUpdateJournal,
@@ -1259,80 +1280,102 @@ export const RightDock: React.FC<RightDockProps> = ({
           </div>
         </div>
 
-        <div className="p-card">
-          <div className="p-title">
-            <span>Object Tree ({chart.drawings.length})</span>
-          </div>
-          {chart.drawings.length ? (
-            chart.drawings.map((d, i) => (
-              <div
-                key={d.id}
-                style={{
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  alignItems: 'center',
-                  padding: '3px 0',
-                  borderBottom: '1px solid rgba(31,38,48,.5)',
-                  fontSize: 10.5,
-                  gap: 4,
-                }}
-              >
-                {editingDrawIdx === i ? (
-                  <>
-                    <input
-                      value={editDrawText}
-                      onChange={(e) => setEditDrawText(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') {
+        {onSelectDrawing &&
+        onUpdateDrawingById &&
+        onDeleteDrawingById &&
+        onAddGroup &&
+        onUpdateGroup &&
+        onDeleteGroup &&
+        onToggleIndicator &&
+        onRemoveIndicator ? (
+          <ObjectTreePanel
+            chart={chart}
+            selectedDrawingIds={selectedDrawingIds}
+            onSelectDrawing={onSelectDrawing}
+            onUpdateDrawing={onUpdateDrawingById}
+            onDeleteDrawing={onDeleteDrawingById}
+            onAddGroup={onAddGroup}
+            onUpdateGroup={onUpdateGroup}
+            onDeleteGroup={onDeleteGroup}
+            onToggleIndicator={onToggleIndicator}
+            onRemoveIndicator={onRemoveIndicator}
+          />
+        ) : (
+          <div className="p-card">
+            <div className="p-title">
+              <span>Object Tree ({chart.drawings.length})</span>
+            </div>
+            {chart.drawings.length ? (
+              chart.drawings.map((d, i) => (
+                <div
+                  key={d.id}
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    padding: '3px 0',
+                    borderBottom: '1px solid rgba(31,38,48,.5)',
+                    fontSize: 10.5,
+                    gap: 4,
+                  }}
+                >
+                  {editingDrawIdx === i ? (
+                    <>
+                      <input
+                        value={editDrawText}
+                        onChange={(e) => setEditDrawText(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            onEditDrawingText(i, editDrawText.trim() || 'Note');
+                            setEditingDrawIdx(null);
+                          }
+                        }}
+                        style={{ flex: 1, padding: '2px 5px', fontSize: 10 }}
+                        autoFocus
+                      />
+                      <button
+                        className="active"
+                        style={{ padding: '1px 6px', fontSize: 9.5 }}
+                        onClick={() => {
                           onEditDrawingText(i, editDrawText.trim() || 'Note');
                           setEditingDrawIdx(null);
-                        }
-                      }}
-                      style={{ flex: 1, padding: '2px 5px', fontSize: 10 }}
-                      autoFocus
-                    />
-                    <button
-                      className="active"
-                      style={{ padding: '1px 6px', fontSize: 9.5 }}
-                      onClick={() => {
-                        onEditDrawingText(i, editDrawText.trim() || 'Note');
-                        setEditingDrawIdx(null);
-                      }}
-                    >
-                      Save
-                    </button>
-                  </>
-                ) : (
-                  <>
-                    <span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                      {d.tool === 'text' ? `“${d.text}”` : `${d.tool.toUpperCase()} @ ${fmtPx(d.p1, chart.symbol)}`}
-                    </span>
-                    <span style={{ display: 'flex', gap: 3 }}>
-                      {d.tool === 'text' && (
-                        <button
-                          onClick={() => {
-                            setEditingDrawIdx(i);
-                            setEditDrawText(d.text || '');
-                          }}
-                          style={{ padding: '1px 4px' }}
-                        >
-                          ✎
-                        </button>
-                      )}
-                      <button onClick={() => onDeleteDrawing(i)} style={{ padding: '1px 4px', color: 'var(--bear)' }}>
-                        ✕
+                        }}
+                      >
+                        Save
                       </button>
-                    </span>
-                  </>
-                )}
+                    </>
+                  ) : (
+                    <>
+                      <span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        {d.tool === 'text' ? `“${d.text}”` : `${d.tool.toUpperCase()} @ ${fmtPx(d.p1, chart.symbol)}`}
+                      </span>
+                      <span style={{ display: 'flex', gap: 3 }}>
+                        {d.tool === 'text' && (
+                          <button
+                            onClick={() => {
+                              setEditingDrawIdx(i);
+                              setEditDrawText(d.text || '');
+                            }}
+                            style={{ padding: '1px 4px' }}
+                          >
+                            ✎
+                          </button>
+                        )}
+                        <button onClick={() => onDeleteDrawing(i)} style={{ padding: '1px 4px', color: 'var(--bear)' }}>
+                          ✕
+                        </button>
+                      </span>
+                    </>
+                  )}
+                </div>
+              ))
+            ) : (
+              <div className="muted" style={{ fontSize: 10.5 }}>
+                No drawings on this chart.
               </div>
-            ))
-          ) : (
-            <div className="muted" style={{ fontSize: 10.5 }}>
-              No drawings on this chart.
-            </div>
-          )}
-        </div>
+            )}
+          </div>
+        )}
       </>
     );
   };
