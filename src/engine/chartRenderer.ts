@@ -69,6 +69,34 @@ export interface SnapIndicatorState {
   interpolated?: boolean;
 }
 
+export interface ChartAlertLineOverlay {
+  alertId: string;
+  name: string;
+  price: number;
+  direction: 'above' | 'below' | 'neutral';
+  status: 'active' | 'paused' | 'triggered';
+  summary: string;
+}
+
+export interface ChartAlertMarkerOverlay {
+  alertId: string;
+  eventId: string;
+  name: string;
+  timeMs: number;
+  price: number | null;
+  priority: 'low' | 'medium' | 'high' | 'critical';
+  summary: string;
+}
+
+export interface AlertOverlayHitbox {
+  alertId: string;
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  tooltip: string;
+}
+
 export interface ChartRenderResult {
   ohlcBar: Bar | null;
   lastBar?: Bar | null;
@@ -78,6 +106,7 @@ export interface ChartRenderResult {
   transformedLabel?: string | null;
   timezoneLabel?: string;
   crosshairTs?: number | null;
+  alertHitboxes?: AlertOverlayHitbox[];
 }
 
 function nowPerfMs(): number {
@@ -129,6 +158,8 @@ export function renderChartCanvas(
     hiddenGroupIds?: Set<string>;
     snapIndicator?: SnapIndicatorState | null;
     orderBook?: LiveOrderBookState | null;
+    alertLines?: ChartAlertLineOverlay[];
+    alertMarkers?: ChartAlertMarkerOverlay[];
   }
 ): ChartRenderResult {
   const renderStartMs = nowPerfMs();
@@ -1432,6 +1463,102 @@ export function renderChartCanvas(
     ctx.fillText(formatScaleVal(lastB.c), plotW + 5, lastY + 3.5);
   }
 
+  // Batch 7 Alert Overlay Layer (horizontal price thresholds + triggered historical markers, separate from drawings)
+  const alertHitboxes: AlertOverlayHitbox[] = [];
+  if (options.alertLines && options.alertLines.length > 0) {
+    options.alertLines.forEach((al) => {
+      if (!Number.isFinite(al.price) || al.price <= 0) return;
+      const ay = yToPx(al.price);
+      if (ay < -12 || ay > mainH + 12) return;
+      const isPaused = al.status === 'paused';
+      const strokeCol =
+        isPaused
+          ? 'rgba(148, 163, 184, 0.55)'
+          : al.direction === 'above'
+            ? '#2EC4B6'
+            : al.direction === 'below'
+              ? '#E05A5A'
+              : '#E2A856';
+
+      ctx.save();
+      ctx.strokeStyle = strokeCol;
+      ctx.lineWidth = isPaused ? 1 : 1.3;
+      ctx.setLineDash(isPaused ? [2, 4] : [6, 4]);
+      ctx.beginPath();
+      ctx.moveTo(0, ay);
+      ctx.lineTo(plotW, ay);
+      ctx.stroke();
+
+      const shortName = al.name.length > 18 ? `${al.name.slice(0, 17)}…` : al.name;
+      const tagText = `${isPaused ? '⏸' : '🔔'} ${shortName} · ${formatScaleVal(al.price)}`;
+      ctx.setLineDash([]);
+      ctx.font = '600 9px JetBrains Mono, monospace';
+      const tw = ctx.measureText(tagText).width + 12;
+      const bx = Math.max(4, plotW - tw - 8);
+      const by = Math.max(4, Math.min(mainH - 20, ay - 9));
+      ctx.fillStyle = isPaused ? 'rgba(15, 23, 42, 0.92)' : 'rgba(9, 14, 27, 0.94)';
+      ctx.strokeStyle = strokeCol;
+      ctx.lineWidth = 1;
+      ctx.fillRect(bx, by, tw, 17);
+      ctx.strokeRect(bx, by, tw, 17);
+      ctx.fillStyle = isPaused ? '#94A3B8' : '#E2E8F0';
+      ctx.textAlign = 'left';
+      ctx.fillText(tagText, bx + 6, by + 11.5);
+      ctx.restore();
+
+      alertHitboxes.push({
+        alertId: al.alertId,
+        x1: bx,
+        y1: by,
+        x2: bx + tw,
+        y2: by + 17,
+        tooltip: `${al.name} (${al.status.toUpperCase()}) · ${al.summary}`,
+      });
+    });
+  }
+
+  if (options.alertMarkers && options.alertMarkers.length > 0 && bars.length > 0) {
+    const minVisibleTs = slice[0]?.t ?? 0;
+    const maxVisibleTs = (slice[slice.length - 1]?.t ?? 0) + stepMs;
+    options.alertMarkers.forEach((am) => {
+      if (am.timeMs < minVisibleTs - stepMs || am.timeMs > maxVisibleTs + stepMs) return;
+      const match = findNearestBarIndexByTimestamp(bars, am.timeMs, stepMs * 1.5);
+      if (!match || match.index < startIdx || match.index >= endIdx) return;
+      const cx = iToX(match.index - startIdx);
+      const refPrice = am.price != null && Number.isFinite(am.price) ? am.price : match.bar.h;
+      const cy = Math.max(12, Math.min(mainH - 12, yToPx(refPrice) - 10));
+      const badgeCol =
+        am.priority === 'critical'
+          ? '#F87171'
+          : am.priority === 'high'
+            ? '#FBBF24'
+            : '#38BDF8';
+
+      ctx.save();
+      ctx.fillStyle = badgeCol;
+      ctx.strokeStyle = '#090E1B';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(cx, cy - 6);
+      ctx.lineTo(cx + 6, cy);
+      ctx.lineTo(cx, cy + 6);
+      ctx.lineTo(cx - 6, cy);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+
+      alertHitboxes.push({
+        alertId: am.alertId,
+        x1: cx - 8,
+        y1: cy - 8,
+        x2: cx + 8,
+        y2: cy + 8,
+        tooltip: `Triggered: ${am.name} · ${am.summary}`,
+      });
+    });
+  }
+
   // Multi-Pane Sub-Indicators (renders all active sub-panes cleanly up to 3)
   subInds.forEach((si, paneIdx) => {
     const top = mainH + paneGap + paneIdx * (eachSubH + paneGap);
@@ -1939,5 +2066,6 @@ export function renderChartCanvas(
     transformedLabel,
     timezoneLabel,
     crosshairTs,
+    alertHitboxes,
   };
 }

@@ -863,6 +863,9 @@ export interface ProposedAction {
   rationale: string;
   guard: string;
   ticket?: string;
+  alertDraft?: import('../engine/alerts/types').InstitutionalAlert;
+  unsupportedClauses?: string[];
+  validationErrors?: string[];
 }
 
 export interface ConnectedAiModel {

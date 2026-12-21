@@ -26,6 +26,9 @@ interface TopBarProps {
   onOpenScriptStudio?: () => void;
   onOpenQuantLab?: () => void;
   onOpenScanner?: () => void;
+  onOpenNotificationCentre?: () => void;
+  unreadNotificationsCount?: number;
+  notificationCentreOpen?: boolean;
   onToggleBottom: () => void;
   onToggleAi: () => void;
   onToggleRight: () => void;
@@ -56,6 +59,9 @@ export const TopBar: React.FC<TopBarProps> = ({
   onOpenScriptStudio,
   onOpenQuantLab,
   onOpenScanner,
+  onOpenNotificationCentre,
+  unreadNotificationsCount = 0,
+  notificationCentreOpen = false,
   onToggleBottom,
   onToggleAi,
   onToggleRight,
@@ -229,6 +235,32 @@ export const TopBar: React.FC<TopBarProps> = ({
         <button onClick={onOpenShortcuts} title="Keyboard Shortcuts">
           ?
         </button>
+        {onOpenNotificationCentre && (
+          <button
+            className={notificationCentreOpen ? 'active' : ''}
+            onClick={onOpenNotificationCentre}
+            title="Notification Centre & Alert Delivery Preferences"
+            style={{ position: 'relative' }}
+          >
+            <span>🔔</span>
+            {unreadNotificationsCount > 0 && (
+              <span
+                className="mono"
+                style={{
+                  background: '#EF4444',
+                  color: '#FFFFFF',
+                  fontSize: 9,
+                  fontWeight: 700,
+                  borderRadius: 8,
+                  padding: '0 4px',
+                  lineHeight: '14px',
+                }}
+              >
+                {unreadNotificationsCount > 99 ? '99+' : unreadNotificationsCount}
+              </span>
+            )}
+          </button>
+        )}
         <button className={!bottomCollapsed ? 'active' : ''} onClick={onToggleBottom} title="Toggle Bottom Dock">
           Dock
         </button>

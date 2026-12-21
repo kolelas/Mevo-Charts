@@ -1,0 +1,431 @@
+import React, { useMemo, useState } from 'react';
+import {
+  DELIVERY_PROVIDERS,
+  getBrowserNotificationPermission,
+  playTestAlertChime,
+  requestBrowserNotificationPermission,
+  type AlertNotification,
+  type AlertPriority,
+  type NotificationPreferences,
+} from '../../engine/alerts';
+import { fmtPx } from '../../engine/marketData';
+import type { MarketType, Timeframe } from '../../types/mevo';
+
+interface NotificationCentreProps {
+  open: boolean;
+  notifications: AlertNotification[];
+  preferences: NotificationPreferences;
+  onClose: () => void;
+  onMarkRead: (id: string, read?: boolean) => void;
+  onMarkAllRead: () => void;
+  onDismiss: (id: string) => void;
+  onClearAll: () => void;
+  onUpdatePreferences: (prefs: NotificationPreferences) => void;
+  onJumpToAlertTarget: (symbol: string, marketType: MarketType, timeframe: Timeframe, alertId: string) => void;
+}
+
+export const NotificationCentre: React.FC<NotificationCentreProps> = ({
+  open,
+  notifications,
+  preferences,
+  onClose,
+  onMarkRead,
+  onMarkAllRead,
+  onDismiss,
+  onClearAll,
+  onUpdatePreferences,
+  onJumpToAlertTarget,
+}) => {
+  const [tab, setTab] = useState<'feed' | 'prefs' | 'providers'>('feed');
+  const [search, setSearch] = useState('');
+  const [unreadOnly, setUnreadOnly] = useState(false);
+  const [prioFilter, setPrioFilter] = useState<AlertPriority | 'all'>('all');
+  const [permState, setPermState] = useState<NotificationPermission | 'unsupported'>(() =>
+    getBrowserNotificationPermission()
+  );
+
+  const visibleNotifs = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return notifications.filter((n) => {
+      if (n.dismissed) return false;
+      if (unreadOnly && n.read) return false;
+      if (prioFilter !== 'all' && n.priority !== prioFilter) return false;
+      if (q && !`${n.symbol} ${n.title} ${n.body}`.toLowerCase().includes(q)) return false;
+      return true;
+    });
+  }, [notifications, search, unreadOnly, prioFilter]);
+
+  const unreadCount = useMemo(
+    () => notifications.filter((n) => !n.read && !n.dismissed).length,
+    [notifications]
+  );
+
+  if (!open) return null;
+
+  const prioColor = (p: AlertPriority) =>
+    p === 'critical'
+      ? '#EF4444'
+      : p === 'high'
+        ? '#F59E0B'
+        : p === 'medium'
+          ? '#60A5FA'
+          : '#9AA5B4';
+
+  return (
+    <div
+      className="modal-bg"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div
+        className="modal"
+        style={{
+          maxWidth: 640,
+          width: '94vw',
+          maxHeight: '84vh',
+          display: 'flex',
+          flexDirection: 'column',
+        }}
+      >
+        <div className="modal-hdr">
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <h3>Notification Centre</h3>
+            <span className="na-badge">{unreadCount} UNREAD</span>
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+            <button
+              type="button"
+              className={tab === 'feed' ? 'active' : ''}
+              onClick={() => setTab('feed')}
+              style={{ fontSize: 10.5 }}
+            >
+              Alerts ({visibleNotifs.length})
+            </button>
+            <button
+              type="button"
+              className={tab === 'prefs' ? 'active' : ''}
+              onClick={() => setTab('prefs')}
+              style={{ fontSize: 10.5 }}
+            >
+              Preferences
+            </button>
+            <button
+              type="button"
+              className={tab === 'providers' ? 'active' : ''}
+              onClick={() => setTab('providers')}
+              style={{ fontSize: 10.5 }}
+            >
+              Delivery Channels
+            </button>
+            <button type="button" onClick={onClose} style={{ marginLeft: 6 }}>
+              ✕
+            </button>
+          </div>
+        </div>
+
+        <div className="modal-body" style={{ overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 8 }}>
+          {tab === 'feed' && (
+            <>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                <input
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder="Filter by symbol or condition..."
+                  style={{ flex: 1, minWidth: 160 }}
+                />
+                <select
+                  value={prioFilter}
+                  onChange={(e) => setPrioFilter(e.target.value as AlertPriority | 'all')}
+                  style={{ fontSize: 10.5 }}
+                >
+                  <option value="all">All Priorities</option>
+                  <option value="critical">Critical</option>
+                  <option value="high">High</option>
+                  <option value="medium">Medium</option>
+                  <option value="low">Low</option>
+                </select>
+                <label style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 10.5, cursor: 'pointer' }}>
+                  <input type="checkbox" checked={unreadOnly} onChange={(e) => setUnreadOnly(e.target.checked)} />
+                  <span>Unread</span>
+                </label>
+                <button type="button" onClick={onMarkAllRead} style={{ fontSize: 10 }}>
+                  Mark All Read
+                </button>
+                <button type="button" onClick={onClearAll} style={{ fontSize: 10, color: 'var(--bear)' }}>
+                  Clear
+                </button>
+              </div>
+
+              {visibleNotifs.length === 0 ? (
+                <div className="muted" style={{ padding: '24px 8px', textAlign: 'center', fontSize: 11 }}>
+                  No notifications matching filter. Triggered alerts appear here with full execution context.
+                </div>
+              ) : (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  {visibleNotifs.map((n) => (
+                    <div
+                      key={n.id}
+                      style={{
+                        border: `1px solid ${n.read ? 'var(--border)' : 'rgba(96, 165, 250, 0.45)'}`,
+                        borderRadius: 5,
+                        padding: '8px 10px',
+                        background: n.read ? 'rgba(9, 13, 22, 0.5)' : 'rgba(37, 99, 235, 0.08)',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 4,
+                      }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+                          <span
+                            className="mono"
+                            style={{
+                              fontSize: 9,
+                              fontWeight: 700,
+                              padding: '1px 5px',
+                              borderRadius: 3,
+                              border: `1px solid ${prioColor(n.priority)}`,
+                              color: prioColor(n.priority),
+                            }}
+                          >
+                            {n.priority.toUpperCase()}
+                          </span>
+                          <strong style={{ fontSize: 11.5 }}>{n.title}</strong>
+                        </div>
+                        <span className="muted mono" style={{ fontSize: 9.5, flexShrink: 0 }}>
+                          {new Date(n.createdAtMs).toISOString().replace('T', ' ').slice(0, 19)} UTC
+                        </span>
+                      </div>
+
+                      <div style={{ fontSize: 10.5, color: 'var(--text-secondary)' }}>{n.body}</div>
+
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, marginTop: 2 }}>
+                        <div className="muted mono" style={{ fontSize: 9.5 }}>
+                          Delivered: {n.channelsDelivered.join(', ') || 'none'}
+                          {n.triggerPrice != null ? ` · Px ${fmtPx(n.triggerPrice, n.symbol)}` : ''}
+                          {n.channelsBlockedReason ? ` · Note: ${n.channelsBlockedReason}` : ''}
+                        </div>
+                        <div style={{ display: 'flex', gap: 4 }}>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onMarkRead(n.id, true);
+                              onJumpToAlertTarget(n.symbol, n.marketType, n.timeframe, n.alertId);
+                              onClose();
+                            }}
+                            style={{ fontSize: 10, color: 'var(--brass-bright)' }}
+                          >
+                            Jump to Chart
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onMarkRead(n.id, !n.read)}
+                            style={{ fontSize: 10 }}
+                          >
+                            {n.read ? 'Unread' : 'Read'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onDismiss(n.id)}
+                            style={{ fontSize: 10, color: 'var(--bear)' }}
+                          >
+                            ✕
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </>
+          )}
+
+          {tab === 'prefs' && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <div className="p-card" style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
+                <div className="mono" style={{ fontSize: 10.5, fontWeight: 700, color: 'var(--brass-bright)' }}>
+                  LOCAL NOTIFICATION CHANNELS
+                </div>
+                <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer' }}>
+                  <input
+                    type="checkbox"
+                    checked={preferences.inAppEnabled}
+                    onChange={(e) => onUpdatePreferences({ ...preferences, inAppEnabled: e.target.checked })}
+                  />
+                  <span>Enable In-App Alert Banner & Notification Centre Feed</span>
+                </label>
+
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer' }}>
+                    <input
+                      type="checkbox"
+                      checked={preferences.soundEnabled}
+                      onChange={(e) => onUpdatePreferences({ ...preferences, soundEnabled: e.target.checked })}
+                    />
+                    <span>Play WebAudio Chime on Trigger</span>
+                  </label>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                    <span className="muted" style={{ fontSize: 10 }}>Volume</span>
+                    <input
+                      type="range"
+                      min={0.05}
+                      max={1}
+                      step={0.05}
+                      value={preferences.soundVolume}
+                      onChange={(e) => onUpdatePreferences({ ...preferences, soundVolume: Number(e.target.value) })}
+                      style={{ width: 90 }}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => playTestAlertChime(preferences.soundVolume)}
+                      style={{ fontSize: 10 }}
+                    >
+                      Test Chime
+                    </button>
+                  </div>
+                </div>
+
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer' }}>
+                    <input
+                      type="checkbox"
+                      checked={preferences.desktopEnabled}
+                      onChange={(e) => onUpdatePreferences({ ...preferences, desktopEnabled: e.target.checked })}
+                    />
+                    <span>Browser Desktop Notifications (Permission: <strong className="mono">{permState}</strong>)</span>
+                  </label>
+                  {permState !== 'granted' && permState !== 'unsupported' && (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const res = await requestBrowserNotificationPermission();
+                        setPermState(res);
+                        if (res === 'granted') {
+                          onUpdatePreferences({ ...preferences, desktopEnabled: true });
+                        }
+                      }}
+                      style={{ fontSize: 10, color: 'var(--bull)' }}
+                    >
+                      Enable Desktop Permission
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <div className="p-card" style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
+                <div className="mono" style={{ fontSize: 10.5, fontWeight: 700, color: 'var(--brass-bright)' }}>
+                  QUIET HOURS & PRIORITY FILTERING
+                </div>
+                <label style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                  <span>Minimum Priority for Sound & Desktop Delivery</span>
+                  <select
+                    value={preferences.minPriority}
+                    onChange={(e) =>
+                      onUpdatePreferences({ ...preferences, minPriority: e.target.value as AlertPriority })
+                    }
+                  >
+                    <option value="low">Low (All)</option>
+                    <option value="medium">Medium & Higher</option>
+                    <option value="high">High & Critical</option>
+                    <option value="critical">Critical Only</option>
+                  </select>
+                </label>
+
+                <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer' }}>
+                  <input
+                    type="checkbox"
+                    checked={preferences.quietHoursEnabled}
+                    onChange={(e) => onUpdatePreferences({ ...preferences, quietHoursEnabled: e.target.checked })}
+                  />
+                  <span>Mute Sound & Desktop Popups During UTC Quiet Hours</span>
+                </label>
+
+                {preferences.quietHoursEnabled && (
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', paddingLeft: 20 }}>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                      <span className="muted">Start UTC Hour:</span>
+                      <input
+                        type="number"
+                        min={0}
+                        max={23}
+                        value={preferences.quietStartHourUtc}
+                        onChange={(e) =>
+                          onUpdatePreferences({ ...preferences, quietStartHourUtc: Number(e.target.value) })
+                        }
+                        style={{ width: 56 }}
+                      />
+                    </label>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                      <span className="muted">End UTC Hour:</span>
+                      <input
+                        type="number"
+                        min={0}
+                        max={23}
+                        value={preferences.quietEndHourUtc}
+                        onChange={(e) =>
+                          onUpdatePreferences({ ...preferences, quietEndHourUtc: Number(e.target.value) })
+                        }
+                        style={{ width: 56 }}
+                      />
+                    </label>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: 5, cursor: 'pointer' }}>
+                      <input
+                        type="checkbox"
+                        checked={preferences.allowCriticalInQuietHours}
+                        onChange={(e) =>
+                          onUpdatePreferences({ ...preferences, allowCriticalInQuietHours: e.target.checked })
+                        }
+                      />
+                      <span>Allow Critical Alerts in Quiet Hours</span>
+                    </label>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {tab === 'providers' && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              {DELIVERY_PROVIDERS.map((p) => (
+                <div
+                  key={p.id}
+                  style={{
+                    border: '1px solid var(--border)',
+                    borderRadius: 5,
+                    padding: '8px 10px',
+                    background: 'rgba(9, 13, 22, 0.6)',
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                    <strong>{p.label}</strong>
+                    <span
+                      className="na-badge"
+                      style={
+                        p.implemented && p.configured
+                          ? { color: 'var(--bull)', borderColor: 'rgba(46,196,182,0.4)', background: 'var(--bull-soft)' }
+                          : !p.implemented
+                            ? { color: 'var(--warn)', borderColor: 'rgba(226,168,86,0.4)' }
+                            : undefined
+                      }
+                    >
+                      {p.statusLabel}
+                    </span>
+                  </div>
+                  <div className="muted" style={{ fontSize: 10.5, marginTop: 3 }}>
+                    {p.description}
+                  </div>
+                  {p.missingRequirements.length > 0 && (
+                    <div style={{ marginTop: 4, fontSize: 10, color: '#FDE68A' }}>
+                      Missing requirements: {p.missingRequirements.join(' · ')}
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};

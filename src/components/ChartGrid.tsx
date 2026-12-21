@@ -1,9 +1,19 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  collectConditionLeafList,
+  formatConditionTree,
+  type AlertTriggerEvent,
+  type InstitutionalAlert,
+} from '../engine/alerts';
 import {
   renderChartCanvas,
+  type AlertOverlayHitbox,
+  type ChartAlertLineOverlay,
+  type ChartAlertMarkerOverlay,
   type IndicatorBadge,
   type SnapIndicatorState,
 } from '../engine/chartRenderer';
+import { loadWatchlists } from '../engine/scanner/storage';
 import {
   DEFAULT_FIB_EXTENSION_LEVELS,
   DEFAULT_FIB_RETRACEMENT_LEVELS,
@@ -79,6 +89,14 @@ interface ChartCellProps {
   onUpdateDrawingLive: (idx: number, drawingId: number, updated: DrawingObject) => void;
   onUpdateDrawingsLive?: (idx: number, updates: Array<{ id: number; drawing: DrawingObject }>) => void;
   onRequestMoreHistory: (idx: number) => void;
+  institutionalAlerts?: InstitutionalAlert[];
+  alertHistory?: AlertTriggerEvent[];
+  onEditAlert?: (alert: InstitutionalAlert) => void;
+  onQuickCreateAlertAtPrice?: (
+    chart: ChartConfig,
+    price: number,
+    mode: 'cross_above' | 'cross_below' | 'builder'
+  ) => void;
 }
 
 const ChartCell: React.FC<ChartCellProps> = ({
@@ -119,6 +137,10 @@ const ChartCell: React.FC<ChartCellProps> = ({
   onUpdateDrawingLive,
   onUpdateDrawingsLive,
   onRequestMoreHistory,
+  institutionalAlerts = [],
+  alertHistory = [],
+  onEditAlert,
+  onQuickCreateAlertAtPrice,
 }) => {
   const wrapRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -159,6 +181,9 @@ const ChartCell: React.FC<ChartCellProps> = ({
   const [tzLabel, setTzLabel] = useState('UTC');
   const lastUiSigRef = useRef<string>('');
   const drawNowRef = useRef<() => void>(() => {});
+  const alertHitboxesRef = useRef<AlertOverlayHitbox[]>([]);
+  const [hoveredAlertTip, setHoveredAlertTip] = useState<{ x: number; y: number; text: string } | null>(null);
+  const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; price: number } | null>(null);
 
   // Cancel unfinished multi-click tool if tool changes
   useEffect(() => {
@@ -214,6 +239,90 @@ const ChartCell: React.FC<ChartCellProps> = ({
     ? adapter.getLiveOrderBookState(chart.symbol, chart.marketType)
     : null;
 
+  const effMktForAlerts = adapter.getEffectiveMarket(chart.marketType);
+  const { chartAlertLines, chartAlertMarkers } = useMemo(() => {
+    const symUpper = chart.symbol.toUpperCase();
+    const watchlists = institutionalAlerts.some((a) => a.target.mode === 'watchlist')
+      ? loadWatchlists()
+      : [];
+    const lines: ChartAlertLineOverlay[] = [];
+
+    for (const al of institutionalAlerts) {
+      if (al.status !== 'active' && al.status !== 'paused') continue;
+      let appliesToChart = false;
+      if (al.target.mode === 'single') {
+        appliesToChart = al.target.symbol.toUpperCase() === symUpper && al.target.marketType === effMktForAlerts;
+      } else if (al.target.mode === 'multi_symbol') {
+        appliesToChart = Boolean(
+          al.target.symbols?.some(
+            (s) => s.symbol.toUpperCase() === symUpper && s.marketType === effMktForAlerts
+          )
+        );
+      } else if (al.target.mode === 'watchlist') {
+        const wl = watchlists.find((w) => w.id === al.target.watchlistId);
+        appliesToChart = Boolean(
+          wl?.items.some((item) => item.symbol.toUpperCase() === symUpper && item.marketType === effMktForAlerts)
+        );
+      }
+      if (!appliesToChart) continue;
+
+      const leaves = collectConditionLeafList(al.rootGroup);
+      const summary = formatConditionTree(al.rootGroup);
+      for (const leaf of leaves) {
+        if (leaf.symbol && leaf.symbol.trim() && leaf.symbol.trim().toUpperCase() !== symUpper) continue;
+        if (
+          (leaf.conditionId === 'price_above' ||
+            leaf.conditionId === 'price_below' ||
+            leaf.conditionId === 'price_cross_above' ||
+            leaf.conditionId === 'price_cross_below') &&
+          typeof leaf.threshold === 'number' &&
+          Number.isFinite(leaf.threshold)
+        ) {
+          lines.push({
+            alertId: al.id,
+            name: al.name,
+            price: leaf.threshold,
+            direction:
+              leaf.conditionId === 'price_above' || leaf.conditionId === 'price_cross_above'
+                ? 'above'
+                : 'below',
+            status: al.status,
+            summary,
+          });
+        }
+      }
+    }
+
+    const markers: ChartAlertMarkerOverlay[] = alertHistory
+      .filter((ev) => ev.symbol.toUpperCase() === symUpper && ev.marketType === effMktForAlerts)
+      .slice(0, 40)
+      .map((ev) => ({
+        alertId: ev.alertId,
+        eventId: ev.id,
+        name: ev.alertName,
+        timeMs: ev.barTimestampMs || ev.triggeredAtMs,
+        price: ev.triggerPrice,
+        priority: ev.priority,
+        summary: ev.summary,
+      }));
+
+    return { chartAlertLines: lines, chartAlertMarkers: markers };
+  }, [institutionalAlerts, alertHistory, chart.symbol, effMktForAlerts]);
+
+  useEffect(() => {
+    if (!ctxMenu) return;
+    const closeMenu = () => setCtxMenu(null);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') closeMenu();
+    };
+    window.addEventListener('mousedown', closeMenu);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('mousedown', closeMenu);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [ctxMenu]);
+
   const drawNow = () => {
     const canvas = canvasRef.current;
     const wrap = wrapRef.current;
@@ -230,8 +339,11 @@ const ChartCell: React.FC<ChartCellProps> = ({
       hiddenGroupIds,
       snapIndicator: snapIndicatorRef.current,
       orderBook: liveOrderBook,
+      alertLines: chartAlertLines,
+      alertMarkers: chartAlertMarkers,
     });
     chart.geom = chartWithTemp.geom;
+    alertHitboxesRef.current = res.alertHitboxes || [];
 
     const ob = res.ohlcBar;
     const sig = `${ob ? `${ob.t}|${ob.o}|${ob.h}|${ob.l}|${ob.c}|${ob.v}|${ob.isClosed}` : 'null'}|${
@@ -274,6 +386,8 @@ const ChartCell: React.FC<ChartCellProps> = ({
     sync,
     sharedCrosshair,
     renderNonce,
+    chartAlertLines,
+    chartAlertMarkers,
   ]);
 
   useEffect(() => {
@@ -361,6 +475,8 @@ const ChartCell: React.FC<ChartCellProps> = ({
   };
 
   const handleMouseDown = (e: React.MouseEvent<HTMLCanvasElement>) => {
+    if (e.button === 2) return;
+    setCtxMenu(null);
     onFocus(idx);
     const g = chart.geom;
     const canvas = canvasRef.current;
@@ -373,6 +489,17 @@ const ChartCell: React.FC<ChartCellProps> = ({
     if (x > g.plotW) return;
 
     if (tool === 'cursor') {
+      // 0) Check Batch 7 alert overlay tag / trigger marker hitbox click-to-edit
+      const alertHit = alertHitboxesRef.current.find(
+        (hb) => x >= hb.x1 && x <= hb.x2 && y >= hb.y1 && y <= hb.y2
+      );
+      if (alertHit && onEditAlert) {
+        const matched = institutionalAlerts.find((a) => a.id === alertHit.alertId);
+        if (matched) {
+          onEditAlert(matched);
+          return;
+        }
+      }
       // 1) Check handle hit on selected drawings first
       const selectedDrawings = chart.drawings.filter((d) => selectedDrawingIds.includes(d.id));
       const handleHit = hitTestHandle(x, y, selectedDrawings, bars, g, 9);
@@ -605,6 +732,21 @@ const ChartCell: React.FC<ChartCellProps> = ({
       });
     }
 
+    if (!dragObjRef.current && !panState.current.active && tool === 'cursor') {
+      const hitTip = alertHitboxesRef.current.find(
+        (hb) => x >= hb.x1 && x <= hb.x2 && y >= hb.y1 && y <= hb.y2
+      );
+      setHoveredAlertTip((prev) => {
+        if (!hitTip) return prev ? null : prev;
+        if (prev && prev.text === hitTip.tooltip && Math.abs(prev.x - x) < 6 && Math.abs(prev.y - y) < 6) {
+          return prev;
+        }
+        return { x, y, text: hitTip.tooltip };
+      });
+    } else if (hoveredAlertTip) {
+      setHoveredAlertTip(null);
+    }
+
     // Active drawing drag (move or handle resize)
     if (dragObjRef.current) {
       const dr = dragObjRef.current;
@@ -786,8 +928,29 @@ const ChartCell: React.FC<ChartCellProps> = ({
 
   const handleMouseLeave = () => {
     snapIndicatorRef.current = null;
+    setHoveredAlertTip(null);
     onHoverBarChange(idx, null, null);
     if (sync.crosshair) onSharedCrosshair(null);
+  };
+
+  const handleContextMenu = (e: React.MouseEvent<HTMLCanvasElement>) => {
+    if (!onQuickCreateAlertAtPrice) return;
+    const g = chart.geom;
+    const canvas = canvasRef.current;
+    if (!g || !canvas) return;
+    e.preventDefault();
+    onFocus(idx);
+    const r = canvas.getBoundingClientRect();
+    const x = e.clientX - r.left;
+    const y = e.clientY - r.top;
+    if (x > g.plotW || y > g.mainH) return;
+    const price = g.pxToY(y);
+    if (!Number.isFinite(price) || price <= 0) return;
+    setCtxMenu({
+      x: Math.min(Math.max(8, x), Math.max(8, r.width - 230)),
+      y: Math.min(Math.max(8, y), Math.max(8, r.height - 120)),
+      price,
+    });
   };
 
   const handleWheel = (e: React.WheelEvent<HTMLCanvasElement>) => {
@@ -1004,16 +1167,80 @@ const ChartCell: React.FC<ChartCellProps> = ({
         ))}
       </div>
 
-      <div className="chart-canvas-wrap" ref={wrapRef}>
+      <div className="chart-canvas-wrap relative" ref={wrapRef}>
         <canvas
           ref={canvasRef}
           onMouseDown={handleMouseDown}
           onMouseMove={handleMouseMove}
           onDoubleClick={handleDoubleClick}
           onMouseLeave={handleMouseLeave}
+          onContextMenu={handleContextMenu}
           onWheel={handleWheel}
-          style={{ cursor: tool === 'cursor' ? 'crosshair' : 'cell' }}
+          style={{
+            cursor: hoveredAlertTip
+              ? 'pointer'
+              : tool === 'cursor'
+                ? 'crosshair'
+                : 'cell',
+          }}
         />
+        {hoveredAlertTip && !ctxMenu && (
+          <div
+            className="pointer-events-none absolute z-20 rounded border border-amber-500/40 bg-[#0B1221]/95 px-2 py-1 text-[10px] text-slate-200 shadow-lg mono"
+            style={{
+              left: Math.max(8, Math.min(hoveredAlertTip.x - 140, 420)),
+              top: Math.max(8, hoveredAlertTip.y - 30),
+            }}
+          >
+            {hoveredAlertTip.text} · Click to edit
+          </div>
+        )}
+        {ctxMenu && onQuickCreateAlertAtPrice && (
+          <div
+            onMouseDown={(e) => e.stopPropagation()}
+            className="absolute z-30 w-56 rounded border border-[var(--border-strong)] bg-[var(--bg-panel)] p-1 shadow-xl text-[11px]"
+            style={{ left: ctxMenu.x, top: ctxMenu.y }}
+          >
+            <div className="px-2 py-1 text-[9.5px] font-semibold uppercase tracking-wider text-slate-400 border-b border-[var(--border)] mb-1 flex justify-between">
+              <span>{chart.symbol} Alert Level</span>
+              <span className="mono text-amber-300">
+                {fmtPx(ctxMenu.price, chart.symbol, priceDecOverride)}
+              </span>
+            </div>
+            <button
+              className="w-full text-left px-2 py-1.5 rounded hover:bg-[var(--bg-hover)] text-[var(--bull)] flex items-center justify-between"
+              onClick={() => {
+                const px = ctxMenu.price;
+                setCtxMenu(null);
+                onQuickCreateAlertAtPrice(chart, px, 'cross_above');
+              }}
+            >
+              <span>🔔 Alert Crossing Above</span>
+              <span className="mono text-[10px]">{fmtPx(ctxMenu.price, chart.symbol, priceDecOverride)}</span>
+            </button>
+            <button
+              className="w-full text-left px-2 py-1.5 rounded hover:bg-[var(--bg-hover)] text-[var(--bear)] flex items-center justify-between"
+              onClick={() => {
+                const px = ctxMenu.price;
+                setCtxMenu(null);
+                onQuickCreateAlertAtPrice(chart, px, 'cross_below');
+              }}
+            >
+              <span>🔔 Alert Crossing Below</span>
+              <span className="mono text-[10px]">{fmtPx(ctxMenu.price, chart.symbol, priceDecOverride)}</span>
+            </button>
+            <button
+              className="w-full text-left px-2 py-1.5 rounded hover:bg-[var(--bg-hover)] text-sky-300 border-t border-[var(--border)] mt-1 pt-1.5"
+              onClick={() => {
+                const px = ctxMenu.price;
+                setCtxMenu(null);
+                onQuickCreateAlertAtPrice(chart, px, 'builder');
+              }}
+            >
+              ⚙ Open Alert Builder at Level…
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );
@@ -1061,6 +1288,14 @@ interface ChartGridProps {
   onUpdateDrawingLive: (idx: number, drawingId: number, updated: DrawingObject) => void;
   onUpdateDrawingsLive?: (idx: number, updates: Array<{ id: number; drawing: DrawingObject }>) => void;
   onRequestMoreHistory: (idx: number) => void;
+  institutionalAlerts?: InstitutionalAlert[];
+  alertHistory?: AlertTriggerEvent[];
+  onEditAlert?: (alert: InstitutionalAlert) => void;
+  onQuickCreateAlertAtPrice?: (
+    chart: ChartConfig,
+    price: number,
+    mode: 'cross_above' | 'cross_below' | 'builder'
+  ) => void;
 }
 
 export const ChartGrid: React.FC<ChartGridProps> = ({
@@ -1100,6 +1335,10 @@ export const ChartGrid: React.FC<ChartGridProps> = ({
   onUpdateDrawingLive,
   onUpdateDrawingsLive,
   onRequestMoreHistory,
+  institutionalAlerts,
+  alertHistory,
+  onEditAlert,
+  onQuickCreateAlertAtPrice,
 }) => {
   const gridRef = useRef<HTMLDivElement>(null);
   const [colWidthsByCols, setColWidthsByCols] = useState<Record<number, number[]>>({
@@ -1243,6 +1482,10 @@ export const ChartGrid: React.FC<ChartGridProps> = ({
             onUpdateDrawingLive={onUpdateDrawingLive}
             onUpdateDrawingsLive={onUpdateDrawingsLive}
             onRequestMoreHistory={onRequestMoreHistory}
+            institutionalAlerts={institutionalAlerts}
+            alertHistory={alertHistory}
+            onEditAlert={onEditAlert}
+            onQuickCreateAlertAtPrice={onQuickCreateAlertAtPrice}
           />
         );
       })}

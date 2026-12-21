@@ -5,8 +5,10 @@ import { computeOrderFlowAnalytics, DEFAULT_CVD_CONFIG } from '../engine/orderfl
 import { groupPriceToTick, inferBaseTickSize } from '../engine/orderflow/footprint';
 import { buildLiquidityHeatmapMatrix } from '../engine/orderflow/liquidityCapture';
 import { runQuantAnalysis } from '../engine/quant/agents';
+import type { AlertStatus, AlertTriggerEvent, InstitutionalAlert } from '../engine/alerts';
 import { TF_MS } from '../engine/timeframes';
-import type { AlertItem, Bar, BottomTab, ChartConfig, CvdConfig } from '../types/mevo';
+import type { AlertItem, Bar, BottomTab, ChartConfig, CvdConfig, MarketType, Timeframe } from '../types/mevo';
+import { AlertWorkspace } from './alerts/AlertWorkspace';
 
 interface CalendarEvent {
   title: string;
@@ -34,9 +36,19 @@ interface BottomDockProps {
   bars: Bar[];
   adapter: MarketDataAdapter;
   alerts: AlertItem[];
+  institutionalAlerts?: InstitutionalAlert[];
+  alertHistory?: AlertTriggerEvent[];
+  alertStorageError?: string | null;
   onTabChange: (tab: BottomTab) => void;
   onCreateAlert: () => void;
   onDeleteAlert: (idx: number) => void;
+  onEditInstitutionalAlert?: (alert: InstitutionalAlert) => void;
+  onDeleteInstitutionalAlerts?: (ids: string[]) => void;
+  onBulkSetAlertStatus?: (ids: string[], status: AlertStatus) => void;
+  onImportAlerts?: (incoming: InstitutionalAlert[], mode: 'merge' | 'overwrite') => void;
+  onClearAlertHistory?: () => void;
+  onJumpToAlertTarget?: (symbol: string, marketType: MarketType, timeframe: Timeframe) => void;
+  onToast?: (msg: string) => void;
 }
 
 export const BottomDock: React.FC<BottomDockProps> = ({
@@ -47,9 +59,19 @@ export const BottomDock: React.FC<BottomDockProps> = ({
   bars,
   adapter,
   alerts,
+  institutionalAlerts,
+  alertHistory = [],
+  alertStorageError,
   onTabChange,
   onCreateAlert,
   onDeleteAlert,
+  onEditInstitutionalAlert,
+  onDeleteInstitutionalAlerts,
+  onBulkSetAlertStatus,
+  onImportAlerts,
+  onClearAlertHistory,
+  onJumpToAlertTarget,
+  onToast,
 }) => {
   const last = bars[bars.length - 1];
   const meta = adapter.getMeta(
@@ -505,6 +527,24 @@ export const BottomDock: React.FC<BottomDockProps> = ({
   };
 
   const renderAlerts = () => {
+    if (institutionalAlerts && onEditInstitutionalAlert && onDeleteInstitutionalAlerts && onBulkSetAlertStatus) {
+      return (
+        <AlertWorkspace
+          alerts={institutionalAlerts}
+          history={alertHistory}
+          storageError={alertStorageError}
+          onCreateAlert={onCreateAlert}
+          onEditAlert={onEditInstitutionalAlert}
+          onDeleteAlerts={onDeleteInstitutionalAlerts}
+          onBulkSetStatus={onBulkSetAlertStatus}
+          onImportAlerts={onImportAlerts || (() => {})}
+          onClearHistory={onClearAlertHistory || (() => {})}
+          onJumpToTarget={onJumpToAlertTarget || (() => {})}
+          onToast={onToast || (() => {})}
+        />
+      );
+    }
+
     const watchingCount = alerts.filter((a) => a.status === 'WATCHING').length;
     const triggeredCount = alerts.filter((a) => a.status === 'TRIGGERED').length;
 
@@ -849,7 +889,7 @@ export const BottomDock: React.FC<BottomDockProps> = ({
           {(
             [
               ['depth', 'Order Book Delta & Heatmap'],
-              ['alerts', `Indicator Alerts${alerts.length ? ` (${alerts.length})` : ''}`],
+              ['alerts', `Alerts (${institutionalAlerts ? institutionalAlerts.length : alerts.length})`],
               ['analytics', 'Quant Analytics'],
               ['calendar', 'Economic Calendar'],
             ] as const

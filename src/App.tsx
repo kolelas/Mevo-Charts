@@ -6,7 +6,9 @@ import { DrawingPropertiesPanel } from './components/DrawingPropertiesPanel';
 import { IndicatorModal } from './components/IndicatorModal';
 import { LeftRail } from './components/LeftRail';
 import { MevoAiDrawer } from './components/MevoAiDrawer';
-import { AlertModal, CompareModal, InsertPopover, ShortcutsModal, WorkspaceManagerModal } from './components/Modals';
+import { AlertBuilderModal } from './components/alerts/AlertBuilderModal';
+import { NotificationCentre } from './components/alerts/NotificationCentre';
+import { CompareModal, InsertPopover, ShortcutsModal, WorkspaceManagerModal } from './components/Modals';
 import { RightDock } from './components/RightDock';
 import { SettingsModal } from './components/SettingsModal';
 import { SubBar } from './components/SubBar';
@@ -15,8 +17,14 @@ import { ScriptStudioModal } from './components/ScriptStudioModal';
 import { QuantLabModal } from './components/quant/QuantLabModal';
 import { MarketScannerModal } from './components/scanner/MarketScannerModal';
 import { TopBar } from './components/TopBar';
+import {
+  AlertEngineManager,
+  createQuickPriceAlert,
+  type AlertEngineSnapshot,
+  type InstitutionalAlert,
+} from './engine/alerts';
 import { ChartHistoryManager } from './engine/drawings/history';
-import { calcRSI, calcSessionVWAP, IND_CATALOG } from './engine/indicators';
+import { IND_CATALOG } from './engine/indicators';
 import {
   DEFAULT_BINANCE_SYMBOLS,
   feedModeToMarketType,
@@ -24,6 +32,7 @@ import {
   seriesKeyOf,
   SYNTHETIC_INSTRUMENTS,
 } from './engine/marketData';
+import { loadWatchlists } from './engine/scanner/storage';
 import { evictChartPerformanceState, perfDiagnostics } from './engine/perfCache';
 import { DEFAULT_FOOTPRINT_SETTINGS } from './engine/orderflow/footprint';
 import { marketTypeToProviderId, providerIdToMarketType } from './engine/providers';
@@ -59,7 +68,6 @@ import {
 } from './engine/templates';
 import { isTimeframeSupportedOnMarket, normalizeTimeframe } from './engine/timeframes';
 import type {
-  AlertItem,
   Bar,
   BottomTab,
   ChartAppearancePrefs,
@@ -296,23 +304,25 @@ export default function App() {
     speed: 400,
   });
 
-  const [alerts, setAlerts] = useState<AlertItem[]>(() => {
-    try {
-      const saved = JSON.parse(localStorage.getItem('mevo_alerts_v2') || 'null');
-      if (Array.isArray(saved)) return saved;
-    } catch {
-      // ignore
-    }
-    return [];
-  });
+  const alertEngineRef = useRef<AlertEngineManager | null>(null);
+  if (!alertEngineRef.current) {
+    alertEngineRef.current = new AlertEngineManager();
+  }
+  const [alertSnap, setAlertSnap] = useState<AlertEngineSnapshot>(() =>
+    alertEngineRef.current!.getSnapshot()
+  );
+  const [notifCentreOpen, setNotifCentreOpen] = useState(false);
+  const [editingAlert, setEditingAlert] = useState<InstitutionalAlert | null>(null);
+  const [builderPresetPrice, setBuilderPresetPrice] = useState<number | null>(null);
 
   useEffect(() => {
-    try {
-      localStorage.setItem('mevo_alerts_v2', JSON.stringify(alerts));
-    } catch {
-      // ignore
-    }
-  }, [alerts]);
+    const mgr = alertEngineRef.current!;
+    const unsub = mgr.subscribe((snap) => setAlertSnap(snap));
+    return () => {
+      unsub();
+      mgr.dispose();
+    };
+  }, []);
 
   const [paperTrades, setPaperTrades] = useState<PaperTrade[]>([
     { id: 1, sym: 'BTCUSDT', side: 'LONG', qty: 0.25, entry: 94200, note: 'Sim breakout retest (Paper)', ts: '18:22' },
@@ -624,57 +634,20 @@ export default function App() {
     return () => window.clearInterval(timer);
   }, [replay.active, replay.playing, replay.speed, totalReplayBars, showToast]);
 
-  // Real live alert evaluator against active WebSocket bars & 24h exchange tickers
+  // Institutional Batch 7 alert evaluator (multi-symbol, multi-timeframe, causal closed-bar/intrabar, watchlist targets)
   useEffect(() => {
-    if (!alerts.some((a) => a.status === 'WATCHING')) return;
-    const effMkt = adapter.getEffectiveMarket(activeChart.marketType);
-    const activeCloses = activeBars.map((b) => b.c);
-    const activeRsi = activeCloses.length > 15 ? calcRSI(activeCloses, 14) : [];
-    const lastRsi = activeRsi[activeRsi.length - 1] ?? null;
-    const vwapRes = activeBars.length >= 2 ? calcSessionVWAP(activeBars) : null;
-    const lastBar = activeBars[activeBars.length - 1];
-    const prevBar = activeBars[activeBars.length - 2];
-
-    const triggeredNames: string[] = [];
-    setAlerts((prev) => {
-      let changed = false;
-      const next = prev.map((a) => {
-        if (a.status !== 'WATCHING') return a;
-        const isActiveSym = a.sym.toUpperCase() === activeChart.symbol.toUpperCase();
-        const livePx = isActiveSym
-          ? lastBar?.c
-          : adapter.getBars(a.sym, activeChart.tf, 60, effMkt).slice(-1)[0]?.c ??
-            adapter.getTicker24h(effMkt, a.sym)?.lastPrice;
-
-        let hit = false;
-        if (a.cond === 'Price Above' && livePx != null && livePx >= a.val) hit = true;
-        else if (a.cond === 'Price Below' && livePx != null && livePx <= a.val) hit = true;
-        else if (a.cond === 'RSI Above' && isActiveSym && lastRsi != null && lastRsi >= a.val) hit = true;
-        else if (a.cond === 'RSI Below' && isActiveSym && lastRsi != null && lastRsi <= a.val) hit = true;
-        else if (a.cond === 'VWAP Cross' && isActiveSym && vwapRes && lastBar && prevBar) {
-          const prevV = vwapRes.vwap[vwapRes.vwap.length - 2];
-          const curV = vwapRes.vwap[vwapRes.vwap.length - 1];
-          if ((prevBar.c < prevV && lastBar.c >= curV) || (prevBar.c > prevV && lastBar.c <= curV)) {
-            hit = true;
-          }
-        }
-
-        if (!hit) return a;
-        changed = true;
-        triggeredNames.push(`${a.sym} ${a.cond} ${a.val}`);
-        return {
-          ...a,
-          status: 'TRIGGERED' as const,
-          ts: new Date().toISOString().slice(11, 19),
-        };
-      });
-      return changed ? next : prev;
+    if (!alertSnap.alerts.some((a) => a.status === 'active')) return;
+    const watchlists = loadWatchlists();
+    alertEngineRef.current?.scheduleEvaluation({
+      adapter,
+      watchlists,
+      onTriggerToast: (evt) => {
+        showToast(
+          `Alert [${evt.priority.toUpperCase()}]: ${evt.alertName} (${evt.symbol} ${evt.timeframe})`
+        );
+      },
     });
-
-    if (triggeredNames.length > 0) {
-      showToast(`Alert Triggered: ${triggeredNames[0]}`);
-    }
-  }, [dataRevision, activeBars, activeChart.symbol, activeChart.tf, activeChart.marketType, adapter, alerts.length, showToast]);
+  }, [dataRevision, activeBars, feedMode, alertSnap.alerts, adapter, showToast]);
 
   // Panel resizers
   const dragModeRef = useRef<'right' | 'bottom' | null>(null);
@@ -1345,6 +1318,9 @@ export default function App() {
         setSymbolModalOpen(false);
         setIndOpen(false);
         setAlertOpen(false);
+        setNotifCentreOpen(false);
+        setEditingAlert(null);
+        setBuilderPresetPrice(null);
         setCompareOpen(false);
         setShortcutsOpen(false);
         setSettingsOpen(false);
@@ -2029,6 +2005,7 @@ export default function App() {
     activeChart.pair
   );
   const catalogSymbols = adapter.getSymbolCatalog(activeMarket).map((s) => s.symbol);
+  const availableWatchlists = useMemo(() => loadWatchlists(), [alertOpen, scannerOpen]);
 
   return (
     <div className={`mevo-app ${indOpen && aiOpen ? 'ind-with-ai' : ''}`}>
@@ -2051,6 +2028,9 @@ export default function App() {
         onOpenScriptStudio={() => handleOpenScriptStudio(undefined)}
         onOpenQuantLab={() => setQuantLabOpen(true)}
         onOpenScanner={() => setScannerOpen(true)}
+        onOpenNotificationCentre={() => setNotifCentreOpen((v) => !v)}
+        unreadNotificationsCount={alertSnap.unreadCount}
+        notificationCentreOpen={notifCentreOpen}
         onToggleReplay={() => {
           setReplay((prev) => {
             const nextActive = !prev.active;
@@ -2232,6 +2212,34 @@ export default function App() {
             onRequestMoreHistory={(idx) => {
               void handleRequestMoreHistory(idx);
             }}
+            institutionalAlerts={alertSnap.alerts}
+            alertHistory={alertSnap.history}
+            onEditAlert={(alert) => {
+              setEditingAlert(alert);
+              setBuilderPresetPrice(null);
+              setAlertOpen(true);
+            }}
+            onQuickCreateAlertAtPrice={(chartObj, price, mode) => {
+              const effMkt = adapter.getEffectiveMarket(chartObj.marketType);
+              if (mode === 'builder') {
+                setEditingAlert(null);
+                setBuilderPresetPrice(price);
+                setAlertOpen(true);
+                return;
+              }
+              const quick = createQuickPriceAlert({
+                symbol: chartObj.symbol,
+                marketType: effMkt,
+                timeframe: chartObj.tf,
+                price: Number(price.toFixed(6)),
+                direction: mode,
+                sourceOrigin: 'chart_price',
+              });
+              alertEngineRef.current?.upsertAlert(quick);
+              setBottomTab('alerts');
+              setBottomCollapsed(false);
+              showToast(`Alert created: ${quick.name}`);
+            }}
           />
 
           <div className={`mevo-replay-bar ${replay.active ? 'show' : ''}`}>
@@ -2287,10 +2295,45 @@ export default function App() {
             chart={activeChart}
             bars={activeBars}
             adapter={adapter}
-            alerts={alerts}
+            alerts={[]}
+            institutionalAlerts={alertSnap.alerts}
+            alertHistory={alertSnap.history}
+            alertStorageError={alertSnap.lastStorageError}
             onTabChange={setBottomTab}
-            onCreateAlert={() => setAlertOpen(true)}
-            onDeleteAlert={(idx) => setAlerts((prev) => prev.filter((_, i) => i !== idx))}
+            onCreateAlert={() => {
+              setEditingAlert(null);
+              setBuilderPresetPrice(activeBars[activeBars.length - 1]?.c ?? null);
+              setAlertOpen(true);
+            }}
+            onDeleteAlert={() => {}}
+            onEditInstitutionalAlert={(alert) => {
+              setEditingAlert(alert);
+              setBuilderPresetPrice(null);
+              setAlertOpen(true);
+            }}
+            onDeleteInstitutionalAlerts={(ids) => {
+              alertEngineRef.current?.deleteAlerts(ids);
+              showToast(`Deleted ${ids.length} alert${ids.length === 1 ? '' : 's'}`);
+            }}
+            onBulkSetAlertStatus={(ids, status) => {
+              alertEngineRef.current?.bulkSetStatus(ids, status);
+              showToast(`Updated ${ids.length} alert${ids.length === 1 ? '' : 's'} → ${status.toUpperCase()}`);
+            }}
+            onImportAlerts={(incoming, mode) => {
+              alertEngineRef.current?.importAlerts(incoming, mode);
+            }}
+            onClearAlertHistory={() => {
+              alertEngineRef.current?.clearHistory();
+              showToast('Cleared alert trigger history');
+            }}
+            onJumpToAlertTarget={(sym, mkt, tf) => {
+              handleSymbolChange(sym, mkt);
+              if (tf && isTimeframeSupportedOnMarket(tf, mkt)) {
+                handleTfChange(tf);
+              }
+              showToast(`Focused ${sym} (${tf})`);
+            }}
+            onToast={showToast}
           />
         </div>
 
@@ -2428,19 +2471,34 @@ export default function App() {
             showToast(`Focused ${sym}`);
           }}
           onApproveAlert={(sym, price) => {
-            setAlerts((prev) => [
-              {
-                id: Date.now(),
-                sym,
-                cond: 'Price Above',
-                val: price,
-                status: 'WATCHING',
-                note: 'Approved via MEVO AI',
-                ts: new Date().toISOString().slice(11, 19),
-              },
-              ...prev,
-            ]);
-            showToast('Simulated action completed (no live broker order)');
+            const quick = createQuickPriceAlert({
+              symbol: sym,
+              marketType: activeMarket,
+              timeframe: activeChart.tf,
+              price,
+              direction: 'above',
+              note: 'Approved via MEVO AI',
+              sourceOrigin: 'ai_draft',
+            });
+            alertEngineRef.current?.upsertAlert(quick);
+            setBottomTab('alerts');
+            setBottomCollapsed(false);
+            showToast(`Activated alert "${quick.name}" (no live broker order)`);
+          }}
+          onApproveStructuredAlert={(draft) => {
+            alertEngineRef.current?.upsertAlert({
+              ...draft,
+              status: 'active',
+              updatedAtMs: Date.now(),
+            });
+            setBottomTab('alerts');
+            setBottomCollapsed(false);
+            showToast(`Activated AI alert "${draft.name}" (no live broker order)`);
+          }}
+          onOpenAlertBuilderDraft={(draft) => {
+            setEditingAlert(draft);
+            setBuilderPresetPrice(null);
+            setAlertOpen(true);
           }}
           onToast={showToast}
           onOpenScriptStudio={handleOpenScriptStudio}
@@ -2626,28 +2684,64 @@ export default function App() {
         onToast={showToast}
       />
 
-      <AlertModal
+      <AlertBuilderModal
         open={alertOpen}
+        initialAlert={editingAlert}
         defaultSymbol={activeChart.symbol}
-        defaultPrice={activeBars[activeBars.length - 1]?.c ?? null}
+        defaultMarket={activeMarket}
+        defaultTimeframe={activeChart.tf}
+        defaultPrice={builderPresetPrice ?? activeBars[activeBars.length - 1]?.c ?? null}
         catalogSymbols={catalogSymbols}
-        onClose={() => setAlertOpen(false)}
-        onSave={(sym, cond, val, note) => {
-          setAlerts((prev) => [
-            {
-              id: Date.now(),
-              sym,
-              cond,
-              val,
-              status: 'WATCHING',
-              note,
-              ts: new Date().toISOString().slice(11, 19),
-            },
-            ...prev,
-          ]);
+        watchlists={availableWatchlists}
+        onClose={() => {
+          setAlertOpen(false);
+          setEditingAlert(null);
+          setBuilderPresetPrice(null);
+        }}
+        onSave={(savedAlert) => {
+          alertEngineRef.current?.upsertAlert(savedAlert);
+          setAlertOpen(false);
+          setEditingAlert(null);
+          setBuilderPresetPrice(null);
           setBottomTab('alerts');
           setBottomCollapsed(false);
-          showToast('Alert created');
+          showToast(editingAlert ? `Updated alert "${savedAlert.name}"` : `Created alert "${savedAlert.name}"`);
+        }}
+      />
+
+      <NotificationCentre
+        open={notifCentreOpen}
+        notifications={alertSnap.notifications}
+        preferences={alertSnap.preferences}
+        onClose={() => setNotifCentreOpen(false)}
+        onMarkRead={(id, read) => alertEngineRef.current?.markNotificationRead(id, read)}
+        onMarkAllRead={() => {
+          alertEngineRef.current?.markAllNotificationsRead();
+          showToast('Marked all notifications as read');
+        }}
+        onDismiss={(id) => alertEngineRef.current?.dismissNotification(id)}
+        onClearAll={() => {
+          alertEngineRef.current?.clearNotifications();
+          showToast('Cleared notification inbox');
+        }}
+        onUpdatePreferences={(prefs) => {
+          alertEngineRef.current?.updatePreferences(prefs);
+          showToast('Updated notification preferences');
+        }}
+        onJumpToAlertTarget={(sym, mkt, tf, alertId) => {
+          handleSymbolChange(sym, mkt);
+          if (tf && isTimeframeSupportedOnMarket(tf, mkt)) {
+            handleTfChange(tf);
+          }
+          setNotifCentreOpen(false);
+          setBottomTab('alerts');
+          setBottomCollapsed(false);
+          const found = alertSnap.alerts.find((a) => a.id === alertId);
+          if (found) {
+            showToast(`Focused ${sym} (${tf}) · Alert: ${found.name}`);
+          } else {
+            showToast(`Focused ${sym} (${tf})`);
+          }
         }}
       />
 

@@ -7,6 +7,7 @@ import {
   INSTRUMENTS,
   MarketDataAdapter,
 } from '../engine/marketData';
+import { buildAlertDraftProposalFromPrompt, type InstitutionalAlert } from '../engine/alerts';
 import { runQuantAnalysis } from '../engine/quant/agents';
 import type {
   AiAttachment,
@@ -32,6 +33,8 @@ interface MevoAiDrawerProps {
   onRestore: () => void;
   onJumpSymbol: (sym: string) => void;
   onApproveAlert: (sym: string, price: number) => void;
+  onApproveStructuredAlert?: (alert: InstitutionalAlert) => void;
+  onOpenAlertBuilderDraft?: (alert: InstitutionalAlert) => void;
   onToast: (msg: string) => void;
   onOpenScriptStudio?: (scriptSource?: string) => void;
 }
@@ -215,6 +218,8 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
   onRestore,
   onJumpSymbol,
   onApproveAlert,
+  onApproveStructuredAlert,
+  onOpenAlertBuilderDraft,
   onToast,
   onOpenScriptStudio,
 }) => {
@@ -466,19 +471,42 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
 
     const targetConvId = activeConv.id;
     const ts = new Date().toISOString().slice(11, 16);
-    const wantsAction = /alert|notify|propose|watch/i.test(q) && bars.length > 0;
+    const wantsAction = /alert|notify|propose|watch|when|cross|rsi|vwap|bos|choch|sweep/i.test(q);
     const lb = bars[bars.length - 1];
     const dec = inferDecimalsFromSymbol(chart.symbol);
-    const proposedAction = wantsAction
+    const aiDraft = wantsAction
+      ? buildAlertDraftProposalFromPrompt({
+          text: q,
+          defaultSymbol: chart.symbol,
+          defaultMarket: adapter.getEffectiveMarket(chart.marketType),
+          defaultTimeframe: chart.tf,
+          lastPrice: lb?.c ?? null,
+          knownSymbols: INSTRUMENTS.map((i) => i.symbol),
+        })
+      : null;
+
+    const proposedAction = aiDraft
       ? {
           type: 'alert' as const,
-          title: `Create Price Alert · ${chart.symbol}`,
+          title: aiDraft.title,
           status: 'Pending Approval' as const,
-          price: Number((lb.c * 1.005).toFixed(dec)),
-          rationale: `Set a watch level +0.5% above last observed close (${fmtPx(lb.c, chart.symbol)}).`,
-          guard: 'Local terminal mutation only',
+          price: lb ? Number((lb.c).toFixed(dec)) : 0,
+          rationale: aiDraft.rationale,
+          guard: 'Confirmation-gated notification rule only (no auto-trading)',
+          alertDraft: aiDraft.alert,
+          unsupportedClauses: aiDraft.unsupportedClauses,
+          validationErrors: aiDraft.validation.errors,
         }
-      : null;
+      : wantsAction && bars.length > 0 && lb
+        ? {
+            type: 'alert' as const,
+            title: `Create Price Alert · ${chart.symbol}`,
+            status: 'Pending Approval' as const,
+            price: Number((lb.c * 1.005).toFixed(dec)),
+            rationale: `Set a watch level +0.5% above last observed close (${fmtPx(lb.c, chart.symbol)}).`,
+            guard: 'Local terminal mutation only',
+          }
+        : null;
 
     const currentAttachment = attachment;
     const priorHistory = activeConv.messages
@@ -609,11 +637,38 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
                   status: 'error',
                 }));
               } else if (evt.type === 'done') {
-                updateAssistantMsg((m) => ({
-                  ...m,
-                  streaming: false,
-                  toolUsed: null,
-                }));
+                updateAssistantMsg((m) => {
+                  let nextAction = m.proposedAction;
+                  if (m.text.includes('```mevo-alert')) {
+                    const parsed = buildAlertDraftProposalFromPrompt({
+                      text: m.text,
+                      defaultSymbol: chart.symbol,
+                      defaultMarket: adapter.getEffectiveMarket(chart.marketType),
+                      defaultTimeframe: chart.tf,
+                      lastPrice: lb?.c ?? null,
+                      knownSymbols: INSTRUMENTS.map((i) => i.symbol),
+                    });
+                    if (parsed) {
+                      nextAction = {
+                        type: 'alert',
+                        title: parsed.title,
+                        status: 'Pending Approval',
+                        price: lb ? Number(lb.c.toFixed(dec)) : 0,
+                        rationale: parsed.rationale,
+                        guard: 'Confirmation-gated notification rule only (no auto-trading)',
+                        alertDraft: parsed.alert,
+                        unsupportedClauses: parsed.unsupportedClauses,
+                        validationErrors: parsed.validation.errors,
+                      };
+                    }
+                  }
+                  return {
+                    ...m,
+                    streaming: false,
+                    toolUsed: null,
+                    proposedAction: nextAction,
+                  };
+                });
               }
             } catch {
               // ignore malformed SSE chunk
@@ -1088,6 +1143,16 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
                         </span>
                       </div>
                       <div style={{ color: 'var(--text-secondary)', marginBottom: 3 }}>{act.rationale}</div>
+                      {act.unsupportedClauses && act.unsupportedClauses.length > 0 && (
+                        <div style={{ fontSize: 9.5, color: '#FDE68A', marginBottom: 3 }}>
+                          ⚠ Unsupported: {act.unsupportedClauses.join(' ')}
+                        </div>
+                      )}
+                      {act.validationErrors && act.validationErrors.length > 0 && (
+                        <div style={{ fontSize: 9.5, color: '#FCA5A5', marginBottom: 3 }}>
+                          ✕ Validation: {act.validationErrors.join(' ')}
+                        </div>
+                      )}
                       <div style={{ fontSize: 9.5, fontFamily: 'var(--font-mono)', color: 'var(--text-muted)' }}>
                         Guard: {act.guard} · brokerExecutionSent: false
                       </div>
@@ -1095,8 +1160,9 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
                         <div className="mai-action-btns">
                           <button
                             className="approve"
+                            disabled={Boolean(act.validationErrors && act.validationErrors.length > 0)}
                             onClick={() => {
-                              const ticket = 'SIM-' + Math.random().toString(36).slice(2, 7).toUpperCase();
+                              const ticket = 'ALT-' + Math.random().toString(36).slice(2, 7).toUpperCase();
                               setConversations((prev) =>
                                 prev.map((c) =>
                                   c.id === activeConv.id
@@ -1114,11 +1180,24 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
                                     : c
                                 )
                               );
-                              onApproveAlert(chart.symbol, act.price);
+                              if (act.alertDraft && onApproveStructuredAlert) {
+                                onApproveStructuredAlert(act.alertDraft);
+                              } else {
+                                onApproveAlert(chart.symbol, act.price);
+                              }
                             }}
                           >
-                            Approve &amp; Execute
+                            Confirm &amp; Activate
                           </button>
+                          {act.alertDraft && onOpenAlertBuilderDraft && (
+                            <button
+                              onClick={() => {
+                                onOpenAlertBuilderDraft(act.alertDraft!);
+                              }}
+                            >
+                              Inspect in Builder
+                            </button>
+                          )}
                           <button
                             onClick={() =>
                               setConversations((prev) =>
