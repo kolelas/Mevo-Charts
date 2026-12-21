@@ -17,7 +17,7 @@ import { scriptLibrary } from '../engine/scriptStorage';
 import { compileMevoScript, executeMevoScript } from '../engine/mevoscript/runtime';
 import { formatMevoScript, STARTER_SCRIPTS } from '../engine/mevoscript/examples';
 import { MEVO_SCRIPT_DOCS } from '../engine/mevoscript/stdlib';
-import type { CompiledScript, MevoDiagnostic, SavedScriptRecord, ScriptExecutionResult } from '../engine/mevoscript/types';
+import type { CompiledScript, SavedScriptRecord, ScriptExecutionResult } from '../engine/mevoscript/types';
 import { MevoCodeEditor } from './MevoCodeEditor';
 
 export interface ScriptStudioModalProps {
@@ -53,6 +53,7 @@ export const ScriptStudioModal: React.FC<ScriptStudioModalProps> = ({
   // Editor & Compilation State
   const [sourceCode, setSourceCode] = useState<string>('');
   const [isDirty, setIsDirty] = useState<boolean>(false);
+  const [isAiDraft, setIsAiDraft] = useState<boolean>(false);
   const [cursorPos, setCursorPos] = useState<{ line: number; col: number }>({ line: 1, col: 1 });
   const [compiled, setCompiled] = useState<CompiledScript | null>(null);
   const [execResult, setExecResult] = useState<ScriptExecutionResult | null>(null);
@@ -84,11 +85,13 @@ export const ScriptStudioModal: React.FC<ScriptStudioModalProps> = ({
     if (initialScriptSource) {
       setSourceCode(initialScriptSource);
       setIsDirty(true);
+      setIsAiDraft(true);
       const c = compileMevoScript(initialScriptSource);
       setCompiled(c);
       return;
     }
 
+    setIsAiDraft(false);
     const targetId = initialScriptId || activeScriptId;
     const target = all.find((s) => s.id === targetId) || all[0];
     if (target) {
@@ -147,9 +150,29 @@ export const ScriptStudioModal: React.FC<ScriptStudioModalProps> = ({
   }, [scripts, searchQuery, folderFilter]);
 
   // Actions
-  const handleSave = () => {
-    if (!currentScript) return;
-    const updated = scriptLibrary.saveScript({
+  const handleSave = (): string => {
+    if (isAiDraft || !currentScript || currentScript.isStarter) {
+      const created = scriptLibrary.createScript(
+        compiled?.name || 'Custom Indicator',
+        currentScript?.isStarter
+          ? `Forked from ${currentScript.name}`
+          : 'Custom indicator saved from MEVO Script Studio',
+        compiled?.overlay ?? false,
+        sourceCode
+      );
+      const updated = scriptLibrary.saveScript({
+        ...created,
+        inputs: paramOverrides,
+      });
+      setScripts(scriptLibrary.loadScripts());
+      setActiveScriptId(updated.id);
+      setIsAiDraft(false);
+      setIsDirty(false);
+      flashStatus(`Saved as "${updated.name}"`);
+      return updated.id;
+    }
+
+    scriptLibrary.saveScript({
       ...currentScript,
       source: sourceCode,
       inputs: paramOverrides,
@@ -159,6 +182,7 @@ export const ScriptStudioModal: React.FC<ScriptStudioModalProps> = ({
     setScripts(scriptLibrary.loadScripts());
     setIsDirty(false);
     flashStatus('Script saved successfully');
+    return currentScript.id;
   };
 
   const handleFormat = () => {
@@ -223,19 +247,19 @@ export const ScriptStudioModal: React.FC<ScriptStudioModalProps> = ({
       return;
     }
 
-    // Auto-save on apply
-    handleSave();
+    // Auto-save on apply and use the resulting ID (handles forked starter/AI drafts)
+    const savedId = handleSave();
 
-    const scriptUid = `ms_${activeScriptId}_${Date.now().toString(36).slice(2, 6)}`;
+    const scriptUid = `ms_${savedId}_${Date.now().toString(36).slice(2, 6)}`;
     const indConfig: IndicatorConfig = {
       uid: scriptUid,
-      id: `mevo_${activeScriptId}`,
+      id: `mevo_${savedId}`,
       period: Number(paramOverrides['len'] || paramOverrides['length'] || 14),
       color: compiled.plots[0]?.color || '#2EC4B6',
       width: compiled.plots[0]?.lineWidth || 1.4,
       visible: true,
       kind: 'mevo-script',
-      scriptId: activeScriptId,
+      scriptId: savedId,
       scriptName: compiled.name || currentScript?.name || 'MEVO Script',
       scriptSource: sourceCode,
       scriptLangVersion: compiled.version || '1.0',
@@ -280,7 +304,7 @@ export const ScriptStudioModal: React.FC<ScriptStudioModalProps> = ({
         setActiveScriptId(res.script.id);
         flashStatus(`Imported "${res.script.name}"`);
       } else {
-        alert(res.error || 'Failed to import script');
+        flashStatus(res.error || 'Failed to import script');
       }
     };
     reader.readAsText(file);
@@ -445,7 +469,6 @@ export const ScriptStudioModal: React.FC<ScriptStudioModalProps> = ({
             started = true;
           } else {
             if (plot.style === 'stepline') {
-              const prevX = (i - 1) * stepX + stepX * 0.5;
               ctx.lineTo(x, yToPx(plot.values[i - 1] ?? v));
             }
             ctx.lineTo(x, y);
@@ -484,70 +507,123 @@ export const ScriptStudioModal: React.FC<ScriptStudioModalProps> = ({
   // MEVO AI Script Assistant Integration
   // ============================================================
   const handleSendAiPrompt = async (presetText?: string) => {
-    const promptToSend = presetText || aiPrompt;
-    if (!promptToSend.trim() || aiLoading) return;
+    const promptToSend = (presetText || aiPrompt).trim();
+    if (!promptToSend || aiLoading) return;
 
     setAiLoading(true);
     setAiPrompt('');
     const newMessages = [...aiMessages, { role: 'user' as const, text: promptToSend }];
     setAiMessages(newMessages);
 
+    const trimmedUserPrompt =
+      promptToSend.length > 3_400 ? `${promptToSend.slice(0, 3_400)}...` : promptToSend;
+    const boundedSource =
+      sourceCode.length > 11_500 ? sourceCode.slice(0, 11_500) : sourceCode;
+    const chartContext = activeChart
+      ? `MEVO Script Studio | Symbol: ${activeChart.symbol} | Timeframe: ${activeChart.tf} | Bars Loaded: ${activeBars.length}`
+      : 'MEVO Script Studio';
+
     try {
       const res = await fetch('/api/ai/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          prompt: `You are MEVO Script AI Assistant. The user wants assistance with MEVO Script v1.0.
-Current script in editor:
-\`\`\`mevoscript
-${sourceCode}
-\`\`\`
-User request:
-${promptToSend}
+          prompt: `You are MEVO Script AI Assistant helping with MEVO Script v1.0.
+Always format generated or modified MEVO Script code blocks strictly inside \`\`\`mevoscript ... \`\`\` fences so the user can load them directly into the editor.
+The user's current editor script is attached.
 
-Always format generated or modified MEVO Script code blocks strictly inside \`\`\`mevoscript ... \`\`\` fences so the user can load them directly into the editor.`,
+User request:
+${trimmedUserPrompt}`,
+          requestedModel: 'auto',
           history: [],
-          modelId: 'models/gemini-2.5-flash',
+          chartContext,
+          attachmentText: boundedSource
+            ? `Current editor script (MEVO Script v1.0):\n\`\`\`mevoscript\n${boundedSource}\n\`\`\``
+            : '',
         }),
       });
 
-      if (!res.ok) {
-        throw new Error(`AI request failed: ${res.statusText}`);
+      if (!res.ok || !res.body) {
+        let errText = `AI request failed (HTTP ${res.status})`;
+        try {
+          const errJson = (await res.json()) as { error?: string };
+          if (errJson.error) errText = errJson.error;
+        } catch {
+          if (res.statusText) errText = `AI request failed: ${res.statusText}`;
+        }
+        throw new Error(errText);
       }
 
-      const reader = res.body?.getReader();
+      const reader = res.body.getReader();
       const decoder = new TextDecoder();
+      let buffer = '';
       let assistantText = '';
+      let streamError: string | null = null;
+      let streamDone = false;
 
-      if (reader) {
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          const chunk = decoder.decode(value, { stream: true });
-          const lines = chunk.split('\n');
-          for (const line of lines) {
-            if (line.startsWith('data: ')) {
-              const dataStr = line.slice(6).trim();
-              if (dataStr === '[DONE]') break;
-              try {
-                const parsed = JSON.parse(dataStr);
-                if (parsed.delta) {
-                  assistantText += parsed.delta;
-                  setAiMessages([...newMessages, { role: 'assistant', text: assistantText }]);
-                }
-              } catch {
-                // non-json keepalive
-              }
-            }
+      const processLine = (rawLine: string) => {
+        const line = rawLine.trim();
+        if (!line.startsWith('data:')) return;
+        const dataStr = line.slice(5).trim();
+        if (!dataStr) return;
+        try {
+          const evt = JSON.parse(dataStr) as {
+            type?: string;
+            text?: string;
+            message?: string;
+          };
+          if (evt.type === 'delta' && evt.text) {
+            assistantText += evt.text;
+            setAiMessages([...newMessages, { role: 'assistant', text: assistantText }]);
+          } else if (evt.type === 'error') {
+            streamError = evt.message || 'AI stream interrupted.';
+          } else if (evt.type === 'done') {
+            streamDone = true;
           }
+        } catch {
+          // ignore non-json keepalive or malformed event
         }
+      };
+
+      while (!streamDone) {
+        const { done, value } = await reader.read();
+        if (done) {
+          buffer += decoder.decode();
+          break;
+        }
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split('\n');
+        buffer = lines.pop() ?? '';
+        for (const line of lines) {
+          processLine(line);
+          if (streamDone) break;
+        }
+      }
+
+      if (buffer.trim() && !streamDone) {
+        processLine(buffer);
+      }
+
+      if (streamError) {
+        const finalText = assistantText
+          ? `${assistantText}\n\n**Error:** ${streamError}`
+          : `Error from AI service: ${streamError}`;
+        setAiMessages([...newMessages, { role: 'assistant', text: finalText }]);
+        return;
       }
 
       // Check if response contains a mevoscript code block
       const match = assistantText.match(/```(?:mevoscript|pine|pinescript)?\s*([\s\S]*?)```/);
       const draftScript = match ? match[1].trim() : undefined;
 
-      setAiMessages([...newMessages, { role: 'assistant', text: assistantText, draftScript }]);
+      setAiMessages([
+        ...newMessages,
+        {
+          role: 'assistant',
+          text: assistantText || 'No response text received from AI service.',
+          draftScript,
+        },
+      ]);
     } catch (err) {
       setAiMessages([
         ...newMessages,
@@ -565,6 +641,7 @@ Always format generated or modified MEVO Script code blocks strictly inside \`\`
     // Validate through compiler before loading
     const c = compileMevoScript(draft);
     setSourceCode(draft);
+    setIsAiDraft(true);
     setIsDirty(true);
     setActiveBottomTab('diagnostics');
     flashStatus(c.isValid ? 'Loaded AI draft into editor' : 'Loaded AI draft (compiler found issues to review)');

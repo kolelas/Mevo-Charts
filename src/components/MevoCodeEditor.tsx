@@ -27,13 +27,17 @@ import {
   StreamLanguage,
   foldGutter,
   bracketMatching,
-  closeBrackets,
-  closeBracketsKeymap,
   syntaxHighlighting,
   HighlightStyle,
 } from '@codemirror/language';
 import { searchKeymap } from '@codemirror/search';
-import { autocompletion, CompletionContext, CompletionResult } from '@codemirror/autocomplete';
+import {
+  autocompletion,
+  closeBrackets,
+  closeBracketsKeymap,
+  CompletionContext,
+  CompletionResult,
+} from '@codemirror/autocomplete';
 import { setDiagnostics, Diagnostic, lintGutter } from '@codemirror/lint';
 import { tags } from '@lezer/highlight';
 import { MEVO_SCRIPT_DOCS } from '../engine/mevoscript/stdlib';

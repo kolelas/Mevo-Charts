@@ -28,10 +28,11 @@ import {
   calcStoch,
   calcWMA,
 } from '../indicators';
-import { SemanticAnalyzer } from './analyzer';
+import { MAX_LOOKBACK, SemanticAnalyzer } from './analyzer';
 import { Lexer } from './lexer';
 import { Parser } from './parser';
 import {
+  calcHighest,
   calcLinreg,
   calcLowest,
   calcPivotHighSeries,
@@ -39,26 +40,16 @@ import {
   calcRMA,
   calcStdev,
   calcSupertrendSeries,
-  calcTrueRange,
   calcVWMA,
   colorWithAlpha,
   MEVO_COLORS,
 } from './stdlib';
 import type {
-  CallArgument,
   CallExprNode,
   CompiledScript,
   ExprNode,
-  IndexExprNode,
-  LiteralExprNode,
-  MemberExprNode,
   MevoDiagnostic,
-  NamedArgNode,
-  PlotStyle,
-  ProgramNode,
   ScriptExecutionResult,
-  ScriptHlineDef,
-  ScriptInputDef,
   ScriptMarkerDef,
   ScriptPlotDef,
   ScriptPlotOutput,
@@ -67,7 +58,6 @@ import type {
 
 export const MAX_STEPS = 400_000;
 export const MAX_LOOP_ITERS = 200;
-export const MAX_LOOKBACK = 500;
 
 export function hashString(str: string): string {
   let hash = 5381;
@@ -224,7 +214,24 @@ export function executeMevoScript(
 
   const markers: ScriptMarkerDef[] = [];
   const persistentVars = new Map<string, unknown>();
+  const seriesHistory = new Map<string, (number | boolean | null)[]>();
+  const crossPrev = new Map<string, [number | null, number | null]>();
   const customFunctions = new Map<string, { params: string[]; body: StmtNode }>();
+
+  const recordHistory = (name: string, val: unknown, barIdx: number) => {
+    let arr = seriesHistory.get(name);
+    if (!arr) {
+      arr = new Array(n).fill(null);
+      seriesHistory.set(name, arr);
+    }
+    if (typeof val === 'number') {
+      arr[barIdx] = Number.isFinite(val) ? val : null;
+    } else if (typeof val === 'boolean') {
+      arr[barIdx] = val;
+    } else {
+      arr[barIdx] = null;
+    }
+  };
 
   // Register user functions
   for (const s of compiled.ast.statements) {
@@ -233,7 +240,7 @@ export function executeMevoScript(
     }
   }
 
-  // Precomputed TA call cache (memoizes series by call key)
+  // Precomputed TA call cache (memoizes series by source + param signature)
   const taCache = new Map<string, unknown>();
 
   let stepCount = 0;
@@ -316,11 +323,41 @@ export function executeMevoScript(
       };
       barVars.set('math', mathObj);
 
+      barVars.set('plot', {
+        style_line: 'line',
+        style_stepline: 'stepline',
+        style_histogram: 'histogram',
+        style_columns: 'columns',
+        style_circles: 'circles',
+      });
+      barVars.set('hline', {
+        style_solid: 'solid',
+        style_dashed: 'dashed',
+        style_dotted: 'dotted',
+      });
+      barVars.set('shape', {
+        circle: 'circle',
+        square: 'square',
+        triangle_up: 'triangle_up',
+        triangle_down: 'triangle_down',
+        cross: 'cross',
+        arrow_up: 'arrow_up',
+        arrow_down: 'arrow_down',
+        diamond: 'diamond',
+      });
+      barVars.set('location', {
+        abovebar: 'abovebar',
+        belowbar: 'belowbar',
+        top: 'top',
+        bottom: 'bottom',
+        absolute: 'absolute',
+      });
+
       // Plot & Marker helper objects
       let plotCounter = 0;
 
       // Interpreter Context for this bar
-      const ctx = {
+      const ctx: RuntimeContext = {
         barIdx,
         bars,
         opens,
@@ -332,7 +369,14 @@ export function executeMevoScript(
         hl2s,
         hlc3s,
         ohlc4s,
+        deltas,
+        takerBuys,
+        takerSells,
         taCache,
+        seriesHistory,
+        crossPrev,
+        persistentVars,
+        recordHistory: (name: string, val: unknown) => recordHistory(name, val, barIdx),
         step: () => {
           stepCount++;
           if (stepCount > MAX_STEPS) {
@@ -488,7 +532,14 @@ interface RuntimeContext {
   hl2s: number[];
   hlc3s: number[];
   ohlc4s: number[];
+  deltas: number[];
+  takerBuys: number[];
+  takerSells: number[];
   taCache: Map<string, unknown>;
+  seriesHistory: Map<string, (number | boolean | null)[]>;
+  crossPrev: Map<string, [number | null, number | null]>;
+  persistentVars: Map<string, unknown>;
+  recordHistory: (name: string, val: unknown) => void;
   step: () => void;
   getHistory: (target: unknown, offset: number) => unknown;
   recordPlot: (plotId: string | undefined, val: number | null, color?: string, title?: string) => void;
@@ -517,34 +568,52 @@ function executeStatement(
 
     case 'VarDeclStmt':
       if (stmt.isPersistent) {
-        if (isFirstBar) {
+        if (!ctx.persistentVars.has(stmt.name)) {
           const initVal = evaluateExpression(stmt.init, scope, ctx, fns);
+          ctx.persistentVars.set(stmt.name, initVal);
           scope.set(stmt.name, initVal);
+        } else if (!scope.has(stmt.name)) {
+          scope.set(stmt.name, ctx.persistentVars.get(stmt.name));
         }
+        ctx.recordHistory(stmt.name, scope.get(stmt.name));
       } else {
         const val = evaluateExpression(stmt.init, scope, ctx, fns);
         scope.set(stmt.name, val);
+        ctx.recordHistory(stmt.name, val);
       }
       return null;
 
-    case 'AssignStmt':
+    case 'AssignStmt': {
       const assignVal = evaluateExpression(stmt.value, scope, ctx, fns);
       scope.set(stmt.name, assignVal);
+      if (ctx.persistentVars.has(stmt.name)) {
+        ctx.persistentVars.set(stmt.name, assignVal);
+      }
+      ctx.recordHistory(stmt.name, assignVal);
       return null;
+    }
 
-    case 'ReassignStmt':
+    case 'ReassignStmt': {
       const reassignVal = evaluateExpression(stmt.value, scope, ctx, fns);
       scope.set(stmt.name, reassignVal);
+      if (ctx.persistentVars.has(stmt.name)) {
+        ctx.persistentVars.set(stmt.name, reassignVal);
+      }
+      ctx.recordHistory(stmt.name, reassignVal);
       return null;
+    }
 
-    case 'MultiAssignStmt':
+    case 'MultiAssignStmt': {
       const tupleVal = evaluateExpression(stmt.value, scope, ctx, fns);
       if (Array.isArray(tupleVal)) {
         for (let i = 0; i < stmt.names.length; i++) {
-          scope.set(stmt.names[i], tupleVal[i] ?? null);
+          const item = tupleVal[i] ?? null;
+          scope.set(stmt.names[i], item);
+          ctx.recordHistory(stmt.names[i], item);
         }
       }
       return null;
+    }
 
     case 'FnDeclStmt':
       // Registered before execution
@@ -725,6 +794,10 @@ function getIndexableTarget(
     if (expr.name === 'hl2') return ctx.hl2s;
     if (expr.name === 'hlc3') return ctx.hlc3s;
     if (expr.name === 'ohlc4') return ctx.ohlc4s;
+    if (expr.name === 'bar_delta') return ctx.deltas;
+    if (expr.name === 'taker_buy_vol') return ctx.takerBuys;
+    if (expr.name === 'taker_sell_vol') return ctx.takerSells;
+    if (ctx.seriesHistory.has(expr.name)) return ctx.seriesHistory.get(expr.name);
     if (scope.has(expr.name)) return scope.get(expr.name);
   }
   return evaluateExpression(expr, scope, ctx, fns);
@@ -770,7 +843,26 @@ function evaluateCall(
     const cond = Boolean(evaluatedArgs[0]);
     const text = (namedArgs.text as string) || (evaluatedArgs[5] as string) || '';
     const color = (namedArgs.color as string) || (evaluatedArgs[4] as string) || '#2EC4B6';
-    ctx.recordMarker(cond, text, 'triangle_up', color, 'belowbar');
+    const rawShape = (namedArgs.style as string) || (namedArgs.shape as string) || (evaluatedArgs[2] as string) || 'triangle_up';
+    const rawLoc = (namedArgs.location as string) || (evaluatedArgs[3] as string) || 'belowbar';
+    const validShapes: ScriptMarkerDef['shape'][] = [
+      'circle',
+      'square',
+      'triangle_up',
+      'triangle_down',
+      'cross',
+      'arrow_up',
+      'arrow_down',
+      'diamond',
+    ];
+    const shape: ScriptMarkerDef['shape'] = validShapes.includes(rawShape as ScriptMarkerDef['shape'])
+      ? (rawShape as ScriptMarkerDef['shape'])
+      : 'triangle_up';
+    const pos: ScriptMarkerDef['position'] =
+      rawLoc === 'abovebar' || rawLoc === 'top' || rawLoc === 'bottom' || rawLoc === 'absolute'
+        ? rawLoc
+        : 'belowbar';
+    ctx.recordMarker(cond, text, shape, color, pos);
     return null;
   }
 
@@ -815,13 +907,78 @@ function evaluateCall(
 }
 
 /**
+ * Resolves a TA source argument AST node to either:
+ * - A precomputed built-in OHLCV/delta series (cached O(n))
+ * - A dynamically tracked user-variable series (causal prefix up to barIdx)
+ */
+function resolveTaSource(
+  argNode: CallExprNode['args'][number] | undefined,
+  fallbackKey: string,
+  fallbackArr: number[],
+  ctx: RuntimeContext
+): { key: string; isDerived: boolean; fullArr?: number[]; prefixArr?: (number | null)[] } {
+  const expr = argNode && argNode.type === 'NamedArg' ? argNode.value : argNode;
+  if (expr && expr.type === 'IdentifierExpr') {
+    switch (expr.name) {
+      case 'open': return { key: 'open', isDerived: false, fullArr: ctx.opens };
+      case 'high': return { key: 'high', isDerived: false, fullArr: ctx.highs };
+      case 'low': return { key: 'low', isDerived: false, fullArr: ctx.lows };
+      case 'close': return { key: 'close', isDerived: false, fullArr: ctx.closes };
+      case 'volume': return { key: 'volume', isDerived: false, fullArr: ctx.volumes };
+      case 'hl2': return { key: 'hl2', isDerived: false, fullArr: ctx.hl2s };
+      case 'hlc3': return { key: 'hlc3', isDerived: false, fullArr: ctx.hlc3s };
+      case 'ohlc4': return { key: 'ohlc4', isDerived: false, fullArr: ctx.ohlc4s };
+      case 'bar_delta': return { key: 'bar_delta', isDerived: false, fullArr: ctx.deltas };
+      case 'taker_buy_vol': return { key: 'taker_buy_vol', isDerived: false, fullArr: ctx.takerBuys };
+      case 'taker_sell_vol': return { key: 'taker_sell_vol', isDerived: false, fullArr: ctx.takerSells };
+      default: {
+        const hist = ctx.seriesHistory.get(expr.name);
+        if (hist) {
+          const prefix: (number | null)[] = new Array(ctx.barIdx + 1);
+          for (let k = 0; k <= ctx.barIdx; k++) {
+            const v = hist[k];
+            prefix[k] = typeof v === 'number' && Number.isFinite(v) ? v : null;
+          }
+          return { key: `var:${expr.name}`, isDerived: true, prefixArr: prefix };
+        }
+      }
+    }
+  }
+  return { key: fallbackKey, isDerived: false, fullArr: fallbackArr };
+}
+
+function calcCausalNullableSMA(prefix: (number | null)[], length: number): number | null {
+  const end = prefix.length - 1;
+  if (length < 1 || end < length - 1) return null;
+  let sum = 0;
+  for (let j = end - length + 1; j <= end; j++) {
+    const v = prefix[j];
+    if (v == null || !Number.isFinite(v)) return null;
+    sum += v;
+  }
+  return sum / length;
+}
+
+function calcCausalNullableStdev(prefix: (number | null)[], length: number): number | null {
+  const mean = calcCausalNullableSMA(prefix, length);
+  if (mean == null || length < 2) return null;
+  const end = prefix.length - 1;
+  let varSum = 0;
+  for (let j = end - length + 1; j <= end; j++) {
+    const v = prefix[j]!;
+    varSum += Math.pow(v - mean, 2);
+  }
+  return Math.sqrt(varSum / length);
+}
+
+/**
  * High-performance vector cached TA function evaluator.
- * Memoizes series results by full array signature so that calling ta.sma(close, 20)
- * evaluates in O(n) once across all bars rather than O(n^2).
+ * Memoizes built-in series results by source + parameter signature (O(n) total),
+ * and evaluates derived user-variable series causally from recorded bar history.
  */
 function evaluateTaFunction(
   name: string,
-  _call: CallExprNode,
+  call: CallExprNode,
   args: unknown[],
   named: Record<string, unknown>,
   ctx: RuntimeContext
@@ -830,45 +987,65 @@ function evaluateTaFunction(
 
   switch (name) {
     case 'ta.sma': {
-      const src = getSeriesArg(args[0], ctx.closes);
+      const srcInfo = resolveTaSource(call.args[0], 'close', ctx.closes, ctx);
       const len = Math.max(1, Math.round(Number(args[1] ?? named.length ?? 14)));
-      const cacheKey = `sma_${len}_${src === ctx.closes ? 'c' : 'other'}`;
+      if (srcInfo.isDerived && srcInfo.prefixArr) {
+        return calcCausalNullableSMA(srcInfo.prefixArr, len);
+      }
+      const cacheKey = `sma_${srcInfo.key}_${len}`;
       let series = ctx.taCache.get(cacheKey) as (number | null)[] | undefined;
       if (!series) {
-        series = calcSMA(src, len);
+        series = calcSMA(srcInfo.fullArr!, len);
         ctx.taCache.set(cacheKey, series);
       }
       return series[i];
     }
 
     case 'ta.ema': {
-      const src = getSeriesArg(args[0], ctx.closes);
+      const srcInfo = resolveTaSource(call.args[0], 'close', ctx.closes, ctx);
       const len = Math.max(1, Math.round(Number(args[1] ?? named.length ?? 20)));
-      const cacheKey = `ema_${len}_${src === ctx.closes ? 'c' : 'other'}`;
+      if (srcInfo.isDerived && srcInfo.prefixArr) {
+        const series = calcEMA(srcInfo.prefixArr, len);
+        return series[i] ?? null;
+      }
+      const cacheKey = `ema_${srcInfo.key}_${len}`;
       let series = ctx.taCache.get(cacheKey) as (number | null)[] | undefined;
       if (!series) {
-        series = calcEMA(src, len);
+        series = calcEMA(srcInfo.fullArr!, len);
         ctx.taCache.set(cacheKey, series);
       }
       return series[i];
     }
 
     case 'ta.wma': {
-      const src = getSeriesArg(args[0], ctx.closes);
+      const srcInfo = resolveTaSource(call.args[0], 'close', ctx.closes, ctx);
       const len = Math.max(1, Math.round(Number(args[1] ?? named.length ?? 21)));
-      const cacheKey = `wma_${len}`;
+      if (srcInfo.isDerived && srcInfo.prefixArr) {
+        const end = srcInfo.prefixArr.length - 1;
+        if (end < len - 1) return null;
+        let s = 0;
+        const denom = (len * (len + 1)) / 2;
+        for (let j = 0; j < len; j++) {
+          const v = srcInfo.prefixArr[end - len + 1 + j];
+          if (v == null) return null;
+          s += v * (j + 1);
+        }
+        return s / denom;
+      }
+      const cacheKey = `wma_${srcInfo.key}_${len}`;
       let series = ctx.taCache.get(cacheKey) as (number | null)[] | undefined;
       if (!series) {
-        series = calcWMA(src, len);
+        series = calcWMA(srcInfo.fullArr!, len);
         ctx.taCache.set(cacheKey, series);
       }
       return series[i];
     }
 
     case 'ta.hma': {
-      const src = getSeriesArg(args[0], ctx.closes);
+      const srcInfo = resolveTaSource(call.args[0], 'close', ctx.closes, ctx);
       const len = Math.max(2, Math.round(Number(args[1] ?? named.length ?? 16)));
-      const cacheKey = `hma_${len}`;
+      const src = srcInfo.fullArr ?? ctx.closes;
+      const cacheKey = `hma_${srcInfo.key}_${len}`;
       let series = ctx.taCache.get(cacheKey) as (number | null)[] | undefined;
       if (!series) {
         series = calcHMA(src, len);
@@ -878,50 +1055,53 @@ function evaluateTaFunction(
     }
 
     case 'ta.kama': {
-      const src = getSeriesArg(args[0], ctx.closes);
+      const srcInfo = resolveTaSource(call.args[0], 'close', ctx.closes, ctx);
       const er = Math.max(1, Math.round(Number(args[1] ?? named.length ?? 10)));
       const fast = Math.max(1, Math.round(Number(args[2] ?? 2)));
       const slow = Math.max(1, Math.round(Number(args[3] ?? 30)));
-      const cacheKey = `kama_${er}_${fast}_${slow}`;
+      const cacheKey = `kama_${srcInfo.key}_${er}_${fast}_${slow}`;
       let series = ctx.taCache.get(cacheKey) as (number | null)[] | undefined;
       if (!series) {
-        series = calcKAMA(src, er, fast, slow);
+        series = calcKAMA(srcInfo.fullArr ?? ctx.closes, er, fast, slow);
         ctx.taCache.set(cacheKey, series);
       }
       return series[i];
     }
 
     case 'ta.rma': {
-      const src = getSeriesArg(args[0], ctx.closes);
+      const srcInfo = resolveTaSource(call.args[0], 'close', ctx.closes, ctx);
       const len = Math.max(1, Math.round(Number(args[1] ?? named.length ?? 14)));
-      const cacheKey = `rma_${len}`;
+      if (srcInfo.isDerived && srcInfo.prefixArr) {
+        return calcRMA(srcInfo.prefixArr, len)[i] ?? null;
+      }
+      const cacheKey = `rma_${srcInfo.key}_${len}`;
       let series = ctx.taCache.get(cacheKey) as (number | null)[] | undefined;
       if (!series) {
-        series = calcRMA(src, len);
+        series = calcRMA(srcInfo.fullArr!, len);
         ctx.taCache.set(cacheKey, series);
       }
       return series[i];
     }
 
     case 'ta.vwma': {
-      const src = getSeriesArg(args[0], ctx.closes);
+      const srcInfo = resolveTaSource(call.args[0], 'close', ctx.closes, ctx);
       const len = Math.max(1, Math.round(Number(args[1] ?? named.length ?? 20)));
-      const cacheKey = `vwma_${len}`;
+      const cacheKey = `vwma_${srcInfo.key}_${len}`;
       let series = ctx.taCache.get(cacheKey) as (number | null)[] | undefined;
       if (!series) {
-        series = calcVWMA(src, ctx.volumes, len);
+        series = calcVWMA(srcInfo.fullArr ?? ctx.closes, ctx.volumes, len);
         ctx.taCache.set(cacheKey, series);
       }
       return series[i];
     }
 
     case 'ta.rsi': {
-      const src = getSeriesArg(args[0], ctx.closes);
+      const srcInfo = resolveTaSource(call.args[0], 'close', ctx.closes, ctx);
       const len = Math.max(1, Math.round(Number(args[1] ?? named.length ?? 14)));
-      const cacheKey = `rsi_${len}`;
+      const cacheKey = `rsi_${srcInfo.key}_${len}`;
       let series = ctx.taCache.get(cacheKey) as (number | null)[] | undefined;
       if (!series) {
-        series = calcRSI(src, len);
+        series = calcRSI(srcInfo.fullArr ?? ctx.closes, len);
         ctx.taCache.set(cacheKey, series);
       }
       return series[i];
@@ -939,13 +1119,19 @@ function evaluateTaFunction(
     }
 
     case 'ta.bb': {
-      const src = getSeriesArg(args[0], ctx.closes);
+      const srcInfo = resolveTaSource(call.args[0], 'close', ctx.closes, ctx);
       const len = Math.max(2, Math.round(Number(args[1] ?? named.length ?? 20)));
       const mult = Number(args[2] ?? named.mult ?? 2.0);
-      const cacheKey = `bb_${len}_${mult}`;
+      if (srcInfo.isDerived && srcInfo.prefixArr) {
+        const mid = calcCausalNullableSMA(srcInfo.prefixArr, len);
+        const sd = calcCausalNullableStdev(srcInfo.prefixArr, len);
+        if (mid == null || sd == null) return [null, null, null];
+        return [mid, mid + sd * mult, mid - sd * mult];
+      }
+      const cacheKey = `bb_${srcInfo.key}_${len}_${mult}`;
       let res = ctx.taCache.get(cacheKey) as ReturnType<typeof calcBB> | undefined;
       if (!res) {
-        res = calcBB(src, len, mult);
+        res = calcBB(srcInfo.fullArr!, len, mult);
         ctx.taCache.set(cacheKey, res);
       }
       return [res.mid[i], res.up[i], res.dn[i]];
@@ -963,14 +1149,26 @@ function evaluateTaFunction(
     }
 
     case 'ta.macd': {
-      const src = getSeriesArg(args[0], ctx.closes);
+      const srcInfo = resolveTaSource(call.args[0], 'close', ctx.closes, ctx);
       const fast = Math.max(1, Math.round(Number(args[1] ?? 12)));
       const slow = Math.max(1, Math.round(Number(args[2] ?? 26)));
       const signal = Math.max(1, Math.round(Number(args[3] ?? 9)));
-      const cacheKey = `macd_${fast}_${slow}_${signal}`;
+      const cacheKey = `macd_${srcInfo.key}_${fast}_${slow}_${signal}`;
       let res = ctx.taCache.get(cacheKey) as ReturnType<typeof calcMACD> | undefined;
       if (!res) {
-        res = calcMACD(src);
+        const arr = srcInfo.fullArr ?? ctx.closes;
+        if (fast === 12 && slow === 26 && signal === 9) {
+          res = calcMACD(arr);
+        } else {
+          const eFast = calcEMA(arr, fast);
+          const eSlow = calcEMA(arr, slow);
+          const macd = arr.map((_, idx) =>
+            eFast[idx] != null && eSlow[idx] != null ? eFast[idx]! - eSlow[idx]! : null
+          );
+          const sig = calcEMA(macd, signal);
+          const hist = macd.map((m, idx) => (m != null && sig[idx] != null ? m - sig[idx]! : null));
+          res = { macd, sig, hist };
+        }
         ctx.taCache.set(cacheKey, res);
       }
       return [res.macd[i], res.sig[i], res.hist[i]];
@@ -1042,108 +1240,117 @@ function evaluateTaFunction(
     }
 
     case 'ta.pivothigh': {
-      const src = getSeriesArg(args[0], ctx.highs);
+      const srcInfo = resolveTaSource(call.args[0], 'high', ctx.highs, ctx);
       const left = Math.max(1, Math.round(Number(args[1] ?? 5)));
       const right = Math.max(1, Math.round(Number(args[2] ?? 2)));
-      const cacheKey = `pivothigh_${left}_${right}`;
+      const cacheKey = `pivothigh_${srcInfo.key}_${left}_${right}`;
       let series = ctx.taCache.get(cacheKey) as (number | null)[] | undefined;
       if (!series) {
-        series = calcPivotHighSeries(src, left, right);
+        series = calcPivotHighSeries(srcInfo.fullArr ?? ctx.highs, left, right);
         ctx.taCache.set(cacheKey, series);
       }
       return series[i];
     }
 
     case 'ta.pivotlow': {
-      const src = getSeriesArg(args[0], ctx.lows);
+      const srcInfo = resolveTaSource(call.args[0], 'low', ctx.lows, ctx);
       const left = Math.max(1, Math.round(Number(args[1] ?? 5)));
       const right = Math.max(1, Math.round(Number(args[2] ?? 2)));
-      const cacheKey = `pivotlow_${left}_${right}`;
+      const cacheKey = `pivotlow_${srcInfo.key}_${left}_${right}`;
       let series = ctx.taCache.get(cacheKey) as (number | null)[] | undefined;
       if (!series) {
-        series = calcPivotLowSeries(src, left, right);
+        series = calcPivotLowSeries(srcInfo.fullArr ?? ctx.lows, left, right);
         ctx.taCache.set(cacheKey, series);
       }
       return series[i];
     }
 
     case 'ta.highest': {
-      const src = getSeriesArg(args[0], ctx.highs);
+      const srcInfo = resolveTaSource(call.args[0], 'high', ctx.highs, ctx);
       const len = Math.max(1, Math.round(Number(args[1] ?? 14)));
-      const cacheKey = `highest_${len}`;
+      if (srcInfo.isDerived && srcInfo.prefixArr) {
+        return calcHighest(srcInfo.prefixArr, len)[i] ?? null;
+      }
+      const cacheKey = `highest_${srcInfo.key}_${len}`;
       let series = ctx.taCache.get(cacheKey) as (number | null)[] | undefined;
       if (!series) {
-        series = calcHighest(src, len);
+        series = calcHighest(srcInfo.fullArr!, len);
         ctx.taCache.set(cacheKey, series);
       }
       return series[i];
     }
 
     case 'ta.lowest': {
-      const src = getSeriesArg(args[0], ctx.lows);
+      const srcInfo = resolveTaSource(call.args[0], 'low', ctx.lows, ctx);
       const len = Math.max(1, Math.round(Number(args[1] ?? 14)));
-      const cacheKey = `lowest_${len}`;
+      if (srcInfo.isDerived && srcInfo.prefixArr) {
+        return calcLowest(srcInfo.prefixArr, len)[i] ?? null;
+      }
+      const cacheKey = `lowest_${srcInfo.key}_${len}`;
       let series = ctx.taCache.get(cacheKey) as (number | null)[] | undefined;
       if (!series) {
-        series = calcLowest(src, len);
+        series = calcLowest(srcInfo.fullArr!, len);
         ctx.taCache.set(cacheKey, series);
       }
       return series[i];
     }
 
     case 'ta.stdev': {
-      const src = getSeriesArg(args[0], ctx.closes);
+      const srcInfo = resolveTaSource(call.args[0], 'close', ctx.closes, ctx);
       const len = Math.max(2, Math.round(Number(args[1] ?? 20)));
-      const cacheKey = `stdev_${len}`;
+      if (srcInfo.isDerived && srcInfo.prefixArr) {
+        return calcCausalNullableStdev(srcInfo.prefixArr, len);
+      }
+      const cacheKey = `stdev_${srcInfo.key}_${len}`;
       let series = ctx.taCache.get(cacheKey) as (number | null)[] | undefined;
       if (!series) {
-        series = calcStdev(src, len);
+        series = calcStdev(srcInfo.fullArr!, len);
         ctx.taCache.set(cacheKey, series);
       }
       return series[i];
     }
 
     case 'ta.linreg': {
-      const src = getSeriesArg(args[0], ctx.closes);
+      const srcInfo = resolveTaSource(call.args[0], 'close', ctx.closes, ctx);
       const len = Math.max(2, Math.round(Number(args[1] ?? 20)));
-      const cacheKey = `linreg_${len}`;
+      if (srcInfo.isDerived && srcInfo.prefixArr) {
+        return calcLinreg(srcInfo.prefixArr, len)[i] ?? null;
+      }
+      const cacheKey = `linreg_${srcInfo.key}_${len}`;
       let series = ctx.taCache.get(cacheKey) as (number | null)[] | undefined;
       if (!series) {
-        series = calcLinreg(src, len);
+        series = calcLinreg(srcInfo.fullArr!, len);
         ctx.taCache.set(cacheKey, series);
       }
       return series[i];
     }
 
     case 'ta.crossover': {
-      const s1 = args[0] as number | null;
-      const s2 = args[1] as number | null;
-      if (i === 0 || s1 == null || s2 == null) return false;
-      const s1Prev = ctx.getHistory(args[0], 1) as number | null;
-      const s2Prev = ctx.getHistory(args[1], 1) as number | null;
-      if (s1Prev == null || s2Prev == null) return false;
-      return s1Prev <= s2Prev && s1 > s2;
+      const s1 = typeof args[0] === 'number' && Number.isFinite(args[0]) ? args[0] : null;
+      const s2 = typeof args[1] === 'number' && Number.isFinite(args[1]) ? args[1] : null;
+      const key = `xover_${call.span.start.line}_${call.span.start.col}`;
+      const prev = ctx.crossPrev.get(key);
+      ctx.crossPrev.set(key, [s1, s2]);
+      if (i === 0 || !prev || s1 == null || s2 == null || prev[0] == null || prev[1] == null) {
+        return false;
+      }
+      return prev[0] <= prev[1] && s1 > s2;
     }
 
     case 'ta.crossunder': {
-      const s1 = args[0] as number | null;
-      const s2 = args[1] as number | null;
-      if (i === 0 || s1 == null || s2 == null) return false;
-      const s1Prev = ctx.getHistory(args[0], 1) as number | null;
-      const s2Prev = ctx.getHistory(args[1], 1) as number | null;
-      if (s1Prev == null || s2Prev == null) return false;
-      return s1Prev >= s2Prev && s1 < s2;
+      const s1 = typeof args[0] === 'number' && Number.isFinite(args[0]) ? args[0] : null;
+      const s2 = typeof args[1] === 'number' && Number.isFinite(args[1]) ? args[1] : null;
+      const key = `xunder_${call.span.start.line}_${call.span.start.col}`;
+      const prev = ctx.crossPrev.get(key);
+      ctx.crossPrev.set(key, [s1, s2]);
+      if (i === 0 || !prev || s1 == null || s2 == null || prev[0] == null || prev[1] == null) {
+        return false;
+      }
+      return prev[0] >= prev[1] && s1 < s2;
     }
   }
 
   return null;
-}
-
-function getSeriesArg(val: unknown, fallback: number[]): number[] {
-  if (Array.isArray(val) && val.length > 0 && typeof val[0] === 'number') {
-    return val as number[];
-  }
-  return fallback;
 }
 
 function getCalleeString(expr: ExprNode): string {

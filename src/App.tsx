@@ -1237,10 +1237,7 @@ export default function App() {
         onFeedModeChange={handleFeedModeChange}
         onToggleInsert={() => setInsertOpen((v) => !v)}
         onOpenIndicators={() => setIndOpen(true)}
-        onOpenScriptStudio={() => {
-          setScriptStudioInitialId(undefined);
-          setScriptStudioOpen(true);
-        }}
+        onOpenScriptStudio={() => handleOpenScriptStudio(undefined)}
         onToggleReplay={() => {
           setReplay((prev) => {
             const nextActive = !prev.active;
@@ -1589,6 +1586,7 @@ export default function App() {
             showToast('Simulated action completed (no live broker order)');
           }}
           onToast={showToast}
+          onOpenScriptStudio={handleOpenScriptStudio}
         />
       </div>
 
@@ -1699,11 +1697,7 @@ export default function App() {
           setAiMinimized(false);
           setExternalAiPrompt(`Explain the mathematical formulation, edge cases, and non-repainting validation of ${indFullName}.`);
         }}
-        onOpenScriptStudio={(scriptId) => {
-          setIndOpen(false);
-          setScriptStudioInitialId(scriptId);
-          setScriptStudioOpen(true);
-        }}
+        onOpenScriptStudio={(scriptId) => handleOpenScriptStudio(scriptId)}
         onAddCustomIndicatorConfig={(cfg) => {
           setCharts((prev) =>
             prev.map((c, i) =>
@@ -1725,6 +1719,7 @@ export default function App() {
         activeChart={activeChart}
         activeBars={activeBars}
         initialScriptId={scriptStudioInitialId}
+        initialScriptSource={scriptStudioInitialSource}
         onApplyScriptToChart={(newInd) => {
           setCharts((prev) =>
             prev.map((c, i) =>
