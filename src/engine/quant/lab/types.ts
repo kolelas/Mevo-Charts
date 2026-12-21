@@ -539,6 +539,9 @@ export interface PerformanceReport {
   riskConfigSnapshot?: RiskConfig | null;
   limitations: string[];
   datasetInfo: BacktestDatasetInfo;
+  cancelled?: boolean;
+  barsProcessed?: number;
+  barsTotal?: number;
 }
 
 export type OptimizationMethod =
@@ -704,6 +707,9 @@ export interface WalkForwardReport {
   overfitWarning: boolean;
   methodologyNote: string;
   limitations: string[];
+  cancelled?: boolean;
+  requestedFolds?: number;
+  completedFolds?: number;
 }
 
 export type MonteCarloMethod =
@@ -754,6 +760,8 @@ export interface MonteCarloReport {
   samplePaths: number[][];
   assumptions: string[];
   limitations: string[];
+  cancelled?: boolean;
+  requestedIterations?: number;
 }
 
 export interface PortfolioAllocation {
@@ -789,6 +797,9 @@ export interface PortfolioMemberResult {
   contributionPct: number;
   standaloneReturnPct?: number;
   rejectedByPortfolioRisk?: number;
+  fxStatus?: 'base' | 'aligned' | 'missing' | 'stale';
+  fxDetail?: string;
+  liveSizedTradesCount?: number;
 }
 
 export interface CorrelationEntry {
@@ -821,10 +832,15 @@ export interface PortfolioReport {
   maxMarginUtilizationPct?: number;
   portfolioRejectedCount?: number;
   portfolioRiskDecisions?: RiskDecisionRecord[];
-  fxStatus?: 'single_currency' | 'aligned' | 'mixed_nominal' | 'unavailable';
+  fxStatus?: 'single_currency' | 'aligned' | 'blocked' | 'mixed_nominal' | 'unavailable';
   fxNotes?: string[];
   currencyWarnings: string[];
   limitations: string[];
+  cancelled?: boolean;
+  combinedTotalsValid?: boolean;
+  blockedReasons?: string[];
+  fxAffectedSymbols?: string[];
+  liveDynamicSizingEnabled?: boolean;
 }
 
 export type ComparisonVerdict =

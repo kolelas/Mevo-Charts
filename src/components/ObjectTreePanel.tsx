@@ -47,6 +47,8 @@ export const ObjectTreePanel: React.FC<ObjectTreePanelProps> = ({
   const [newGroupName, setNewGroupName] = useState('');
   const [editingDrawingId, setEditingDrawingId] = useState<number | null>(null);
   const [editingName, setEditingName] = useState('');
+  const [editingGroupId, setEditingGroupId] = useState<string | null>(null);
+  const [editingGroupName, setEditingGroupName] = useState('');
 
   const groups = chart.drawingGroups || [];
   const drawings = chart.drawings || [];
@@ -60,6 +62,12 @@ export const ObjectTreePanel: React.FC<ObjectTreePanelProps> = ({
     const trimmed = editingName.trim();
     if (trimmed) onUpdateDrawing(id, { name: trimmed });
     setEditingDrawingId(null);
+  };
+
+  const commitGroupRename = (id: string) => {
+    const trimmed = editingGroupName.trim();
+    if (trimmed) onUpdateGroup(id, { name: trimmed });
+    setEditingGroupId(null);
   };
 
   const renderDrawingRow = (d: DrawingObject, indented = false) => {
@@ -174,21 +182,58 @@ export const ObjectTreePanel: React.FC<ObjectTreePanelProps> = ({
                   >
                     {g.collapsed ? <ChevronRight size={11} /> : <ChevronDown size={11} />}
                   </button>
-                  <span className="flex-1 truncate">{g.name} ({members.length})</span>
+                  {editingGroupId === g.id ? (
+                    <input
+                      autoFocus
+                      value={editingGroupName}
+                      onChange={(e) => setEditingGroupName(e.target.value)}
+                      onBlur={() => commitGroupRename(g.id)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') commitGroupRename(g.id);
+                        if (e.key === 'Escape') setEditingGroupId(null);
+                      }}
+                      className="flex-1 min-w-0 px-1 py-0 bg-black/40 border rounded text-[10px]"
+                      style={{ borderColor: 'var(--brass)' }}
+                    />
+                  ) : (
+                    <span
+                      className="flex-1 truncate cursor-text"
+                      title="Double-click to rename group"
+                      onDoubleClick={() => {
+                        setEditingGroupId(g.id);
+                        setEditingGroupName(g.name);
+                      }}
+                    >
+                      {g.name} ({members.length})
+                    </span>
+                  )}
+                  <button
+                    className="px-1 py-0.5 hover:bg-white/10 rounded text-[9px] text-[var(--text-muted)]"
+                    title="Rename group"
+                    onClick={() => {
+                      setEditingGroupId(g.id);
+                      setEditingGroupName(g.name);
+                    }}
+                  >
+                    R
+                  </button>
                   <button
                     className="p-0.5 hover:bg-white/10 rounded text-[var(--text-muted)]"
+                    title={g.visible ? 'Hide group' : 'Show group'}
                     onClick={() => onUpdateGroup(g.id, { visible: !g.visible })}
                   >
                     {g.visible ? <Eye size={11} /> : <EyeOff size={11} />}
                   </button>
                   <button
                     className={`p-0.5 hover:bg-white/10 rounded ${g.locked ? 'text-[var(--warn)]' : 'text-[var(--text-muted)]'}`}
+                    title={g.locked ? 'Unlock group' : 'Lock group'}
                     onClick={() => onUpdateGroup(g.id, { locked: !g.locked })}
                   >
                     {g.locked ? <Lock size={11} /> : <Unlock size={11} />}
                   </button>
                   <button
                     className="p-0.5 hover:bg-[var(--bear)]/20 rounded text-[var(--text-muted)] hover:text-[var(--bear)]"
+                    title="Delete group"
                     onClick={() => onDeleteGroup(g.id)}
                   >
                     <Trash2 size={11} />

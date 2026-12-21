@@ -77,6 +77,7 @@ interface ChartCellProps {
   onAddDrawing: (idx: number, d: DrawingObject, resetTool: boolean) => void;
   onBeginDrawingEdit: (idx: number) => void;
   onUpdateDrawingLive: (idx: number, drawingId: number, updated: DrawingObject) => void;
+  onUpdateDrawingsLive?: (idx: number, updates: Array<{ id: number; drawing: DrawingObject }>) => void;
   onRequestMoreHistory: (idx: number) => void;
 }
 
@@ -116,6 +117,7 @@ const ChartCell: React.FC<ChartCellProps> = ({
   onAddDrawing,
   onBeginDrawingEdit,
   onUpdateDrawingLive,
+  onUpdateDrawingsLive,
   onRequestMoreHistory,
 }) => {
   const wrapRef = useRef<HTMLDivElement>(null);
@@ -136,6 +138,9 @@ const ChartCell: React.FC<ChartCellProps> = ({
     drawingId: number;
     handleIndex: number;
     origDrawing: DrawingObject;
+    origDrawings?: Array<{ id: number; drawing: DrawingObject }>;
+    collapseToSingleIdOnNoDrag?: number | null;
+    moved: boolean;
     startBarIdx: number;
     startPrice: number;
     pushedHistory: boolean;
@@ -291,7 +296,11 @@ const ChartCell: React.FC<ChartCellProps> = ({
   useEffect(() => {
     const onWinMouseUp = () => {
       if (dragObjRef.current) {
+        const dr = dragObjRef.current;
         dragObjRef.current = null;
+        if (!dr.moved && dr.collapseToSingleIdOnNoDrag != null) {
+          onSelectDrawings(idx, [dr.collapseToSingleIdOnNoDrag]);
+        }
       }
       if (tempDrawRef.current) {
         const meta = TOOL_META_MAP[tempDrawRef.current.tool];
@@ -310,7 +319,7 @@ const ChartCell: React.FC<ChartCellProps> = ({
     };
     window.addEventListener('mouseup', onWinMouseUp);
     return () => window.removeEventListener('mouseup', onWinMouseUp);
-  }, [idx, onAddDrawing, stayInDrawMode]);
+  }, [idx, onAddDrawing, onSelectDrawings, stayInDrawMode]);
 
   const maybeTriggerLeftBackfill = (nextStartIdx: number) => {
     if (nextStartIdx <= 20 && bars.length > 0 && Date.now() - lastHistoryTriggerRef.current > 1200) {
@@ -376,6 +385,7 @@ const ChartCell: React.FC<ChartCellProps> = ({
             drawingId: target.id,
             handleIndex: handleHit.handleIndex,
             origDrawing: JSON.parse(JSON.stringify(target)),
+            moved: false,
             startBarIdx: coord.barIdx,
             startPrice: coord.price,
             pushedHistory: false,
@@ -390,20 +400,43 @@ const ChartCell: React.FC<ChartCellProps> = ({
         : [];
       const hit = pickTopDrawing(x, y, visibleDrawings, bars, g);
       if (hit) {
+        const alreadySelected = selectedDrawingIds.includes(hit.id);
         const nextSel = e.shiftKey
-          ? selectedDrawingIds.includes(hit.id)
+          ? alreadySelected
             ? selectedDrawingIds.filter((id) => id !== hit.id)
             : [...selectedDrawingIds, hit.id]
-          : [hit.id];
-        onSelectDrawings(idx, nextSel);
+          : alreadySelected
+            ? selectedDrawingIds
+            : [hit.id];
+        if (!alreadySelected || e.shiftKey) {
+          onSelectDrawings(idx, nextSel);
+        }
 
-        if (!hit.locked && !(hit.groupId && lockedGroupIds.has(hit.groupId))) {
+        const hitMovable = !hit.locked && !(hit.groupId && lockedGroupIds.has(hit.groupId));
+        if (hitMovable) {
+          const nextSelSet = new Set(nextSel);
+          const origDrawings = chart.drawings
+            .filter(
+              (d) =>
+                nextSelSet.has(d.id) &&
+                d.visible !== false &&
+                !(d.groupId && hiddenGroupIds.has(d.groupId)) &&
+                !d.locked &&
+                !(d.groupId && lockedGroupIds.has(d.groupId))
+            )
+            .map((d) => ({
+              id: d.id,
+              drawing: JSON.parse(JSON.stringify(d)) as DrawingObject,
+            }));
           const coord = pxToBarCoord(x, y, bars, g);
           dragObjRef.current = {
             mode: 'move',
             drawingId: hit.id,
             handleIndex: 0,
             origDrawing: JSON.parse(JSON.stringify(hit)),
+            origDrawings,
+            collapseToSingleIdOnNoDrag: !e.shiftKey && alreadySelected && selectedDrawingIds.length > 1 ? hit.id : null,
+            moved: false,
             startBarIdx: coord.barIdx,
             startPrice: coord.price,
             pushedHistory: false,
@@ -583,9 +616,25 @@ const ChartCell: React.FC<ChartCellProps> = ({
         const cur = pxToBarCoord(x, y, bars, g);
         const deltaBars = cur.barIdx - dr.startBarIdx;
         const deltaPrice = cur.price - dr.startPrice;
-        const updated = moveDrawingByDelta(dr.origDrawing, deltaBars, deltaPrice, bars, g);
-        onUpdateDrawingLive(idx, dr.drawingId, updated);
+        if (deltaBars !== 0 || Math.abs(deltaPrice) > 1e-12) {
+          dr.moved = true;
+        }
+        if (dr.origDrawings && dr.origDrawings.length > 1) {
+          const updates = dr.origDrawings.map(({ id, drawing }) => ({
+            id,
+            drawing: moveDrawingByDelta(drawing, deltaBars, deltaPrice, bars, g),
+          }));
+          if (onUpdateDrawingsLive) {
+            onUpdateDrawingsLive(idx, updates);
+          } else {
+            for (const u of updates) onUpdateDrawingLive(idx, u.id, u.drawing);
+          }
+        } else {
+          const updated = moveDrawingByDelta(dr.origDrawing, deltaBars, deltaPrice, bars, g);
+          onUpdateDrawingLive(idx, dr.drawingId, updated);
+        }
       } else {
+        dr.moved = true;
         const snap = getSnapped(x, y, dr.drawingId);
         if (snap) {
           const orig = dr.origDrawing;
@@ -1010,6 +1059,7 @@ interface ChartGridProps {
   onAddDrawing: (idx: number, d: DrawingObject, resetTool: boolean) => void;
   onBeginDrawingEdit: (idx: number) => void;
   onUpdateDrawingLive: (idx: number, drawingId: number, updated: DrawingObject) => void;
+  onUpdateDrawingsLive?: (idx: number, updates: Array<{ id: number; drawing: DrawingObject }>) => void;
   onRequestMoreHistory: (idx: number) => void;
 }
 
@@ -1048,10 +1098,15 @@ export const ChartGrid: React.FC<ChartGridProps> = ({
   onAddDrawing,
   onBeginDrawingEdit,
   onUpdateDrawingLive,
+  onUpdateDrawingsLive,
   onRequestMoreHistory,
 }) => {
   const gridRef = useRef<HTMLDivElement>(null);
-  const [colSplit, setColSplit] = useState<number>(50);
+  const [colWidthsByCols, setColWidthsByCols] = useState<Record<number, number[]>>({
+    2: [50, 50],
+    3: [33.333, 33.334, 33.333],
+    4: [25, 25, 25, 25],
+  });
   const [rowSplit, setRowSplit] = useState<number>(50);
 
   const visible = charts.slice(0, layout);
@@ -1061,24 +1116,38 @@ export const ChartGrid: React.FC<ChartGridProps> = ({
   const cols = maxChart ? 1 : layout === 1 ? 1 : layout === 2 ? 2 : layout === 4 ? 2 : layout === 6 ? 3 : 4;
   const rows = maxChart ? 1 : Math.ceil(layout / cols);
 
+  const activeColWidths =
+    !maxChart && cols > 1
+      ? colWidthsByCols[cols] && colWidthsByCols[cols].length === cols
+        ? colWidthsByCols[cols]
+        : Array.from({ length: cols }, () => 100 / cols)
+      : [100];
+
   const gridTemplateColumns =
-    !maxChart && cols === 2 ? `${colSplit}% ${100 - colSplit}%` : `repeat(${cols}, 1fr)`;
+    !maxChart && cols > 1
+      ? activeColWidths.map((w) => `${w.toFixed(3)}%`).join(' ')
+      : 'repeat(1, 1fr)';
   const gridTemplateRows =
     !maxChart && rows === 2 ? `${rowSplit}% ${100 - rowSplit}%` : `repeat(${rows}, 1fr)`;
 
-  const startDividerDrag = (axis: 'col' | 'row') => (e: React.MouseEvent) => {
+  const startColDividerDrag = (divIdx: number) => (e: React.MouseEvent) => {
     e.preventDefault();
     const container = gridRef.current;
     if (!container) return;
     const rect = container.getBoundingClientRect();
+    const startWidths = activeColWidths.slice();
+    const leftBase = startWidths.slice(0, divIdx).reduce((sum, w) => sum + w, 0);
+    const pairSum = startWidths[divIdx] + startWidths[divIdx + 1];
+    const minPct = Math.min(14, pairSum / 2);
+
     const onMove = (ev: MouseEvent) => {
-      if (axis === 'col') {
-        const pct = ((ev.clientX - rect.left) / Math.max(1, rect.width)) * 100;
-        setColSplit(Math.max(20, Math.min(80, pct)));
-      } else {
-        const pct = ((ev.clientY - rect.top) / Math.max(1, rect.height)) * 100;
-        setRowSplit(Math.max(20, Math.min(80, pct)));
-      }
+      const pointerPct = ((ev.clientX - rect.left) / Math.max(1, rect.width)) * 100;
+      const nextLeft = Math.max(minPct, Math.min(pairSum - minPct, pointerPct - leftBase));
+      const nextRight = pairSum - nextLeft;
+      const nextWidths = startWidths.slice();
+      nextWidths[divIdx] = nextLeft;
+      nextWidths[divIdx + 1] = nextRight;
+      setColWidthsByCols((prev) => ({ ...prev, [cols]: nextWidths }));
     };
     const onUp = () => {
       window.removeEventListener('mousemove', onMove);
@@ -1087,6 +1156,40 @@ export const ChartGrid: React.FC<ChartGridProps> = ({
     window.addEventListener('mousemove', onMove);
     window.addEventListener('mouseup', onUp);
   };
+
+  const resetColWidths = () => {
+    if (cols <= 1) return;
+    setColWidthsByCols((prev) => ({
+      ...prev,
+      [cols]: Array.from({ length: cols }, () => 100 / cols),
+    }));
+  };
+
+  const startRowDividerDrag = (e: React.MouseEvent) => {
+    e.preventDefault();
+    const container = gridRef.current;
+    if (!container) return;
+    const rect = container.getBoundingClientRect();
+    const onMove = (ev: MouseEvent) => {
+      const pct = ((ev.clientY - rect.top) / Math.max(1, rect.height)) * 100;
+      setRowSplit(Math.max(20, Math.min(80, pct)));
+    };
+    const onUp = () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+  };
+
+  const colDividerLeftPcts: number[] = [];
+  if (!maxChart && cols > 1) {
+    let acc = 0;
+    for (let i = 0; i < cols - 1; i++) {
+      acc += activeColWidths[i];
+      colDividerLeftPcts.push(acc);
+    }
+  }
 
   return (
     <div
@@ -1138,24 +1241,29 @@ export const ChartGrid: React.FC<ChartGridProps> = ({
             onAddDrawing={onAddDrawing}
             onBeginDrawingEdit={onBeginDrawingEdit}
             onUpdateDrawingLive={onUpdateDrawingLive}
+            onUpdateDrawingsLive={onUpdateDrawingsLive}
             onRequestMoreHistory={onRequestMoreHistory}
           />
         );
       })}
 
-      {/* Drag-to-resize dividers for 2-column & 2-row layouts */}
-      {!maxChart && cols === 2 && (
-        <div
-          onMouseDown={startDividerDrag('col')}
-          title="Drag to resize columns"
-          className="absolute top-0 bottom-0 z-20 w-1.5 -ml-[3px] cursor-col-resize hover:bg-[var(--brass)]/40 transition-colors"
-          style={{ left: `${colSplit}%` }}
-        />
-      )}
+      {/* Drag-to-resize dividers for 2-, 3-, and 4-column layouts & 2-row layouts */}
+      {!maxChart &&
+        colDividerLeftPcts.map((leftPct, divIdx) => (
+          <div
+            key={`col-div-${divIdx}`}
+            onMouseDown={startColDividerDrag(divIdx)}
+            onDoubleClick={resetColWidths}
+            title="Drag to resize columns (double-click to equalize)"
+            className="absolute top-0 bottom-0 z-20 w-1.5 -ml-[3px] cursor-col-resize hover:bg-[var(--brass)]/40 transition-colors"
+            style={{ left: `${leftPct}%` }}
+          />
+        ))}
       {!maxChart && rows === 2 && (
         <div
-          onMouseDown={startDividerDrag('row')}
-          title="Drag to resize rows"
+          onMouseDown={startRowDividerDrag}
+          onDoubleClick={() => setRowSplit(50)}
+          title="Drag to resize rows (double-click to reset)"
           className="absolute left-0 right-0 z-20 h-1.5 -mt-[3px] cursor-row-resize hover:bg-[var(--brass)]/40 transition-colors"
           style={{ top: `${rowSplit}%` }}
         />

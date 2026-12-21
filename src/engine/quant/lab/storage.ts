@@ -12,6 +12,7 @@ import type {
   BacktestDatasetInfo,
   ComparisonCompatibilityReport,
   PerformanceReport,
+  PortfolioReport,
   ResearchRunRecord,
   StrategyComparisonItem,
   StrategyDefinition,
@@ -134,19 +135,46 @@ export function duplicateStrategy(strat: StrategyDefinition): StrategyDefinition
  * Compacts large bar-by-bar arrays inside equity curves when persisting runs
  * so localStorage quota is never exhausted by long multi-thousand-bar runs.
  */
+function compactCurvePoints<T>(curve: T[], maxPts = 220): T[] {
+  if (curve.length <= maxPts) return curve;
+  const step = Math.ceil(curve.length / maxPts);
+  const sampled = curve.filter((_, i) => i % step === 0);
+  const last = curve[curve.length - 1];
+  if (sampled[sampled.length - 1] !== last) sampled.push(last);
+  return sampled;
+}
+
 function compactReportForStorage(rep: PerformanceReport): PerformanceReport {
-  const maxCurvePts = 220;
-  let curve = rep.equityCurve;
-  if (curve.length > maxCurvePts) {
-    const step = Math.ceil(curve.length / maxCurvePts);
-    const sampled = curve.filter((_, i) => i % step === 0);
-    const last = curve[curve.length - 1];
-    if (sampled[sampled.length - 1] !== last) sampled.push(last);
-    curve = sampled;
-  }
+  const curve = compactCurvePoints(rep.equityCurve, 220);
   const trades = rep.trades.length > 250 ? rep.trades.slice(-250) : rep.trades;
   const riskDecisions = rep.riskDecisions.length > 150 ? rep.riskDecisions.slice(-150) : rep.riskDecisions;
   return { ...rep, equityCurve: curve, trades, riskDecisions };
+}
+
+function compactPortfolioForStorage(pf: PortfolioReport): {
+  compacted: PortfolioReport;
+  wasCompacted: boolean;
+} {
+  const rawDecisions = pf.portfolioRiskDecisions ?? [];
+  const wasCompacted =
+    pf.combinedCurve.length > 220 ||
+    rawDecisions.length > 150 ||
+    pf.members.some(
+      (m) =>
+        m.report.equityCurve.length > 220 ||
+        m.report.trades.length > 250 ||
+        m.report.riskDecisions.length > 150
+    );
+  const compacted: PortfolioReport = {
+    ...deepClone(pf),
+    combinedCurve: compactCurvePoints(pf.combinedCurve, 220),
+    portfolioRiskDecisions: rawDecisions.length > 150 ? rawDecisions.slice(-150) : rawDecisions,
+    members: pf.members.map((m) => ({
+      ...m,
+      report: compactReportForStorage(m.report),
+    })),
+  };
+  return { compacted, wasCompacted };
 }
 
 export function loadResearchRuns(): ResearchRunRecord[] {
@@ -172,9 +200,13 @@ export function saveResearchRun(run: ResearchRunRecord): { ok: boolean; runs: Re
 
   const current = loadResearchRuns();
   const rep = fullClone.report;
+  const pfCompact = fullClone.portfolioReport
+    ? compactPortfolioForStorage(fullClone.portfolioReport)
+    : null;
   const isTruncated =
-    Boolean(rep) &&
-    (rep!.equityCurve.length > 220 || rep!.trades.length > 250 || rep!.riskDecisions.length > 150);
+    (Boolean(rep) &&
+      (rep!.equityCurve.length > 220 || rep!.trades.length > 250 || rep!.riskDecisions.length > 150)) ||
+    Boolean(pfCompact?.wasCompacted);
 
   const compact: ResearchRunRecord = {
     ...fullClone,
@@ -200,6 +232,7 @@ export function saveResearchRun(run: ResearchRunRecord): { ok: boolean; runs: Re
           },
         }
       : {}),
+    ...(pfCompact ? { portfolioReport: pfCompact.compacted } : {}),
     isCompactedSummary: isTruncated,
     archivedCounts: rep
       ? {
@@ -210,7 +243,16 @@ export function saveResearchRun(run: ResearchRunRecord): { ok: boolean; runs: Re
           riskDecisions: rep.riskDecisions.length,
           storedRiskDecisions: Math.min(rep.riskDecisions.length, 150),
         }
-      : undefined,
+      : pfCompact
+        ? {
+            trades: fullClone.portfolioReport!.members.reduce((s, m) => s + m.report.trades.length, 0),
+            storedTrades: pfCompact.compacted.members.reduce((s, m) => s + m.report.trades.length, 0),
+            equityPoints: fullClone.portfolioReport!.combinedCurve.length,
+            storedEquityPoints: pfCompact.compacted.combinedCurve.length,
+            riskDecisions: (fullClone.portfolioReport!.portfolioRiskDecisions ?? []).length,
+            storedRiskDecisions: (pfCompact.compacted.portfolioRiskDecisions ?? []).length,
+          }
+        : undefined,
     storageNotice: isTruncated
       ? 'Compact summary stored in browser localStorage; export JSON during this session for the complete uncompacted archive.'
       : 'Complete run stored locally in browser localStorage.',
@@ -258,6 +300,64 @@ export function exportResearchRunJson(run: ResearchRunRecord): string {
     null,
     2
   );
+}
+
+const VALID_RUN_TYPES = new Set(['backtest', 'walk_forward', 'optimizer', 'monte_carlo', 'portfolio']);
+
+export function importResearchRunJson(
+  rawJson: string
+): { ok: true; record: ResearchRunRecord; runs: ResearchRunRecord[]; error?: string } | { ok: false; error: string } {
+  if (!rawJson || typeof rawJson !== 'string') {
+    return { ok: false, error: 'Empty research archive input.' };
+  }
+  if (rawJson.length > 8_000_000) {
+    return { ok: false, error: 'Research archive exceeds maximum allowed 8 MB import size.' };
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawJson);
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? `Invalid JSON: ${err.message}` : 'Invalid JSON syntax.' };
+  }
+  if (!parsed || typeof parsed !== 'object') {
+    return { ok: false, error: 'Expected a JSON object.' };
+  }
+  const envelope = parsed as Record<string, unknown>;
+  const candidate =
+    envelope.archiveFormat === 'mevo-quant-research-archive-v1' && envelope.record && typeof envelope.record === 'object'
+      ? (envelope.record as Record<string, unknown>)
+      : envelope;
+
+  if (typeof candidate.id !== 'string' || !candidate.id.trim()) {
+    return { ok: false, error: 'Research record missing valid string "id".' };
+  }
+  if (typeof candidate.runType !== 'string' || !VALID_RUN_TYPES.has(candidate.runType)) {
+    return { ok: false, error: 'Research record has invalid or missing "runType".' };
+  }
+  if (typeof candidate.runTimestamp !== 'string' || !candidate.runTimestamp.trim()) {
+    return { ok: false, error: 'Research record missing valid "runTimestamp".' };
+  }
+  if (typeof candidate.engineVersion !== 'string') {
+    return { ok: false, error: 'Research record missing "engineVersion".' };
+  }
+  if (typeof candidate.startingCapital !== 'number' || !Number.isFinite(candidate.startingCapital)) {
+    return { ok: false, error: 'Research record missing valid numeric "startingCapital".' };
+  }
+
+  const record: ResearchRunRecord = {
+    ...(candidate as unknown as ResearchRunRecord),
+    label: typeof candidate.label === 'string' && candidate.label.trim() ? candidate.label : `Imported ${candidate.runType}`,
+    parameters:
+      candidate.parameters && typeof candidate.parameters === 'object'
+        ? (candidate.parameters as Record<string, number>)
+        : {},
+    limitations: Array.isArray(candidate.limitations)
+      ? candidate.limitations.filter((x): x is string => typeof x === 'string')
+      : [],
+  };
+
+  const saved = saveResearchRun(record);
+  return { ok: true, record, runs: saved.runs, error: saved.error };
 }
 
 /**
@@ -350,6 +450,14 @@ export function evaluateComparisonCompatibility(
   };
 }
 
+function escapeCsvCell(value: unknown): string {
+  const s = value == null ? '' : String(value);
+  if (s.includes('"') || s.includes(',') || s.includes('\n') || s.includes('\r')) {
+    return `"${s.replace(/"/g, '""')}"`;
+  }
+  return s;
+}
+
 export function exportTradesCsv(report: PerformanceReport): string {
   const header = [
     'id',
@@ -374,7 +482,9 @@ export function exportTradesCsv(report: PerformanceReport): string {
     'session_at_entry',
     'mae_pct',
     'mfe_pct',
-  ].join(',');
+  ]
+    .map(escapeCsvCell)
+    .join(',');
   const rows = report.trades.map((t) =>
     [
       t.id,
@@ -399,7 +509,9 @@ export function exportTradesCsv(report: PerformanceReport): string {
       t.sessionAtEntry,
       t.maePct.toFixed(3),
       t.mfePct.toFixed(3),
-    ].join(',')
+    ]
+      .map(escapeCsvCell)
+      .join(',')
   );
   return [header, ...rows].join('\n');
 }

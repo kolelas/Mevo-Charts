@@ -769,6 +769,29 @@ export default function App() {
     [sync.drawings]
   );
 
+  const handleUpdateDrawingsLive = useCallback(
+    (idx: number, updates: Array<{ id: number; drawing: DrawingObject }>) => {
+      if (!updates.length) return;
+      const byId = new Map(updates.map((u) => [u.id, u.drawing]));
+      setCharts((prev) => {
+        const source = prev[idx];
+        const sourceSym = source?.symbol;
+        return prev.map((c, i) => {
+          const shouldApply = sync.drawings && sourceSym ? c.symbol === sourceSym : i === idx;
+          if (!shouldApply) return c;
+          return {
+            ...c,
+            drawings: c.drawings.map((d) => {
+              const nxt = byId.get(d.id);
+              return nxt ? { ...nxt } : d;
+            }),
+          };
+        });
+      });
+    },
+    [sync.drawings]
+  );
+
   const handleUpdateDrawingById = useCallback(
     (id: number, patch: Partial<DrawingObject>) => {
       const target = charts[safeFocusedIdx];
@@ -973,6 +996,16 @@ export default function App() {
 
   const handleUpdateGroup = useCallback(
     (id: string, patch: Partial<DrawingGroup>) => {
+      const target = charts[safeFocusedIdx];
+      if (target && (patch.name !== undefined || patch.locked !== undefined || patch.visible !== undefined)) {
+        historyRef.current.pushBeforeChange(
+          target.id,
+          target.drawings,
+          target.drawingGroups || [],
+          patch.name !== undefined ? 'Rename Group' : 'Update Group'
+        );
+        bumpHistory();
+      }
       setCharts((prev) =>
         prev.map((c, i) =>
           i === safeFocusedIdx
@@ -986,7 +1019,7 @@ export default function App() {
         )
       );
     },
-    [safeFocusedIdx]
+    [charts, safeFocusedIdx, bumpHistory]
   );
 
   const handleDeleteGroup = useCallback(
@@ -1185,8 +1218,8 @@ export default function App() {
       const tpl = createTemplateFromChart(activeChart, name, { showDrawings, showVP, showSessions });
       const next = [tpl, ...templates];
       setTemplates(next);
-      saveChartTemplates(next);
-      showToast(`Saved template "${tpl.name}"`);
+      const saved = saveChartTemplates(next);
+      showToast(saved.ok ? `Saved template "${tpl.name}"` : `Saved in session only: ${saved.error}`);
     },
     [activeChart, showDrawings, showVP, showSessions, templates, showToast]
   );
@@ -1210,9 +1243,10 @@ export default function App() {
         t.id === id ? { ...t, name: name.trim() || t.name, updatedAt: new Date().toISOString() } : t
       );
       setTemplates(next);
-      saveChartTemplates(next);
+      const saved = saveChartTemplates(next);
+      if (!saved.ok && saved.error) showToast(saved.error);
     },
-    [templates]
+    [templates, showToast]
   );
 
   const handleDuplicateTemplate = useCallback(
@@ -1231,12 +1265,13 @@ export default function App() {
         scaleConfig: { ...src.scaleConfig },
         timeAxisConfig: { ...src.timeAxisConfig },
         sessionConfig: { ...src.sessionConfig },
+        footprintSettings: src.footprintSettings ? { ...src.footprintSettings } : undefined,
         indicators: src.indicators.map((ind) => ({ ...ind })),
       };
       const next = [dup, ...templates];
       setTemplates(next);
-      saveChartTemplates(next);
-      showToast(`Duplicated "${src.name}"`);
+      const saved = saveChartTemplates(next);
+      showToast(saved.ok ? `Duplicated "${src.name}"` : `Duplicated in session only: ${saved.error}`);
     },
     [templates, showToast]
   );
@@ -1249,8 +1284,8 @@ export default function App() {
       }
       const next = templates.filter((t) => t.id !== id);
       setTemplates(next);
-      saveChartTemplates(next);
-      showToast('Template deleted');
+      const saved = saveChartTemplates(next);
+      showToast(saved.ok ? 'Template deleted' : `Deleted in session only: ${saved.error}`);
     },
     [templates, showToast]
   );
@@ -1259,8 +1294,8 @@ export default function App() {
     (id: string) => {
       const next = templates.map((t) => ({ ...t, isDefault: t.id === id }));
       setTemplates(next);
-      saveChartTemplates(next);
-      showToast('Updated default chart template');
+      const saved = saveChartTemplates(next);
+      showToast(saved.ok ? 'Updated default chart template' : saved.error || 'Failed to save default');
     },
     [templates, showToast]
   );
@@ -1269,9 +1304,10 @@ export default function App() {
     (incoming: ChartTemplateRecord[]) => {
       const next = [...incoming, ...templates];
       setTemplates(next);
-      saveChartTemplates(next);
+      const saved = saveChartTemplates(next);
+      if (!saved.ok && saved.error) showToast(saved.error);
     },
-    [templates]
+    [templates, showToast]
   );
 
   const handleResetTemplates = useCallback(() => {
@@ -2192,6 +2228,7 @@ export default function App() {
             onAddDrawing={handleAddDrawing}
             onBeginDrawingEdit={handleBeginDrawingEdit}
             onUpdateDrawingLive={handleUpdateDrawingLive}
+            onUpdateDrawingsLive={handleUpdateDrawingsLive}
             onRequestMoreHistory={(idx) => {
               void handleRequestMoreHistory(idx);
             }}

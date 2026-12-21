@@ -2,19 +2,24 @@
  * MEVO Charts — Dedicated Background Web Worker for Quant Research Lab
  *
  * Executes heavy backtests, multi-method optimizations, walk-forward validation,
- * and Monte Carlo simulations off the main UI thread with progress reporting
- * and cooperative cancellation flags.
+ * Monte Carlo simulations, and shared-account portfolios off the main UI thread
+ * with mid-bar progress reporting and cooperative cancellation flags.
  */
 
 import type { Bar } from '../../../types/mevo';
 import { runMonteCarloAnalysisAsync } from './monteCarlo';
 import { runStrategyOptimizerAsync } from './optimizer';
-import { runUniversalBacktest } from './simulator';
+import { type FxRatePoint, runPortfolioBacktestAsync } from './portfolio';
+import { runUniversalBacktestAsync } from './simulator';
 import type {
   BacktestRunConfig,
+  ExecutionCostModel,
+  IntrabarPolicy,
   MonteCarloConfig,
   OptimizerConfig,
   PerformanceReport,
+  PortfolioAllocation,
+  PortfolioRiskConfig,
   ResearchJobStatus,
   StrategyDefinition,
   WalkForwardConfig,
@@ -56,6 +61,18 @@ export type WorkerJobRequest =
     }
   | {
       jobId: string;
+      kind: 'portfolio';
+      allocations: PortfolioAllocation[];
+      strategiesById: Record<string, StrategyDefinition>;
+      barsByKey: Record<string, Bar[]>;
+      startingCapital: number;
+      intrabarPolicy: IntrabarPolicy;
+      costModelOverrides?: Record<string, ExecutionCostModel>;
+      portfolioRiskConfig?: Partial<PortfolioRiskConfig>;
+      fxRatesByPair?: Record<string, FxRatePoint[]>;
+    }
+  | {
+      jobId: string;
       kind: 'cancel';
     };
 
@@ -80,22 +97,21 @@ self.onmessage = async (ev: MessageEvent<WorkerJobRequest>) => {
   self.postMessage({ jobId: msg.jobId, type: 'status', status: 'running' } satisfies WorkerJobResponse);
   try {
     if (msg.kind === 'backtest') {
-      self.postMessage({ jobId: msg.jobId, type: 'progress', message: 'Running causal backtest…', pct: 20 } satisfies WorkerJobResponse);
-      // Yield once so queued cancel messages arriving before execution take effect
-      await new Promise<void>((r) => setTimeout(r, 0));
-      if (isCancelled()) {
-        self.postMessage({ jobId: msg.jobId, type: 'status', status: 'cancelled' } satisfies WorkerJobResponse);
-        self.postMessage({ jobId: msg.jobId, type: 'error', error: 'Cancelled by user' } satisfies WorkerJobResponse);
-        return;
-      }
-      const result = runUniversalBacktest(msg.bars, msg.strategy, msg.config);
-      if (isCancelled()) {
-        self.postMessage({ jobId: msg.jobId, type: 'status', status: 'cancelled' } satisfies WorkerJobResponse);
-        self.postMessage({ jobId: msg.jobId, type: 'done', result, cancelled: true } satisfies WorkerJobResponse);
-        return;
-      }
-      self.postMessage({ jobId: msg.jobId, type: 'status', status: 'completed' } satisfies WorkerJobResponse);
-      self.postMessage({ jobId: msg.jobId, type: 'done', result, cancelled: false } satisfies WorkerJobResponse);
+      self.postMessage({ jobId: msg.jobId, type: 'progress', message: 'Running causal backtest…', pct: 5 } satisfies WorkerJobResponse);
+      const result = await runUniversalBacktestAsync(msg.bars, msg.strategy, msg.config, undefined, {
+        shouldCancel: isCancelled,
+        onProgress: (pct, done, total) => {
+          self.postMessage({
+            jobId: msg.jobId,
+            type: 'progress',
+            message: `Simulating bars ${done}/${total}…`,
+            pct,
+          } satisfies WorkerJobResponse);
+        },
+      });
+      const wasCancelled = Boolean(result.cancelled || isCancelled());
+      self.postMessage({ jobId: msg.jobId, type: 'status', status: wasCancelled ? 'cancelled' : 'completed' } satisfies WorkerJobResponse);
+      self.postMessage({ jobId: msg.jobId, type: 'done', result, cancelled: wasCancelled } satisfies WorkerJobResponse);
     } else if (msg.kind === 'optimizer') {
       const result = await runStrategyOptimizerAsync(msg.bars, msg.strategy, msg.baseConfig, msg.optConfig, {
         shouldCancel: isCancelled,
@@ -125,7 +141,7 @@ self.onmessage = async (ev: MessageEvent<WorkerJobRequest>) => {
           } satisfies WorkerJobResponse);
         },
       });
-      const wasCancelled = isCancelled();
+      const wasCancelled = Boolean(result.cancelled || isCancelled());
       self.postMessage({ jobId: msg.jobId, type: 'status', status: wasCancelled ? 'cancelled' : 'completed' } satisfies WorkerJobResponse);
       self.postMessage({ jobId: msg.jobId, type: 'done', result, cancelled: wasCancelled } satisfies WorkerJobResponse);
     } else if (msg.kind === 'monte_carlo') {
@@ -148,7 +164,34 @@ self.onmessage = async (ev: MessageEvent<WorkerJobRequest>) => {
           },
         },
       });
-      const wasCancelled = isCancelled();
+      const wasCancelled = Boolean(result.cancelled || isCancelled());
+      self.postMessage({ jobId: msg.jobId, type: 'status', status: wasCancelled ? 'cancelled' : 'completed' } satisfies WorkerJobResponse);
+      self.postMessage({ jobId: msg.jobId, type: 'done', result, cancelled: wasCancelled } satisfies WorkerJobResponse);
+    } else if (msg.kind === 'portfolio') {
+      const result = await runPortfolioBacktestAsync(
+        {
+          allocations: msg.allocations,
+          strategiesById: msg.strategiesById,
+          barsByKey: msg.barsByKey,
+          startingCapital: msg.startingCapital,
+          intrabarPolicy: msg.intrabarPolicy,
+          costModelOverrides: msg.costModelOverrides,
+          portfolioRiskConfig: msg.portfolioRiskConfig,
+          fxRatesByPair: msg.fxRatesByPair,
+        },
+        {
+          shouldCancel: isCancelled,
+          onProgress: (message, pct) => {
+            self.postMessage({
+              jobId: msg.jobId,
+              type: 'progress',
+              message,
+              pct,
+            } satisfies WorkerJobResponse);
+          },
+        }
+      );
+      const wasCancelled = Boolean(result.cancelled || isCancelled());
       self.postMessage({ jobId: msg.jobId, type: 'status', status: wasCancelled ? 'cancelled' : 'completed' } satisfies WorkerJobResponse);
       self.postMessage({ jobId: msg.jobId, type: 'done', result, cancelled: wasCancelled } satisfies WorkerJobResponse);
     }

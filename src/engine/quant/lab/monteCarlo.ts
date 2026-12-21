@@ -12,7 +12,7 @@
 import type { Bar } from '../../../types/mevo';
 import { buildHistogram } from './analytics';
 import { createSeededRng } from './optimizer';
-import { runUniversalBacktest, type UniversalBacktestRuntimeCache } from './simulator';
+import { runUniversalBacktest, runUniversalBacktestAsync, type UniversalBacktestRuntimeCache } from './simulator';
 import type {
   MonteCarloConfig,
   MonteCarloReport,
@@ -238,6 +238,8 @@ export function runMonteCarloAnalysis(params: {
     samplePaths,
     assumptions,
     limitations,
+    cancelled: Boolean(hooks?.shouldCancel?.()),
+    requestedIterations: isPerturbMethod ? Math.min(iterations, 120) : iterations,
   };
 }
 
@@ -295,11 +297,12 @@ export async function runMonteCarloAnalysisAsync(params: {
         const sRange = Math.max(0, config.slippagePerturbPct) / 100;
         const costMult = Math.max(0.1, 1 + (rng() * 2 - 1) * cRange);
         const slipMult = Math.max(0.1, 1 + (rng() * 2 - 1) * sRange);
-        rep = runUniversalBacktest(
+        rep = await runUniversalBacktestAsync(
           bars,
           strategy,
           { ...baseBacktestConfig, costMultiplier: costMult, slippageMultiplier: slipMult, suppressDiagnostics: true },
-          sharedCache
+          sharedCache,
+          { shouldCancel: hooks?.shouldCancel }
         );
       } else {
         const pRange = Math.max(0, config.paramPerturbPct) / 100;
@@ -310,12 +313,17 @@ export async function runMonteCarloAnalysisAsync(params: {
           const clamped = Math.max(p.min, Math.min(p.max, jittered));
           overrides[p.id] = p.type === 'int' ? Math.round(clamped) : Number(clamped.toFixed(4));
         }
-        rep = runUniversalBacktest(
+        rep = await runUniversalBacktestAsync(
           bars,
           strategy,
           { ...baseBacktestConfig, paramOverrides: overrides, suppressDiagnostics: true },
-          sharedCache
+          sharedCache,
+          { shouldCancel: hooks?.shouldCancel }
         );
+      }
+      if (rep.cancelled || hooks?.shouldCancel?.()) {
+        cancelled = true;
+        break;
       }
       returns.push(rep.netReturnPct);
       endEquities.push(rep.endingEquity);
@@ -419,6 +427,8 @@ export async function runMonteCarloAnalysisAsync(params: {
     samplePaths,
     assumptions,
     limitations,
+    cancelled,
+    requestedIterations: isPerturbMethod ? Math.min(iterations, 120) : iterations,
   };
 }
 

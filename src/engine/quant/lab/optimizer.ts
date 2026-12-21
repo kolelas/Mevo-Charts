@@ -15,7 +15,7 @@
  */
 
 import type { Bar } from '../../../types/mevo';
-import { runUniversalBacktest, type UniversalBacktestRuntimeCache } from './simulator';
+import { runUniversalBacktest, runUniversalBacktestAsync, type UniversalBacktestRuntimeCache } from './simulator';
 import type {
   CustomObjectiveWeights,
   OptimizationObjective,
@@ -612,7 +612,7 @@ export async function runStrategyOptimizerAsync(
       interruptedReason = `Time budget reached (${(maxDurationMs / 1000).toFixed(1)}s)`;
       return null;
     }
-    const report = runUniversalBacktest(
+    const report = await runUniversalBacktestAsync(
       closedBars,
       strategy,
       {
@@ -622,8 +622,14 @@ export async function runStrategyOptimizerAsync(
         paramOverrides: params,
         suppressDiagnostics: true,
       },
-      sharedCache
+      sharedCache,
+      { shouldCancel: hooks?.shouldCancel }
     );
+    if (report.cancelled || hooks?.shouldCancel?.()) {
+      cancelled = true;
+      interruptedReason = 'Cancelled by user';
+      return null;
+    }
     const score = computeObjectiveScore(report, optConfig.objective, optConfig.customWeights);
     const rec = { params: { ...params }, score, report };
     seen.set(key, rec);
@@ -797,16 +803,21 @@ export async function runStrategyOptimizerAsync(
     if (hasHoldout && idx < 15 && !cancelled) {
       await yieldNow();
       if (!hooks?.shouldCancel?.()) {
-        const oosRep = runUniversalBacktest(
+        const oosRep = await runUniversalBacktestAsync(
           closedBars,
           strategy,
           { ...baseConfig, startIdx: isEnd, endIdx: endBound, paramOverrides: entry.params, suppressDiagnostics: true },
-          sharedCache
+          sharedCache,
+          { shouldCancel: hooks?.shouldCancel }
         );
-        oosReturnPct = oosRep.netReturnPct;
-        oosTrades = oosRep.totalTrades;
-        oosSharpe = oosRep.sharpeRatio;
-        oosMaxDdPct = oosRep.maxDrawdownPct;
+        if (oosRep.cancelled || hooks?.shouldCancel?.()) {
+          cancelled = true;
+        } else {
+          oosReturnPct = oosRep.netReturnPct;
+          oosTrades = oosRep.totalTrades;
+          oosSharpe = oosRep.sharpeRatio;
+          oosMaxDdPct = oosRep.maxDrawdownPct;
+        }
       } else {
         cancelled = true;
       }

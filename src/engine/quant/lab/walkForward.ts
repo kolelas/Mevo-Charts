@@ -10,7 +10,7 @@ import type { Bar } from '../../../types/mevo';
 import { buildPerformanceReport } from './analytics';
 import { runStrategyOptimizer, runStrategyOptimizerAsync } from './optimizer';
 import { resolveParamMap } from './seriesEngine';
-import { runUniversalBacktest, type UniversalBacktestRuntimeCache } from './simulator';
+import { runUniversalBacktest, runUniversalBacktestAsync, type UniversalBacktestRuntimeCache } from './simulator';
 import type {
   EquityPoint,
   ParameterStabilityEntry,
@@ -322,6 +322,9 @@ export function runUniversalWalkForward(
         ? 'Overfitting warning: notable IS-to-OOS performance degradation or low fold consistency detected.'
         : 'Passing walk-forward validation does not guarantee future live profitability.',
     ],
+    cancelled: Boolean(hooks?.shouldCancel?.()),
+    requestedFolds: foldsCount,
+    completedFolds: folds.length,
   };
 }
 
@@ -436,7 +439,7 @@ export async function runUniversalWalkForwardAsync(
               cancelled = true;
               break;
             }
-            const vRep = runUniversalBacktest(
+            const vRep = await runUniversalBacktestAsync(
               closedBars,
               strategy,
               {
@@ -446,8 +449,13 @@ export async function runUniversalWalkForwardAsync(
                 paramOverrides: cand.params,
                 suppressDiagnostics: true,
               },
-              sharedCache
+              sharedCache,
+              { shouldCancel: hooks?.shouldCancel }
             );
+            if (vRep.cancelled || hooks?.shouldCancel?.()) {
+              cancelled = true;
+              break;
+            }
             const vScore = vRep.totalTrades > 0 ? vRep.netReturnPct - vRep.maxDrawdownPct * 0.35 : -1e6;
             if (vScore > bestValScore) {
               bestValScore = vScore;
@@ -468,7 +476,7 @@ export async function runUniversalWalkForwardAsync(
         }
       }
     } else {
-      const trRep = runUniversalBacktest(
+      const trRep = await runUniversalBacktestAsync(
         closedBars,
         strategy,
         {
@@ -478,8 +486,13 @@ export async function runUniversalWalkForwardAsync(
           paramOverrides: selectedParams,
           suppressDiagnostics: true,
         },
-        sharedCache
+        sharedCache,
+        { shouldCancel: hooks?.shouldCancel }
       );
+      if (trRep.cancelled || hooks?.shouldCancel?.()) {
+        cancelled = true;
+        break;
+      }
       trainReturnPct = trRep.netReturnPct;
       trainTrades = trRep.totalTrades;
       if (valStartIdx != null && valEndIdx != null && valEndIdx - valStartIdx >= 8) {
@@ -488,7 +501,7 @@ export async function runUniversalWalkForwardAsync(
           cancelled = true;
           break;
         }
-        const vRep = runUniversalBacktest(
+        const vRep = await runUniversalBacktestAsync(
           closedBars,
           strategy,
           {
@@ -498,8 +511,13 @@ export async function runUniversalWalkForwardAsync(
             paramOverrides: selectedParams,
             suppressDiagnostics: true,
           },
-          sharedCache
+          sharedCache,
+          { shouldCancel: hooks?.shouldCancel }
         );
+        if (vRep.cancelled || hooks?.shouldCancel?.()) {
+          cancelled = true;
+          break;
+        }
         valReturnPct = vRep.netReturnPct;
         valTrades = vRep.totalTrades;
       }
@@ -511,7 +529,7 @@ export async function runUniversalWalkForwardAsync(
       break;
     }
 
-    const oosRep = runUniversalBacktest(
+    const oosRep = await runUniversalBacktestAsync(
       closedBars,
       strategy,
       {
@@ -522,8 +540,13 @@ export async function runUniversalWalkForwardAsync(
         paramOverrides: selectedParams,
         suppressDiagnostics: true,
       },
-      sharedCache
+      sharedCache,
+      { shouldCancel: hooks?.shouldCancel }
     );
+    if (oosRep.cancelled || hooks?.shouldCancel?.()) {
+      cancelled = true;
+      break;
+    }
 
     allOosTrades.push(...oosRep.trades);
     for (const pt of oosRep.equityCurve) {
@@ -650,5 +673,8 @@ export async function runUniversalWalkForwardAsync(
         ? 'Overfitting warning: notable IS-to-OOS performance degradation or low fold consistency detected.'
         : 'Passing walk-forward validation does not guarantee future live profitability.',
     ],
+    cancelled,
+    requestedFolds: foldsCount,
+    completedFolds: folds.length,
   };
 }

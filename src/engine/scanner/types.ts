@@ -7,7 +7,12 @@
  * multi-watchlist persistence, and immutable scan history snapshots.
  */
 
-import type { MarketDataProviderId, MarketType, Timeframe } from '../../types/mevo';
+import type {
+  DataProvenanceKind,
+  MarketDataProviderId,
+  MarketType,
+  Timeframe,
+} from '../../types/mevo';
 
 export const SCANNER_ENGINE_VERSION = '6.0.0';
 
@@ -73,6 +78,7 @@ export interface ScannerMetrics {
   regimeEvidenceScore: number | null; // 0-100 documented evidence score (NOT calibrated prob)
   freshnessMs: number | null;
   dataStatus: DataStatusKind;
+  provenance: DataProvenanceKind;
   isResampled: boolean;
   isSynthetic: boolean;
   isDevelopingBar: boolean;
@@ -284,6 +290,8 @@ export interface ScannerResultRow {
   matchedFilterReasons: string[];
   lastUpdatedMs: number;
   error?: string;
+  isUnresolved?: boolean;
+  unresolvedReason?: string;
 }
 
 export type UniverseMode =
@@ -305,7 +313,7 @@ export interface ScanDefinition {
   marketTypes: MarketType[];
   customSymbols: string[];
   watchlistId?: string;
-  maxSymbols: number; // resource cap per scan run
+  maxSymbols: number; // resource cap per scan run (0 = All eligible)
   timeframe: Timeframe;
   higherTimeframe: Timeframe | null;
   benchmarkSymbol: string;
@@ -324,16 +332,28 @@ export interface BreadthSummary {
   universeLabel: string;
   totalCatalogSymbols: number;
   scannedCount: number;
+  availableCount: number;
+  unresolvedCount: number;
   withBarHistoryCount: number;
   coveragePct: number;
+  advDecSampleCount: number;
   advancingCount: number;
   decliningCount: number;
   unchangedCount: number;
   newHighsCount: number;
   newLowsCount: number;
+  ema20AboveCount: number;
+  ema20EligibleCount: number;
+  ema50AboveCount: number;
+  ema50EligibleCount: number;
+  ema200AboveCount: number;
+  ema200EligibleCount: number;
   pctAboveEma20: number | null;
   pctAboveEma50: number | null;
   pctAboveEma200: number | null;
+  atrSampleCount: number;
+  relVolSampleCount: number;
+  quoteVolSampleCount: number;
   regimeCounts: Record<MarketRegimeId, number>;
   avgAtrPct: number | null;
   avgRelVol: number | null;
@@ -352,6 +372,22 @@ export interface CorrelationPair {
   rollingCorrelation20: number | null;
   overlappingBars: number;
   sessionWarning: string | null;
+}
+
+export interface CorrelationUniverseMeta {
+  candidateCount: number;
+  eligibleBarCount: number;
+  includedCount: number;
+  included: Array<{ symbol: string; marketType: string; barCount: number }>;
+  excluded: Array<{ symbol: string; marketType: string; reason: string }>;
+  timeframe: Timeframe;
+  lookbackBars: number;
+  minOverlapRequired: number;
+}
+
+export interface CorrelationReport {
+  pairs: CorrelationPair[];
+  universe: CorrelationUniverseMeta;
 }
 
 export interface WatchlistRecord {
@@ -416,4 +452,42 @@ export interface ScannerRunStatus {
   skippedCount: number;
   errorCount: number;
   cachedHitCount: number;
+}
+
+export interface ScannerExcludedReasons {
+  nonTrading: number;
+  unresolved: number;
+  duplicate: number;
+  cappedByLimit: number;
+}
+
+export interface ScannerUnresolvedEntry {
+  symbol: string;
+  marketType: MarketType;
+  reason: string;
+}
+
+export interface ScannerRunResult {
+  rows: ScannerResultRow[];
+  totalCatalogCount: number;
+  eligibleCount: number;
+  scannedCount: number;
+  excludedCount: number;
+  excludedReasons: ScannerExcludedReasons;
+  unresolvedSymbols: ScannerUnresolvedEntry[];
+  coveragePct: number;
+  universeLabel: string;
+  status: ScannerRunStatus;
+}
+
+export interface ScannerStorageWriteResult {
+  ok: boolean;
+  warning?: string;
+  error?: string;
+}
+
+export interface ScanSnapshotSaveResult extends ScannerStorageWriteResult {
+  snapshots: ScanHistorySnapshot[];
+  truncatedRows: number;
+  trimmedSnapshots: number;
 }

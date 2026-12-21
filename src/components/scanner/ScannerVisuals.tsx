@@ -24,11 +24,12 @@ export const MarketHeatmap: React.FC<{
   rows: ScannerResultRow[];
   onSelect: (row: ScannerResultRow) => void;
 }> = ({ rows, onSelect }) => {
-  const usable = rows.slice(0, 36);
+  const validRows = rows.filter((r) => !r.isUnresolved && r.metrics.dataStatus !== 'unavailable');
+  const usable = validRows.slice(0, 36);
   if (!usable.length) {
     return (
       <div className="rounded border border-[#1E293B] bg-[#060911] p-4 text-center text-xs text-slate-500">
-        No scanned instruments available for heatmap.
+        No resolved scanned instruments available for heatmap.
       </div>
     );
   }
@@ -47,7 +48,7 @@ export const MarketHeatmap: React.FC<{
     <div className="rounded border border-[#1E293B] bg-[#060911] p-2.5">
       <div className="mb-2 flex items-center justify-between text-[10px] font-mono uppercase tracking-wider text-slate-400">
         <span>Market Heatmap (24h / Bar Change %)</span>
-        <span>Showing {usable.length} of {rows.length}</span>
+        <span>Showing {usable.length} of {validRows.length} resolved</span>
       </div>
       <div className="grid grid-cols-3 sm:grid-cols-6 lg:grid-cols-9 gap-1.5">
         {usable.map((r) => {
@@ -79,7 +80,9 @@ export const MomentumVolatilityScatter: React.FC<{
   rows: ScannerResultRow[];
   onSelect: (row: ScannerResultRow) => void;
 }> = ({ rows, onSelect }) => {
-  const pts = rows.filter((r) => r.metrics.roc10Pct != null && r.metrics.atrPct != null);
+  const pts = rows.filter(
+    (r) => !r.isUnresolved && r.metrics.dataStatus !== 'unavailable' && r.metrics.roc10Pct != null && r.metrics.atrPct != null
+  );
   if (pts.length < 2) {
     return (
       <div className="rounded border border-[#1E293B] bg-[#060911] p-4 text-center text-xs text-slate-500 h-[190px] flex items-center justify-center">
@@ -157,13 +160,14 @@ export const RegimeDistributionBars: React.FC<{ breadth: BreadthSummary }> = ({ 
     .map((id) => ({ id, label: REGIME_LABELS[id], count: breadth.regimeCounts[id] }))
     .filter((e) => e.count > 0)
     .sort((a, b) => b.count - a.count);
-  const total = Math.max(1, breadth.scannedCount);
+  const denom = Math.max(0, breadth.availableCount || breadth.scannedCount);
+  const total = Math.max(1, denom);
 
   return (
     <div className="rounded border border-[#1E293B] bg-[#060911] p-2.5 space-y-2">
       <div className="flex items-center justify-between text-[10px] font-mono uppercase tracking-wider text-slate-400">
         <span>Regime Distribution</span>
-        <span>n={breadth.scannedCount}</span>
+        <span>n={denom} resolved</span>
       </div>
       {entries.length === 0 ? (
         <div className="text-xs text-slate-500">No regime data yet.</div>
@@ -199,7 +203,12 @@ export const RelativeStrengthChart: React.FC<{
   benchmark: string;
 }> = ({ rows, benchmark }) => {
   const usable = rows
-    .filter((r) => r.metrics.relativeStrengthPct != null)
+    .filter(
+      (r) =>
+        !r.isUnresolved &&
+        r.metrics.dataStatus !== 'unavailable' &&
+        r.metrics.relativeStrengthPct != null
+    )
     .sort((a, b) => (b.metrics.relativeStrengthPct ?? 0) - (a.metrics.relativeStrengthPct ?? 0));
   const display = [...usable.slice(0, 6), ...usable.slice(-6).filter((x) => !usable.slice(0, 6).includes(x))];
 

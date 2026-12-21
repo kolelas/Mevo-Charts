@@ -43,7 +43,7 @@ import {
   BUILTIN_SCAN_TEMPLATES,
   compareScanSnapshots,
   computeBreadthSummary,
-  computeCrossMarketCorrelations,
+  computeCrossMarketCorrelationReport,
   createBlankScan,
   DEFAULT_VISIBLE_COLUMNS,
   deleteScanSnapshot,
@@ -73,6 +73,7 @@ import type {
   ScanDefinition,
   ScanHistorySnapshot,
   ScannerResultRow,
+  ScannerRunResult,
   ScannerRunStatus,
   UniverseMode,
   WatchlistRecord,
@@ -186,6 +187,11 @@ export const MarketScannerModal: React.FC<MarketScannerModalProps> = ({
   const [rows, setRows] = useState<ScannerResultRow[]>([]);
   const [totalCatalogCount, setTotalCatalogCount] = useState<number>(0);
   const [universeLabel, setUniverseLabel] = useState<string>('');
+  const [runCoverage, setRunCoverage] = useState<Pick<
+    ScannerRunResult,
+    'eligibleCount' | 'scannedCount' | 'excludedCount' | 'excludedReasons' | 'unresolvedSymbols' | 'coveragePct'
+  > | null>(null);
+  const [storageWarning, setStorageWarning] = useState<string | null>(null);
   const [runStatus, setRunStatus] = useState<ScannerRunStatus>(() => marketScannerEngine.getStatus());
   const [autoRefreshSec, setAutoRefreshSec] = useState<number>(0);
 
@@ -238,6 +244,18 @@ export const MarketScannerModal: React.FC<MarketScannerModalProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen, autoRefreshSec, activeScan, activeMarket]);
 
+  const applyStorageFeedback = (res: { ok: boolean; warning?: string; error?: string }) => {
+    if (res.error) {
+      setStorageWarning(res.error);
+      onToast(res.error);
+    } else if (res.warning) {
+      setStorageWarning(res.warning);
+      onToast(res.warning);
+    } else if (res.ok) {
+      setStorageWarning(null);
+    }
+  };
+
   const executeScan = async (scanToRun: ScanDefinition) => {
     if (marketScannerEngine.isRunning()) {
       onToast('Scan already running — cancel or wait.');
@@ -252,12 +270,20 @@ export const MarketScannerModal: React.FC<MarketScannerModalProps> = ({
         rankingProfile: profile,
         watchlists,
         favorites,
-        previousRowKeys: rows.map((r) => r.key),
+        previousRowKeys: rows.filter((r) => !r.isUnresolved).map((r) => r.key),
         onProgress: (st) => setRunStatus(st),
       });
       setRows(res.rows);
       setTotalCatalogCount(res.totalCatalogCount);
       setUniverseLabel(res.universeLabel);
+      setRunCoverage({
+        eligibleCount: res.eligibleCount,
+        scannedCount: res.scannedCount,
+        excludedCount: res.excludedCount,
+        excludedReasons: res.excludedReasons,
+        unresolvedSymbols: res.unresolvedSymbols,
+        coveragePct: res.coveragePct,
+      });
       setRunStatus(res.status);
       setPage(0);
 
@@ -279,8 +305,8 @@ export const MarketScannerModal: React.FC<MarketScannerModalProps> = ({
         benchmarkSymbol: scanToRun.benchmarkSymbol,
         marketTypes: [...scanToRun.marketTypes],
         universeMode: scanToRun.universeMode,
-        totalScanned: res.rows.length,
-        matchedCount: res.rows.filter((r) => r.matchedFilters).length,
+        totalScanned: res.scannedCount,
+        matchedCount: res.rows.filter((r) => r.matchedFilters && !r.isUnresolved).length,
         withBarsCount: breadthSnap.withBarHistoryCount,
         warnings: breadthSnap.warnings,
         filterSnapshot: JSON.parse(JSON.stringify(scanToRun.filterGroup)),
@@ -298,13 +324,21 @@ export const MarketScannerModal: React.FC<MarketScannerModalProps> = ({
           matched: r.matchedFilters,
         })),
       };
-      const nextHist = saveScanSnapshot(snap);
-      setHistory(nextHist);
-      if (nextHist.length >= 2) {
-        setDiffB(nextHist[0].id);
-        setDiffA(nextHist[1].id);
+      const snapSave = saveScanSnapshot(snap);
+      setHistory(snapSave.snapshots);
+      if (snapSave.snapshots.length >= 2) {
+        setDiffB(snapSave.snapshots[0].id);
+        setDiffA(snapSave.snapshots[1].id);
       }
-      onToast(`Scan complete: ${snap.matchedCount}/${snap.totalScanned} matched`);
+      applyStorageFeedback(snapSave);
+      if (!snapSave.warning && !snapSave.error) {
+        const unresNote = res.unresolvedSymbols.length ? ` (${res.unresolvedSymbols.length} unresolved)` : '';
+        onToast(
+          res.status.cancelled
+            ? `Scan cancelled (${snap.matchedCount}/${snap.totalScanned} resolved matched)`
+            : `Scan complete: ${snap.matchedCount}/${snap.totalScanned} matched${unresNote}`
+        );
+      }
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Scan failed');
     }
@@ -320,21 +354,21 @@ export const MarketScannerModal: React.FC<MarketScannerModalProps> = ({
     [rows, totalCatalogCount, universeLabel, activeMarket]
   );
 
-  const correlations = useMemo(() => {
-    const entries = rows
-      .slice(0, 10)
-      .map((r) => ({
-        key: r.key,
-        symbol: r.metrics.symbol,
-        marketType: r.metrics.marketType,
-        bars: marketScannerEngine.getLoadedBarsForKey(r.key),
-      }));
-    return computeCrossMarketCorrelations({
+  const correlationReport = useMemo(() => {
+    const entries = rows.map((r) => ({
+      key: r.key,
+      symbol: r.metrics.symbol,
+      marketType: r.metrics.marketType,
+      bars: marketScannerEngine.getLoadedBarsForKey(r.key),
+      isUnresolved: Boolean(r.isUnresolved) || r.metrics.dataStatus === 'unavailable',
+    }));
+    return computeCrossMarketCorrelationReport({
       entries,
+      timeframe: activeScan.timeframe,
       lookbackBars: activeScan.lookbackBars,
       maxInstruments: 8,
     });
-  }, [rows, activeScan.lookbackBars]);
+  }, [rows, activeScan.timeframe, activeScan.lookbackBars]);
 
   // Filtered + sorted rows for Screener table
   const displayRows = useMemo(() => {
@@ -384,7 +418,7 @@ export const MarketScannerModal: React.FC<MarketScannerModalProps> = ({
   const toggleFavorite = (key: string) => {
     const next = favorites.includes(key) ? favorites.filter((k) => k !== key) : [...favorites, key];
     setFavorites(next);
-    saveFavorites(next);
+    applyStorageFeedback(saveFavorites(next));
   };
 
   const addToWatchlist = (wlId: string, symbol: string, mkt: MarketType) => {
@@ -400,7 +434,7 @@ export const MarketScannerModal: React.FC<MarketScannerModalProps> = ({
       };
     });
     setWatchlists(next);
-    saveWatchlists(next);
+    applyStorageFeedback(saveWatchlists(next));
     onToast(`Added ${clean} to watchlist`);
   };
 
@@ -415,7 +449,7 @@ export const MarketScannerModal: React.FC<MarketScannerModalProps> = ({
       return { ...w, items, updatedAt: new Date().toISOString() };
     });
     setWatchlists(next);
-    saveWatchlists(next);
+    applyStorageFeedback(saveWatchlists(next));
   };
 
   const handleSaveScan = () => {
@@ -426,7 +460,7 @@ export const MarketScannerModal: React.FC<MarketScannerModalProps> = ({
     }
     const next = upsertScan(scans, activeScan);
     setScans(next);
-    saveScans(next);
+    applyStorageFeedback(saveScans(next));
     const updated = next.find((s) => s.id === activeScan.id);
     if (updated) setActiveScan(updated);
     onToast(`Saved scan "${activeScan.name}"`);
@@ -441,7 +475,7 @@ export const MarketScannerModal: React.FC<MarketScannerModalProps> = ({
     }
     const next = [res.scan, ...scans];
     setScans(next);
-    saveScans(next);
+    applyStorageFeedback(saveScans(next));
     setActiveScan(res.scan);
     setAiDraftText('');
     onToast(`Imported AI scan "${res.scan.name}"`);
@@ -643,15 +677,38 @@ export const MarketScannerModal: React.FC<MarketScannerModalProps> = ({
                     </option>
                   ))}
                 </select>
-                <input
-                  type="number"
-                  min={5}
-                  max={100}
-                  className="w-16 rounded border border-[#1E293B] bg-[#0B1120] px-2 py-1 text-xs font-mono text-slate-100"
-                  title="Max instruments per scan run"
-                  value={activeScan.maxSymbols}
-                  onChange={(e) => setActiveScan({ ...activeScan, maxSymbols: Math.max(5, Math.min(100, Number(e.target.value) || 35)) })}
-                />
+                <div className="flex items-center gap-1" title="Max instruments per scan run (All scans full eligible universe)">
+                  <input
+                    type="number"
+                    min={0}
+                    max={5000}
+                    disabled={activeScan.maxSymbols === 0}
+                    className="w-16 rounded border border-[#1E293B] bg-[#0B1120] px-2 py-1 text-xs font-mono text-slate-100 disabled:opacity-50"
+                    value={activeScan.maxSymbols === 0 ? '' : activeScan.maxSymbols}
+                    placeholder="All"
+                    onChange={(e) => {
+                      const v = Math.max(1, Math.min(5000, Number(e.target.value) || 50));
+                      setActiveScan({ ...activeScan, maxSymbols: v });
+                    }}
+                  />
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setActiveScan({
+                        ...activeScan,
+                        maxSymbols: activeScan.maxSymbols === 0 ? 50 : 0,
+                      })
+                    }
+                    className={`rounded border px-1.5 py-1 text-[10px] font-mono ${
+                      activeScan.maxSymbols === 0
+                        ? 'border-[#2EC4B6] bg-[#2EC4B6]/15 text-[#2EC4B6]'
+                        : 'border-[#1E293B] bg-[#0B1120] text-slate-400 hover:text-slate-200'
+                    }`}
+                    title="Toggle scanning full eligible universe without truncation"
+                  >
+                    All
+                  </button>
+                </div>
                 <label className="flex items-center gap-1 text-[11px] text-slate-300 cursor-pointer">
                   <input
                     type="checkbox"
@@ -718,6 +775,46 @@ export const MarketScannerModal: React.FC<MarketScannerModalProps> = ({
                       </label>
                     );
                   })}
+                </div>
+              )}
+
+              {storageWarning && (
+                <div className="flex items-center justify-between gap-2 rounded border border-amber-500/40 bg-amber-950/25 px-3 py-1.5 text-[11px] font-mono text-amber-200">
+                  <span className="flex items-center gap-1.5">
+                    <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                    {storageWarning}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setStorageWarning(null)}
+                    className="text-amber-300 hover:text-white"
+                  >
+                    Dismiss
+                  </button>
+                </div>
+              )}
+
+              {runCoverage && rows.length > 0 && (
+                <div className="space-y-1.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded border border-[#1E293B] bg-[#080E1A] px-3 py-1.5 text-[10px] font-mono text-slate-300">
+                    <span>
+                      Universe: <strong>{universeLabel}</strong> · Resolved{' '}
+                      <strong className="text-[#2EC4B6]">{runCoverage.scannedCount}</strong>/{totalCatalogCount} catalog (
+                      {runCoverage.coveragePct.toFixed(1)}% coverage) · Eligible {runCoverage.eligibleCount}
+                    </span>
+                    <span className="text-slate-400">
+                      Excluded: {runCoverage.excludedCount} (capped {runCoverage.excludedReasons.cappedByLimit}, non-trading{' '}
+                      {runCoverage.excludedReasons.nonTrading}, unresolved {runCoverage.excludedReasons.unresolved}, dup{' '}
+                      {runCoverage.excludedReasons.duplicate})
+                    </span>
+                  </div>
+                  {runCoverage.unresolvedSymbols.length > 0 && (
+                    <div className="rounded border border-rose-500/40 bg-rose-950/20 px-3 py-1.5 text-[10px] font-mono text-rose-200">
+                      Unresolved ({runCoverage.unresolvedSymbols.length}):{' '}
+                      {runCoverage.unresolvedSymbols.map((u) => `${u.symbol} (${u.marketType})`).join(', ')} — metadata unavailable in provider catalog; excluded from breadth, correlation &amp; filter matches.
+                      {onlyMatched && activeScan.filterGroup.items.length > 0 && ' (Uncheck "Matched Only" to inspect unresolved rows.)'}
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -885,8 +982,11 @@ export const MarketScannerModal: React.FC<MarketScannerModalProps> = ({
                                   )}
                                   {showCol('dataStatus') && (
                                     <td className="p-2">
-                                      <span className={`rounded border px-1 py-0.5 text-[9px] uppercase ${statusBadgeCls(m.dataStatus)}`}>
-                                        {m.dataStatus}
+                                      <span
+                                        title={r.unresolvedReason || r.error || m.provenance}
+                                        className={`rounded border px-1 py-0.5 text-[9px] uppercase ${statusBadgeCls(m.dataStatus)}`}
+                                      >
+                                        {r.isUnresolved ? 'UNRESOLVED' : m.dataStatus}
                                       </span>
                                     </td>
                                   )}
@@ -924,7 +1024,7 @@ export const MarketScannerModal: React.FC<MarketScannerModalProps> = ({
                           <div>
                             <div className="text-sm font-mono font-semibold text-slate-100">{selectedRow.metrics.symbol}</div>
                             <div className="text-[10px] font-mono text-slate-400">
-                              {selectedRow.metrics.providerId} · {selectedRow.metrics.timeframe} · Quality {selectedRow.metrics.dataQualityScore}/100
+                              {selectedRow.metrics.providerId} · {selectedRow.metrics.provenance} · {selectedRow.metrics.timeframe} · Quality {selectedRow.metrics.dataQualityScore}/100
                             </div>
                           </div>
                           <span className="text-lg font-mono font-bold text-[#2EC4B6]">{selectedRow.score.overallScore}</span>
@@ -1082,7 +1182,7 @@ export const MarketScannerModal: React.FC<MarketScannerModalProps> = ({
                           };
                           const next = [np, ...profiles];
                           setProfiles(next);
-                          saveRankingProfiles(next);
+                          applyStorageFeedback(saveRankingProfiles(next));
                           onToast('Saved ranking profile');
                         }}
                         className="rounded border border-[#1E293B] px-2 py-1 text-[10px] font-mono text-slate-300 hover:border-[#2EC4B6]"
@@ -1134,7 +1234,7 @@ export const MarketScannerModal: React.FC<MarketScannerModalProps> = ({
                         onClick={() => {
                           const next = scans.filter((x) => x.id !== s.id);
                           setScans(next);
-                          saveScans(next);
+                          applyStorageFeedback(saveScans(next));
                         }}
                         className="p-1 text-slate-500 hover:text-rose-400"
                       >
@@ -1193,7 +1293,7 @@ export const MarketScannerModal: React.FC<MarketScannerModalProps> = ({
                   onClick={() => {
                     const next = resetBuiltinTemplates(scans);
                     setScans(next);
-                    saveScans(next);
+                    applyStorageFeedback(saveScans(next));
                     onToast('Reset built-in templates');
                   }}
                   className="flex items-center gap-1 rounded border border-[#1E293B] px-2.5 py-1 text-[11px] text-slate-300"
@@ -1281,7 +1381,7 @@ export const MarketScannerModal: React.FC<MarketScannerModalProps> = ({
                       };
                       const next = [...watchlists, nw];
                       setWatchlists(next);
-                      saveWatchlists(next);
+                      applyStorageFeedback(saveWatchlists(next));
                       setActiveWlId(nw.id);
                       setNewWlName('');
                     }}
@@ -1344,7 +1444,8 @@ export const MarketScannerModal: React.FC<MarketScannerModalProps> = ({
                         {activeWl.items.map((it, idx) => {
                           const scanned = rows.find((r) => r.metrics.symbol === it.symbol && r.metrics.marketType === it.marketType);
                           const tk = it.marketType !== 'synthetic' && it.marketType !== 'csv' ? adapter.getTicker24h(it.marketType, it.symbol) : null;
-                          const px = scanned?.metrics.price ?? tk?.lastPrice ?? null;
+                          const csvBars = it.marketType === 'csv' ? adapter.getBars(it.symbol, activeScan.timeframe, 2, 'csv') : [];
+                          const px = scanned?.metrics.price ?? tk?.lastPrice ?? (csvBars.length ? csvBars[csvBars.length - 1].c : null);
                           const chg = scanned?.metrics.change24hPct ?? tk?.priceChangePercent ?? null;
                           return (
                             <tr key={`${it.marketType}:${it.symbol}`}>
@@ -1381,7 +1482,7 @@ export const MarketScannerModal: React.FC<MarketScannerModalProps> = ({
                                       w.id === activeWl.id ? { ...w, items: w.items.filter((_, i) => i !== idx) } : w
                                     );
                                     setWatchlists(next);
-                                    saveWatchlists(next);
+                                    applyStorageFeedback(saveWatchlists(next));
                                   }}
                                   className="p-0.5 text-slate-500 hover:text-rose-400"
                                 >
@@ -1434,10 +1535,10 @@ export const MarketScannerModal: React.FC<MarketScannerModalProps> = ({
                 </div>
               )}
 
-              {/* Breadth KPIs */}
+              {/* Breadth KPIs with explicit numerators/denominators */}
               <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-2 font-mono">
                 <div className="rounded border border-[#1E293B] bg-[#080E1A] p-2">
-                  <div className="text-[9px] uppercase text-slate-500">Adv / Dec / Flat</div>
+                  <div className="text-[9px] uppercase text-slate-500">Adv / Dec / Flat (n={breadth.advDecSampleCount})</div>
                   <div className="text-sm font-semibold">
                     <span className="text-emerald-400">{breadth.advancingCount}</span> /{' '}
                     <span className="text-rose-400">{breadth.decliningCount}</span> /{' '}
@@ -1445,7 +1546,7 @@ export const MarketScannerModal: React.FC<MarketScannerModalProps> = ({
                   </div>
                 </div>
                 <div className="rounded border border-[#1E293B] bg-[#080E1A] p-2">
-                  <div className="text-[9px] uppercase text-slate-500">New 20B H / L</div>
+                  <div className="text-[9px] uppercase text-slate-500">New 20B H / L (n={breadth.availableCount})</div>
                   <div className="text-sm font-semibold">
                     <span className="text-emerald-400">{breadth.newHighsCount}</span> /{' '}
                     <span className="text-rose-400">{breadth.newLowsCount}</span>
@@ -1453,18 +1554,28 @@ export const MarketScannerModal: React.FC<MarketScannerModalProps> = ({
                 </div>
                 <div className="rounded border border-[#1E293B] bg-[#080E1A] p-2">
                   <div className="text-[9px] uppercase text-slate-500">% Above EMA20</div>
-                  <div className="text-sm font-semibold text-slate-100">{breadth.pctAboveEma20 != null ? `${breadth.pctAboveEma20.toFixed(0)}%` : 'N/A'}</div>
+                  <div className="text-sm font-semibold text-slate-100">
+                    {breadth.pctAboveEma20 != null ? `${breadth.pctAboveEma20.toFixed(0)}%` : 'N/A'}
+                    <span className="ml-1 text-[10px] font-normal text-slate-400">
+                      ({breadth.ema20AboveCount}/{breadth.ema20EligibleCount})
+                    </span>
+                  </div>
                 </div>
                 <div className="rounded border border-[#1E293B] bg-[#080E1A] p-2">
                   <div className="text-[9px] uppercase text-slate-500">% Above EMA50</div>
-                  <div className="text-sm font-semibold text-slate-100">{breadth.pctAboveEma50 != null ? `${breadth.pctAboveEma50.toFixed(0)}%` : 'N/A'}</div>
+                  <div className="text-sm font-semibold text-slate-100">
+                    {breadth.pctAboveEma50 != null ? `${breadth.pctAboveEma50.toFixed(0)}%` : 'N/A'}
+                    <span className="ml-1 text-[10px] font-normal text-slate-400">
+                      ({breadth.ema50AboveCount}/{breadth.ema50EligibleCount})
+                    </span>
+                  </div>
                 </div>
                 <div className="rounded border border-[#1E293B] bg-[#080E1A] p-2">
-                  <div className="text-[9px] uppercase text-slate-500">Avg ATR%</div>
+                  <div className="text-[9px] uppercase text-slate-500">Avg ATR% (n={breadth.atrSampleCount})</div>
                   <div className="text-sm font-semibold text-amber-300">{breadth.avgAtrPct != null ? `${breadth.avgAtrPct.toFixed(2)}%` : 'N/A'}</div>
                 </div>
                 <div className="rounded border border-[#1E293B] bg-[#080E1A] p-2">
-                  <div className="text-[9px] uppercase text-slate-500">Top-5 Vol Share</div>
+                  <div className="text-[9px] uppercase text-slate-500">Top-5 Vol Share (n={breadth.quoteVolSampleCount})</div>
                   <div className="text-sm font-semibold text-[#2EC4B6]">{breadth.topVolumeSharePct != null ? `${breadth.topVolumeSharePct.toFixed(1)}%` : 'N/A'}</div>
                 </div>
               </div>
@@ -1523,9 +1634,30 @@ export const MarketScannerModal: React.FC<MarketScannerModalProps> = ({
 
               <RelativeStrengthChart rows={rows} benchmark={activeScan.benchmarkSymbol} />
 
-              <div className="rounded border border-[#1E293B] bg-[#060911] p-2.5 overflow-x-auto">
-                <div className="mb-2 text-[10px] font-mono uppercase text-slate-400">Cross-Market Pairwise &amp; Rolling (20) Correlations</div>
-                {correlations.length === 0 ? (
+              <div className="rounded border border-[#1E293B] bg-[#060911] p-2.5 overflow-x-auto space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] font-mono">
+                  <span className="uppercase text-slate-400">Cross-Market Pairwise &amp; Rolling (20) Correlations</span>
+                  <span className="text-slate-400">
+                    TF {correlationReport.universe.timeframe} · Lookback {correlationReport.universe.lookbackBars}b · Min overlap {correlationReport.universe.minOverlapRequired}b · Included{' '}
+                    <strong className="text-[#2EC4B6]">{correlationReport.universe.includedCount}</strong>/{correlationReport.universe.eligibleBarCount} eligible (of {correlationReport.universe.candidateCount} scanned)
+                  </span>
+                </div>
+                {correlationReport.universe.included.length > 0 && (
+                  <div className="text-[10px] font-mono text-slate-400">
+                    Universe: {correlationReport.universe.included.map((u) => `${u.symbol}(${u.barCount}b)`).join(', ')}
+                    {correlationReport.universe.excluded.length > 0 && (
+                      <span className="text-amber-300/90">
+                        {' '}· Excluded ({correlationReport.universe.excluded.length}):{' '}
+                        {correlationReport.universe.excluded
+                          .slice(0, 6)
+                          .map((e) => `${e.symbol} [${e.reason}]`)
+                          .join(', ')}
+                        {correlationReport.universe.excluded.length > 6 ? '…' : ''}
+                      </span>
+                    )}
+                  </div>
+                )}
+                {correlationReport.pairs.length === 0 ? (
                   <div className="text-xs text-slate-500">Load historical bars via Run Scan to compute timestamp-aligned correlations.</div>
                 ) : (
                   <table className="w-full text-[11px] font-mono text-left">
@@ -1539,7 +1671,7 @@ export const MarketScannerModal: React.FC<MarketScannerModalProps> = ({
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-[#1E293B]/50">
-                      {correlations.slice(0, 28).map((c, i) => (
+                      {correlationReport.pairs.slice(0, 28).map((c, i) => (
                         <tr key={i}>
                           <td className="py-1 pr-2 text-slate-200">{c.a} × {c.b}</td>
                           <td className={`py-1 pr-2 text-right font-semibold ${c.correlation == null ? 'text-slate-500' : Math.abs(c.correlation) >= 0.7 ? 'text-amber-300' : 'text-[#2EC4B6]'}`}>
@@ -1654,7 +1786,11 @@ export const MarketScannerModal: React.FC<MarketScannerModalProps> = ({
                         </button>
                         <button
                           type="button"
-                          onClick={() => setHistory(deleteScanSnapshot(h.id))}
+                          onClick={() => {
+                            const delRes = deleteScanSnapshot(h.id);
+                            setHistory(delRes.snapshots);
+                            applyStorageFeedback({ ok: delRes.ok, error: delRes.error });
+                          }}
                           className="p-1 text-slate-500 hover:text-rose-400"
                         >
                           <Trash2 className="h-3.5 w-3.5" />

@@ -82,6 +82,7 @@ export const ChartConfigPopover: React.FC<ChartConfigPopoverProps> = ({
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renamingText, setRenamingText] = useState('');
   const [importText, setImportText] = useState('');
+  const [importError, setImportError] = useState<string | null>(null);
   const [showImport, setShowImport] = useState(false);
   const [csName, setCsName] = useState('');
   const [csStart, setCsStart] = useState('08:00');
@@ -129,9 +130,11 @@ export const ChartConfigPopover: React.FC<ChartConfigPopoverProps> = ({
   const handleImportSubmit = () => {
     const res = parseImportedTemplates(importText);
     if (!res.ok) {
+      setImportError(res.error);
       onNotify?.(`Import failed: ${res.error}`);
       return;
     }
+    setImportError(null);
     onImportTemplates(res.templates);
     setImportText('');
     setShowImport(false);
@@ -782,11 +785,17 @@ export const ChartConfigPopover: React.FC<ChartConfigPopoverProps> = ({
                 <textarea
                   rows={3}
                   value={importText}
-                  onChange={(e) => setImportText(e.target.value)}
+                  onChange={(e) => {
+                    setImportText(e.target.value);
+                    if (importError) setImportError(null);
+                  }}
                   placeholder="Paste template JSON..."
                   className="w-full p-1.5 rounded border bg-black/30 font-mono text-[9.5px]"
-                  style={{ borderColor: 'var(--border)' }}
+                  style={{ borderColor: importError ? 'var(--bear)' : 'var(--border)' }}
                 />
+                {importError && (
+                  <div className="text-[9.5px] text-rose-400 leading-snug">{importError}</div>
+                )}
                 <button
                   className="w-full py-1 rounded border font-semibold hover:bg-white/10"
                   style={{ borderColor: 'var(--brass)', color: 'var(--brass-bright)' }}

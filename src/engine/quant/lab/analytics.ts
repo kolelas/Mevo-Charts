@@ -157,6 +157,9 @@ export function buildPerformanceReport(params: {
   cashFlows?: Array<{ ts: number; amount: number }>;
   datasetInfo: BacktestDatasetInfo;
   limitations: string[];
+  cancelled?: boolean;
+  barsProcessed?: number;
+  barsTotal?: number;
 }): PerformanceReport {
   const {
     startingCapital,
@@ -170,11 +173,14 @@ export function buildPerformanceReport(params: {
     cashFlows,
     datasetInfo,
     limitations,
+    cancelled,
+    barsProcessed,
+    barsTotal,
   } = params;
 
   const endingEquity = equityCurve.length > 0 ? equityCurve[equityCurve.length - 1].equity : startingCapital;
   const netProfit = endingEquity - startingCapital;
-  const netReturnPct = startingCapital > 0 ? (netProfit / startingCapital) * 100 : 0;
+  const netReturnPct = startingCapital > 0 && Number.isFinite(netProfit) ? (netProfit / startingCapital) * 100 : 0;
 
   let grossProfit = 0;
   let grossLoss = 0;
@@ -227,12 +233,12 @@ export function buildPerformanceReport(params: {
   let maxExposure = 0;
   for (const pt of equityCurve) {
     if (pt.equity > peakEq) peakEq = pt.equity;
-    const ddCash = peakEq - pt.equity;
-    const ddPct = peakEq > 0 ? (ddCash / peakEq) * 100 : 0;
+    const ddCash = Math.max(0, peakEq - pt.equity);
+    const ddPct = peakEq > 0 ? Math.min(100, Math.max(0, (ddCash / peakEq) * 100)) : 0;
     if (ddCash > maxDdCash) maxDdCash = ddCash;
     if (ddPct > maxDdPct) maxDdPct = ddPct;
-    sumExposure += pt.exposurePct;
-    if (pt.exposurePct > maxExposure) maxExposure = pt.exposurePct;
+    sumExposure += Number.isFinite(pt.exposurePct) ? pt.exposurePct : 0;
+    if (Number.isFinite(pt.exposurePct) && pt.exposurePct > maxExposure) maxExposure = pt.exposurePct;
   }
 
   // Span & annualized ratios
@@ -354,7 +360,8 @@ export function buildPerformanceReport(params: {
     const startEq = prevMonthEq;
     const periodNetPnl = b.endEq - startEq - cashFlow;
     const denom = startEq + Math.max(0, cashFlow);
-    const returnPct = denom > 0 ? (periodNetPnl / denom) * 100 : 0;
+    const rawReturnPct = denom > 1e-6 ? (periodNetPnl / denom) * 100 : 0;
+    const returnPct = Number.isFinite(rawReturnPct) ? Math.max(-100, rawReturnPct) : 0;
     const daysInMonth = new Date(Date.UTC(b.year, b.month, 0)).getUTCDate();
     const isIncompletePeriod =
       (idx === 0 && b.firstDay > 1) || (idx === sortedMonths.length - 1 && b.lastDay < daysInMonth);
@@ -381,7 +388,8 @@ export function buildPerformanceReport(params: {
     const startEq = prevYearEq;
     const periodNetPnl = b.endEq - startEq - cashFlow;
     const denom = startEq + Math.max(0, cashFlow);
-    const returnPct = denom > 0 ? (periodNetPnl / denom) * 100 : 0;
+    const rawReturnPct = denom > 1e-6 ? (periodNetPnl / denom) * 100 : 0;
+    const returnPct = Number.isFinite(rawReturnPct) ? Math.max(-100, rawReturnPct) : 0;
     const isIncompletePeriod =
       (idx === 0 && b.firstMonth > 1) || (idx === sortedYears.length - 1 && b.lastMonth < 12);
     prevYearEq = b.endEq;
@@ -502,5 +510,8 @@ export function buildPerformanceReport(params: {
     riskConfigSnapshot,
     limitations,
     datasetInfo,
+    cancelled,
+    barsProcessed,
+    barsTotal,
   };
 }

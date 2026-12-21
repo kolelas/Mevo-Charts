@@ -2,27 +2,215 @@
  * MEVO Charts — Batch 6: Reusable Market Scanner Orchestration Engine
  *
  * Reuses the existing MarketDataAdapter & ProviderRegistry without creating
- * a competing data pipeline. Supports incremental calculation caching,
- * duplicate-scan prevention, concurrency caps, AbortController cancellation,
- * per-instrument error isolation, and honest provider/data-quality tagging.
+ * a competing data pipeline. Supports deterministic full-series caching,
+ * duplicate-scan prevention, chunked non-blocking execution, AbortController
+ * cancellation, per-instrument error isolation, honest provider/provenance
+ * tagging, and explicit unresolved/exclusion accounting.
  */
 
-import type { Bar, MarketType, SymbolMetadata, Timeframe } from '../../types/mevo';
+import type {
+  Bar,
+  DataProvenanceKind,
+  LiveOrderBookState,
+  MarketDataProviderId,
+  MarketType,
+  NormalizedTrade,
+  SymbolMetadata,
+  Timeframe,
+} from '../../types/mevo';
 import type { MarketDataAdapter } from '../marketData';
+import { marketTypeToProviderId } from '../providers';
 import { evaluateFilterGroup } from './filters';
 import { computeScannerMetrics } from './metrics';
 import { classifyMarketRegime, detectScanSignals, scoreScannerRow } from './regimeAndRanking';
 import type {
   RankingProfile,
   ScanDefinition,
+  ScannerExcludedReasons,
   ScannerResultRow,
+  ScannerRunResult,
   ScannerRunStatus,
+  ScannerUnresolvedEntry,
   WatchlistRecord,
 } from './types';
 
 interface CacheEntry {
   sig: string;
   row: ScannerResultRow;
+}
+
+// Reusable DataView for zero-allocation deterministic 64-bit IEEE-754 hashing
+const _hashBuf = new ArrayBuffer(8);
+const _hashView = new DataView(_hashBuf);
+
+function mixFnvFloat(acc: { h1: number; h2: number }, val: number): void {
+  _hashView.setFloat64(0, Number.isFinite(val) ? val : 0, true);
+  const lo = _hashView.getUint32(0, true);
+  const hi = _hashView.getUint32(4, true);
+  acc.h1 = Math.imul(acc.h1 ^ lo, 16777619) >>> 0;
+  acc.h2 = Math.imul(acc.h2 ^ hi, 16777619) >>> 0;
+}
+
+function mixFnvStr(acc: { h1: number; h2: number }, str: string): void {
+  for (let i = 0; i < str.length; i++) {
+    const code = str.charCodeAt(i);
+    acc.h1 = Math.imul(acc.h1 ^ code, 16777619) >>> 0;
+    acc.h2 = Math.imul(acc.h2 ^ (code + i), 16777619) >>> 0;
+  }
+}
+
+function fingerprintBars(bars: Bar[]): string {
+  const acc = { h1: 2166136261, h2: 33554467 };
+  mixFnvFloat(acc, bars.length);
+  for (let i = 0; i < bars.length; i++) {
+    const b = bars[i];
+    mixFnvFloat(acc, b.t);
+    mixFnvFloat(acc, b.o);
+    mixFnvFloat(acc, b.h);
+    mixFnvFloat(acc, b.l);
+    mixFnvFloat(acc, b.c);
+    mixFnvFloat(acc, b.v);
+    mixFnvFloat(acc, b.buyVol);
+    mixFnvFloat(acc, b.isClosed === false ? 0 : 1);
+    mixFnvFloat(acc, b.isResampled ? 1 : 0);
+    if (b.sourceLayer) mixFnvStr(acc, b.sourceLayer);
+  }
+  return `${bars.length}:${acc.h1.toString(36)}_${acc.h2.toString(36)}`;
+}
+
+function fingerprintTrades(trades: NormalizedTrade[]): string {
+  if (!trades.length) return '0';
+  const acc = { h1: 2166136261, h2: 33554467 };
+  mixFnvFloat(acc, trades.length);
+  mixFnvStr(acc, String(trades[0]?.id ?? ''));
+  mixFnvStr(acc, String(trades[trades.length - 1]?.id ?? ''));
+  for (let i = 0; i < trades.length; i++) {
+    const t = trades[i];
+    mixFnvFloat(acc, t.eventTimeMs);
+    mixFnvFloat(acc, t.price);
+    mixFnvFloat(acc, t.qty);
+    mixFnvFloat(acc, t.aggressorSide === 'BUY' ? 1 : 2);
+  }
+  return `${trades.length}:${acc.h1.toString(36)}_${acc.h2.toString(36)}`;
+}
+
+function fingerprintOrderBook(ob: LiveOrderBookState | null): string {
+  if (!ob) return 'none';
+  const acc = { h1: 2166136261, h2: 33554467 };
+  mixFnvFloat(acc, ob.lastUpdateId ?? -1);
+  mixFnvFloat(acc, ob.receiptTimeMs ?? 0);
+  mixFnvFloat(acc, ob.spreadBps);
+  mixFnvFloat(acc, ob.bidDepthTotal);
+  mixFnvFloat(acc, ob.askDepthTotal);
+  mixFnvFloat(acc, ob.depthImbalancePct);
+  mixFnvFloat(acc, ob.quality.isSynthetic ? 1 : 0);
+  const topBids = ob.bids.slice(0, 3);
+  const topAsks = ob.asks.slice(0, 3);
+  for (const l of topBids) {
+    mixFnvFloat(acc, l.price);
+    mixFnvFloat(acc, l.qty);
+  }
+  for (const l of topAsks) {
+    mixFnvFloat(acc, l.price);
+    mixFnvFloat(acc, l.qty);
+  }
+  return `${acc.h1.toString(36)}_${acc.h2.toString(36)}`;
+}
+
+function yieldToEventLoop(): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+function buildCsvMetadata(symbol: string): SymbolMetadata {
+  return {
+    symbol,
+    pair: symbol,
+    name: `${symbol} (Local CSV/JSON)`,
+    marketType: 'csv',
+    baseAsset: symbol,
+    quoteAsset: 'IMPORTED',
+    contractType: 'IMPORTED',
+    status: 'STATIC_FILE',
+    pricePrecision: 4,
+    quantityPrecision: 4,
+    exchange: 'USER-FILE',
+  };
+}
+
+function buildUnresolvedRow(params: {
+  symbol: string;
+  marketType: MarketType;
+  reason: string;
+  scan: ScanDefinition;
+  nowMs: number;
+}): ScannerResultRow {
+  const { symbol, marketType, reason, scan, nowMs } = params;
+  const key = `${marketType}:${symbol}`;
+  const unresolvedMeta: SymbolMetadata = {
+    symbol,
+    pair: symbol,
+    name: `${symbol} (Unresolved)`,
+    marketType,
+    baseAsset: symbol,
+    quoteAsset: 'UNRESOLVED',
+    contractType: 'UNRESOLVED',
+    status: 'UNRESOLVED',
+    pricePrecision: 4,
+    quantityPrecision: 4,
+    exchange: 'UNRESOLVED',
+  };
+  const metrics = computeScannerMetrics({
+    meta: unresolvedMeta,
+    timeframe: scan.timeframe,
+    higherTimeframe: scan.higherTimeframe,
+    bars: [],
+    htfBars: [],
+    ticker: null,
+    trades: [],
+    orderBook: null,
+    benchmarkBars: [],
+    lookbackBars: scan.lookbackBars,
+    nowMs,
+    isLiveFeed: false,
+    providerId: marketTypeToProviderId(marketType),
+    provenance: 'unavailable',
+    isUnresolved: true,
+  });
+
+  return {
+    key,
+    metrics,
+    regimeAssessment: {
+      regime: 'transition',
+      label: 'Unresolved',
+      evidenceScore: 0,
+      timeframe: scan.timeframe,
+      calculatedAtMs: nowMs,
+      inputsUsed: {},
+      supportingFactors: [],
+      conflictingFactors: [reason],
+      explanation: `Unresolved instrument ${symbol} (${marketType}): ${reason}`,
+      dataQuality: 'unavailable',
+      isUncertain: true,
+    },
+    signals: [],
+    score: {
+      overallScore: 0,
+      coveragePct: 0,
+      factors: [],
+      positiveDrivers: [],
+      negativeDrivers: [],
+      missingEvidence: [reason],
+      limitations: ['Instrument metadata could not be resolved in active provider catalogs.'],
+      disclaimer: 'Heuristic weighted ranking score (0–100), NOT a calibrated probability of profit.',
+    },
+    matchedFilters: false,
+    matchedFilterReasons: [],
+    lastUpdatedMs: nowMs,
+    error: reason,
+    isUnresolved: true,
+    unresolvedReason: reason,
+  };
 }
 
 export class MarketScannerEngine {
@@ -73,34 +261,92 @@ export class MarketScannerEngine {
     watchlists: WatchlistRecord[];
     favorites: string[];
     previousRowKeys?: string[];
-  }): { targets: SymbolMetadata[]; totalCatalogCount: number; universeLabel: string } {
+  }): {
+    targets: SymbolMetadata[];
+    totalCatalogCount: number;
+    eligibleCount: number;
+    excludedReasons: ScannerExcludedReasons;
+    unresolvedSymbols: ScannerUnresolvedEntry[];
+    universeLabel: string;
+  } {
     const { adapter, scan, activeMarket, watchlists, favorites, previousRowKeys = [] } = params;
     const targets: SymbolMetadata[] = [];
     const seen = new Set<string>();
-    const addMeta = (m: SymbolMetadata | undefined) => {
-      if (!m) return;
+    const excludedReasons: ScannerExcludedReasons = {
+      nonTrading: 0,
+      unresolved: 0,
+      duplicate: 0,
+      cappedByLimit: 0,
+    };
+    const unresolvedSymbols: ScannerUnresolvedEntry[] = [];
+    const unresolvedSeen = new Set<string>();
+
+    const addResolved = (m: SymbolMetadata): void => {
       const key = `${m.marketType}:${m.symbol}`;
-      if (seen.has(key)) return;
+      if (seen.has(key)) {
+        excludedReasons.duplicate++;
+        return;
+      }
       seen.add(key);
       targets.push(m);
+    };
+
+    const recordUnresolved = (symbol: string, marketType: MarketType, reason: string): void => {
+      const key = `${marketType}:${symbol}`;
+      if (unresolvedSeen.has(key) || seen.has(key)) {
+        excludedReasons.duplicate++;
+        return;
+      }
+      unresolvedSeen.add(key);
+      excludedReasons.unresolved++;
+      unresolvedSymbols.push({ symbol, marketType, reason });
+    };
+
+    const resolveMetaOrCsv = (rawSymbol: string, mkt: MarketType): SymbolMetadata | undefined => {
+      const sym = rawSymbol.trim().toUpperCase();
+      if (!sym) return undefined;
+      if (mkt === 'csv') {
+        return adapter.customSeries[sym]?.length || adapter.customSeries[rawSymbol]?.length
+          ? buildCsvMetadata(sym)
+          : undefined;
+      }
+      if (mkt === 'synthetic') {
+        return adapter.getSymbolCatalog('synthetic').find((s) => s.symbol === sym);
+      }
+      const catalogHit = adapter.resolveSymbolMeta(sym, mkt);
+      if (catalogHit) return catalogHit;
+      if (adapter.customSeries[sym]?.length || adapter.customSeries[rawSymbol]?.length) {
+        return buildCsvMetadata(sym);
+      }
+      return undefined;
     };
 
     let totalCatalogCount = 0;
     let universeLabel = '';
 
     const pushMarketTop = (mkt: MarketType) => {
+      if (mkt === 'csv') {
+        const csvSyms = Object.keys(adapter.customSeries).filter((k) => adapter.customSeries[k]?.length);
+        totalCatalogCount += csvSyms.length;
+        for (const sym of csvSyms) {
+          addResolved(buildCsvMetadata(sym.toUpperCase()));
+        }
+        return;
+      }
       const cat = adapter.getSymbolCatalog(mkt);
       totalCatalogCount += cat.length;
       const isLive = mkt === 'spot' || mkt === 'usdm' || mkt === 'coinm';
-      // Prioritize highest-volume tickers (or trading status) so resource cap surfaces active instruments
-      const scored = cat
-        .filter((s) => s.status === 'TRADING' || mkt === 'synthetic')
-        .map((s) => {
-          const tk = isLive ? adapter.getTicker24h(mkt, s.symbol) : null;
-          return { meta: s, vol: tk?.quoteVolume ?? tk?.baseVolume ?? tk?.volume ?? 0 };
-        })
-        .sort((a, b) => b.vol - a.vol);
-      for (const item of scored) addMeta(item.meta);
+      const trading: Array<{ meta: SymbolMetadata; vol: number }> = [];
+      for (const s of cat) {
+        if (s.status !== 'TRADING' && mkt !== 'synthetic') {
+          excludedReasons.nonTrading++;
+          continue;
+        }
+        const tk = isLive ? adapter.getTicker24h(mkt, s.symbol) : null;
+        trading.push({ meta: s, vol: tk?.quoteVolume ?? tk?.baseVolume ?? tk?.volume ?? 0 });
+      }
+      trading.sort((a, b) => b.vol - a.vol);
+      for (const item of trading) addResolved(item.meta);
     };
 
     if (scan.universeMode === 'watchlist' && scan.watchlistId) {
@@ -109,21 +355,17 @@ export class MarketScannerEngine {
       if (wl) {
         totalCatalogCount = wl.items.length;
         for (const it of wl.items) {
-          addMeta(
-            adapter.resolveSymbolMeta(it.symbol, it.marketType) || {
-              symbol: it.symbol,
-              pair: it.symbol,
-              name: it.symbol,
-              marketType: it.marketType === 'csv' ? 'spot' : it.marketType,
-              baseAsset: it.symbol,
-              quoteAsset: 'QUOTE',
-              contractType: it.marketType === 'synthetic' ? 'SYNTHETIC' : 'SPOT',
-              status: 'TRADING',
-              pricePrecision: 2,
-              quantityPrecision: 3,
-              exchange: it.marketType.toUpperCase(),
-            }
-          );
+          const clean = it.symbol.trim().toUpperCase();
+          if (!clean) continue;
+          const resolved = resolveMetaOrCsv(clean, it.marketType);
+          if (resolved) addResolved(resolved);
+          else {
+            recordUnresolved(
+              clean,
+              it.marketType,
+              `Watchlist entry "${clean}" (${it.marketType.toUpperCase()}) not found in provider catalog or CSV imports.`
+            );
+          }
         }
       }
     } else if (scan.universeMode === 'favorites') {
@@ -133,22 +375,50 @@ export class MarketScannerEngine {
         const [mktStr, sym] = fk.includes(':') ? fk.split(':') : [activeMarket, fk];
         const mkt = mktStr as MarketType;
         if (!sym) continue;
-        addMeta(adapter.resolveSymbolMeta(sym, mkt));
+        const clean = sym.trim().toUpperCase();
+        const resolved = resolveMetaOrCsv(clean, mkt);
+        if (resolved) addResolved(resolved);
+        else {
+          recordUnresolved(
+            clean,
+            mkt,
+            `Favorite "${clean}" (${mkt.toUpperCase()}) not found in provider catalog.`
+          );
+        }
       }
     } else if (scan.universeMode === 'custom_symbols') {
       universeLabel = 'Custom Symbols';
-      const list = scan.customSymbols.filter(Boolean);
+      const list = scan.customSymbols.map((s) => s.trim().toUpperCase()).filter(Boolean);
       totalCatalogCount = list.length;
       const mkt = scan.marketTypes[0] || activeMarket;
       for (const sym of list) {
-        addMeta(adapter.resolveSymbolMeta(sym.toUpperCase(), mkt));
+        const resolved = resolveMetaOrCsv(sym, mkt);
+        if (resolved) addResolved(resolved);
+        else {
+          recordUnresolved(
+            sym,
+            mkt,
+            `Custom symbol "${sym}" (${mkt.toUpperCase()}) not found in provider catalog.`
+          );
+        }
       }
     } else if (scan.universeMode === 'previous_scan') {
       universeLabel = 'Previous Scan';
       totalCatalogCount = previousRowKeys.length;
       for (const k of previousRowKeys) {
         const [mktStr, sym] = k.split(':');
-        if (sym) addMeta(adapter.resolveSymbolMeta(sym, mktStr as MarketType));
+        if (!sym) continue;
+        const mkt = mktStr as MarketType;
+        const clean = sym.trim().toUpperCase();
+        const resolved = resolveMetaOrCsv(clean, mkt);
+        if (resolved) addResolved(resolved);
+        else {
+          recordUnresolved(
+            clean,
+            mkt,
+            `Previous scan symbol "${clean}" (${mkt.toUpperCase()}) unavailable in catalog.`
+          );
+        }
       }
     } else if (scan.universeMode === 'all_crypto_live') {
       universeLabel = 'All Live Crypto (Spot + USD-M + COIN-M)';
@@ -164,8 +434,20 @@ export class MarketScannerEngine {
       pushMarketTop(activeMarket);
     }
 
-    const capped = targets.slice(0, Math.max(1, Math.min(120, scan.maxSymbols || 40)));
-    return { targets: capped, totalCatalogCount, universeLabel };
+    const eligibleCount = targets.length;
+    const rawMax = scan.maxSymbols;
+    const hasCap = typeof rawMax === 'number' && Number.isFinite(rawMax) && rawMax > 0;
+    const capped = hasCap ? targets.slice(0, Math.max(1, Math.floor(rawMax))) : targets;
+    excludedReasons.cappedByLimit = Math.max(0, targets.length - capped.length);
+
+    return {
+      targets: capped,
+      totalCatalogCount,
+      eligibleCount,
+      excludedReasons,
+      unresolvedSymbols,
+      universeLabel,
+    };
   }
 
   public async runScan(params: {
@@ -177,12 +459,7 @@ export class MarketScannerEngine {
     favorites: string[];
     previousRowKeys?: string[];
     onProgress?: (status: ScannerRunStatus) => void;
-  }): Promise<{
-    rows: ScannerResultRow[];
-    totalCatalogCount: number;
-    universeLabel: string;
-    status: ScannerRunStatus;
-  }> {
+  }): Promise<ScannerRunResult> {
     if (this.running) {
       throw new Error('A scan is already running. Cancel or wait for it to finish.');
     }
@@ -220,6 +497,18 @@ export class MarketScannerEngine {
               ? scan.marketTypes
               : [activeMarket]
       );
+      if (scan.universeMode === 'watchlist' && scan.watchlistId) {
+        const wl = watchlists.find((w) => w.id === scan.watchlistId);
+        if (wl) {
+          for (const it of wl.items) mktsToWarm.add(it.marketType);
+        }
+      }
+      if (scan.universeMode === 'favorites') {
+        for (const fk of favorites) {
+          if (fk.includes(':')) mktsToWarm.add(fk.split(':')[0] as MarketType);
+        }
+      }
+
       await Promise.all(
         Array.from(mktsToWarm)
           .filter((m) => m === 'spot' || m === 'usdm' || m === 'coinm')
@@ -234,10 +523,28 @@ export class MarketScannerEngine {
       if (ctrl.signal.aborted) {
         this.status.cancelled = true;
         this.status.message = 'Scan cancelled.';
-        return { rows: [], totalCatalogCount: 0, universeLabel: '', status: this.getStatus() };
+        return {
+          rows: [],
+          totalCatalogCount: 0,
+          eligibleCount: 0,
+          scannedCount: 0,
+          excludedCount: 0,
+          excludedReasons: { nonTrading: 0, unresolved: 0, duplicate: 0, cappedByLimit: 0 },
+          unresolvedSymbols: [],
+          coveragePct: 0,
+          universeLabel: '',
+          status: this.getStatus(),
+        };
       }
 
-      const { targets, totalCatalogCount, universeLabel } = this.resolveUniverse({
+      const {
+        targets,
+        totalCatalogCount,
+        eligibleCount,
+        excludedReasons,
+        unresolvedSymbols,
+        universeLabel,
+      } = this.resolveUniverse({
         adapter,
         scan,
         activeMarket,
@@ -247,6 +554,11 @@ export class MarketScannerEngine {
       });
 
       this.status.total = targets.length;
+      this.status.skippedCount =
+        excludedReasons.nonTrading +
+        excludedReasons.unresolved +
+        excludedReasons.duplicate +
+        excludedReasons.cappedByLimit;
       this.status.message = `Preparing benchmark ${scan.benchmarkSymbol}…`;
       onProgress?.(this.getStatus());
 
@@ -255,11 +567,7 @@ export class MarketScannerEngine {
         activeMarket === 'synthetic' || targets[0]?.marketType === 'synthetic' ? 'synthetic' : 'spot';
       const benchSym = benchMarket === 'synthetic' ? 'SYNTH-BTC' : scan.benchmarkSymbol.toUpperCase();
       let benchmarkBars = adapter.getBars(benchSym, scan.timeframe, 220, benchMarket);
-      if (
-        scan.loadHistoricalBars &&
-        benchmarkBars.length < 25 &&
-        benchMarket === 'spot'
-      ) {
+      if (scan.loadHistoricalBars && benchmarkBars.length < 25 && benchMarket === 'spot') {
         try {
           const loaded = await adapter.ensureSeriesLoaded({
             symbol: benchSym,
@@ -272,6 +580,10 @@ export class MarketScannerEngine {
           // benchmark optional; relative strength simply stays null
         }
       }
+      const benchmarkSig = fingerprintBars(benchmarkBars);
+      const filterSig = JSON.stringify(scan.filterGroup);
+      const weightsSig = JSON.stringify(scan.rankingWeights);
+      const profileSig = `${rankingProfile?.id || 'default'}:${rankingProfile?.preferHighVolatility ? 1 : 0}`;
 
       const rows: ScannerResultRow[] = [];
       const concurrency = 4;
@@ -280,9 +592,20 @@ export class MarketScannerEngine {
       const processOne = async (meta: SymbolMetadata) => {
         if (ctrl.signal.aborted) return;
         const key = `${meta.marketType}:${meta.symbol}`;
-        const isLive = meta.marketType === 'spot' || meta.marketType === 'usdm' || meta.marketType === 'coinm';
+        const hasCsvSeries = Boolean(adapter.customSeries[meta.symbol]?.length) || meta.marketType === 'csv';
+        const caps = adapter.getProviderCapabilities(hasCsvSeries ? 'csv' : meta.marketType);
+        const isLive = Boolean(caps?.isLive && !hasCsvSeries);
+        const providerId: MarketDataProviderId = hasCsvSeries
+          ? 'local-csv'
+          : (caps?.providerId ?? marketTypeToProviderId(meta.marketType));
+
         try {
-          let bars = adapter.getBars(meta.symbol, scan.timeframe, 240, meta.marketType);
+          let bars = adapter.getBars(
+            meta.symbol,
+            scan.timeframe,
+            240,
+            hasCsvSeries ? 'csv' : meta.marketType
+          );
           if (scan.loadHistoricalBars && isLive && bars.length < 60 && !ctrl.signal.aborted) {
             const loaded = await adapter.ensureSeriesLoaded({
               symbol: meta.symbol,
@@ -295,7 +618,12 @@ export class MarketScannerEngine {
 
           let htfBars: Bar[] = [];
           if (scan.higherTimeframe && !ctrl.signal.aborted) {
-            htfBars = adapter.getBars(meta.symbol, scan.higherTimeframe as Timeframe, 120, meta.marketType);
+            htfBars = adapter.getBars(
+              meta.symbol,
+              scan.higherTimeframe as Timeframe,
+              120,
+              hasCsvSeries ? 'csv' : meta.marketType
+            );
             if (scan.loadHistoricalBars && isLive && htfBars.length < 25) {
               const loadedHtf = await adapter.ensureSeriesLoaded({
                 symbol: meta.symbol,
@@ -313,20 +641,38 @@ export class MarketScannerEngine {
           const trades = isLive ? adapter.getTrades(meta.symbol, meta.marketType) : [];
           const orderBook = isLive ? adapter.getLiveOrderBookState(meta.symbol, meta.marketType) : null;
 
-          const lastBar = bars[bars.length - 1];
+          const provenance: DataProvenanceKind = adapter.resolveProvenance(
+            bars,
+            bars.length
+              ? undefined
+              : meta.marketType === 'synthetic'
+                ? 'synthetic-research'
+                : hasCsvSeries
+                  ? 'imported-historical'
+                  : ticker
+                    ? 'exchange-observed'
+                    : 'unavailable'
+          );
+
           const cacheSig = [
+            providerId,
+            provenance,
+            meta.marketType,
             scan.timeframe,
             scan.higherTimeframe || 'none',
             scan.lookbackBars,
-            bars.length,
-            lastBar?.t ?? 0,
-            lastBar?.c ?? 0,
+            fingerprintBars(bars),
+            fingerprintBars(htfBars),
             ticker?.lastPrice ?? 0,
-            trades.length,
-            orderBook?.lastUpdateId ?? 0,
-            benchmarkBars.length,
-            JSON.stringify(scan.filterGroup),
-            JSON.stringify(scan.rankingWeights),
+            ticker?.priceChangePercent ?? 0,
+            ticker?.quoteVolume ?? 0,
+            ticker?.baseVolume ?? 0,
+            fingerprintTrades(trades),
+            fingerprintOrderBook(orderBook),
+            benchmarkSig,
+            profileSig,
+            filterSig,
+            weightsSig,
           ].join('|');
 
           const cached = this.metricCache.get(key);
@@ -336,6 +682,7 @@ export class MarketScannerEngine {
             return;
           }
 
+          const nowMs = Date.now();
           const metrics = computeScannerMetrics({
             meta,
             timeframe: scan.timeframe,
@@ -347,11 +694,13 @@ export class MarketScannerEngine {
             orderBook,
             benchmarkBars,
             lookbackBars: scan.lookbackBars,
-            nowMs: Date.now(),
+            nowMs,
             isLiveFeed: isLive,
+            providerId,
+            provenance,
           });
 
-          const regimeAssessment = classifyMarketRegime(metrics, Date.now());
+          const regimeAssessment = classifyMarketRegime(metrics, nowMs);
           metrics.regime = regimeAssessment.regime;
           metrics.regimeEvidenceScore = regimeAssessment.evidenceScore;
 
@@ -371,11 +720,11 @@ export class MarketScannerEngine {
             score,
             matchedFilters: filterRes.matched,
             matchedFilterReasons: filterRes.reasons,
-            lastUpdatedMs: Date.now(),
+            lastUpdatedMs: nowMs,
           };
 
-          // Bound cache memory
-          if (this.metricCache.size > 400) {
+          // Bound cache memory cleanly
+          if (this.metricCache.size > 800) {
             const firstKey = this.metricCache.keys().next().value;
             if (firstKey) this.metricCache.delete(firstKey);
           }
@@ -384,6 +733,7 @@ export class MarketScannerEngine {
         } catch (err) {
           this.status.errorCount++;
           const msg = err instanceof Error ? err.message : 'Instrument scan failed';
+          const nowMs = Date.now();
           rows.push({
             key,
             metrics: computeScannerMetrics({
@@ -397,15 +747,17 @@ export class MarketScannerEngine {
               orderBook: null,
               benchmarkBars: [],
               lookbackBars: scan.lookbackBars,
-              nowMs: Date.now(),
+              nowMs,
               isLiveFeed: isLive,
+              providerId,
+              provenance: 'unavailable',
             }),
             regimeAssessment: {
               regime: 'transition',
               label: 'Unavailable',
               evidenceScore: 0,
               timeframe: scan.timeframe,
-              calculatedAtMs: Date.now(),
+              calculatedAtMs: nowMs,
               inputsUsed: {},
               supportingFactors: [],
               conflictingFactors: [msg],
@@ -426,7 +778,7 @@ export class MarketScannerEngine {
             },
             matchedFilters: false,
             matchedFilterReasons: [],
-            lastUpdatedMs: Date.now(),
+            lastUpdatedMs: nowMs,
             error: msg,
           });
         } finally {
@@ -444,6 +796,10 @@ export class MarketScannerEngine {
             while (cursor < targets.length && !ctrl.signal.aborted) {
               const idx = cursor++;
               await processOne(targets[idx]);
+              // Chunked cooperative yield so large scans never lock UI or delay cancel
+              if ((idx + 1) % 8 === 0 && !ctrl.signal.aborted) {
+                await yieldToEventLoop();
+              }
             }
           })()
         );
@@ -452,12 +808,49 @@ export class MarketScannerEngine {
 
       rows.sort((a, b) => b.score.overallScore - a.score.overallScore);
 
+      // Append explicit unresolved rows (never fabricated as TRADING, always excluded from breadth/matches)
+      const nowEnd = Date.now();
+      for (const unres of unresolvedSymbols) {
+        rows.push(
+          buildUnresolvedRow({
+            symbol: unres.symbol,
+            marketType: unres.marketType,
+            reason: unres.reason,
+            scan,
+            nowMs: nowEnd,
+          })
+        );
+      }
+
+      const resolvedScannedCount = rows.filter((r) => !r.isUnresolved).length;
+      const excludedCount =
+        excludedReasons.nonTrading +
+        excludedReasons.unresolved +
+        excludedReasons.duplicate +
+        excludedReasons.cappedByLimit;
+      const coveragePct =
+        totalCatalogCount > 0
+          ? Math.min(100, (resolvedScannedCount / totalCatalogCount) * 100)
+          : 0;
+
       this.status.cancelled = ctrl.signal.aborted;
       this.status.message = ctrl.signal.aborted
         ? `Cancelled at ${this.status.completed}/${targets.length}.`
-        : `Completed ${rows.length} instruments (${this.status.cachedHitCount} cached, ${this.status.errorCount} errors).`;
-      this.status.lastRunAtMs = Date.now();
-      return { rows, totalCatalogCount, universeLabel, status: this.getStatus() };
+        : `Completed ${resolvedScannedCount} instruments (${this.status.cachedHitCount} cached, ${this.status.errorCount} errors${unresolvedSymbols.length ? `, ${unresolvedSymbols.length} unresolved` : ''}).`;
+      this.status.lastRunAtMs = nowEnd;
+
+      return {
+        rows,
+        totalCatalogCount,
+        eligibleCount,
+        scannedCount: resolvedScannedCount,
+        excludedCount,
+        excludedReasons,
+        unresolvedSymbols,
+        coveragePct,
+        universeLabel,
+        status: this.getStatus(),
+      };
     } catch (err) {
       this.status.lastError = err instanceof Error ? err.message : 'Scan failed';
       this.status.message = this.status.lastError;

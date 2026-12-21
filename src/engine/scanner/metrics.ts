@@ -10,8 +10,9 @@
 
 import type {
   Bar,
+  DataProvenanceKind,
   LiveOrderBookState,
-  MarketType,
+  MarketDataProviderId,
   NormalizedTrade,
   SymbolMetadata,
   Ticker24h,
@@ -28,7 +29,7 @@ import {
   calcSMA,
   calcSupertrend,
 } from '../indicators';
-import { marketTypeToProviderId } from '../providers';
+import { marketTypeToProviderId, resolveProvenanceKind } from '../providers';
 import { evaluateCvdWindow } from '../quant/agents';
 import { TF_MS } from '../timeframes';
 import type { DataStatusKind, ScannerMetrics } from './types';
@@ -50,6 +51,7 @@ function inferAssetClass(meta: SymbolMetadata): string {
     if (s.includes('SPX')) return 'Indices (Demo)';
     return 'Crypto (Demo)';
   }
+  if (meta.marketType === 'csv') return 'Imported File';
   return 'Crypto';
 }
 
@@ -187,13 +189,22 @@ export interface ComputeMetricsInput {
   lookbackBars: number;
   nowMs?: number;
   isLiveFeed: boolean;
+  providerId?: MarketDataProviderId;
+  provenance?: DataProvenanceKind;
+  isUnresolved?: boolean;
 }
 
 export function resolveDataStatus(input: ComputeMetricsInput): DataStatusKind {
-  const { meta, bars, ticker, timeframe, nowMs = Date.now(), isLiveFeed } = input;
-  if (meta.marketType === 'synthetic') return 'synthetic';
+  const { meta, bars, ticker, timeframe, nowMs = Date.now(), isLiveFeed, provenance, isUnresolved } = input;
+  if (isUnresolved) return 'unavailable';
+  if (meta.marketType === 'synthetic' || provenance === 'synthetic-research') return 'synthetic';
+  if (bars.some((b) => b.isResampled || b.sourceLayer === 'resampled') || provenance === 'derived-resampled') {
+    return 'resampled';
+  }
+  if (meta.marketType === 'csv' || provenance === 'imported-historical' || bars.some((b) => b.sourceLayer === 'csv')) {
+    return bars.length > 0 ? 'historical' : 'unavailable';
+  }
   if (!bars.length && !ticker) return 'unavailable';
-  if (bars.some((b) => b.isResampled || b.sourceLayer === 'resampled')) return 'resampled';
   if (!isLiveFeed) return 'historical';
   if (bars.length > 0) {
     const step = TF_MS[timeframe] || 60_000;
@@ -219,10 +230,31 @@ export function computeScannerMetrics(input: ComputeMetricsInput): ScannerMetric
     benchmarkBars,
     lookbackBars,
     nowMs = Date.now(),
+    providerId,
+    provenance,
+    isUnresolved,
   } = input;
 
   const dataStatus = resolveDataStatus(input);
-  const missingFields: string[] = [];
+  const resolvedProviderId: MarketDataProviderId =
+    providerId ??
+    (meta.marketType === 'csv' || bars.some((b) => b.sourceLayer === 'csv')
+      ? 'local-csv'
+      : marketTypeToProviderId(meta.marketType));
+  const resolvedProvenance: DataProvenanceKind = isUnresolved
+    ? 'unavailable'
+    : provenance ??
+      resolveProvenanceKind(
+        bars,
+        meta.marketType === 'synthetic'
+          ? 'synthetic-research'
+          : meta.marketType === 'csv'
+            ? 'imported-historical'
+            : ticker
+              ? 'exchange-observed'
+              : 'unavailable'
+      );
+  const missingFields: string[] = isUnresolved ? ['unresolved_symbol_metadata'] : [];
   const stepMs = TF_MS[timeframe] || 3_600_000;
 
   const lastBar = bars.length ? bars[bars.length - 1] : null;
@@ -657,7 +689,7 @@ export function computeScannerMetrics(input: ComputeMetricsInput): ScannerMetric
     symbol: meta.symbol,
     name: meta.name,
     marketType: meta.marketType,
-    providerId: marketTypeToProviderId(meta.marketType),
+    providerId: resolvedProviderId,
     exchange: meta.exchange,
     contractType: meta.contractType,
     baseAsset: meta.baseAsset,
@@ -670,6 +702,7 @@ export function computeScannerMetrics(input: ComputeMetricsInput): ScannerMetric
     regimeEvidenceScore: null,
     freshnessMs,
     dataStatus,
+    provenance: resolvedProvenance,
     isResampled,
     isSynthetic,
     isDevelopingBar,

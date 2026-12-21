@@ -8,15 +8,21 @@
 import type { Bar } from '../../../types/mevo';
 import { runMonteCarloAnalysisAsync } from './monteCarlo';
 import { runStrategyOptimizerAsync } from './optimizer';
+import { type FxRatePoint, runPortfolioBacktestAsync } from './portfolio';
 import type { WorkerJobRequest, WorkerJobResponse } from './researchWorker';
-import { runUniversalBacktest } from './simulator';
+import { runUniversalBacktestAsync } from './simulator';
 import type {
   BacktestRunConfig,
+  ExecutionCostModel,
+  IntrabarPolicy,
   MonteCarloConfig,
   MonteCarloReport,
   OptimizerConfig,
   OptimizerReport,
   PerformanceReport,
+  PortfolioAllocation,
+  PortfolioReport,
+  PortfolioRiskConfig,
   ResearchJobStatus,
   StrategyDefinition,
   WalkForwardConfig,
@@ -262,11 +268,11 @@ class QuantJobRunner {
       { kind: 'backtest', bars, strategy, config },
       onProgress,
       onStatus,
-      async (shouldCancel) => {
-        await new Promise<void>((r) => setTimeout(r, 0));
-        if (shouldCancel()) throw new Error('Cancelled by user');
-        return runUniversalBacktest(bars, strategy, config);
-      }
+      (shouldCancel) =>
+        runUniversalBacktestAsync(bars, strategy, config, undefined, {
+          shouldCancel,
+          onProgress: (pct, done, total) => onProgress?.(`Simulating bars ${done}/${total}…`, pct),
+        })
     );
   }
 
@@ -351,6 +357,32 @@ class QuantJobRunner {
             shouldCancel,
             onProgress: (d, t) => opts?.onProgress?.(`Monte Carlo ${d}/${t}`, Math.round((d / Math.max(1, t)) * 100)),
           },
+        })
+    );
+  }
+
+  public runPortfolio(
+    params: {
+      allocations: PortfolioAllocation[];
+      strategiesById: Record<string, StrategyDefinition>;
+      barsByKey: Record<string, Bar[]>;
+      startingCapital: number;
+      intrabarPolicy: IntrabarPolicy;
+      costModelOverrides?: Record<string, ExecutionCostModel>;
+      portfolioRiskConfig?: Partial<PortfolioRiskConfig>;
+      fxRatesByPair?: Record<string, FxRatePoint[]>;
+    },
+    onProgress?: ProgressCallback,
+    onStatus?: JobStatusCallback
+  ): Promise<PortfolioReport> {
+    return this.dispatch<PortfolioReport>(
+      { kind: 'portfolio', ...params },
+      onProgress,
+      onStatus,
+      (shouldCancel) =>
+        runPortfolioBacktestAsync(params, {
+          shouldCancel,
+          onProgress: (msg, pct) => onProgress?.(msg, pct),
         })
     );
   }

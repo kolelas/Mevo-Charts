@@ -492,7 +492,7 @@ const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', '
 
 export const MonthlyMatrix: React.FC<{
   monthly: MonthlyReturnCell[];
-  yearly: Array<{ year: number; returnPct: number; netPnl: number; trades: number }>;
+  yearly: Array<{ year: number; returnPct: number; netPnl: number; trades: number; isIncompletePeriod?: boolean }>;
 }> = ({ monthly, yearly }) => {
   if (!monthly.length) {
     return (
@@ -505,6 +505,7 @@ export const MonthlyMatrix: React.FC<{
   const byKey = new Map<string, MonthlyReturnCell>();
   for (const m of monthly) byKey.set(`${m.year}-${m.month}`, m);
   const yrMap = new Map(yearly.map((y) => [y.year, y]));
+  const hasAnyPartial = monthly.some((m) => m.isIncompletePeriod) || yearly.some((y) => y.isIncompletePeriod);
 
   const cellStyle = (pct: number | undefined): string => {
     if (pct == null) return 'text-slate-600 bg-[#0A0F1D]';
@@ -517,8 +518,11 @@ export const MonthlyMatrix: React.FC<{
 
   return (
     <div className="rounded border border-[#1E293B] bg-[#060911] p-2 overflow-x-auto">
-      <div className="mb-1 text-[10px] font-mono uppercase tracking-wider text-slate-400">
-        Monthly Returns Matrix (%)
+      <div className="mb-1 flex items-center justify-between text-[10px] font-mono uppercase tracking-wider text-slate-400">
+        <span>Monthly Returns Matrix (%)</span>
+        {hasAnyPartial && (
+          <span className="text-[9px] normal-case text-amber-300/90">* partial period (mid-month/year boundary)</span>
+        )}
       </div>
       <table className="w-full border-collapse text-[10px] font-mono">
         <thead>
@@ -540,18 +544,28 @@ export const MonthlyMatrix: React.FC<{
                 <td className="p-1 font-semibold text-slate-300">{yr}</td>
                 {MONTHS.map((_, mIdx) => {
                   const c = byKey.get(`${yr}-${mIdx + 1}`);
+                  const partial = Boolean(c?.isIncompletePeriod);
                   return (
                     <td
                       key={mIdx}
-                      title={c ? `${MONTHS[mIdx]} ${yr}: ${c.returnPct.toFixed(2)}% (${c.trades} trades)` : 'No data'}
-                      className={`p-1 text-center border border-[#060911] ${cellStyle(c?.returnPct)}`}
+                      title={
+                        c
+                          ? `${MONTHS[mIdx]} ${yr}: ${c.returnPct.toFixed(2)}% (${c.trades} trades)${partial ? ' — Partial month' : ''}`
+                          : 'No data'
+                      }
+                      className={`p-1 text-center border ${partial ? 'border-amber-500/40' : 'border-[#060911]'} ${cellStyle(c?.returnPct)}`}
                     >
-                      {c ? `${c.returnPct >= 0 ? '+' : ''}${c.returnPct.toFixed(1)}` : '·'}
+                      {c ? `${c.returnPct >= 0 ? '+' : ''}${c.returnPct.toFixed(1)}${partial ? '*' : ''}` : '·'}
                     </td>
                   );
                 })}
-                <td className={`p-1 text-right font-semibold ${cellStyle(yrEntry?.returnPct)}`}>
-                  {yrEntry ? `${yrEntry.returnPct >= 0 ? '+' : ''}${yrEntry.returnPct.toFixed(1)}%` : '—'}
+                <td
+                  title={yrEntry?.isIncompletePeriod ? `${yr} partial year` : `${yr} full year`}
+                  className={`p-1 text-right font-semibold ${cellStyle(yrEntry?.returnPct)}`}
+                >
+                  {yrEntry
+                    ? `${yrEntry.returnPct >= 0 ? '+' : ''}${yrEntry.returnPct.toFixed(1)}%${yrEntry.isIncompletePeriod ? '*' : ''}`
+                    : '—'}
                 </td>
               </tr>
             );

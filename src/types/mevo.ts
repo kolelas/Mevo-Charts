@@ -206,6 +206,7 @@ export interface ChartTemplateRecord {
   showSessions: boolean;
   showStructure: boolean;
   showFootprint: boolean;
+  footprintSettings?: Partial<FootprintSettings>;
 }
 
 export interface ShortcutBinding {

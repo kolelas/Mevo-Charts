@@ -2,8 +2,9 @@
  * MEVO Charts — Batch 6: Scanner Persistence, Watchlists, History Diffs & AI Bridge
  *
  * Persists custom scans, ranking profiles, multiple named watchlists, favorites,
- * and immutable ScanHistorySnapshot records in localStorage with versioned keys.
- * Editing a scan increments its version without overwriting historical snapshots.
+ * and immutable ScanHistorySnapshot records in localStorage with versioned keys,
+ * in-session uncompacted snapshot caching, structured write diagnostics (never
+ * silently dropping quota errors or truncations), and RFC-4180 CSV export.
  */
 
 import type { MarketType } from '../../types/mevo';
@@ -15,7 +16,9 @@ import type {
   ScanDefinition,
   ScanHistorySnapshot,
   ScannerResultRow,
+  ScannerStorageWriteResult,
   ScanSnapshotDiff,
+  ScanSnapshotSaveResult,
   WatchlistRecord,
 } from './types';
 
@@ -25,6 +28,9 @@ export const SCANNER_WATCHLISTS_KEY = 'mevo_scanner_watchlists_v1';
 export const SCANNER_FAVORITES_KEY = 'mevo_scanner_favorites_v1';
 export const SCANNER_HISTORY_KEY = 'mevo_scanner_history_v1';
 const MAX_HISTORY_SNAPSHOTS = 25;
+const MAX_STORED_ROWS_PER_SNAPSHOT = 150;
+
+const fullSnapshotCache = new Map<string, ScanHistorySnapshot>();
 
 function safeStore(): Storage | null {
   try {
@@ -37,6 +43,26 @@ function safeStore(): Storage | null {
 
 function deepClone<T>(v: T): T {
   return JSON.parse(JSON.stringify(v)) as T;
+}
+
+function writeStorageItem(key: string, payload: string, label: string): ScannerStorageWriteResult {
+  const s = safeStore();
+  if (!s) {
+    return {
+      ok: false,
+      error: `Browser localStorage unavailable — ${label} kept in memory for this session only.`,
+    };
+  }
+  try {
+    s.setItem(key, payload);
+    return { ok: true };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Storage write failed';
+    return {
+      ok: false,
+      error: `Failed to persist ${label} (${msg}).`,
+    };
+  }
 }
 
 export function loadScans(): ScanDefinition[] {
@@ -61,21 +87,22 @@ export function loadScans(): ScanDefinition[] {
   }
 }
 
-export function saveScans(scans: ScanDefinition[]): void {
-  const s = safeStore();
-  if (!s) return;
-  try {
-    s.setItem(SCANNER_SCANS_KEY, JSON.stringify(scans.filter((x) => !x.isTemplate)));
-  } catch {
-    // ignore quota error
-  }
+export function saveScans(scans: ScanDefinition[]): ScannerStorageWriteResult {
+  return writeStorageItem(
+    SCANNER_SCANS_KEY,
+    JSON.stringify(scans.filter((x) => !x.isTemplate)),
+    'custom scans'
+  );
 }
 
 export function upsertScan(list: ScanDefinition[], scan: ScanDefinition): ScanDefinition[] {
   const now = new Date().toISOString();
   const idx = list.findIndex((x) => x.id === scan.id);
   if (idx < 0) {
-    return [{ ...deepClone(scan), isTemplate: false, version: scan.version || 1, createdAt: now, updatedAt: now }, ...list];
+    return [
+      { ...deepClone(scan), isTemplate: false, version: scan.version || 1, createdAt: now, updatedAt: now },
+      ...list,
+    ];
   }
   const prev = list[idx];
   const updated: ScanDefinition = {
@@ -125,14 +152,12 @@ export function loadRankingProfiles(): RankingProfile[] {
   }
 }
 
-export function saveRankingProfiles(profiles: RankingProfile[]): void {
-  const s = safeStore();
-  if (!s) return;
-  try {
-    s.setItem(SCANNER_PROFILES_KEY, JSON.stringify(profiles.filter((p) => !p.isBuiltIn)));
-  } catch {
-    // ignore
-  }
+export function saveRankingProfiles(profiles: RankingProfile[]): ScannerStorageWriteResult {
+  return writeStorageItem(
+    SCANNER_PROFILES_KEY,
+    JSON.stringify(profiles.filter((p) => !p.isBuiltIn)),
+    'ranking profiles'
+  );
 }
 
 // Named Watchlists
@@ -164,14 +189,8 @@ export function loadWatchlists(): WatchlistRecord[] {
   }
 }
 
-export function saveWatchlists(list: WatchlistRecord[]): void {
-  const s = safeStore();
-  if (!s) return;
-  try {
-    s.setItem(SCANNER_WATCHLISTS_KEY, JSON.stringify(list));
-  } catch {
-    // ignore
-  }
+export function saveWatchlists(list: WatchlistRecord[]): ScannerStorageWriteResult {
+  return writeStorageItem(SCANNER_WATCHLISTS_KEY, JSON.stringify(list), 'watchlists');
 }
 
 export function loadFavorites(): string[] {
@@ -186,62 +205,117 @@ export function loadFavorites(): string[] {
   }
 }
 
-export function saveFavorites(keys: string[]): void {
-  const s = safeStore();
-  if (!s) return;
-  try {
-    s.setItem(SCANNER_FAVORITES_KEY, JSON.stringify(Array.from(new Set(keys))));
-  } catch {
-    // ignore
-  }
+export function saveFavorites(keys: string[]): ScannerStorageWriteResult {
+  return writeStorageItem(
+    SCANNER_FAVORITES_KEY,
+    JSON.stringify(Array.from(new Set(keys))),
+    'favorites'
+  );
 }
 
 // Immutable Scan History Snapshots
+export function getFullScanSnapshot(id: string): ScanHistorySnapshot | undefined {
+  const cached = fullSnapshotCache.get(id);
+  if (cached) return deepClone(cached);
+  const stored = loadScanHistory().find((h) => h.id === id);
+  return stored ? deepClone(stored) : undefined;
+}
+
 export function loadScanHistory(): ScanHistorySnapshot[] {
   const s = safeStore();
-  if (!s) return [];
+  if (!s) return Array.from(fullSnapshotCache.values());
   try {
     const raw = s.getItem(SCANNER_HISTORY_KEY);
-    const parsed = raw ? JSON.parse(raw) : [];
-    return Array.isArray(parsed) ? parsed : [];
+    const parsed = raw ? (JSON.parse(raw) as ScanHistorySnapshot[]) : [];
+    if (!Array.isArray(parsed)) return Array.from(fullSnapshotCache.values());
+    return parsed.map((snap) => fullSnapshotCache.get(snap.id) ?? snap);
   } catch {
-    return [];
+    return Array.from(fullSnapshotCache.values());
   }
 }
 
-export function saveScanSnapshot(snap: ScanHistorySnapshot): ScanHistorySnapshot[] {
-  const current = loadScanHistory();
-  const compact: ScanHistorySnapshot = {
-    ...deepClone(snap),
-    rows: snap.rows.slice(0, 120),
+export function saveScanSnapshot(snap: ScanHistorySnapshot): ScanSnapshotSaveResult {
+  const fullSnap = deepClone(snap);
+  fullSnapshotCache.set(fullSnap.id, fullSnap);
+
+  const current = loadScanHistory().filter((h) => h.id !== fullSnap.id);
+  const truncatedRows = Math.max(0, fullSnap.rows.length - MAX_STORED_ROWS_PER_SNAPSHOT);
+  const compactForStorage: ScanHistorySnapshot = {
+    ...fullSnap,
+    rows: truncatedRows > 0 ? fullSnap.rows.slice(0, MAX_STORED_ROWS_PER_SNAPSHOT) : fullSnap.rows,
   };
-  const next = [compact, ...current].slice(0, MAX_HISTORY_SNAPSHOTS);
+
+  const combined = [compactForStorage, ...current];
+  let trimmedSnapshots = Math.max(0, combined.length - MAX_HISTORY_SNAPSHOTS);
+  const nextStorageList = combined.slice(0, MAX_HISTORY_SNAPSHOTS);
+
+  const warnings: string[] = [];
+  if (truncatedRows > 0) {
+    warnings.push(
+      `Snapshot "${snap.scanName}" stored top ${MAX_STORED_ROWS_PER_SNAPSHOT} of ${snap.rows.length} rows in browser localStorage (${truncatedRows} rows kept in full session archive).`
+    );
+  }
+  if (trimmedSnapshots > 0) {
+    warnings.push(
+      `Trimmed ${trimmedSnapshots} oldest scan snapshot(s) to respect ${MAX_HISTORY_SNAPSHOTS}-snapshot storage limit.`
+    );
+  }
+
+  let ok = true;
+  let error: string | undefined;
   const s = safeStore();
-  if (s) {
+  if (!s) {
+    ok = false;
+    error = 'localStorage unavailable — snapshot retained in active session memory only.';
+  } else {
     try {
-      s.setItem(SCANNER_HISTORY_KEY, JSON.stringify(next));
+      s.setItem(SCANNER_HISTORY_KEY, JSON.stringify(nextStorageList));
     } catch {
       try {
-        s.setItem(SCANNER_HISTORY_KEY, JSON.stringify(next.slice(0, 10)));
-      } catch {
-        // ignore
+        const reduced = nextStorageList.slice(0, 10);
+        const quotaTrimmed = nextStorageList.length - reduced.length;
+        trimmedSnapshots += Math.max(0, quotaTrimmed);
+        s.setItem(SCANNER_HISTORY_KEY, JSON.stringify(reduced));
+        warnings.push(
+          `Browser storage quota approached: persisted latest ${reduced.length} snapshots (trimmed ${quotaTrimmed} older snapshot(s)).`
+        );
+      } catch (err2) {
+        ok = false;
+        error = `Storage quota exceeded — could not persist snapshot to localStorage (${
+          err2 instanceof Error ? err2.message : 'write failed'
+        }); full snapshot kept in session memory.`;
       }
     }
   }
-  return next;
+
+  const returnList = nextStorageList.map((item) => fullSnapshotCache.get(item.id) ?? item);
+  return {
+    ok,
+    snapshots: returnList,
+    truncatedRows,
+    trimmedSnapshots,
+    ...(warnings.length ? { warning: warnings.join(' ') } : {}),
+    ...(error ? { error } : {}),
+  };
 }
 
-export function deleteScanSnapshot(id: string): ScanHistorySnapshot[] {
+export function deleteScanSnapshot(id: string): {
+  ok: boolean;
+  snapshots: ScanHistorySnapshot[];
+  error?: string;
+} {
+  fullSnapshotCache.delete(id);
   const next = loadScanHistory().filter((h) => h.id !== id);
-  const s = safeStore();
-  if (s) {
-    try {
-      s.setItem(SCANNER_HISTORY_KEY, JSON.stringify(next));
-    } catch {
-      // ignore
-    }
-  }
-  return next;
+  const compactList = next.map((snap) => ({
+    ...snap,
+    rows: snap.rows.slice(0, MAX_STORED_ROWS_PER_SNAPSHOT),
+  }));
+  const write = writeStorageItem(SCANNER_HISTORY_KEY, JSON.stringify(compactList), 'scan history');
+  return {
+    ok: write.ok,
+    snapshots: next,
+    ...(write.error ? { error: write.error } : {}),
+  };
 }
 
 export function compareScanSnapshots(prev: ScanHistorySnapshot, next: ScanHistorySnapshot): ScanSnapshotDiff {
@@ -294,13 +368,24 @@ export function compareScanSnapshots(prev: ScanHistorySnapshot, next: ScanHistor
   };
 }
 
+export function escapeCsvCell(value: unknown): string {
+  if (value === null || value === undefined) return '';
+  const str = String(value);
+  if (/[",\r\n]/.test(str)) {
+    return `"${str.replace(/"/g, '""')}"`;
+  }
+  return str;
+}
+
 export function exportScanResultsCsv(rows: ScannerResultRow[]): string {
-  const header = [
+  const headers = [
     'symbol',
     'market',
     'provider',
+    'provenance',
     'timeframe',
     'data_status',
+    'is_unresolved',
     'price',
     'chg_24h_pct',
     'rel_vol',
@@ -314,16 +399,21 @@ export function exportScanResultsCsv(rows: ScannerResultRow[]): string {
     'rs_vs_bench_pct',
     'bench_corr',
     'matched',
+    'matched_reasons',
     'signals',
-  ].join(',');
+    'error',
+  ];
+  const headerLine = headers.map(escapeCsvCell).join(',');
   const lines = rows.map((r) => {
     const m = r.metrics;
-    return [
+    const cells: unknown[] = [
       m.symbol,
       m.marketType,
       m.providerId,
+      m.provenance,
       m.timeframe,
       m.dataStatus,
+      Boolean(r.isUnresolved),
       m.price ?? '',
       m.change24hPct != null ? m.change24hPct.toFixed(3) : '',
       m.relativeVolume != null ? m.relativeVolume.toFixed(3) : '',
@@ -337,10 +427,13 @@ export function exportScanResultsCsv(rows: ScannerResultRow[]): string {
       m.relativeStrengthPct != null ? m.relativeStrengthPct.toFixed(3) : '',
       m.benchmarkCorr != null ? m.benchmarkCorr.toFixed(3) : '',
       r.matchedFilters,
-      `"${r.signals.map((s) => `${s.label}(${s.status})`).join('; ')}"`,
-    ].join(',');
+      r.matchedFilterReasons.join('; '),
+      r.signals.map((s) => `${s.label}(${s.status})`).join('; '),
+      r.error || '',
+    ];
+    return cells.map(escapeCsvCell).join(',');
   });
-  return [header, ...lines].join('\n');
+  return [headerLine, ...lines].join('\r\n');
 }
 
 export function buildAiMarketIntelligencePrompt(params: {
@@ -350,18 +443,18 @@ export function buildAiMarketIntelligencePrompt(params: {
   focusRow?: ScannerResultRow | null;
 }): string {
   const { scan, rows, breadth, focusRow } = params;
-  const matched = rows.filter((r) => r.matchedFilters).slice(0, 12);
+  const matched = rows.filter((r) => r.matchedFilters && !r.isUnresolved).slice(0, 12);
   const lines: string[] = [
     `Analyze the following REAL MEVO Market Scanner v6.0 output (NEVER invent prices, volumes, scores, correlations, or results):`,
     `Scan: "${scan.name}" v${scan.version} | TF: ${scan.timeframe}${scan.higherTimeframe ? ` + HTF ${scan.higherTimeframe}` : ''} | Markets: ${scan.marketTypes.join(', ')} | Benchmark: ${scan.benchmarkSymbol}`,
     `Universe Scope: ${breadth.completenessNote}`,
-    `Breadth: Adv=${breadth.advancingCount}, Dec=${breadth.decliningCount}, New20H=${breadth.newHighsCount}, New20L=${breadth.newLowsCount}, %AboveEMA20=${breadth.pctAboveEma20 != null ? breadth.pctAboveEma20.toFixed(1) + '%' : 'N/A'}, AvgATR%=${breadth.avgAtrPct != null ? breadth.avgAtrPct.toFixed(2) + '%' : 'N/A'}`,
+    `Breadth (n=${breadth.advDecSampleCount}): Adv=${breadth.advancingCount}, Dec=${breadth.decliningCount}, New20H=${breadth.newHighsCount}, New20L=${breadth.newLowsCount}, %AboveEMA20=${breadth.pctAboveEma20 != null ? `${breadth.pctAboveEma20.toFixed(1)}% (${breadth.ema20AboveCount}/${breadth.ema20EligibleCount})` : 'N/A'}, AvgATR%=${breadth.avgAtrPct != null ? `${breadth.avgAtrPct.toFixed(2)}% (n=${breadth.atrSampleCount})` : 'N/A'}`,
   ];
   if (breadth.warnings.length) lines.push(`Warnings: ${breadth.warnings.join(' | ')}`);
   if (focusRow) {
     const m = focusRow.metrics;
     lines.push(
-      `Focus Instrument: ${m.symbol} (${m.marketType}, status=${m.dataStatus}) | Price=${m.price}, 24h=${m.change24hPct?.toFixed(2) ?? 'N/A'}%, RelVol=${m.relativeVolume?.toFixed(2) ?? 'N/A'}×, RSI=${m.rsi14?.toFixed(1) ?? 'N/A'}, ADX=${m.adx14?.toFixed(1) ?? 'N/A'}, Regime=${focusRow.regimeAssessment.label} (ev=${focusRow.regimeAssessment.evidenceScore}), Score=${focusRow.score.overallScore}/100 (cov=${focusRow.score.coveragePct}%)`
+      `Focus Instrument: ${m.symbol} (${m.marketType}, provider=${m.providerId}, provenance=${m.provenance}, status=${m.dataStatus}) | Price=${m.price}, 24h=${m.change24hPct?.toFixed(2) ?? 'N/A'}%, RelVol=${m.relativeVolume?.toFixed(2) ?? 'N/A'}×, RSI=${m.rsi14?.toFixed(1) ?? 'N/A'}, ADX=${m.adx14?.toFixed(1) ?? 'N/A'}, Regime=${focusRow.regimeAssessment.label} (ev=${focusRow.regimeAssessment.evidenceScore}), Score=${focusRow.score.overallScore}/100 (cov=${focusRow.score.coveragePct}%)`
     );
     lines.push(`Positive Drivers: ${focusRow.score.positiveDrivers.join('; ') || 'None'}`);
     lines.push(`Negative Drivers: ${focusRow.score.negativeDrivers.join('; ') || 'None'}`);
@@ -372,7 +465,7 @@ export function buildAiMarketIntelligencePrompt(params: {
     for (const r of matched) {
       const m = r.metrics;
       lines.push(
-        `- ${m.symbol} (${m.marketType}/${m.dataStatus}): score=${r.score.overallScore} (cov ${r.score.coveragePct}%), chg24h=${m.change24hPct?.toFixed(2) ?? 'N/A'}%, relVol=${m.relativeVolume?.toFixed(2) ?? 'N/A'}×, rsi=${m.rsi14?.toFixed(1) ?? 'N/A'}, regime=${r.regimeAssessment.label}, signals=[${r.signals.map((s) => s.label).join(',')}]`
+        `- ${m.symbol} (${m.marketType}/${m.providerId}/${m.dataStatus}): score=${r.score.overallScore} (cov ${r.score.coveragePct}%), chg24h=${m.change24hPct?.toFixed(2) ?? 'N/A'}%, relVol=${m.relativeVolume?.toFixed(2) ?? 'N/A'}×, rsi=${m.rsi14?.toFixed(1) ?? 'N/A'}, regime=${r.regimeAssessment.label}, signals=[${r.signals.map((s) => s.label).join(',')}]`
       );
     }
   }
@@ -395,20 +488,27 @@ export function parseAiScanDraft(rawText: string): {
     const val = validateScanDefinition(parsed);
     if (!val.valid) return { ok: false, error: val.errors.join(' ') };
     const now = new Date().toISOString();
+    const rawMax = Number((parsed as Partial<ScanDefinition>).maxSymbols);
     const scan: ScanDefinition = {
       ...(parsed as ScanDefinition),
       id: `scan_ai_${Date.now().toString(36)}`,
       version: 1,
       isTemplate: false,
-      marketTypes: Array.isArray((parsed as Partial<ScanDefinition>).marketTypes) && (parsed as Partial<ScanDefinition>).marketTypes!.length
-        ? (parsed as ScanDefinition).marketTypes
-        : (['spot'] as MarketType[]),
-      customSymbols: Array.isArray((parsed as Partial<ScanDefinition>).customSymbols) ? (parsed as ScanDefinition).customSymbols : [],
-      maxSymbols: Number((parsed as Partial<ScanDefinition>).maxSymbols) || 35,
+      marketTypes:
+        Array.isArray((parsed as Partial<ScanDefinition>).marketTypes) &&
+        (parsed as Partial<ScanDefinition>).marketTypes!.length
+          ? (parsed as ScanDefinition).marketTypes
+          : (['spot'] as MarketType[]),
+      customSymbols: Array.isArray((parsed as Partial<ScanDefinition>).customSymbols)
+        ? (parsed as ScanDefinition).customSymbols
+        : [],
+      maxSymbols: Number.isFinite(rawMax) && rawMax >= 0 ? rawMax : 50,
       lookbackBars: Number((parsed as Partial<ScanDefinition>).lookbackBars) || 24,
       loadHistoricalBars: Boolean((parsed as Partial<ScanDefinition>).loadHistoricalBars ?? true),
       benchmarkSymbol: (parsed as Partial<ScanDefinition>).benchmarkSymbol || 'BTCUSDT',
-      visibleColumns: Array.isArray((parsed as Partial<ScanDefinition>).visibleColumns) ? (parsed as ScanDefinition).visibleColumns : [],
+      visibleColumns: Array.isArray((parsed as Partial<ScanDefinition>).visibleColumns)
+        ? (parsed as ScanDefinition).visibleColumns
+        : [],
       createdAt: now,
       updatedAt: now,
     };

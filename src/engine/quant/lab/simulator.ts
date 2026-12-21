@@ -82,6 +82,12 @@ export interface UniversalBacktestRuntimeCache {
   compiledScriptCache?: Map<string, ReturnType<typeof compileMevoScript>>;
 }
 
+export interface UniversalBacktestAsyncHooks {
+  shouldCancel?: () => boolean;
+  onProgress?: (pct: number, barsDone: number, barsTotal: number) => void;
+  yieldEveryBars?: number;
+}
+
 function getAtrVal(atrSeries: (number | null)[], i: number): number | null {
   const v = atrSeries[i];
   return v != null && Number.isFinite(v) && v > 0 ? v : null;
@@ -99,7 +105,6 @@ function checkBarHit(
   if (!slHit && !tpHit) return null;
   if (slHit && !tpHit) return 'stop_loss';
   if (tpHit && !slHit) return 'take_profit';
-  // Both touched in same OHLC bar — resolve by explicit policy
   if (policy === 'optimistic_tp_first') return 'take_profit';
   if (policy === 'ohlc_path_heuristic') {
     const dOpenLow = Math.abs(bar.o - bar.l);
@@ -112,13 +117,12 @@ function checkBarHit(
   return 'stop_loss';
 }
 
-export function runUniversalBacktest(
+function createBacktestSession(
   rawBars: Bar[],
   strategy: StrategyDefinition,
   config: BacktestRunConfig,
   runtimeCache?: UniversalBacktestRuntimeCache
-): PerformanceReport {
-  // Strip forming unclosed rightmost bar to guarantee strictly closed-bar simulation
+) {
   const closedBars =
     rawBars.length > 0 && rawBars[rawBars.length - 1].isClosed === false
       ? rawBars.slice(0, -1)
@@ -136,6 +140,7 @@ export function runUniversalBacktest(
 
   const startIdx = Math.max(0, Math.min(closedBars.length, config.startIdx ?? 0));
   const endIdx = Math.max(startIdx, Math.min(closedBars.length, config.endIdx ?? closedBars.length));
+  const barsTotal = Math.max(0, endIdx - startIdx);
   const sliceBars = closedBars.slice(startIdx, endIdx);
   const missingBarCount = sliceBars.filter((b) => b.hasMissingBaseBars).length;
   const completenessPct =
@@ -150,7 +155,7 @@ export function runUniversalBacktest(
     sourceKind,
     quoteAsset: config.quoteAsset,
     barCount: rawBars.length,
-    closedBarCount: Math.max(0, endIdx - startIdx),
+    closedBarCount: barsTotal,
     startTs: endIdx > startIdx ? closedBars[startIdx].t : null,
     endTs: endIdx > startIdx ? closedBars[endIdx - 1].t : null,
     missingBarCount,
@@ -188,20 +193,45 @@ export function runUniversalBacktest(
     limitations.push(`Leverage ${strategy.risk.leverage}x applied to sizing; exchange liquidation engine & ADL are not simulated.`);
   }
 
-  if (endIdx - startIdx < 5) {
+  if (barsTotal < 5) {
     limitations.push('Insufficient bars (< 5) in selected window to execute simulation.');
-    return buildPerformanceReport({
-      startingCapital: config.startingCapital,
-      trades: [],
-      equityCurve: [],
-      riskDecisions: [],
-      intrabarPolicy: config.intrabarPolicy,
-      gapFillPolicy,
-      costModelSnapshot: config.costModel,
-      riskConfigSnapshot: strategy.risk,
-      datasetInfo,
-      limitations,
-    });
+    return {
+      earlyReport: buildPerformanceReport({
+        startingCapital: config.startingCapital,
+        trades: [],
+        equityCurve: [],
+        riskDecisions: [],
+        intrabarPolicy: config.intrabarPolicy,
+        gapFillPolicy,
+        costModelSnapshot: config.costModel,
+        riskConfigSnapshot: strategy.risk,
+        datasetInfo,
+        limitations,
+        cancelled: false,
+        barsProcessed: 0,
+        barsTotal,
+      }),
+      startIdx,
+      endIdx,
+      barsTotal,
+      stepBar: (_i: number) => {},
+      finalize: (_lastIdx: number, _cancelled: boolean, _barsProcessed: number) =>
+        buildPerformanceReport({
+          startingCapital: config.startingCapital,
+          trades: [],
+          equityCurve: [],
+          riskDecisions: [],
+          intrabarPolicy: config.intrabarPolicy,
+          gapFillPolicy,
+          costModelSnapshot: config.costModel,
+          riskConfigSnapshot: strategy.risk,
+          datasetInfo,
+          limitations,
+          cancelled: false,
+          barsProcessed: 0,
+          barsTotal,
+        }),
+    };
   }
 
   const paramMap = resolveParamMap(strategy, config.paramOverrides);
@@ -506,7 +536,7 @@ export function runUniversalBacktest(
     return false;
   };
 
-  for (let i = startIdx; i < endIdx; i++) {
+  const stepBar = (i: number) => {
     const bar = closedBars[i];
     const dayKey = Math.floor(bar.t / 86_400_000);
     if (dayKey !== curDayKey) {
@@ -569,12 +599,11 @@ export function runUniversalBacktest(
       }
     }
 
-    // 2. Manage open positions on bar i (MAE/MFE, partial exits, SL/TP, trailing, BE, time stop)
-    const curAtr = getAtrVal(atrSeries, i);
+    // 2. Manage open positions on bar i
+    const curAtr = getAtrVal(atrSeries!, i);
     for (let pi = positions.length - 1; pi >= 0; pi--) {
       const pos = positions[pi];
 
-      // Update MAE/MFE
       const favMove =
         pos.side === 'LONG'
           ? (bar.h - pos.entryPx) / pos.entryPx
@@ -586,7 +615,6 @@ export function runUniversalBacktest(
       if (favMove * 100 > pos.mfePct) pos.mfePct = favMove * 100;
       if (advMove * 100 > pos.maePct) pos.maePct = advMove * 100;
 
-      // Check SL/TP hit via explicit intrabar policy & realistic gap-open fill
       const hit = checkBarHit(bar, pos.side, pos.stopPx, pos.targetPx, config.intrabarPolicy);
       if (hit === 'stop_loss' && pos.stopPx != null) {
         const reason: PartialFillEvent['reason'] = pos.breakEvenMoved
@@ -613,7 +641,6 @@ export function runUniversalBacktest(
         continue;
       }
 
-      // Partial take-profit triggers (only if SL did not hit first)
       if (strategy.exits.partialExits.length > 0 && pos.remainingQty > 0) {
         let closedFull = false;
         for (const pe of strategy.exits.partialExits) {
@@ -678,7 +705,6 @@ export function runUniversalBacktest(
         continue;
       }
 
-      // Max hold bars time stop
       if (strategy.exits.maxHoldBars != null && strategy.exits.maxHoldBars > 0) {
         const held = i - pos.entryIdx + 1;
         if (held >= strategy.exits.maxHoldBars) {
@@ -688,7 +714,6 @@ export function runUniversalBacktest(
         }
       }
 
-      // Update break-even transition using closed bar i (takes effect bar i+1)
       if (strategy.exits.breakEvenEnabled && !pos.breakEvenMoved && pos.initialRiskDist > 0) {
         const curR =
           pos.side === 'LONG'
@@ -707,7 +732,6 @@ export function runUniversalBacktest(
         }
       }
 
-      // Update trailing stop causally from closed bar i (takes effect bar i+1)
       if (strategy.exits.trailingStopType !== 'none' && strategy.exits.trailingStopValue > 0) {
         const trailDist =
           strategy.exits.trailingStopType === 'fixed_pct'
@@ -737,7 +761,6 @@ export function runUniversalBacktest(
       const sigExitLong = exitLong.evaluate(i);
       const sigExitShort = exitShort.evaluate(i);
 
-      // Process explicit exit rules & opposite-signal exits/reversals
       for (let pi = positions.length - 1; pi >= 0; pi--) {
         const pos = positions[pi];
         const opp = pos.side === 'LONG' ? sigShort : sigLong;
@@ -756,13 +779,12 @@ export function runUniversalBacktest(
         }
       }
 
-      // Apply session & regime entry filters
       const sessOk = isSessionAllowed(nextBar.t, strategy.sessionFilter);
       const regimeOk =
         !strategy.regimeFilter.enabled ||
         strategy.regimeFilter.allowedRegimes.includes(seriesCtx.regimes[i]);
 
-      if (sessOk && regimeOk && (sigLong !== sigShort)) {
+      if (sessOk && regimeOk && sigLong !== sigShort) {
         const side: 'LONG' | 'SHORT' = sigLong ? 'LONG' : 'SHORT';
         const sameSideCount = positions.filter((p) => p.side === side).length;
         const canEnter =
@@ -813,7 +835,7 @@ export function runUniversalBacktest(
     const unreal = calcUnrealized(bar.c);
     const equity = balance + unreal;
     if (equity > peakEquity) peakEquity = equity;
-    const ddPct = peakEquity > 0 ? ((peakEquity - equity) / peakEquity) * 100 : 0;
+    const ddPct = peakEquity > 0 ? Math.min(100, Math.max(0, ((peakEquity - equity) / peakEquity) * 100)) : 0;
     const portNotional = calcPortfolioNotional(bar.c);
     const exposurePct = equity > 0 ? (portNotional / equity) * 100 : 0;
 
@@ -826,36 +848,117 @@ export function runUniversalBacktest(
       exposurePct,
       openPositions: positions.length,
     });
+  };
+
+  const finalize = (lastClosedIdx: number, cancelled: boolean, barsProcessed: number): PerformanceReport => {
+    const validEndIdx = Math.max(startIdx - 1, Math.min(endIdx - 1, lastClosedIdx));
+    if (positions.length > 0 && validEndIdx >= startIdx) {
+      const lastBar = closedBars[validEndIdx];
+      for (let pi = positions.length - 1; pi >= 0; pi--) {
+        reducePosition(positions[pi], positions[pi].remainingQty, lastBar.c, validEndIdx, lastBar.t, 'end_of_test', false);
+        positions.splice(pi, 1);
+      }
+      if (equityCurve.length > 0) {
+        const lastPt = equityCurve[equityCurve.length - 1];
+        lastPt.equity = balance;
+        lastPt.balance = balance;
+        lastPt.openPositions = 0;
+        lastPt.exposurePct = 0;
+        if (balance > peakEquity) peakEquity = balance;
+        lastPt.drawdownPct = peakEquity > 0 ? Math.min(100, Math.max(0, ((peakEquity - balance) / peakEquity) * 100)) : 0;
+      }
+    }
+    const finalLimitations = cancelled
+      ? [
+          ...limitations,
+          `Backtest cancelled early after ${barsProcessed}/${barsTotal} closed bars. Partial results closed on the last processed bar.`,
+        ]
+      : limitations;
+    const finalDatasetInfo: BacktestDatasetInfo = cancelled && validEndIdx >= startIdx
+      ? {
+          ...datasetInfo,
+          closedBarCount: barsProcessed,
+          endTs: closedBars[validEndIdx].t,
+        }
+      : datasetInfo;
+
+    return buildPerformanceReport({
+      startingCapital: config.startingCapital,
+      trades,
+      equityCurve,
+      riskDecisions,
+      intrabarPolicy: config.intrabarPolicy,
+      gapFillPolicy,
+      costModelSnapshot: config.costModel,
+      riskConfigSnapshot: strategy.risk,
+      datasetInfo: finalDatasetInfo,
+      limitations: finalLimitations,
+      cancelled,
+      barsProcessed,
+      barsTotal,
+    });
+  };
+
+  return {
+    earlyReport: null as PerformanceReport | null,
+    startIdx,
+    endIdx,
+    barsTotal,
+    stepBar,
+    finalize,
+  };
+}
+
+export function runUniversalBacktest(
+  rawBars: Bar[],
+  strategy: StrategyDefinition,
+  config: BacktestRunConfig,
+  runtimeCache?: UniversalBacktestRuntimeCache
+): PerformanceReport {
+  const session = createBacktestSession(rawBars, strategy, config, runtimeCache);
+  if (session.earlyReport) return session.earlyReport;
+  for (let i = session.startIdx; i < session.endIdx; i++) {
+    session.stepBar(i);
+  }
+  return session.finalize(session.endIdx - 1, false, session.barsTotal);
+}
+
+/**
+ * Cooperative async backtest executor yielding periodically to the event loop
+ * so worker or main-thread cancellation messages interrupt long bar runs cleanly.
+ */
+export async function runUniversalBacktestAsync(
+  rawBars: Bar[],
+  strategy: StrategyDefinition,
+  config: BacktestRunConfig,
+  runtimeCache?: UniversalBacktestRuntimeCache,
+  hooks?: UniversalBacktestAsyncHooks
+): Promise<PerformanceReport> {
+  const yieldNow = () => new Promise<void>((r) => setTimeout(r, 0));
+  const session = createBacktestSession(rawBars, strategy, config, runtimeCache);
+  if (session.earlyReport) return session.earlyReport;
+
+  const yieldEvery = Math.max(40, hooks?.yieldEveryBars ?? 180);
+  let lastProcessedIdx = session.startIdx - 1;
+  let barsProcessed = 0;
+  let cancelled = false;
+
+  for (let i = session.startIdx; i < session.endIdx; i++) {
+    if ((i - session.startIdx) % yieldEvery === 0) {
+      await yieldNow();
+      if (hooks?.shouldCancel?.()) {
+        cancelled = true;
+        break;
+      }
+      if (hooks?.onProgress && session.barsTotal > 0) {
+        const pct = Math.min(99, Math.round(((i - session.startIdx) / session.barsTotal) * 100));
+        hooks.onProgress(pct, i - session.startIdx, session.barsTotal);
+      }
+    }
+    session.stepBar(i);
+    lastProcessedIdx = i;
+    barsProcessed++;
   }
 
-  // Close any remaining open positions at final bar close for accurate realized reporting
-  if (positions.length > 0 && endIdx > startIdx) {
-    const lastBar = closedBars[endIdx - 1];
-    for (let pi = positions.length - 1; pi >= 0; pi--) {
-      reducePosition(positions[pi], positions[pi].remainingQty, lastBar.c, endIdx - 1, lastBar.t, 'end_of_test', false);
-      positions.splice(pi, 1);
-    }
-    if (equityCurve.length > 0) {
-      const lastPt = equityCurve[equityCurve.length - 1];
-      lastPt.equity = balance;
-      lastPt.balance = balance;
-      lastPt.openPositions = 0;
-      lastPt.exposurePct = 0;
-      if (balance > peakEquity) peakEquity = balance;
-      lastPt.drawdownPct = peakEquity > 0 ? ((peakEquity - balance) / peakEquity) * 100 : 0;
-    }
-  }
-
-  return buildPerformanceReport({
-    startingCapital: config.startingCapital,
-    trades,
-    equityCurve,
-    riskDecisions,
-    intrabarPolicy: config.intrabarPolicy,
-    gapFillPolicy,
-    costModelSnapshot: config.costModel,
-    riskConfigSnapshot: strategy.risk,
-    datasetInfo,
-    limitations,
-  });
+  return session.finalize(lastProcessedIdx, cancelled, barsProcessed);
 }

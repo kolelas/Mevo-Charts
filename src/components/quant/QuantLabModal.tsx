@@ -14,7 +14,7 @@
  *   9. Reproducible Immutable Run History (JSON / CSV Export, AI Analysis Handoff)
  */
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
@@ -31,6 +31,7 @@ import {
   Sparkles,
   Square,
   Trash2,
+  Upload,
   X,
 } from 'lucide-react';
 import type { Bar, ChartConfig, DataProvenanceKind, MarketType, Timeframe } from '../../types/mevo';
@@ -48,12 +49,13 @@ import {
   exportResearchRunJson,
   exportTradesCsv,
   getDefaultCostModelForMarket,
+  importResearchRunJson,
+  inferQuoteAsset,
   loadResearchRuns,
   loadStrategies,
   parseAiStrategyDraft,
   QUANT_ENGINE_VERSION,
   quantJobRunner,
-  runPortfolioBacktest,
   saveResearchRun,
   saveStrategies,
   upsertStrategy,
@@ -65,6 +67,7 @@ import type {
   CostProvenance,
   DataSourceKind,
   ExecutionCostModel,
+  FxRatePoint,
   GapFillPolicy,
   IntrabarPolicy,
   MonteCarloConfig,
@@ -361,9 +364,11 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
   // Comparison list
   const [compareItems, setCompareItems] = useState<StrategyComparisonItem[]>([]);
 
-  // AI Draft JSON Importer
+  // AI Draft JSON Importer & Run Archive File Input
   const [aiDraftText, setAiDraftText] = useState('');
   const [aiDraftError, setAiDraftError] = useState<string | null>(null);
+  const [runImportError, setRunImportError] = useState<string | null>(null);
+  const runImportFileRef = useRef<HTMLInputElement | null>(null);
 
   // Sync paramSpecs whenever active strategy parameters change
   useEffect(() => {
@@ -821,36 +826,67 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
     }
     setJobError(null);
     setJobBusy(true);
-    setJobStatus('running');
+    setJobStatus('queued');
     setJobMessage('Loading portfolio sleeve datasets...');
-    setJobPct(15);
+    setJobPct(10);
     try {
       const barsByKey: Record<string, Bar[]> = {};
+      const fxRatesByPair: Record<string, FxRatePoint[]> = {};
+      const baseCur = (portfolioRiskConfig.baseCurrency || 'USDT').toUpperCase();
+
       for (const a of allocations) {
         if (!a.enabled) continue;
         const k = `${a.marketType}:${a.symbol}:${a.timeframe}`;
-        if (barsByKey[k]) continue;
-        let bars = adapter.getBars(a.symbol, a.timeframe, 1000, a.marketType);
-        if (bars.length < 15 && a.marketType !== 'synthetic' && a.marketType !== 'csv') {
-          const loaded = await adapter.ensureSeriesLoaded({ symbol: a.symbol, tf: a.timeframe, marketType: a.marketType });
-          if (loaded) bars = loaded.displayBars;
+        if (!barsByKey[k]) {
+          let bars = adapter.getBars(a.symbol, a.timeframe, 1000, a.marketType);
+          if (bars.length < 15 && a.marketType !== 'synthetic' && a.marketType !== 'csv') {
+            const loaded = await adapter.ensureSeriesLoaded({ symbol: a.symbol, tf: a.timeframe, marketType: a.marketType });
+            if (loaded) bars = loaded.displayBars;
+          }
+          if (bars.length > 0) barsByKey[k] = bars;
         }
-        if (bars.length > 0) barsByKey[k] = bars;
+
+        const q = inferQuoteAsset(a.symbol);
+        if (q !== baseCur && q !== 'UNKNOWN') {
+          const candidates = [`${q}${baseCur}`, `${baseCur}${q}`];
+          for (const pair of candidates) {
+            if (fxRatesByPair[pair]) break;
+            let fxBars = adapter.getBars(pair, a.timeframe, 1000, 'spot');
+            if (fxBars.length < 5 && a.marketType !== 'synthetic' && a.marketType !== 'csv') {
+              const loadedFx = await adapter.ensureSeriesLoaded({ symbol: pair, tf: a.timeframe, marketType: 'spot' });
+              if (loadedFx) fxBars = loadedFx.displayBars;
+            }
+            if (fxBars.length >= 2) {
+              fxRatesByPair[pair] = fxBars
+                .filter((b) => b.isClosed !== false && Number.isFinite(b.c) && b.c > 0)
+                .map((b) => ({ ts: b.t, rate: b.c }));
+              break;
+            }
+          }
+        }
       }
-      setJobMessage('Running shared-account portfolio simulation...');
-      setJobPct(70);
-      const rep = runPortfolioBacktest({
-        allocations,
-        strategiesById,
-        barsByKey,
-        startingCapital,
-        intrabarPolicy,
-        portfolioRiskConfig,
-      });
+
+      const rep = await quantJobRunner.runPortfolio(
+        {
+          allocations,
+          strategiesById,
+          barsByKey,
+          startingCapital,
+          intrabarPolicy,
+          portfolioRiskConfig,
+          fxRatesByPair,
+        },
+        (msg, pct) => {
+          setJobMessage(msg);
+          setJobPct(pct);
+        },
+        (st) => setJobStatus(st)
+      );
+
       setPortfolioReport(rep);
       const rec: ResearchRunRecord = {
         id: `run_pf_${Date.now().toString(36)}`,
-        label: `Portfolio (${rep.members.length} sleeves)`,
+        label: `Portfolio (${rep.members.length} sleeves)${rep.combinedTotalsValid === false ? ' [FX Blocked]' : ''}`,
         runType: 'portfolio',
         engineVersion: QUANT_ENGINE_VERSION,
         runTimestamp: new Date().toISOString(),
@@ -866,14 +902,66 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
         limitations: rep.limitations,
       };
       persistRun(rec);
-      setJobStatus('completed');
-      onToast(`Portfolio complete: ${fmtPct(rep.netReturnPct)} (${rep.portfolioRejectedCount ?? 0} risk-blocked)`);
+      if (rep.cancelled) {
+        onToast('Portfolio run cancelled — partial simulation closed at last processed timestamp.');
+      } else if (rep.combinedTotalsValid === false) {
+        onToast(`Portfolio combined totals blocked (${rep.fxAffectedSymbols?.join(', ') || 'FX missing'})`);
+      } else {
+        onToast(`Portfolio complete: ${fmtPct(rep.netReturnPct)} (${rep.portfolioRejectedCount ?? 0} risk-blocked)`);
+      }
     } catch (err) {
-      setJobStatus('failed');
-      setJobError(err instanceof Error ? err.message : 'Portfolio backtest failed');
+      const msg = err instanceof Error ? err.message : 'Portfolio backtest failed';
+      setJobStatus(msg.toLowerCase().includes('cancel') ? 'cancelled' : 'failed');
+      setJobError(msg);
     } finally {
       setJobBusy(false);
     }
+  };
+
+  const handleImportRunArchiveFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setRunImportError(null);
+    const reader = new FileReader();
+    reader.onload = () => {
+      const text = typeof reader.result === 'string' ? reader.result : '';
+      const res = importResearchRunJson(text);
+      if (!res.ok) {
+        setRunImportError(res.error);
+        return;
+      }
+      setRuns(res.runs);
+      setLastRun(res.record);
+      if (res.record.report) setBtReport(res.record.report);
+      if (res.record.optimizerReport) setOptReport(res.record.optimizerReport);
+      if (res.record.walkForwardReport) setWfReport(res.record.walkForwardReport);
+      if (res.record.monteCarloReport) setMcReport(res.record.monteCarloReport);
+      if (res.record.portfolioReport) setPortfolioReport(res.record.portfolioReport);
+      onToast(res.error ? `Imported "${res.record.label}" (${res.error})` : `Imported run archive "${res.record.label}"`);
+    };
+    reader.readAsText(file);
+  };
+
+  const handleRestoreSavedRun = (r: ResearchRunRecord) => {
+    setLastRun(r);
+    if (r.runType === 'backtest' && r.report) {
+      setBtReport(r.report);
+      setTab('backtest');
+    } else if (r.runType === 'optimizer' && r.optimizerReport) {
+      setOptReport(r.optimizerReport);
+      setTab('optimizer');
+    } else if (r.runType === 'walk_forward' && r.walkForwardReport) {
+      setWfReport(r.walkForwardReport);
+      setTab('walkforward');
+    } else if (r.runType === 'monte_carlo' && r.monteCarloReport) {
+      setMcReport(r.monteCarloReport);
+      setTab('montecarlo');
+    } else if (r.runType === 'portfolio' && r.portfolioReport) {
+      setPortfolioReport(r.portfolioReport);
+      setTab('portfolio');
+    }
+    onToast(`Loaded "${r.label}" into view`);
   };
 
   const addToCompare = (
@@ -1393,7 +1481,16 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
                     <span className="text-slate-500">Note: OHLC bar volume participation cap is NOT real order-book liquidity.</span>
                   </div>
 
-                  {/* Warnings / Limitations */}
+                  {/* Warnings / Limitations / Cancellation */}
+                  {btReport.cancelled && (
+                    <div className="rounded border border-amber-500/50 bg-amber-950/30 px-3 py-2 text-[11px] font-mono text-amber-200 flex items-center gap-2">
+                      <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                      <span>
+                        PARTIAL BACKTEST (CANCELLED): Processed {btReport.barsProcessed ?? btReport.datasetInfo.closedBarCount}
+                        {btReport.barsTotal != null ? ` / ${btReport.barsTotal}` : ''} closed bars; open positions settled on last processed bar.
+                      </span>
+                    </div>
+                  )}
                   {(btReport.insufficientSampleFlags.length > 0 || btReport.datasetInfo.missingBarCount > 0) && (
                     <div className="rounded border border-amber-500/40 bg-amber-950/25 px-3 py-2 text-[11px] text-amber-200 space-y-1">
                       {btReport.insufficientSampleFlags.map((f, i) => (
@@ -1892,6 +1989,15 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
 
               {wfReport && (
                 <div className="space-y-3">
+                  {wfReport.cancelled && (
+                    <div className="rounded border border-amber-500/50 bg-amber-950/30 px-3 py-2 text-[11px] font-mono text-amber-200 flex items-center gap-2">
+                      <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                      <span>
+                        WALK-FORWARD CANCELLED: {wfReport.completedFolds ?? wfReport.folds.length} of{' '}
+                        {wfReport.requestedFolds ?? wfFolds} folds completed (partial folds excluded).
+                      </span>
+                    </div>
+                  )}
                   <div
                     className={`rounded border px-3 py-2 text-[11px] flex items-center gap-2 ${
                       wfReport.overfitWarning
@@ -2034,6 +2140,15 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
 
               {mcReport && (
                 <div className="space-y-3">
+                  {mcReport.cancelled && (
+                    <div className="rounded border border-amber-500/50 bg-amber-950/30 px-3 py-2 text-[11px] font-mono text-amber-200 flex items-center gap-2">
+                      <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                      <span>
+                        MONTE CARLO CANCELLED: {mcReport.iterationsCompleted}
+                        {mcReport.requestedIterations != null ? ` / ${mcReport.requestedIterations}` : ''} iterations completed.
+                      </span>
+                    </div>
+                  )}
                   <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
                     <KpiCard label="Return p5 / p50 / p95" value={`${mcReport.returnPctStats.p5.toFixed(1)} / ${mcReport.returnPctStats.p50.toFixed(1)} / ${mcReport.returnPctStats.p95.toFixed(1)}%`} />
                     <KpiCard label="MaxDD p50 / p95" value={`-${mcReport.maxDrawdownPctStats.p50.toFixed(1)}% / -${mcReport.maxDrawdownPctStats.p95.toFixed(1)}%`} tone="neg" />
@@ -2309,53 +2424,125 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
 
               {portfolioReport && (
                 <div className="space-y-3">
-                  {portfolioReport.currencyWarnings.length > 0 && (
+                  {portfolioReport.cancelled && (
+                    <div className="rounded border border-amber-500/50 bg-amber-950/30 px-3 py-2 text-[11px] font-mono text-amber-200 flex items-center gap-2">
+                      <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                      <span>Portfolio simulation cancelled — partial results closed at last processed timestamp.</span>
+                    </div>
+                  )}
+                  {portfolioReport.combinedTotalsValid === false && (
+                    <div className="rounded border border-rose-500/60 bg-rose-950/35 px-3 py-2.5 text-[11px] text-rose-200 space-y-1">
+                      <div className="flex items-center gap-1.5 font-mono font-semibold uppercase">
+                        <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                        Combined Portfolio Totals Blocked ({portfolioReport.fxAffectedSymbols?.join(', ') || 'Cross-currency FX missing'})
+                      </div>
+                      {(portfolioReport.blockedReasons ?? []).map((r, i) => (
+                        <div key={i} className="text-[10px] font-mono opacity-90">• {r}</div>
+                      ))}
+                    </div>
+                  )}
+                  {portfolioReport.currencyWarnings.length > 0 && portfolioReport.combinedTotalsValid !== false && (
                     <div className="rounded border border-amber-500/50 bg-amber-950/30 px-3 py-2 text-[11px] text-amber-200">
                       {portfolioReport.currencyWarnings.join(' · ')}
                     </div>
                   )}
-                  <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
-                    <KpiCard label="Portfolio Return" value={fmtPct(portfolioReport.netReturnPct)} sub={fmtMoney(portfolioReport.netProfit)} tone={portfolioReport.netProfit >= 0 ? 'pos' : 'neg'} />
-                    <KpiCard label="Max Drawdown" value={`-${portfolioReport.maxDrawdownPct.toFixed(2)}%`} tone="neg" />
-                    <KpiCard label="Sharpe / Sortino" value={`${fmtNum(portfolioReport.sharpeRatio)} / ${fmtNum(portfolioReport.sortinoRatio)}`} />
-                    <KpiCard label="Peak Lev / Margin" value={`${fmtNum(portfolioReport.peakLeverageUsed ?? 0)}x`} sub={`${(portfolioReport.maxMarginUtilizationPct ?? 0).toFixed(0)}% utilization`} />
-                    <KpiCard label="Risk-Blocked" value={String(portfolioReport.portfolioRejectedCount ?? 0)} sub={portfolioReport.sharedAccountMode ? 'Shared-account' : 'Legacy'} tone={(portfolioReport.portfolioRejectedCount ?? 0) > 0 ? 'warn' : 'neutral'} />
-                    <KpiCard label="FX / Coverage" value={portfolioReport.fxStatus || 'single_currency'} sub={`${portfolioReport.alignmentSummary.fullyCoveredTimestamps}/${portfolioReport.alignmentSummary.totalTimestamps} full`} />
-                  </div>
+                  {(() => {
+                    const blocked = portfolioReport.combinedTotalsValid === false;
+                    return (
+                      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
+                        <KpiCard
+                          label="Portfolio Return"
+                          value={blocked ? 'N/A (Blocked)' : fmtPct(portfolioReport.netReturnPct)}
+                          sub={blocked ? 'FX missing/stale' : fmtMoney(portfolioReport.netProfit)}
+                          tone={blocked ? 'warn' : portfolioReport.netProfit >= 0 ? 'pos' : 'neg'}
+                        />
+                        <KpiCard
+                          label="Max Drawdown"
+                          value={blocked ? 'N/A' : `-${portfolioReport.maxDrawdownPct.toFixed(2)}%`}
+                          tone={blocked ? 'warn' : 'neg'}
+                        />
+                        <KpiCard
+                          label="Sharpe / Sortino"
+                          value={blocked ? 'N/A' : `${fmtNum(portfolioReport.sharpeRatio)} / ${fmtNum(portfolioReport.sortinoRatio)}`}
+                        />
+                        <KpiCard
+                          label="Peak Lev / Margin"
+                          value={blocked ? 'N/A' : `${fmtNum(portfolioReport.peakLeverageUsed ?? 0)}x`}
+                          sub={blocked ? 'Withheld' : `${(portfolioReport.maxMarginUtilizationPct ?? 0).toFixed(0)}% utilization`}
+                        />
+                        <KpiCard
+                          label="Risk-Blocked"
+                          value={blocked ? 'N/A' : String(portfolioReport.portfolioRejectedCount ?? 0)}
+                          sub={portfolioReport.liveDynamicSizingEnabled ? 'Live-eq sizing' : 'Shared-account'}
+                          tone={!blocked && (portfolioReport.portfolioRejectedCount ?? 0) > 0 ? 'warn' : 'neutral'}
+                        />
+                        <KpiCard
+                          label="FX / Coverage"
+                          value={portfolioReport.fxStatus || 'single_currency'}
+                          sub={`${portfolioReport.alignmentSummary.fullyCoveredTimestamps}/${portfolioReport.alignmentSummary.totalTimestamps} full`}
+                          tone={blocked ? 'neg' : 'neutral'}
+                        />
+                      </div>
+                    );
+                  })()}
                   {portfolioReport.fxNotes && portfolioReport.fxNotes.length > 0 && (
                     <div className="rounded border border-[#1E293B] bg-[#080E1A] px-3 py-1.5 text-[10px] font-mono text-slate-400">
                       {portfolioReport.fxNotes.join(' · ')}
                     </div>
                   )}
-                  <EquityDrawdownChart curve={portfolioReport.combinedCurve} startingCapital={portfolioReport.startingCapital} />
+                  {portfolioReport.combinedTotalsValid === false ? (
+                    <div className="rounded border border-dashed border-rose-500/40 bg-[#060911] p-5 text-center text-xs font-mono text-rose-200/80">
+                      Combined portfolio curve withheld because cross-currency conversion to {portfolioRiskConfig.baseCurrency} is unavailable or stale. Same-currency sleeve returns and dimensionless return correlations remain inspectable below.
+                    </div>
+                  ) : (
+                    <EquityDrawdownChart curve={portfolioReport.combinedCurve} startingCapital={portfolioReport.startingCapital} />
+                  )}
                   {portfolioReport.members.length > 0 && (
                     <div className="rounded border border-[#1E293B] bg-[#060911] overflow-x-auto">
                       <table className="w-full text-[10px] font-mono text-left">
                         <thead className="bg-[#0B1120] text-slate-400 border-b border-[#1E293B]">
                           <tr>
                             <th className="p-1.5">Sleeve</th>
-                            <th className="p-1.5">Quote</th>
+                            <th className="p-1.5">Quote / FX</th>
                             <th className="p-1.5 text-right">Standalone Ret%</th>
                             <th className="p-1.5 text-right">Portfolio Contrib%</th>
                             <th className="p-1.5 text-right">Contrib $</th>
-                            <th className="p-1.5 text-right">Blocked Trades</th>
+                            <th className="p-1.5 text-right">Live-Sized / Blocked</th>
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-[#1E293B]/50">
-                          {portfolioReport.members.map((m) => (
-                            <tr key={m.allocationId}>
-                              <td className="p-1.5 text-slate-200">{m.symbol} ({m.timeframe}) · {m.strategyName}</td>
-                              <td className="p-1.5 text-slate-400">{m.quoteAsset}</td>
-                              <td className={`p-1.5 text-right ${(m.standaloneReturnPct ?? m.report.netReturnPct) >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
-                                {fmtPct(m.standaloneReturnPct ?? m.report.netReturnPct)}
-                              </td>
-                              <td className={`p-1.5 text-right ${m.contributionPct >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
-                                {fmtPct(m.contributionPct)}
-                              </td>
-                              <td className="p-1.5 text-right text-slate-300">{fmtMoney(m.contributionPnl)}</td>
-                              <td className="p-1.5 text-right text-amber-300">{m.rejectedByPortfolioRisk ?? 0}</td>
-                            </tr>
-                          ))}
+                          {portfolioReport.members.map((m) => {
+                            const blocked = portfolioReport.combinedTotalsValid === false;
+                            return (
+                              <tr key={m.allocationId}>
+                                <td className="p-1.5 text-slate-200">{m.symbol} ({m.timeframe}) · {m.strategyName}</td>
+                                <td className="p-1.5 text-slate-400" title={m.fxDetail}>
+                                  {m.quoteAsset}{' '}
+                                  <span
+                                    className={`ml-1 rounded px-1 py-0.5 text-[9px] uppercase ${
+                                      m.fxStatus === 'missing' || m.fxStatus === 'stale'
+                                        ? 'bg-rose-950/60 text-rose-300'
+                                        : m.fxStatus === 'aligned'
+                                          ? 'bg-emerald-950/60 text-emerald-300'
+                                          : 'bg-[#1E293B] text-slate-400'
+                                    }`}
+                                  >
+                                    {m.fxStatus || 'base'}
+                                  </span>
+                                </td>
+                                <td className={`p-1.5 text-right ${(m.standaloneReturnPct ?? m.report.netReturnPct) >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                                  {fmtPct(m.standaloneReturnPct ?? m.report.netReturnPct)}
+                                </td>
+                                <td className={`p-1.5 text-right ${blocked ? 'text-slate-500' : m.contributionPct >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                                  {blocked ? 'N/A' : fmtPct(m.contributionPct)}
+                                </td>
+                                <td className="p-1.5 text-right text-slate-300">{blocked ? 'N/A' : fmtMoney(m.contributionPnl)}</td>
+                                <td className="p-1.5 text-right text-amber-300">
+                                  {m.liveSizedTradesCount ?? 0} / {m.rejectedByPortfolioRisk ?? 0}
+                                </td>
+                              </tr>
+                            );
+                          })}
                         </tbody>
                       </table>
                     </div>
@@ -2494,12 +2681,35 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
           {/* 9. IMMUTABLE RUN HISTORY */}
           {tab === 'history' && (
             <div className="space-y-3">
-              <div>
-                <h3 className="text-xs font-semibold text-slate-100">Reproducible Research Run History</h3>
-                <p className="text-[10px] text-slate-400">
-                  Immutable snapshots stored separately from edited strategy drafts (v{QUANT_ENGINE_VERSION} engine metadata, seeds, costs, and dataset provenance preserved).
-                </p>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-xs font-semibold text-slate-100">Reproducible Research Run History</h3>
+                  <p className="text-[10px] text-slate-400">
+                    Immutable snapshots stored separately from edited strategy drafts (v{QUANT_ENGINE_VERSION} engine metadata, seeds, costs, and dataset provenance preserved).
+                  </p>
+                </div>
+                <div>
+                  <input
+                    ref={runImportFileRef}
+                    type="file"
+                    accept="application/json,.json"
+                    className="hidden"
+                    onChange={handleImportRunArchiveFile}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => runImportFileRef.current?.click()}
+                    className="flex items-center gap-1 rounded border border-[#2EC4B6]/40 bg-[#2EC4B6]/10 px-2.5 py-1 text-[11px] font-mono text-[#2EC4B6] hover:bg-[#2EC4B6]/20"
+                  >
+                    <Upload className="h-3 w-3" /> Import Run JSON
+                  </button>
+                </div>
               </div>
+              {runImportError && (
+                <div className="rounded border border-rose-500/50 bg-rose-950/30 px-3 py-1.5 text-[11px] font-mono text-rose-200">
+                  Import failed: {runImportError}
+                </div>
+              )}
               {runs.length === 0 ? (
                 <div className="rounded border border-dashed border-[#1E293B] p-8 text-center text-xs text-slate-500">
                   No saved research runs yet.
@@ -2536,6 +2746,13 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
                         )}
                       </div>
                       <div className="flex flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => handleRestoreSavedRun(r)}
+                          className="rounded border border-[#2EC4B6]/40 px-2 py-1 text-[10px] text-[#2EC4B6] hover:bg-[#2EC4B6]/15"
+                        >
+                          View
+                        </button>
                         {r.report && (
                           <button
                             type="button"

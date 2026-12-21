@@ -2,15 +2,17 @@
  * MEVO Charts — Batch 6: Cross-Market Correlations & Market Breadth Intelligence
  *
  * Computes timestamp-aligned pairwise correlations, rolling correlations,
- * relative strength leaders/laggards, and honest breadth summaries disclosing
- * exact universe size, coverage %, and small-sample warnings.
+ * relative strength leaders/laggards, and honest breadth summaries excluding
+ * unresolved/unavailable entries while disclosing exact numerators,
+ * denominators, universe size, coverage %, and small-sample warnings.
  */
 
-import type { Bar } from '../../types/mevo';
+import type { Bar, Timeframe } from '../../types/mevo';
 import { alignAndCorrelate } from './metrics';
 import type {
   BreadthSummary,
   CorrelationPair,
+  CorrelationReport,
   MarketRegimeId,
   ScannerResultRow,
 } from './types';
@@ -32,9 +34,21 @@ export function computeBreadthSummary(params: {
   universeLabel: string;
 }): BreadthSummary {
   const { rows, totalCatalogSymbols, universeLabel } = params;
+  const unresolvedRows = rows.filter(
+    (r) => Boolean(r.isUnresolved) || r.metrics.dataStatus === 'unavailable'
+  );
+  const validRows = rows.filter(
+    (r) => !r.isUnresolved && r.metrics.dataStatus !== 'unavailable'
+  );
+
   const scannedCount = rows.length;
-  const withBarHistoryCount = rows.filter((r) => r.metrics.barCount >= 20).length;
-  const coveragePct = totalCatalogSymbols > 0 ? Math.min(100, (scannedCount / totalCatalogSymbols) * 100) : 0;
+  const availableCount = validRows.length;
+  const unresolvedCount = unresolvedRows.length;
+  const withBarHistoryCount = validRows.filter((r) => r.metrics.barCount >= 20).length;
+  const coveragePct =
+    totalCatalogSymbols > 0
+      ? Math.min(100, (availableCount / totalCatalogSymbols) * 100)
+      : 0;
 
   let advancingCount = 0;
   let decliningCount = 0;
@@ -55,12 +69,12 @@ export function computeBreadthSummary(params: {
   const regimeCounts: Record<MarketRegimeId, number> = { ...EMPTY_REGIME_COUNTS };
   const byQuote = new Map<string, { count: number; adv: number; chgTot: number }>();
 
-  for (const row of rows) {
+  for (const row of validRows) {
     const m = row.metrics;
     regimeCounts[m.regime] = (regimeCounts[m.regime] || 0) + 1;
 
     const chg = m.change24hPct ?? m.priceChangePct;
-    if (chg != null) {
+    if (chg != null && Number.isFinite(chg)) {
       if (chg > 0.05) advancingCount++;
       else if (chg < -0.05) decliningCount++;
       else unchangedCount++;
@@ -81,13 +95,15 @@ export function computeBreadthSummary(params: {
       ema200Tot++;
       if (m.aboveEma200) ema200Yes++;
     }
-    if (m.atrPct != null) atrList.push(m.atrPct);
-    if (m.relativeVolume != null) relVolList.push(m.relativeVolume);
-    if (m.quoteVolume != null && m.quoteVolume > 0) qVols.push(m.quoteVolume);
+    if (m.atrPct != null && Number.isFinite(m.atrPct)) atrList.push(m.atrPct);
+    if (m.relativeVolume != null && Number.isFinite(m.relativeVolume)) relVolList.push(m.relativeVolume);
+    if (m.quoteVolume != null && Number.isFinite(m.quoteVolume) && m.quoteVolume > 0) {
+      qVols.push(m.quoteVolume);
+    }
 
     const qEntry = byQuote.get(m.quoteAsset) || { count: 0, adv: 0, chgTot: 0 };
     qEntry.count++;
-    if (chg != null) {
+    if (chg != null && Number.isFinite(chg)) {
       qEntry.chgTot++;
       if (chg > 0) qEntry.adv++;
     }
@@ -99,7 +115,7 @@ export function computeBreadthSummary(params: {
   const top5QVol = qVols.slice(0, 5).reduce((s, v) => s + v, 0);
   const topVolumeSharePct = totalQVol > 0 ? (top5QVol / totalQVol) * 100 : null;
 
-  const rankedByChg = rows
+  const rankedByChg = validRows
     .filter((r) => (r.metrics.change24hPct ?? r.metrics.perfLookbackPct) != null)
     .map((r) => ({
       symbol: r.metrics.symbol,
@@ -110,33 +126,56 @@ export function computeBreadthSummary(params: {
     .sort((a, b) => (b.chgPct ?? -Infinity) - (a.chgPct ?? -Infinity));
 
   const warnings: string[] = [];
-  if (scannedCount < 15) {
-    warnings.push(`Small sample (${scannedCount} instruments) — do NOT interpret as complete market-wide breadth.`);
+  if (unresolvedCount > 0) {
+    warnings.push(
+      `Excluded ${unresolvedCount} unresolved/unavailable instrument(s) from breadth & leaderboards.`
+    );
   }
-  if (withBarHistoryCount < scannedCount * 0.5 && scannedCount > 0) {
-    warnings.push(`Only ${withBarHistoryCount}/${scannedCount} instruments have ≥ 20 loaded bars for EMA/ATR/regime breadth.`);
+  if (availableCount > 0 && availableCount < 15) {
+    warnings.push(
+      `Small sample (${availableCount} resolved instruments) — do NOT interpret as complete market-wide breadth.`
+    );
   }
-  if (rows.some((r) => r.metrics.isSynthetic)) {
+  if (withBarHistoryCount < availableCount * 0.5 && availableCount > 0) {
+    warnings.push(
+      `Only ${withBarHistoryCount}/${availableCount} resolved instruments have ≥ 20 loaded bars for EMA/ATR/regime breadth.`
+    );
+  }
+  if (validRows.some((r) => r.metrics.isSynthetic)) {
     warnings.push('Breadth contains synthetic demo instruments (non-live).');
   }
-  if (totalCatalogSymbols > scannedCount) {
-    warnings.push(`Resource cap scanned ${scannedCount} of ${totalCatalogSymbols} catalog symbols (${coveragePct.toFixed(0)}%).`);
+  if (totalCatalogSymbols > availableCount && totalCatalogSymbols > 0) {
+    warnings.push(
+      `Universe coverage: ${availableCount} of ${totalCatalogSymbols} catalog symbols (${coveragePct.toFixed(1)}%).`
+    );
   }
 
   return {
     universeLabel,
     totalCatalogSymbols,
     scannedCount,
+    availableCount,
+    unresolvedCount,
     withBarHistoryCount,
     coveragePct,
+    advDecSampleCount: advancingCount + decliningCount + unchangedCount,
     advancingCount,
     decliningCount,
     unchangedCount,
     newHighsCount,
     newLowsCount,
+    ema20AboveCount: ema20Yes,
+    ema20EligibleCount: ema20Tot,
+    ema50AboveCount: ema50Yes,
+    ema50EligibleCount: ema50Tot,
+    ema200AboveCount: ema200Yes,
+    ema200EligibleCount: ema200Tot,
     pctAboveEma20: ema20Tot > 0 ? (ema20Yes / ema20Tot) * 100 : null,
     pctAboveEma50: ema50Tot > 0 ? (ema50Yes / ema50Tot) * 100 : null,
     pctAboveEma200: ema200Tot > 0 ? (ema200Yes / ema200Tot) * 100 : null,
+    atrSampleCount: atrList.length,
+    relVolSampleCount: relVolList.length,
+    quoteVolSampleCount: qVols.length,
     regimeCounts,
     avgAtrPct: atrList.length ? atrList.reduce((s, v) => s + v, 0) / atrList.length : null,
     avgRelVol: relVolList.length ? relVolList.reduce((s, v) => s + v, 0) / relVolList.length : null,
@@ -151,28 +190,65 @@ export function computeBreadthSummary(params: {
       }))
       .sort((a, b) => b.count - a.count)
       .slice(0, 8),
-    completenessNote: `Computed over ${scannedCount} scanned instruments (${withBarHistoryCount} with ≥ 20 bars) from ${totalCatalogSymbols} available in catalog.`,
+    completenessNote: `Breadth over ${availableCount} resolved instruments (${withBarHistoryCount}/${availableCount} w/ ≥ 20 bars${unresolvedCount ? `, ${unresolvedCount} unresolved excluded` : ''}) of ${totalCatalogSymbols} catalog symbols.`,
     warnings,
   };
 }
 
-export function computeCrossMarketCorrelations(params: {
-  entries: Array<{ key: string; symbol: string; marketType: string; bars: Bar[] }>;
+export function computeCrossMarketCorrelationReport(params: {
+  entries: Array<{
+    key: string;
+    symbol: string;
+    marketType: string;
+    bars: Bar[];
+    isUnresolved?: boolean;
+  }>;
+  timeframe: Timeframe;
   lookbackBars: number;
   maxInstruments?: number;
-}): CorrelationPair[] {
-  const { entries, lookbackBars, maxInstruments = 10 } = params;
-  const usable = entries.filter((e) => e.bars.length >= 12).slice(0, maxInstruments);
-  const pairs: CorrelationPair[] = [];
+}): CorrelationReport {
+  const { entries, timeframe, lookbackBars, maxInstruments = 10 } = params;
+  const minBarsRequired = 12;
+  const minOverlapRequired = 10;
 
+  const eligible: Array<{ key: string; symbol: string; marketType: string; bars: Bar[] }> = [];
+  const excluded: Array<{ symbol: string; marketType: string; reason: string }> = [];
+
+  for (const e of entries) {
+    if (e.isUnresolved) {
+      excluded.push({ symbol: e.symbol, marketType: e.marketType, reason: 'Unresolved / unavailable symbol' });
+      continue;
+    }
+    if (e.bars.length < minBarsRequired) {
+      excluded.push({
+        symbol: e.symbol,
+        marketType: e.marketType,
+        reason: `Insufficient loaded bars (${e.bars.length}/${minBarsRequired} required)`,
+      });
+      continue;
+    }
+    eligible.push(e);
+  }
+
+  const usable = eligible.slice(0, maxInstruments);
+  for (const extra of eligible.slice(maxInstruments)) {
+    excluded.push({
+      symbol: extra.symbol,
+      marketType: extra.marketType,
+      reason: `Outside top-${maxInstruments} correlation matrix cap`,
+    });
+  }
+
+  const pairs: CorrelationPair[] = [];
   for (let i = 0; i < usable.length; i++) {
     for (let j = i + 1; j < usable.length; j++) {
       const a = usable[i];
       const b = usable[j];
       const res = alignAndCorrelate(a.bars, b.bars, lookbackBars);
       let sessionWarning: string | null = null;
-      if (res.overlap < 10) sessionWarning = `Insufficient aligned overlap (${res.overlap} bars; min 10 required).`;
-      else if (a.marketType !== b.marketType) {
+      if (res.overlap < minOverlapRequired) {
+        sessionWarning = `Insufficient aligned overlap (${res.overlap} bars; min ${minOverlapRequired} required).`;
+      } else if (a.marketType !== b.marketType) {
         sessionWarning = `Cross-market pair (${a.marketType} vs ${b.marketType}) — verify trading hours/settlement.`;
       }
       pairs.push({
@@ -185,5 +261,36 @@ export function computeCrossMarketCorrelations(params: {
       });
     }
   }
-  return pairs;
+
+  return {
+    pairs,
+    universe: {
+      candidateCount: entries.length,
+      eligibleBarCount: eligible.length,
+      includedCount: usable.length,
+      included: usable.map((u) => ({
+        symbol: u.symbol,
+        marketType: u.marketType,
+        barCount: u.bars.length,
+      })),
+      excluded,
+      timeframe,
+      lookbackBars,
+      minOverlapRequired,
+    },
+  };
+}
+
+export function computeCrossMarketCorrelations(params: {
+  entries: Array<{ key: string; symbol: string; marketType: string; bars: Bar[]; isUnresolved?: boolean }>;
+  lookbackBars: number;
+  maxInstruments?: number;
+  timeframe?: Timeframe;
+}): CorrelationPair[] {
+  return computeCrossMarketCorrelationReport({
+    entries: params.entries,
+    timeframe: params.timeframe ?? '1h',
+    lookbackBars: params.lookbackBars,
+    maxInstruments: params.maxInstruments,
+  }).pairs;
 }
