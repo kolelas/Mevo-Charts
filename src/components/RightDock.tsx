@@ -9,6 +9,7 @@ import {
 import { DEFAULT_TAPE_FILTERS, filterAndEnrichTape } from '../engine/orderflow/tape';
 import { computeTradeVolumeProfile } from '../engine/orderflow/volumeProfile';
 import { evaluateCvdWindow } from '../engine/quant/agents';
+import { loadFavorites, saveFavorites } from '../engine/scanner/storage';
 import { TF_MS } from '../engine/timeframes';
 import { ObjectTreePanel } from './ObjectTreePanel';
 import type {
@@ -58,6 +59,7 @@ interface RightDockProps {
   onAddPaperTrade: (side: 'LONG' | 'SHORT', qty: number, note: string) => void;
   onClosePaperTrade: (idx: number) => void;
   onUpdateJournal: (text: string) => void;
+  onOpenFullScanner?: () => void;
 }
 
 export const RightDock: React.FC<RightDockProps> = ({
@@ -87,9 +89,12 @@ export const RightDock: React.FC<RightDockProps> = ({
   onAddPaperTrade,
   onClosePaperTrade,
   onUpdateJournal,
+  onOpenFullScanner,
 }) => {
   const [scannerFilter, setScannerFilter] = useState<string>('ALL');
   const [scannerQuery, setScannerQuery] = useState<string>('');
+  const [scannerFavOnly, setScannerFavOnly] = useState<boolean>(false);
+  const [scannerFavs, setScannerFavs] = useState<string[]>(() => loadFavorites());
   const [scannerSort, setScannerSort] = useState<{ col: 'symbol' | 'px' | 'chg' | 'vol'; dir: number }>({
     col: 'vol',
     dir: -1,
@@ -192,6 +197,10 @@ export const RightDock: React.FC<RightDockProps> = ({
         rows = rows.filter((r) => r.contractType === scannerFilter || r.quoteAsset === scannerFilter);
       }
     }
+    if (scannerFavOnly) {
+      const favSet = new Set(scannerFavs);
+      rows = rows.filter((r) => favSet.has(r.symbol) || favSet.has(`${r.marketType}:${r.symbol}`));
+    }
     if (scannerQuery.trim()) {
       const q = scannerQuery.trim().toLowerCase();
       rows = rows.filter(
@@ -238,6 +247,23 @@ export const RightDock: React.FC<RightDockProps> = ({
         <div className="p-title">
           <span>{effMarket === 'synthetic' ? 'Synthetic Scanner' : `Binance ${effMarket.toUpperCase()} Watchlist`}</span>
           <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+            {onOpenFullScanner && (
+              <button
+                onClick={onOpenFullScanner}
+                title="Open full Multi-Market Screener & Intelligence Engine"
+                style={{ fontSize: 9.5, padding: '0 6px', color: '#F59E0B', fontWeight: 600 }}
+              >
+                ⌖ Screener
+              </button>
+            )}
+            <button
+              className={scannerFavOnly ? 'active' : ''}
+              onClick={() => setScannerFavOnly((v) => !v)}
+              title="Toggle Favorites Only"
+              style={{ fontSize: 9.5, padding: '0 5px', color: scannerFavOnly ? '#F59E0B' : undefined }}
+            >
+              ★
+            </button>
             {isBinanceLive && (
               <button
                 onClick={() => void handleManualRefresh()}
@@ -297,16 +323,46 @@ export const RightDock: React.FC<RightDockProps> = ({
               </tr>
             </thead>
             <tbody>
-              {displayRows.map((r) => (
+              {displayRows.map((r) => {
+                const favKey = `${r.marketType}:${r.symbol}`;
+                const isFav = scannerFavs.includes(favKey) || scannerFavs.includes(r.symbol);
+                const toggleFav = (e: React.MouseEvent) => {
+                  e.stopPropagation();
+                  setScannerFavs((prev) => {
+                    const next = isFav
+                      ? prev.filter((x) => x !== favKey && x !== r.symbol)
+                      : [...prev, favKey];
+                    saveFavorites(next);
+                    return next;
+                  });
+                };
+                return (
                 <tr
-                  key={`${r.marketType}:${r.symbol}`}
+                  key={favKey}
                   className={r.symbol === chart.symbol ? 'sel' : ''}
                   onClick={() => onSelectSymbol(r.symbol)}
                   style={{ cursor: 'pointer' }}
                 >
                   <td>
-                    <strong style={{ color: 'var(--text-primary)' }}>{r.symbol}</strong>
-                    <div className="muted" style={{ fontSize: 9, fontFamily: 'var(--font-sans)' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                      <button
+                        onClick={toggleFav}
+                        title={isFav ? 'Remove from favorites' : 'Add to favorites'}
+                        style={{
+                          background: 'transparent',
+                          border: 'none',
+                          padding: 0,
+                          fontSize: 10,
+                          lineHeight: 1,
+                          cursor: 'pointer',
+                          color: isFav ? '#F59E0B' : 'var(--text-muted)',
+                        }}
+                      >
+                        {isFav ? '★' : '☆'}
+                      </button>
+                      <strong style={{ color: 'var(--text-primary)' }}>{r.symbol}</strong>
+                    </div>
+                    <div className="muted" style={{ fontSize: 9, fontFamily: 'var(--font-sans)', paddingLeft: 14 }}>
                       {r.contractType} · {r.exchange}
                     </div>
                   </td>
@@ -318,7 +374,8 @@ export const RightDock: React.FC<RightDockProps> = ({
                   </td>
                   <td className="r muted">{r.dispVol != null ? fmtCompactVol(r.dispVol) : '—'}</td>
                 </tr>
-              ))}
+                );
+              })}
             </tbody>
           </table>
         </div>

@@ -13,6 +13,7 @@ import { SubBar } from './components/SubBar';
 import { SymbolSelectorModal } from './components/SymbolSelectorModal';
 import { ScriptStudioModal } from './components/ScriptStudioModal';
 import { QuantLabModal } from './components/quant/QuantLabModal';
+import { MarketScannerModal } from './components/scanner/MarketScannerModal';
 import { TopBar } from './components/TopBar';
 import { ChartHistoryManager } from './engine/drawings/history';
 import { calcRSI, calcSessionVWAP, IND_CATALOG } from './engine/indicators';
@@ -328,6 +329,7 @@ export default function App() {
   const [indOpen, setIndOpen] = useState(false);
   const [scriptStudioOpen, setScriptStudioOpen] = useState(false);
   const [quantLabOpen, setQuantLabOpen] = useState(false);
+  const [scannerOpen, setScannerOpen] = useState(false);
   const [scriptStudioInitialId, setScriptStudioInitialId] = useState<string | undefined>(undefined);
   const [scriptStudioInitialSource, setScriptStudioInitialSource] = useState<string | undefined>(undefined);
 
@@ -2001,6 +2003,7 @@ export default function App() {
         onOpenIndicators={() => setIndOpen(true)}
         onOpenScriptStudio={() => handleOpenScriptStudio(undefined)}
         onOpenQuantLab={() => setQuantLabOpen(true)}
+        onOpenScanner={() => setScannerOpen(true)}
         onToggleReplay={() => {
           setReplay((prev) => {
             const nextActive = !prev.active;
@@ -2258,6 +2261,7 @@ export default function App() {
           journalNotes={journalNotes}
           onTabChange={setRightTab}
           onSelectSymbol={(sym) => handleSymbolChange(sym)}
+          onOpenFullScanner={() => setScannerOpen(true)}
           onToggleFootprint={() => {
             const nextOn = !activeChart.showFootprint;
             setCharts((prev) =>
@@ -2546,6 +2550,26 @@ export default function App() {
         activeChart={activeChart}
         activeBars={activeBars}
         adapter={adapter}
+        onAskAi={(prompt) => {
+          setAiOpen(true);
+          setAiMinimized(false);
+          setExternalAiPrompt(prompt);
+        }}
+        onToast={showToast}
+      />
+
+      <MarketScannerModal
+        isOpen={scannerOpen}
+        onClose={() => setScannerOpen(false)}
+        activeChart={activeChart}
+        adapter={adapter}
+        onSelectInstrument={(sym, mkt, tf) => {
+          handleSymbolChange(sym, mkt);
+          if (tf && tf !== activeChart.tf) {
+            handleTfChange(tf);
+          }
+          setScannerOpen(false);
+        }}
         onAskAi={(prompt) => {
           setAiOpen(true);
           setAiMinimized(false);
