@@ -9,6 +9,7 @@ import type { AlertStatus, AlertTriggerEvent, InstitutionalAlert } from '../engi
 import { TF_MS } from '../engine/timeframes';
 import type { AlertItem, Bar, BottomTab, ChartConfig, CvdConfig, MarketType, Timeframe } from '../types/mevo';
 import { AlertWorkspace } from './alerts/AlertWorkspace';
+import { CalendarWorkspace } from './calendar/CalendarWorkspace';
 
 interface CalendarEvent {
   title: string;
@@ -917,7 +918,11 @@ export const BottomDock: React.FC<BottomDockProps> = ({
           {activeTab === 'depth' && renderDepth()}
           {activeTab === 'alerts' && renderAlerts()}
           {activeTab === 'analytics' && renderAnalytics()}
-          {activeTab === 'calendar' && renderCalendar()}
+          {activeTab === 'calendar' && (
+            <div style={{ height: '100%', width: '100%', overflow: 'hidden' }}>
+              <CalendarWorkspace activeSymbol={chart.symbol} />
+            </div>
+          )}
         </div>
       )}
     </section>

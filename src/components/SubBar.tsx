@@ -27,6 +27,7 @@ interface SubBarProps {
   showSessions: boolean;
   showStructure: boolean;
   showFootprint: boolean;
+  showEconomicEvents?: boolean;
   magnetMode?: MagnetMode;
   isMaximized?: boolean;
   sync: SyncState;
@@ -40,6 +41,7 @@ interface SubBarProps {
   onToggleSessions: () => void;
   onToggleStructure: () => void;
   onToggleFootprint: () => void;
+  onToggleEconomicEvents?: () => void;
   onToggleSync: (key: keyof SyncState) => void;
   onOpenChartConfig?: () => void;
   onToggleMaximize?: () => void;
@@ -70,8 +72,8 @@ export const SubBar: React.FC<SubBarProps> = ({
   autoScale,
   showVP,
   showSessions,
-  showStructure,
   showFootprint,
+  showEconomicEvents = true,
   magnetMode = 'off',
   isMaximized = false,
   sync,
@@ -85,6 +87,7 @@ export const SubBar: React.FC<SubBarProps> = ({
   onToggleSessions,
   onToggleStructure,
   onToggleFootprint,
+  onToggleEconomicEvents,
   onToggleSync,
   onOpenChartConfig,
   onToggleMaximize,
@@ -186,6 +189,15 @@ export const SubBar: React.FC<SubBarProps> = ({
         <button className={showFootprint ? 'active' : ''} onClick={onToggleFootprint} title="Toggle Trade-Derived Footprint Overlay (Real aggTrades)">
           FP
         </button>
+        {onToggleEconomicEvents && (
+          <button
+            className={showEconomicEvents ? 'active' : ''}
+            onClick={onToggleEconomicEvents}
+            title="Toggle On-Chart Macroeconomic Release Flags & Pins"
+          >
+            📅 Events
+          </button>
+        )}
         {magnetMode !== 'off' && (
           <span className="na-badge" style={{ fontSize: 8.5, color: '#2EC4B6', borderColor: 'rgba(46,196,182,0.4)' }}>
             MAG:{magnetMode.toUpperCase()}

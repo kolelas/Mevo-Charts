@@ -26,6 +26,8 @@ interface TopBarProps {
   onOpenScriptStudio?: () => void;
   onOpenQuantLab?: () => void;
   onOpenScanner?: () => void;
+  onOpenCalendar?: () => void;
+  onOpenFundamentals?: () => void;
   onOpenNotificationCentre?: () => void;
   unreadNotificationsCount?: number;
   notificationCentreOpen?: boolean;
@@ -59,6 +61,8 @@ export const TopBar: React.FC<TopBarProps> = ({
   onOpenScriptStudio,
   onOpenQuantLab,
   onOpenScanner,
+  onOpenCalendar,
+  onOpenFundamentals,
   onOpenNotificationCentre,
   unreadNotificationsCount = 0,
   notificationCentreOpen = false,
@@ -172,6 +176,36 @@ export const TopBar: React.FC<TopBarProps> = ({
             }}
           >
             <span style={{ fontSize: 12, color: '#F59E0B' }}>⌖</span> Scanner
+          </button>
+        )}
+        {onOpenCalendar && (
+          <button
+            onClick={onOpenCalendar}
+            title="Institutional Macroeconomic Calendar & Surprise Engine"
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 5,
+              color: '#34D399',
+              fontWeight: 600,
+            }}
+          >
+            <span style={{ fontSize: 11 }}>📅</span> Calendar
+          </button>
+        )}
+        {onOpenFundamentals && (
+          <button
+            onClick={onOpenFundamentals}
+            title="Multi-Asset Fundamental Intelligence & Valuation Terminal"
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 5,
+              color: '#A78BFA',
+              fontWeight: 600,
+            }}
+          >
+            <span style={{ fontSize: 11 }}>📊</span> Fundamentals
           </button>
         )}
         <button className={replayActive ? 'active' : ''} onClick={onToggleReplay} title="Historical Bar Replay">

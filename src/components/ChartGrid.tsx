@@ -12,7 +12,13 @@ import {
   type ChartAlertMarkerOverlay,
   type IndicatorBadge,
   type SnapIndicatorState,
+  type EconomicEventHitbox,
+  type ChartEconomicEventOverlay,
 } from '../engine/chartRenderer';
+import {
+  mapEventsToCandleClusters,
+  type CalendarEvent,
+} from '../engine/calendar';
 import { loadWatchlists } from '../engine/scanner/storage';
 import {
   DEFAULT_FIB_EXTENSION_LEVELS,
@@ -97,6 +103,9 @@ interface ChartCellProps {
     price: number,
     mode: 'cross_above' | 'cross_below' | 'builder'
   ) => void;
+  economicEvents?: CalendarEvent[];
+  showEconomicEvents?: boolean;
+  onInspectEconomicEvent?: (event: CalendarEvent) => void;
 }
 
 const ChartCell: React.FC<ChartCellProps> = ({
@@ -141,6 +150,9 @@ const ChartCell: React.FC<ChartCellProps> = ({
   alertHistory = [],
   onEditAlert,
   onQuickCreateAlertAtPrice,
+  economicEvents = [],
+  showEconomicEvents = true,
+  onInspectEconomicEvent,
 }) => {
   const wrapRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -182,7 +194,9 @@ const ChartCell: React.FC<ChartCellProps> = ({
   const lastUiSigRef = useRef<string>('');
   const drawNowRef = useRef<() => void>(() => {});
   const alertHitboxesRef = useRef<AlertOverlayHitbox[]>([]);
+  const economicEventHitboxesRef = useRef<EconomicEventHitbox[]>([]);
   const [hoveredAlertTip, setHoveredAlertTip] = useState<{ x: number; y: number; text: string } | null>(null);
+  const [hoveredEventTip, setHoveredEventTip] = useState<{ x: number; y: number; text: string; eventId: string } | null>(null);
   const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; price: number } | null>(null);
 
   // Cancel unfinished multi-click tool if tool changes
@@ -309,6 +323,30 @@ const ChartCell: React.FC<ChartCellProps> = ({
     return { chartAlertLines: lines, chartAlertMarkers: markers };
   }, [institutionalAlerts, alertHistory, chart.symbol, effMktForAlerts]);
 
+  const chartEconomicEvents = useMemo(() => {
+    if (!showEconomicEvents || !economicEvents || economicEvents.length === 0 || bars.length === 0) {
+      return [];
+    }
+    const candleTimes = bars.map((b) => b.t);
+    const clusters = mapEventsToCandleClusters(economicEvents, chart.symbol, candleTimes, 3600);
+    return clusters.map((c) => {
+      const lead = c.events[0];
+      return {
+        id: c.id,
+        timestampMs: c.timestampMs,
+        title: lead.title,
+        country: lead.country,
+        currency: lead.currency,
+        impact: c.highestImpact,
+        actual: lead.actual,
+        forecast: lead.forecast,
+        previous: lead.previous,
+        surpriseDiff: lead.surprise?.formattedDiff,
+        clusterCount: c.count,
+      };
+    });
+  }, [economicEvents, showEconomicEvents, chart.symbol, bars]);
+
   useEffect(() => {
     if (!ctxMenu) return;
     const closeMenu = () => setCtxMenu(null);
@@ -341,9 +379,12 @@ const ChartCell: React.FC<ChartCellProps> = ({
       orderBook: liveOrderBook,
       alertLines: chartAlertLines,
       alertMarkers: chartAlertMarkers,
+      economicEvents: chartEconomicEvents,
+      showEconomicEvents,
     });
     chart.geom = chartWithTemp.geom;
     alertHitboxesRef.current = res.alertHitboxes || [];
+    economicEventHitboxesRef.current = res.economicEventHitboxes || [];
 
     const ob = res.ohlcBar;
     const sig = `${ob ? `${ob.t}|${ob.o}|${ob.h}|${ob.l}|${ob.c}|${ob.v}|${ob.isClosed}` : 'null'}|${
@@ -497,6 +538,20 @@ const ChartCell: React.FC<ChartCellProps> = ({
         const matched = institutionalAlerts.find((a) => a.id === alertHit.alertId);
         if (matched) {
           onEditAlert(matched);
+          return;
+        }
+      }
+
+      // 0.5) Check Batch 8 on-chart economic event pin click
+      const eventHit = economicEventHitboxesRef.current.find(
+        (hb) => x >= hb.x1 && x <= hb.x2 && y >= hb.y1 && y <= hb.y2
+      );
+      if (eventHit && onInspectEconomicEvent && economicEvents.length > 0) {
+        const matched =
+          economicEvents.find((e) => e.id === eventHit.eventId) ||
+          economicEvents.find((e) => Math.abs(e.timestampMs - eventHit.event.timestampMs) < 7200000);
+        if (matched) {
+          onInspectEconomicEvent(matched);
           return;
         }
       }
@@ -743,8 +798,20 @@ const ChartCell: React.FC<ChartCellProps> = ({
         }
         return { x, y, text: hitTip.tooltip };
       });
-    } else if (hoveredAlertTip) {
-      setHoveredAlertTip(null);
+
+      const eventHitTip = economicEventHitboxesRef.current.find(
+        (hb) => x >= hb.x1 && x <= hb.x2 && y >= hb.y1 && y <= hb.y2
+      );
+      setHoveredEventTip((prev) => {
+        if (!eventHitTip) return prev ? null : prev;
+        if (prev && prev.text === eventHitTip.tooltip && Math.abs(prev.x - x) < 6 && Math.abs(prev.y - y) < 6) {
+          return prev;
+        }
+        return { x, y, text: eventHitTip.tooltip, eventId: eventHitTip.eventId };
+      });
+    } else {
+      if (hoveredAlertTip) setHoveredAlertTip(null);
+      if (hoveredEventTip) setHoveredEventTip(null);
     }
 
     // Active drawing drag (move or handle resize)
@@ -1195,6 +1262,18 @@ const ChartCell: React.FC<ChartCellProps> = ({
             {hoveredAlertTip.text} · Click to edit
           </div>
         )}
+        {hoveredEventTip && !ctxMenu && (
+          <div
+            className="pointer-events-none absolute z-20 rounded border border-rose-500/40 bg-[#0B1221]/95 px-2.5 py-1.5 text-[10px] text-slate-200 shadow-xl whitespace-pre-line font-sans leading-tight max-w-xs"
+            style={{
+              left: Math.max(8, Math.min(hoveredEventTip.x - 120, 380)),
+              top: Math.max(8, hoveredEventTip.y - 48),
+            }}
+          >
+            {hoveredEventTip.text}
+            <div className="text-[9px] text-rose-300 font-semibold mt-1">Click pin to inspect event & configure alerts</div>
+          </div>
+        )}
         {ctxMenu && onQuickCreateAlertAtPrice && (
           <div
             onMouseDown={(e) => e.stopPropagation()}
@@ -1296,6 +1375,9 @@ interface ChartGridProps {
     price: number,
     mode: 'cross_above' | 'cross_below' | 'builder'
   ) => void;
+  economicEvents?: CalendarEvent[];
+  showEconomicEvents?: boolean;
+  onInspectEconomicEvent?: (event: CalendarEvent) => void;
 }
 
 export const ChartGrid: React.FC<ChartGridProps> = ({
@@ -1339,6 +1421,9 @@ export const ChartGrid: React.FC<ChartGridProps> = ({
   alertHistory,
   onEditAlert,
   onQuickCreateAlertAtPrice,
+  economicEvents,
+  showEconomicEvents,
+  onInspectEconomicEvent,
 }) => {
   const gridRef = useRef<HTMLDivElement>(null);
   const [colWidthsByCols, setColWidthsByCols] = useState<Record<number, number[]>>({
@@ -1486,6 +1571,9 @@ export const ChartGrid: React.FC<ChartGridProps> = ({
             alertHistory={alertHistory}
             onEditAlert={onEditAlert}
             onQuickCreateAlertAtPrice={onQuickCreateAlertAtPrice}
+            economicEvents={economicEvents}
+            showEconomicEvents={showEconomicEvents}
+            onInspectEconomicEvent={onInspectEconomicEvent}
           />
         );
       })}

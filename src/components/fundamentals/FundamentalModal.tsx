@@ -1,0 +1,461 @@
+// src/components/fundamentals/FundamentalModal.tsx
+// MEVO CHARTS — Multi-Asset Fundamental Intelligence Modal & Valuation Terminal
+
+import React, { useState, useEffect } from 'react';
+import {
+  fundamentalDataProvider,
+  FundamentalRecord,
+  evaluateSupplyOverhang,
+  evaluateEquityValuation,
+  calculateYieldSpreadBps,
+  calculateRealPolicyRate,
+  saveFundamentalNote,
+  loadFundamentalNotes
+} from '../../engine/fundamentals';
+import {
+  X,
+  Database,
+  TrendingUp,
+  Activity,
+  Layers,
+  ShieldCheck,
+  Zap,
+  DollarSign,
+  BarChart3,
+  FileText,
+  CheckCircle2,
+  AlertTriangle,
+  Globe,
+  Coins
+} from 'lucide-react';
+
+interface FundamentalModalProps {
+  isOpen: boolean;
+  onClose: () => void;
+  activeSymbol: string;
+  onSelectSymbol?: (symbol: string) => void;
+}
+
+export const FundamentalModal: React.FC<FundamentalModalProps> = ({
+  isOpen,
+  onClose,
+  activeSymbol,
+  onSelectSymbol
+}) => {
+  if (!isOpen) return null;
+
+  const [currentSymbol, setCurrentSymbol] = useState<string>(activeSymbol || 'BTCUSDT');
+  const [record, setRecord] = useState<FundamentalRecord | undefined>(undefined);
+  const [userNote, setUserNote] = useState<string>('');
+  const [noteSaved, setNoteSaved] = useState<boolean>(false);
+
+  useEffect(() => {
+    setCurrentSymbol(activeSymbol || 'BTCUSDT');
+  }, [activeSymbol]);
+
+  useEffect(() => {
+    const data = fundamentalDataProvider.getRecord(currentSymbol);
+    setRecord(data);
+    const notes = loadFundamentalNotes();
+    setUserNote(notes[currentSymbol.toUpperCase()] || '');
+    setNoteSaved(false);
+  }, [currentSymbol]);
+
+  const handleSaveNote = () => {
+    saveFundamentalNote(currentSymbol, userNote);
+    setNoteSaved(true);
+    setTimeout(() => setNoteSaved(false), 2000);
+  };
+
+  const QUICK_SYMBOLS = [
+    { label: 'BTC', sym: 'BTCUSDT' },
+    { label: 'ETH', sym: 'ETHUSDT' },
+    { label: 'SOL', sym: 'SOLUSDT' },
+    { label: 'USD (Fed)', sym: 'USD' },
+    { label: 'EUR (ECB)', sym: 'EUR' },
+    { label: 'ZAR (SARB)', sym: 'ZAR' },
+    { label: 'S&P 500', sym: 'SPX500' },
+    { label: 'Crude Oil', sym: 'USOIL' },
+    { label: 'Gold', sym: 'XAUUSD' }
+  ];
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in duration-150">
+      <div
+        className="bg-[#101216] border border-white/10 rounded-xl max-w-3xl w-full shadow-2xl flex flex-col max-h-[90vh] overflow-hidden"
+        onClick={e => e.stopPropagation()}
+      >
+        {/* Modal Header */}
+        <div className="p-4 border-b border-white/10 flex items-center justify-between bg-white/[0.02]">
+          <div className="flex items-center gap-3">
+            <div className="p-2 rounded-lg bg-blue-500/10 border border-blue-500/20 text-blue-400">
+              <Database className="w-5 h-5" />
+            </div>
+            <div>
+              <div className="flex items-center gap-2">
+                <h2 className="text-base font-bold text-white tracking-tight">
+                  Fundamental Intelligence & Macro Terminal
+                </h2>
+                <span className="px-2 py-0.5 text-[10px] font-mono uppercase rounded bg-white/5 border border-white/10 text-white/60">
+                  {record ? record.assetClass.toUpperCase() : 'MULTI-ASSET'}
+                </span>
+                {record && (
+                  <span className="px-2 py-0.5 text-[10px] font-mono rounded bg-emerald-500/10 border border-emerald-500/20 text-emerald-400">
+                    {record.provenance === 'live_verified'
+                      ? 'Live Feed'
+                      : record.provenance === 'verified_macro'
+                      ? 'Verified Macro DB'
+                      : 'Sample'}
+                  </span>
+                )}
+              </div>
+              <p className="text-xs text-white/50">
+                Institutional balance sheet, supply dynamics, monetary rates, and valuation metrics
+              </p>
+            </div>
+          </div>
+          <button
+            onClick={onClose}
+            className="p-1.5 rounded-lg text-white/40 hover:text-white hover:bg-white/10 transition-colors"
+          >
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        {/* Quick Symbol Selector Bar */}
+        <div className="flex items-center gap-1.5 px-4 py-2 border-b border-white/5 bg-[#14161c] overflow-x-auto custom-scrollbar">
+          <span className="text-[11px] font-semibold text-white/40 mr-1 shrink-0">Instrument:</span>
+          {QUICK_SYMBOLS.map(item => (
+            <button
+              key={item.sym}
+              onClick={() => setCurrentSymbol(item.sym)}
+              className={`px-2.5 py-1 text-xs font-mono font-medium rounded shrink-0 transition-all ${
+                currentSymbol.toUpperCase() === item.sym.toUpperCase()
+                  ? 'bg-blue-600 text-white shadow-sm'
+                  : 'bg-white/5 hover:bg-white/10 text-white/70 hover:text-white border border-white/10'
+              }`}
+            >
+              {item.label}
+            </button>
+          ))}
+        </div>
+
+        {/* Scrollable Content */}
+        <div className="p-5 overflow-y-auto space-y-5 text-sm custom-scrollbar flex-1">
+          {!record ? (
+            <div className="flex flex-col items-center justify-center py-12 text-white/40 space-y-2">
+              <Database className="w-10 h-10 opacity-30" />
+              <div className="text-sm font-medium">No fundamental profile found for {currentSymbol}</div>
+              <div className="text-xs text-white/30">
+                Select one of the benchmark instruments above (BTC, ETH, SOL, USD, EUR, ZAR, SPX500, USOIL, XAUUSD).
+              </div>
+            </div>
+          ) : (
+            <>
+              {/* Crypto Fundamentals View */}
+              {record.crypto && (
+                <div className="space-y-4">
+                  {/* Top Stats Cards */}
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                    <div className="p-3 rounded-lg bg-white/[0.02] border border-white/5">
+                      <div className="text-[10px] text-white/40 uppercase font-semibold">Market Cap</div>
+                      <div className="text-base font-bold font-mono text-white mt-0.5">
+                        ${(record.crypto.marketCapUsd / 1e9).toFixed(1)}B
+                      </div>
+                      <div className="text-[10px] text-white/40">USD Valuation</div>
+                    </div>
+
+                    <div className="p-3 rounded-lg bg-white/[0.02] border border-white/5">
+                      <div className="text-[10px] text-white/40 uppercase font-semibold">Fully Diluted (FDV)</div>
+                      <div className="text-base font-bold font-mono text-cyan-400 mt-0.5">
+                        ${(record.crypto.fullyDilutedValuationUsd / 1e9).toFixed(1)}B
+                      </div>
+                      <div className="text-[10px] text-white/40">Total potential cap</div>
+                    </div>
+
+                    <div className="p-3 rounded-lg bg-white/[0.02] border border-white/5">
+                      <div className="text-[10px] text-white/40 uppercase font-semibold">FDV / MCap Multiple</div>
+                      <div className="text-base font-bold font-mono text-white mt-0.5">
+                        {record.crypto.fdvToMarketCapRatio.toFixed(2)}x
+                      </div>
+                      <div className="text-[10px] text-emerald-400">
+                        {evaluateSupplyOverhang(record.crypto).riskScore.toUpperCase()} RISK
+                      </div>
+                    </div>
+
+                    <div className="p-3 rounded-lg bg-white/[0.02] border border-white/5">
+                      <div className="text-[10px] text-white/40 uppercase font-semibold">Live Funding (Annualized)</div>
+                      <div className="text-base font-bold font-mono text-emerald-400 mt-0.5">
+                        {record.crypto.fundingRateAnnualizedPct !== undefined
+                          ? `${record.crypto.fundingRateAnnualizedPct.toFixed(2)}%`
+                          : '—'}
+                      </div>
+                      <div className="text-[10px] text-white/40">
+                        8h: {record.crypto.fundingRate8h ? `${(record.crypto.fundingRate8h * 100).toFixed(4)}%` : '—'}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Supply & Protocol Mechanics */}
+                  <div className="p-4 rounded-lg bg-white/[0.02] border border-white/5 space-y-3">
+                    <h3 className="text-xs font-semibold text-white/70 uppercase tracking-wider flex items-center gap-2">
+                      <Coins className="w-4 h-4 text-amber-400" />
+                      Supply Economics & Network Issuance
+                    </h3>
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 text-xs">
+                      <div>
+                        <div className="text-white/40">Circulating Supply:</div>
+                        <div className="font-mono text-white font-medium">
+                          {record.crypto.circulatingSupply.toLocaleString()}
+                        </div>
+                      </div>
+                      <div>
+                        <div className="text-white/40">Max Total Supply:</div>
+                        <div className="font-mono text-white font-medium">
+                          {record.crypto.maxSupply ? record.crypto.maxSupply.toLocaleString() : 'Uncapped / Dynamic'}
+                        </div>
+                      </div>
+                      <div>
+                        <div className="text-white/40">Consensus Engine:</div>
+                        <div className="text-white font-medium">{record.crypto.consensusMechanism}</div>
+                      </div>
+                      {record.crypto.issuanceInflationRatePct !== undefined && (
+                        <div>
+                          <div className="text-white/40">Annual Issuance / Inflation:</div>
+                          <div className="font-mono text-white font-medium">
+                            {record.crypto.issuanceInflationRatePct.toFixed(2)}%
+                          </div>
+                        </div>
+                      )}
+                      {record.crypto.stakingYieldPct !== undefined && (
+                        <div>
+                          <div className="text-white/40">Staking APR Yield:</div>
+                          <div className="font-mono text-emerald-400 font-medium">
+                            {record.crypto.stakingYieldPct.toFixed(2)}%
+                          </div>
+                        </div>
+                      )}
+                      {record.crypto.nextMajorEvent && (
+                        <div className="col-span-2">
+                          <div className="text-white/40">Upcoming Protocol Catalyst:</div>
+                          <div className="text-blue-400 font-medium">{record.crypto.nextMajorEvent}</div>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Supply Overhang Assessment */}
+                  <div className="p-3.5 rounded-lg bg-blue-950/20 border border-blue-500/20 text-xs">
+                    <div className="font-semibold text-white mb-1">Institutional Float & Dilution Assessment:</div>
+                    <p className="text-white/70">{evaluateSupplyOverhang(record.crypto).explanation}</p>
+                  </div>
+                </div>
+              )}
+
+              {/* Forex / Macro View */}
+              {record.forexMacro && (
+                <div className="space-y-4">
+                  {/* Top Macro Metric Cards */}
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                    <div className="p-3 rounded-lg bg-white/[0.02] border border-white/5">
+                      <div className="text-[10px] text-white/40 uppercase font-semibold">Central Bank Policy Rate</div>
+                      <div className="text-base font-bold font-mono text-white mt-0.5">
+                        {record.forexMacro.policyRatePct.toFixed(2)}%
+                      </div>
+                      <div className="text-[10px] text-white/40">{record.forexMacro.centralBankName}</div>
+                    </div>
+
+                    <div className="p-3 rounded-lg bg-white/[0.02] border border-white/5">
+                      <div className="text-[10px] text-white/40 uppercase font-semibold">Real Policy Rate</div>
+                      <div className="text-base font-bold font-mono text-emerald-400 mt-0.5">
+                        {record.forexMacro.realInterestRatePct > 0 ? '+' : ''}
+                        {record.forexMacro.realInterestRatePct.toFixed(2)}%
+                      </div>
+                      <div className="text-[10px] text-white/40">Policy minus CPI YoY</div>
+                    </div>
+
+                    <div className="p-3 rounded-lg bg-white/[0.02] border border-white/5">
+                      <div className="text-[10px] text-white/40 uppercase font-semibold">10Y Sovereign Yield</div>
+                      <div className="text-base font-bold font-mono text-cyan-400 mt-0.5">
+                        {record.forexMacro.sovereignYield10yPct.toFixed(2)}%
+                      </div>
+                      <div className="text-[10px] text-white/40">Benchmark sovereign</div>
+                    </div>
+
+                    <div className="p-3 rounded-lg bg-white/[0.02] border border-white/5">
+                      <div className="text-[10px] text-white/40 uppercase font-semibold">Yield Spread (10Y - 2Y)</div>
+                      <div className="text-base font-bold font-mono text-white mt-0.5">
+                        {record.forexMacro.yieldSpread10y2yBps > 0 ? '+' : ''}
+                        {record.forexMacro.yieldSpread10y2yBps} bps
+                      </div>
+                      <div className="text-[10px] text-white/40">
+                        {record.forexMacro.yieldSpread10y2yBps >= 0 ? 'Normal / Steepening' : 'Inverted Curve'}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Macro Fundamentals Table */}
+                  <div className="p-4 rounded-lg bg-white/[0.02] border border-white/5 space-y-3">
+                    <h3 className="text-xs font-semibold text-white/70 uppercase tracking-wider flex items-center gap-2">
+                      <Globe className="w-4 h-4 text-blue-400" />
+                      Economic Activity & Sovereign Solvency Indicators
+                    </h3>
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 text-xs">
+                      <div>
+                        <div className="text-white/40">Headline CPI YoY:</div>
+                        <div className="font-mono text-white font-medium">{record.forexMacro.cpiYoYPct.toFixed(2)}%</div>
+                      </div>
+                      <div>
+                        <div className="text-white/40">GDP Growth YoY:</div>
+                        <div className="font-mono text-white font-medium">{record.forexMacro.gdpGrowthYoYPct.toFixed(2)}%</div>
+                      </div>
+                      <div>
+                        <div className="text-white/40">Unemployment Rate:</div>
+                        <div className="font-mono text-white font-medium">{record.forexMacro.unemploymentRatePct.toFixed(2)}%</div>
+                      </div>
+                      {record.forexMacro.debtToGdpPct !== undefined && (
+                        <div>
+                          <div className="text-white/40">Sovereign Debt-to-GDP:</div>
+                          <div className="font-mono text-white font-medium">{record.forexMacro.debtToGdpPct.toFixed(1)}%</div>
+                        </div>
+                      )}
+                      <div>
+                        <div className="text-white/40">Sovereign Credit Rating:</div>
+                        <div className="text-white font-medium">{record.forexMacro.creditRating}</div>
+                      </div>
+                      {record.forexMacro.nextRateDecisionDate && (
+                        <div>
+                          <div className="text-white/40">Next Central Bank MPC:</div>
+                          <div className="text-blue-400 font-medium">{record.forexMacro.nextRateDecisionDate}</div>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* Equities View */}
+              {record.equity && (
+                <div className="space-y-4">
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                    <div className="p-3 rounded-lg bg-white/[0.02] border border-white/5">
+                      <div className="text-[10px] text-white/40 uppercase font-semibold">P/E Ratio (TTM)</div>
+                      <div className="text-base font-bold font-mono text-white mt-0.5">
+                        {record.equity.peRatioTtm ? record.equity.peRatioTtm.toFixed(1) : '—'}
+                      </div>
+                      <div className="text-[10px] text-white/40">Trailing 12-Month</div>
+                    </div>
+                    <div className="p-3 rounded-lg bg-white/[0.02] border border-white/5">
+                      <div className="text-[10px] text-white/40 uppercase font-semibold">Forward P/E</div>
+                      <div className="text-base font-bold font-mono text-cyan-400 mt-0.5">
+                        {record.equity.forwardPe ? record.equity.forwardPe.toFixed(1) : '—'}
+                      </div>
+                      <div className="text-[10px] text-white/40">Consensus Next 12M</div>
+                    </div>
+                    <div className="p-3 rounded-lg bg-white/[0.02] border border-white/5">
+                      <div className="text-[10px] text-white/40 uppercase font-semibold">PEG Ratio</div>
+                      <div className="text-base font-bold font-mono text-emerald-400 mt-0.5">
+                        {record.equity.pegRatio ? record.equity.pegRatio.toFixed(2) : '—'}
+                      </div>
+                      <div className="text-[10px] text-white/40">Price / Earnings-to-Growth</div>
+                    </div>
+                    <div className="p-3 rounded-lg bg-white/[0.02] border border-white/5">
+                      <div className="text-[10px] text-white/40 uppercase font-semibold">Dividend Yield</div>
+                      <div className="text-base font-bold font-mono text-white mt-0.5">
+                        {record.equity.dividendYieldPct ? `${record.equity.dividendYieldPct.toFixed(2)}%` : '—'}
+                      </div>
+                      <div className="text-[10px] text-white/40">Annual Distribution</div>
+                    </div>
+                  </div>
+                  <div className="p-3.5 rounded-lg bg-blue-950/20 border border-blue-500/20 text-xs">
+                    <div className="font-semibold text-white mb-1">Valuation Multiple Analysis:</div>
+                    <p className="text-white/70">{evaluateEquityValuation(record.equity).summary}</p>
+                  </div>
+                </div>
+              )}
+
+              {/* Commodities View */}
+              {record.commodity && (
+                <div className="space-y-4">
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                    <div className="p-3 rounded-lg bg-white/[0.02] border border-white/5">
+                      <div className="text-[10px] text-white/40 uppercase font-semibold">Prompt Futures Price</div>
+                      <div className="text-base font-bold font-mono text-white mt-0.5">
+                        ${record.commodity.promptFuturesPrice.toFixed(2)}
+                      </div>
+                      <div className="text-[10px] text-white/40">{record.commodity.promptContractCode}</div>
+                    </div>
+                    <div className="p-3 rounded-lg bg-white/[0.02] border border-white/5">
+                      <div className="text-[10px] text-white/40 uppercase font-semibold">Basis (Spot - Futures)</div>
+                      <div className="text-base font-bold font-mono text-cyan-400 mt-0.5">
+                        {record.commodity.basis > 0 ? '+' : ''}${record.commodity.basis.toFixed(2)}
+                      </div>
+                      <div className="text-[10px] text-white/40">Physical Spread</div>
+                    </div>
+                    <div className="p-3 rounded-lg bg-white/[0.02] border border-white/5">
+                      <div className="text-[10px] text-white/40 uppercase font-semibold">Term Structure</div>
+                      <div className="text-base font-bold uppercase font-mono text-emerald-400 mt-0.5">
+                        {record.commodity.termStructure}
+                      </div>
+                      <div className="text-[10px] text-white/40">Curve slope</div>
+                    </div>
+                    <div className="p-3 rounded-lg bg-white/[0.02] border border-white/5">
+                      <div className="text-[10px] text-white/40 uppercase font-semibold">Storage / Reserves</div>
+                      <div className="text-xs font-bold font-mono text-white mt-0.5 truncate">
+                        {record.commodity.storageInventoryLevel || '—'}
+                      </div>
+                      <div className="text-[10px] text-white/40">Inventory report</div>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* Desk Thesis / Analyst Notes */}
+              <div className="space-y-2 pt-2 border-t border-white/5">
+                <div className="flex items-center justify-between">
+                  <label className="text-xs font-semibold text-white/50 uppercase tracking-wider flex items-center gap-1.5">
+                    <FileText className="w-3.5 h-3.5" />
+                    Analyst Fundamental Thesis & Notes ({currentSymbol})
+                  </label>
+                  {noteSaved && (
+                    <span className="text-[11px] text-emerald-400 flex items-center gap-1">
+                      <CheckCircle2 className="w-3 h-3" /> Saved to Local Storage
+                    </span>
+                  )}
+                </div>
+                <textarea
+                  rows={2}
+                  value={userNote}
+                  onChange={e => setUserNote(e.target.value)}
+                  placeholder="Record fundamental thesis, valuation target, or structural catalyst notes..."
+                  className="w-full bg-[#16181f] border border-white/10 rounded-lg p-2.5 text-xs text-white placeholder-white/30 focus:outline-none focus:border-blue-500 resize-none"
+                />
+                <div className="flex justify-end">
+                  <button
+                    onClick={handleSaveNote}
+                    className="px-3 py-1 bg-white/10 hover:bg-white/15 text-white/90 text-xs font-medium rounded transition-colors"
+                  >
+                    Save Notes
+                  </button>
+                </div>
+              </div>
+            </>
+          )}
+        </div>
+
+        {/* Modal Footer */}
+        <div className="p-3 border-t border-white/10 bg-white/[0.02] flex items-center justify-between text-xs text-white/40">
+          <div>
+            Data Source: <span className="text-white/60">{record?.dataSource || 'MEVO Quantitative Core'}</span>
+          </div>
+          <button
+            onClick={onClose}
+            className="px-4 py-1.5 bg-white/10 hover:bg-white/20 text-white rounded-lg transition-colors font-medium"
+          >
+            Close
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};

@@ -1,0 +1,228 @@
+// src/engine/calendar/manager.ts
+// MEVO CHARTS — Institutional Economic Calendar Engine Manager
+
+import { CalendarEvent, CalendarFilterOptions, TimeRangeOption } from './types';
+import {
+  CalendarDataProvider,
+  FairEconomyProvider,
+  VerifiedMacroHistoricalProvider,
+  FmpCalendarProvider,
+  FinnhubCalendarProvider,
+  FredCalendarProvider,
+  TradingEconomicsProvider
+} from './providers';
+import { DEFAULT_CALENDAR_FILTERS } from './storage';
+import { isEventRelevantToSymbol } from './relevance';
+import { calendarAlertEngine } from './eventAlerts';
+
+export type CalendarChangeListener = (events: CalendarEvent[]) => void;
+
+export class CalendarEngineManager {
+  private events: CalendarEvent[] = [];
+  private providers: CalendarDataProvider[] = [];
+  private listeners: Set<CalendarChangeListener> = new Set();
+  private isLoading: boolean = false;
+  private lastUpdated: number = 0;
+  private autoRefreshTimer: any = null;
+
+  constructor() {
+    this.providers = [
+      new FairEconomyProvider(),
+      new VerifiedMacroHistoricalProvider(),
+      new FmpCalendarProvider(),
+      new TradingEconomicsProvider(),
+      new FredCalendarProvider()
+    ];
+
+    // Initial load
+    this.refresh();
+
+    // Auto-refresh every 5 minutes
+    this.autoRefreshTimer = setInterval(() => {
+      this.refresh(false);
+    }, 5 * 60 * 1000);
+  }
+
+  public getProviders(): CalendarDataProvider[] {
+    return this.providers;
+  }
+
+  public getIsLoading(): boolean {
+    return this.isLoading;
+  }
+
+  public getLastUpdated(): number {
+    return this.lastUpdated;
+  }
+
+  public getAllEvents(): CalendarEvent[] {
+    return [...this.events];
+  }
+
+  public subscribe(listener: CalendarChangeListener): () => void {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+
+  public async refresh(force: boolean = true): Promise<void> {
+    if (this.isLoading) return;
+    this.isLoading = true;
+
+    try {
+      const activeProviders = this.providers.filter(p => p.status === 'active' || p.status === 'offline_available');
+      const results = await Promise.allSettled(activeProviders.map(p => p.fetchEvents()));
+
+      const aggregated: CalendarEvent[] = [];
+      const seenIds = new Set<string>();
+
+      for (const res of results) {
+        if (res.status === 'fulfilled') {
+          for (const ev of res.value) {
+            if (!seenIds.has(ev.id)) {
+              seenIds.add(ev.id);
+              aggregated.push(ev);
+            }
+          }
+        }
+      }
+
+      // Sort chronologically ascending
+      aggregated.sort((a, b) => a.timestampMs - b.timestampMs);
+
+      this.events = aggregated;
+      this.lastUpdated = Date.now();
+
+      // Check alerts with newly updated data
+      calendarAlertEngine.evaluateAlerts(this.events);
+
+      // Notify listeners
+      this.notifyListeners();
+    } catch (e) {
+      console.warn('[CalendarEngineManager] Error refreshing calendar events:', e);
+    } finally {
+      this.isLoading = false;
+    }
+  }
+
+  public filterEvents(filters: CalendarFilterOptions = DEFAULT_CALENDAR_FILTERS): CalendarEvent[] {
+    const { timeRange, startDate, endDate, impacts, currencies, categories, search, symbolFilter, onlyWithSurprise } = filters;
+
+    const now = new Date();
+    const nowMs = now.getTime();
+
+    // Compute range boundaries
+    let rangeStartMs = 0;
+    let rangeEndMs = Infinity;
+
+    if (timeRange === 'today') {
+      const startOfDay = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+      rangeStartMs = startOfDay;
+      rangeEndMs = startOfDay + 86400000;
+    } else if (timeRange === 'tomorrow') {
+      const startOfTomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1).getTime();
+      rangeStartMs = startOfTomorrow;
+      rangeEndMs = startOfTomorrow + 86400000;
+    } else if (timeRange === 'this_week') {
+      // Monday to Sunday of current week
+      const day = now.getDay();
+      const diffToMonday = (day === 0 ? -6 : 1) - day;
+      const monday = new Date(now.getFullYear(), now.getMonth(), now.getDate() + diffToMonday);
+      rangeStartMs = monday.getTime();
+      rangeEndMs = monday.getTime() + 7 * 86400000;
+    } else if (timeRange === 'next_week') {
+      const day = now.getDay();
+      const diffToNextMonday = (day === 0 ? 1 : 8) - day;
+      const nextMonday = new Date(now.getFullYear(), now.getMonth(), now.getDate() + diffToNextMonday);
+      rangeStartMs = nextMonday.getTime();
+      rangeEndMs = nextMonday.getTime() + 7 * 86400000;
+    } else if (timeRange === 'yesterday') {
+      const startOfYesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1).getTime();
+      rangeStartMs = startOfYesterday;
+      rangeEndMs = startOfYesterday + 86400000;
+    } else if (timeRange === 'custom') {
+      if (startDate) rangeStartMs = new Date(startDate).getTime();
+      if (endDate) rangeEndMs = new Date(endDate).getTime() + 86400000;
+    }
+
+    return this.events.filter(event => {
+      // 1. Time range check (allow historical events if range includes them)
+      if (event.timestampMs < rangeStartMs || event.timestampMs > rangeEndMs) {
+        return false;
+      }
+
+      // 2. Impact filter
+      if (impacts.length > 0 && !impacts.includes(event.impact)) {
+        return false;
+      }
+
+      // 3. Currency / Country filter
+      if (currencies.length > 0) {
+        const c = event.currency || event.country;
+        if (!currencies.includes(c)) {
+          return false;
+        }
+      }
+
+      // 4. Category filter
+      if (categories.length > 0 && !categories.includes(event.category)) {
+        return false;
+      }
+
+      // 5. Symbol relevance
+      if (symbolFilter && !isEventRelevantToSymbol(event, symbolFilter)) {
+        return false;
+      }
+
+      // 6. Only with surprise
+      if (onlyWithSurprise && !event.surprise) {
+        return false;
+      }
+
+      // 7. Search text
+      if (search && search.trim() !== '') {
+        const q = search.toLowerCase().trim();
+        const matchesTitle = event.title.toLowerCase().includes(q);
+        const matchesCountry = event.country.toLowerCase().includes(q);
+        const matchesCategory = event.category.toLowerCase().includes(q);
+        if (!matchesTitle && !matchesCountry && !matchesCategory) {
+          return false;
+        }
+      }
+
+      return true;
+    });
+  }
+
+  public getEventsForSymbol(symbol: string, timeRange?: [number, number]): CalendarEvent[] {
+    return this.events.filter(e => {
+      if (!isEventRelevantToSymbol(e, symbol)) return false;
+      if (timeRange) {
+        const [start, end] = timeRange;
+        if (e.timestampMs < start || e.timestampMs > end) return false;
+      }
+      return true;
+    });
+  }
+
+  private notifyListeners(): void {
+    const list = [...this.events];
+    this.listeners.forEach(cb => {
+      try {
+        cb(list);
+      } catch (e) {
+        console.error('[CalendarEngineManager] Error in listener callback:', e);
+      }
+    });
+  }
+
+  public destroy(): void {
+    if (this.autoRefreshTimer) {
+      clearInterval(this.autoRefreshTimer);
+      this.autoRefreshTimer = null;
+    }
+    this.listeners.clear();
+  }
+}
+
+// Global singleton instance
+export const calendarEngineManager = new CalendarEngineManager();

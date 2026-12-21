@@ -880,6 +880,10 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
         label: 'VWAP & Volume Profile',
         prompt: `Analyze UTC Session VWAP bands, Range-Weighted Volume Profile (POC/VAH/VAL), and 20-bar taker delta on ${sym} (${tf}).`,
       },
+      {
+        label: 'Macro & Fundamental Context',
+        prompt: `Evaluate upcoming macroeconomic calendar releases and fundamental valuation metrics (real yields, CPI, funding rates, supply dynamics) for ${sym}.`,
+      },
       { ...responseChip },
       {
         label: `Propose ${sym} ${tf} alert`,

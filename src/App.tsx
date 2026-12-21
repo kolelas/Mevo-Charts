@@ -16,6 +16,13 @@ import { SymbolSelectorModal } from './components/SymbolSelectorModal';
 import { ScriptStudioModal } from './components/ScriptStudioModal';
 import { QuantLabModal } from './components/quant/QuantLabModal';
 import { MarketScannerModal } from './components/scanner/MarketScannerModal';
+import { EventDetailModal } from './components/calendar/EventDetailModal';
+import { FundamentalModal } from './components/fundamentals/FundamentalModal';
+import {
+  calendarAlertEngine,
+  calendarEngineManager,
+  type CalendarEvent,
+} from './engine/calendar';
 import { TopBar } from './components/TopBar';
 import {
   AlertEngineManager,
@@ -314,6 +321,33 @@ export default function App() {
   const [notifCentreOpen, setNotifCentreOpen] = useState(false);
   const [editingAlert, setEditingAlert] = useState<InstitutionalAlert | null>(null);
   const [builderPresetPrice, setBuilderPresetPrice] = useState<number | null>(null);
+
+  const [showEconomicEvents, setShowEconomicEvents] = useState<boolean>(true);
+  const [selectedCalendarEvent, setSelectedCalendarEvent] = useState<CalendarEvent | null>(null);
+  const [isFundamentalModalOpen, setIsFundamentalModalOpen] = useState<boolean>(false);
+  const [calendarEventsList, setCalendarEventsList] = useState<CalendarEvent[]>(() =>
+    calendarEngineManager.getAllEvents()
+  );
+
+  useEffect(() => {
+    const unsub = calendarEngineManager.subscribe((events) => {
+      setCalendarEventsList(events);
+    });
+    return () => unsub();
+  }, []);
+
+  useEffect(() => {
+    const unsub = calendarAlertEngine.subscribe((alert, event, message) => {
+      alertEngineRef.current?.recordExternalNotification({
+        title: `Macro: [${alert.country}] ${alert.eventTitle}`,
+        summary: message,
+        priority: alert.impact === 'high' ? 'critical' : 'medium',
+        symbol: alert.currency || alert.country,
+      });
+      showToast(message);
+    });
+    return () => unsub();
+  }, []);
 
   useEffect(() => {
     const mgr = alertEngineRef.current!;
@@ -2028,6 +2062,11 @@ export default function App() {
         onOpenScriptStudio={() => handleOpenScriptStudio(undefined)}
         onOpenQuantLab={() => setQuantLabOpen(true)}
         onOpenScanner={() => setScannerOpen(true)}
+        onOpenCalendar={() => {
+          setBottomTab('calendar');
+          setBottomCollapsed(false);
+        }}
+        onOpenFundamentals={() => setIsFundamentalModalOpen(true)}
         onOpenNotificationCentre={() => setNotifCentreOpen((v) => !v)}
         unreadNotificationsCount={alertSnap.unreadCount}
         notificationCentreOpen={notifCentreOpen}
@@ -2106,6 +2145,14 @@ export default function App() {
               ? 'Footprint overlay enabled (streaming normalized aggTrades)'
               : 'Footprint overlay hidden'
           );
+        }}
+        showEconomicEvents={showEconomicEvents}
+        onToggleEconomicEvents={() => {
+          setShowEconomicEvents((v) => {
+            const next = !v;
+            showToast(next ? 'Macroeconomic event pins enabled' : 'Macroeconomic event pins hidden');
+            return next;
+          });
         }}
         onToggleSync={(k) => setSync((prev) => ({ ...prev, [k]: !prev[k] }))}
         onOpenChartConfig={() => setChartConfigOpen((v) => !v)}
@@ -2240,6 +2287,9 @@ export default function App() {
               setBottomCollapsed(false);
               showToast(`Alert created: ${quick.name}`);
             }}
+            economicEvents={calendarEventsList}
+            showEconomicEvents={showEconomicEvents}
+            onInspectEconomicEvent={(event) => setSelectedCalendarEvent(event)}
           />
 
           <div className={`mevo-replay-bar ${replay.active ? 'show' : ''}`}>

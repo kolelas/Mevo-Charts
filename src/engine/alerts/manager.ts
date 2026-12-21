@@ -274,6 +274,32 @@ export class AlertEngineManager {
     return res.newEvents;
   }
 
+  recordExternalNotification(params: {
+    title: string;
+    summary: string;
+    priority?: 'low' | 'medium' | 'high' | 'critical';
+    symbol?: string;
+  }): void {
+    const notif: AlertNotification = {
+      id: `notif_cal_${Date.now()}_${Math.random().toString(36).substr(2, 5)}`,
+      alertId: 'calendar_alert',
+      eventId: `cal_${Date.now()}`,
+      alertName: params.title,
+      symbol: params.symbol || 'MACRO',
+      priority: params.priority || 'high',
+      summary: params.summary,
+      timestampMs: Date.now(),
+      channelsAttempted: ['in_app'],
+      channelsDelivered: ['in_app'],
+      read: false,
+      dismissed: false,
+    };
+
+    const nextNotifications = [notif, ...this.state.notifications].slice(0, 200);
+    this.updateState({ notifications: nextNotifications });
+    this.recordWrite(this.storage.saveNotifications(nextNotifications));
+  }
+
   dispose(): void {
     if (this.debounceTimer) {
       clearTimeout(this.debounceTimer);

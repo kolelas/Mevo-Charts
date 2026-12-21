@@ -97,6 +97,30 @@ export interface AlertOverlayHitbox {
   tooltip: string;
 }
 
+export interface ChartEconomicEventOverlay {
+  id: string;
+  timestampMs: number;
+  title: string;
+  country: string;
+  currency: string;
+  impact: 'high' | 'medium' | 'low' | 'none';
+  actual?: string;
+  forecast?: string;
+  previous?: string;
+  surpriseDiff?: string;
+  clusterCount?: number;
+}
+
+export interface EconomicEventHitbox {
+  eventId: string;
+  event: ChartEconomicEventOverlay;
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  tooltip: string;
+}
+
 export interface ChartRenderResult {
   ohlcBar: Bar | null;
   lastBar?: Bar | null;
@@ -107,6 +131,7 @@ export interface ChartRenderResult {
   timezoneLabel?: string;
   crosshairTs?: number | null;
   alertHitboxes?: AlertOverlayHitbox[];
+  economicEventHitboxes?: EconomicEventHitbox[];
 }
 
 function nowPerfMs(): number {
@@ -160,6 +185,8 @@ export function renderChartCanvas(
     orderBook?: LiveOrderBookState | null;
     alertLines?: ChartAlertLineOverlay[];
     alertMarkers?: ChartAlertMarkerOverlay[];
+    economicEvents?: ChartEconomicEventOverlay[];
+    showEconomicEvents?: boolean;
   }
 ): ChartRenderResult {
   const renderStartMs = nowPerfMs();
@@ -1465,6 +1492,7 @@ export function renderChartCanvas(
 
   // Batch 7 Alert Overlay Layer (horizontal price thresholds + triggered historical markers, separate from drawings)
   const alertHitboxes: AlertOverlayHitbox[] = [];
+  const economicEventHitboxes: EconomicEventHitbox[] = [];
   if (options.alertLines && options.alertLines.length > 0) {
     options.alertLines.forEach((al) => {
       if (!Number.isFinite(al.price) || al.price <= 0) return;
@@ -1555,6 +1583,72 @@ export function renderChartCanvas(
         x2: cx + 8,
         y2: cy + 8,
         tooltip: `Triggered: ${am.name} · ${am.summary}`,
+      });
+    });
+  }
+
+  // Batch 8 On-Chart Economic Events Layer (flags/pins along bottom axis)
+  if (options.showEconomicEvents !== false && options.economicEvents && options.economicEvents.length > 0 && bars.length > 0) {
+    const minVisibleTs = slice[0]?.t ?? 0;
+    const maxVisibleTs = (slice[slice.length - 1]?.t ?? 0) + stepMs;
+
+    options.economicEvents.forEach((ev) => {
+      if (ev.timestampMs < minVisibleTs - stepMs || ev.timestampMs > maxVisibleTs + stepMs) return;
+      const match = findNearestBarIndexByTimestamp(bars, ev.timestampMs, stepMs * 1.5);
+      if (!match || match.index < startIdx || match.index >= endIdx) return;
+
+      const cx = iToX(match.index - startIdx);
+      const pinY = mainH - 14;
+
+      // Color coding by impact
+      const isHigh = ev.impact === 'high';
+      const isMed = ev.impact === 'medium';
+      const pinColor = isHigh ? '#F43F5E' : isMed ? '#F59E0B' : '#64748B';
+      const pinBorder = '#090E1B';
+
+      ctx.save();
+      // Vertical dashed reference line from bottom pin to low of candle
+      const candleLowY = Math.min(mainH - 26, yToPx(match.bar.l));
+      ctx.strokeStyle = isHigh ? 'rgba(244, 63, 94, 0.25)' : 'rgba(255, 255, 255, 0.12)';
+      ctx.lineWidth = 1;
+      ctx.setLineDash([2, 3]);
+      ctx.beginPath();
+      ctx.moveTo(cx, pinY - 10);
+      ctx.lineTo(cx, Math.max(10, candleLowY));
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Draw pin circle
+      ctx.fillStyle = pinColor;
+      ctx.strokeStyle = pinBorder;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(cx, pinY, 9, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      // Pin text / badge (cluster count or event mark)
+      ctx.fillStyle = '#FFFFFF';
+      ctx.font = '700 8.5px JetBrains Mono, monospace';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      if (ev.clusterCount && ev.clusterCount > 1) {
+        ctx.fillText(String(ev.clusterCount), cx, pinY + 0.5);
+      } else {
+        ctx.fillText(ev.country.slice(0, 2) || '📅', cx, pinY + 0.5);
+      }
+      ctx.restore();
+
+      const tooltipText = `📅 [${ev.country}] ${ev.title} (${ev.impact.toUpperCase()})\nActual: ${ev.actual || '—'} | Exp: ${ev.forecast || '—'} | Prior: ${ev.previous || '—'}${ev.surpriseDiff ? ` | Surprise: ${ev.surpriseDiff}` : ''}${ev.clusterCount && ev.clusterCount > 1 ? ` (+${ev.clusterCount - 1} more releases)` : ''}`;
+
+      economicEventHitboxes.push({
+        eventId: ev.id,
+        event: ev,
+        x1: cx - 11,
+        y1: pinY - 11,
+        x2: cx + 11,
+        y2: pinY + 11,
+        tooltip: tooltipText
       });
     });
   }
@@ -2067,5 +2161,6 @@ export function renderChartCanvas(
     timezoneLabel,
     crosshairTs,
     alertHitboxes,
+    economicEventHitboxes,
   };
 }
