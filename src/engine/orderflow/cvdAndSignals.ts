@@ -522,7 +522,7 @@ export function analyzeOrderFlowSignals(params: {
       });
     }
 
-    if (bar && fp.coverageStatus !== 'unavailable') {
+    if (bar) {
       const range = Math.max(1e-9, bar.h - bar.l);
       const body = Math.abs(bar.c - bar.o);
       const bodyRatio = body / range;

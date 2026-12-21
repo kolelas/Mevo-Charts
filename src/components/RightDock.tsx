@@ -1016,7 +1016,7 @@ export const RightDock: React.FC<RightDockProps> = ({
                   </option>
                 ))}
               </select>
-              <span className="na-badge" style={syncColor} title={liveBook.notes.join(' ')}>
+              <span className="na-badge" style={syncColor} title={liveBook.lastError ?? liveBook.quality.notes.join(' ')}>
                 {liveBook.syncStatus.toUpperCase()}
               </span>
               {isBinanceLive && (

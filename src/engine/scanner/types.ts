@@ -278,7 +278,7 @@ export interface ScannerResultRow {
   key: string; // `${marketType}:${symbol}`
   metrics: ScannerMetrics;
   regimeAssessment: MarketRegimeAssessment;
-  signals: ScannerSignalBadge[];
+  signals: ScanSignalBadge[];
   score: ScoreExplanation;
   matchedFilters: boolean;
   matchedFilterReasons: string[];

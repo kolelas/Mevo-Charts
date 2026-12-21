@@ -33,15 +33,18 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import type { Bar, ChartConfig, MarketType, Timeframe } from '../../types/mevo';
+import type { Bar, ChartConfig, DataProvenanceKind, MarketType, Timeframe } from '../../types/mevo';
 import type { MarketDataAdapter } from '../../engine/marketData';
 import { scriptLibrary } from '../../engine/scriptStorage';
 import {
   buildAiResearchSummaryPrompt,
   collectReferencedSecondarySymbols,
+  computeDatasetFingerprint,
   createBlankStrategy,
+  DEFAULT_PORTFOLIO_RISK_CONFIG,
   deleteResearchRun,
   duplicateStrategy,
+  evaluateComparisonCompatibility,
   exportResearchRunJson,
   exportTradesCsv,
   getDefaultCostModelForMarket,
@@ -60,7 +63,9 @@ import type {
   BacktestRunConfig,
   BreakdownRow,
   CostProvenance,
+  DataSourceKind,
   ExecutionCostModel,
+  GapFillPolicy,
   IntrabarPolicy,
   MonteCarloConfig,
   MonteCarloMethod,
@@ -72,7 +77,10 @@ import type {
   PerformanceReport,
   PortfolioAllocation,
   PortfolioReport,
+  PortfolioRiskConfig,
+  ResearchJobStatus,
   ResearchRunRecord,
+  RiskConfig,
   StrategyComparisonItem,
   StrategyDefinition,
   WalkForwardConfig,
@@ -167,6 +175,18 @@ function fmtDate(ts: number | null): string {
   return new Date(ts).toISOString().replace('T', ' ').slice(0, 16);
 }
 
+function mapProvenanceToSourceKind(
+  prov: DataProvenanceKind,
+  isLive: boolean,
+  marketType: MarketType
+): DataSourceKind {
+  if (marketType === 'synthetic' || prov === 'synthetic-research') return 'synthetic';
+  if (marketType === 'csv' || prov === 'imported-historical') return 'imported';
+  if (prov === 'exchange-observed') return isLive ? 'live' : 'historical';
+  if (prov === 'derived-resampled') return 'cached';
+  return 'unknown';
+}
+
 const KpiCard: React.FC<{ label: string; value: string; tone?: 'pos' | 'neg' | 'neutral' | 'warn'; sub?: string }> = ({
   label,
   value,
@@ -254,6 +274,7 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
   const marketType: MarketType = activeChart.marketType || 'synthetic';
   const [startingCapital, setStartingCapital] = useState<number>(10_000);
   const [intrabarPolicy, setIntrabarPolicy] = useState<IntrabarPolicy>('conservative_sl_first');
+  const [gapFillPolicy, setGapFillPolicy] = useState<GapFillPolicy>('realistic_gap_open');
   const [costModel, setCostModel] = useState<ExecutionCostModel>(() =>
     getDefaultCostModelForMarket(marketType, activeChart.symbol, adapter.resolveSymbolMeta(activeChart.symbol, marketType))
   );
@@ -271,6 +292,7 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
 
   // Worker job state
   const [jobBusy, setJobBusy] = useState(false);
+  const [jobStatus, setJobStatus] = useState<ResearchJobStatus>('idle');
   const [jobMessage, setJobMessage] = useState('');
   const [jobPct, setJobPct] = useState(0);
   const [jobError, setJobError] = useState<string | null>(null);
@@ -311,7 +333,7 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
   const [mcParamPerturb, setMcParamPerturb] = useState<number>(15);
   const [mcRuinDd, setMcRuinDd] = useState<number>(35);
 
-  // Portfolio allocations
+  // Portfolio allocations & shared-account risk limits
   const [allocations, setAllocations] = useState<PortfolioAllocation[]>(() => [
     {
       id: 'alloc_1',
@@ -332,6 +354,9 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
       enabled: true,
     },
   ]);
+  const [portfolioRiskConfig, setPortfolioRiskConfig] = useState<PortfolioRiskConfig>(
+    DEFAULT_PORTFOLIO_RISK_CONFIG
+  );
 
   // Comparison list
   const [compareItems, setCompareItems] = useState<StrategyComparisonItem[]>([]);
@@ -453,16 +478,48 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
     const paramOverrides: Record<string, number> = {};
     for (const p of draftStrategy.parameters) paramOverrides[p.id] = p.value;
 
+    // Derive real provenance from MarketDataAdapter / symbol metadata / observed bars
+    const caps = adapter.getProviderCapabilities(marketType);
+    const symMeta = adapter.resolveSymbolMeta(activeChart.symbol, marketType);
+    const barProv = adapter.resolveProvenance(activeBars, 'unavailable');
+    const sourceKind = mapProvenanceToSourceKind(barProv, Boolean(caps?.isLive), marketType);
+    const closedBars = activeBars.filter((b) => b.isClosed !== false);
+    const lastClosedTs = closedBars.length > 0 ? closedBars[closedBars.length - 1].t : null;
+    const freshnessAgeMs = lastClosedTs != null ? Math.max(0, Date.now() - lastClosedTs) : null;
+    const providerLabel = caps?.label || symMeta?.exchange || 'unknown';
+    const providerId = caps?.providerId || 'unknown';
+    const quoteAsset = symMeta?.quoteAsset || undefined;
+    const dataFingerprint = computeDatasetFingerprint(closedBars, {
+      symbol: activeChart.symbol,
+      marketType,
+      timeframe: activeChart.tf,
+      provider: providerLabel,
+      providerId,
+      sourceKind,
+    });
+
     return {
       startingCapital,
       intrabarPolicy,
+      gapFillPolicy,
       costModel,
       paramOverrides,
       secondaryBarsBySymbol,
       scriptSourcesById,
       symbol: activeChart.symbol,
       timeframe: activeChart.tf,
-      provider: marketType === 'synthetic' ? 'synthetic-demo' : `binance-${marketType}`,
+      provider: providerLabel,
+      providerId,
+      sourceKind,
+      quoteAsset,
+      freshnessAgeMs,
+      freshnessLabel:
+        caps?.isLive && sourceKind === 'live'
+          ? 'Live/recent closed bars'
+          : barProv === 'unavailable'
+            ? 'Provenance unavailable'
+            : `${barProv} (${sourceKind})`,
+      dataFingerprint,
       strategyId: draftStrategy.id,
       strategyName: draftStrategy.name,
     };
@@ -476,21 +533,32 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
   }
 
   const handleRunBacktest = async () => {
+    if (jobBusy) {
+      onToast('A research job is already active.');
+      return;
+    }
     if (activeBars.length < 20) {
       setJobError('Need at least 20 loaded chart bars to execute a backtest.');
       return;
     }
     setJobError(null);
     setJobBusy(true);
+    setJobStatus('queued');
     setJobPct(5);
     setJobMessage('Preparing causal datasets & cost model...');
     setTab('backtest');
     try {
       const cfg = await buildRunConfig();
-      const rep = await quantJobRunner.runBacktest(activeBars, draftStrategy, cfg, (msg, pct) => {
-        setJobMessage(msg);
-        setJobPct(pct);
-      });
+      const rep = await quantJobRunner.runBacktest(
+        activeBars,
+        draftStrategy,
+        cfg,
+        (msg, pct) => {
+          setJobMessage(msg);
+          setJobPct(pct);
+        },
+        (st) => setJobStatus(st)
+      );
       setBtReport(rep);
       const rec: ResearchRunRecord = {
         id: `run_${Date.now().toString(36)}`,
@@ -501,8 +569,10 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
         strategySnapshot: JSON.parse(JSON.stringify(draftStrategy)) as StrategyDefinition,
         parameters: { ...(cfg.paramOverrides || {}) },
         datasetInfo: rep.datasetInfo,
+        datasetFingerprint: rep.datasetInfo.dataFingerprint || cfg.dataFingerprint,
         startingCapital,
         intrabarPolicy,
+        gapFillPolicy,
         costModel: JSON.parse(JSON.stringify(costModel)) as ExecutionCostModel,
         riskConfig: JSON.parse(JSON.stringify(draftStrategy.risk)),
         report: rep,
@@ -511,19 +581,30 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
       persistRun(rec);
       onToast(`Backtest complete: ${fmtPct(rep.netReturnPct)} (${rep.totalTrades} trades)`);
     } catch (err) {
-      setJobError(err instanceof Error ? err.message : 'Backtest failed');
+      const msg = err instanceof Error ? err.message : 'Backtest failed';
+      if (msg.toLowerCase().includes('cancel')) {
+        setJobStatus('cancelled');
+      } else {
+        setJobStatus('failed');
+      }
+      setJobError(msg);
     } finally {
       setJobBusy(false);
     }
   };
 
   const handleRunOptimizer = async () => {
+    if (jobBusy) {
+      onToast('A research job is already active.');
+      return;
+    }
     if (activeBars.length < 30) {
       setJobError('Need at least 30 loaded bars for optimization.');
       return;
     }
     setJobError(null);
     setJobBusy(true);
+    setJobStatus('queued');
     setJobPct(2);
     setJobMessage(`Starting ${optMethod} optimizer...`);
     try {
@@ -546,7 +627,8 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
         (msg, pct) => {
           setJobMessage(msg);
           setJobPct(pct);
-        }
+        },
+        (st) => setJobStatus(st)
       );
       setOptReport(rep);
       const best = rep.candidates[0];
@@ -559,8 +641,10 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
         strategySnapshot: JSON.parse(JSON.stringify(draftStrategy)) as StrategyDefinition,
         parameters: best?.params || {},
         datasetInfo: null,
+        datasetFingerprint: cfg.dataFingerprint,
         startingCapital,
         intrabarPolicy,
+        gapFillPolicy,
         costModel: JSON.parse(JSON.stringify(costModel)) as ExecutionCostModel,
         riskConfig: JSON.parse(JSON.stringify(draftStrategy.risk)),
         optimizerReport: rep,
@@ -569,11 +653,13 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
       persistRun(rec);
       onToast(
         rep.cancelled
-          ? `Optimizer stopped early (${rep.evaluationsCompleted} evals recovered)`
+          ? `Optimizer cancelled (${rep.evaluationsCompleted} completed evals preserved)`
           : `Optimizer finished (${rep.evaluationsCompleted} evals)`
       );
     } catch (err) {
-      setJobError(err instanceof Error ? err.message : 'Optimization failed');
+      const msg = err instanceof Error ? err.message : 'Optimization failed';
+      setJobStatus(msg.toLowerCase().includes('cancel') ? 'cancelled' : 'failed');
+      setJobError(msg);
     } finally {
       setJobBusy(false);
     }
@@ -588,12 +674,17 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
   };
 
   const handleRunWalkForward = async () => {
+    if (jobBusy) {
+      onToast('A research job is already active.');
+      return;
+    }
     if (activeBars.length < 60) {
       setJobError('Need at least 60 loaded bars for walk-forward folds.');
       return;
     }
     setJobError(null);
     setJobBusy(true);
+    setJobStatus('queued');
     setJobPct(2);
     setJobMessage('Running chronological walk-forward folds...');
     try {
@@ -614,10 +705,17 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
         maxEvalsPerFold: wfMaxEvalsFold,
         seed: optSeed,
       };
-      const rep = await quantJobRunner.runWalkForward(activeBars, draftStrategy, baseConfig, wfConfig, (msg, pct) => {
-        setJobMessage(msg);
-        setJobPct(pct);
-      });
+      const rep = await quantJobRunner.runWalkForward(
+        activeBars,
+        draftStrategy,
+        baseConfig,
+        wfConfig,
+        (msg, pct) => {
+          setJobMessage(msg);
+          setJobPct(pct);
+        },
+        (st) => setJobStatus(st)
+      );
       setWfReport(rep);
       const rec: ResearchRunRecord = {
         id: `run_wf_${Date.now().toString(36)}`,
@@ -628,8 +726,10 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
         strategySnapshot: JSON.parse(JSON.stringify(draftStrategy)) as StrategyDefinition,
         parameters: {},
         datasetInfo: rep.combinedOosReport.datasetInfo,
+        datasetFingerprint: cfg.dataFingerprint,
         startingCapital,
         intrabarPolicy,
+        gapFillPolicy,
         costModel: JSON.parse(JSON.stringify(costModel)) as ExecutionCostModel,
         riskConfig: JSON.parse(JSON.stringify(draftStrategy.risk)),
         walkForwardConfig: wfConfig,
@@ -639,19 +739,26 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
       persistRun(rec);
       onToast(`Walk-Forward complete: OOS ${fmtPct(rep.combinedOosReport.netReturnPct)}`);
     } catch (err) {
-      setJobError(err instanceof Error ? err.message : 'Walk-forward failed');
+      const msg = err instanceof Error ? err.message : 'Walk-forward failed';
+      setJobStatus(msg.toLowerCase().includes('cancel') ? 'cancelled' : 'failed');
+      setJobError(msg);
     } finally {
       setJobBusy(false);
     }
   };
 
   const handleRunMonteCarlo = async () => {
+    if (jobBusy) {
+      onToast('A research job is already active.');
+      return;
+    }
     if (!btReport) {
       setJobError('Run a Backtest first so Monte Carlo has a baseline run.');
       return;
     }
     setJobError(null);
     setJobBusy(true);
+    setJobStatus('queued');
     setJobPct(2);
     setJobMessage(`Running ${mcMethod} (${mcIterations} iterations)...`);
     try {
@@ -674,6 +781,7 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
           setJobMessage(msg);
           setJobPct(pct);
         },
+        onStatus: (st) => setJobStatus(st),
       });
       setMcReport(rep);
       const rec: ResearchRunRecord = {
@@ -685,8 +793,10 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
         strategySnapshot: JSON.parse(JSON.stringify(draftStrategy)) as StrategyDefinition,
         parameters: cfg.paramOverrides || {},
         datasetInfo: btReport.datasetInfo,
+        datasetFingerprint: btReport.datasetInfo.dataFingerprint || cfg.dataFingerprint,
         startingCapital,
         intrabarPolicy,
+        gapFillPolicy,
         costModel: JSON.parse(JSON.stringify(costModel)) as ExecutionCostModel,
         riskConfig: JSON.parse(JSON.stringify(draftStrategy.risk)),
         mcSeed,
@@ -696,15 +806,22 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
       persistRun(rec);
       onToast(`Monte Carlo done: Risk of Ruin ${rep.riskOfRuinPct.toFixed(1)}%`);
     } catch (err) {
-      setJobError(err instanceof Error ? err.message : 'Monte Carlo failed');
+      const msg = err instanceof Error ? err.message : 'Monte Carlo failed';
+      setJobStatus(msg.toLowerCase().includes('cancel') ? 'cancelled' : 'failed');
+      setJobError(msg);
     } finally {
       setJobBusy(false);
     }
   };
 
   const handleRunPortfolio = async () => {
+    if (jobBusy) {
+      onToast('A research job is already active.');
+      return;
+    }
     setJobError(null);
     setJobBusy(true);
+    setJobStatus('running');
     setJobMessage('Loading portfolio sleeve datasets...');
     setJobPct(15);
     try {
@@ -720,7 +837,7 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
         }
         if (bars.length > 0) barsByKey[k] = bars;
       }
-      setJobMessage('Aggregating sleeve equity curves & correlations...');
+      setJobMessage('Running shared-account portfolio simulation...');
       setJobPct(70);
       const rep = runPortfolioBacktest({
         allocations,
@@ -728,6 +845,7 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
         barsByKey,
         startingCapital,
         intrabarPolicy,
+        portfolioRiskConfig,
       });
       setPortfolioReport(rep);
       const rec: ResearchRunRecord = {
@@ -741,23 +859,32 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
         datasetInfo: null,
         startingCapital,
         intrabarPolicy,
+        gapFillPolicy,
         costModel: null,
         riskConfig: null,
         portfolioReport: rep,
         limitations: rep.limitations,
       };
       persistRun(rec);
-      onToast(`Portfolio complete: ${fmtPct(rep.netReturnPct)}`);
+      setJobStatus('completed');
+      onToast(`Portfolio complete: ${fmtPct(rep.netReturnPct)} (${rep.portfolioRejectedCount ?? 0} risk-blocked)`);
     } catch (err) {
+      setJobStatus('failed');
       setJobError(err instanceof Error ? err.message : 'Portfolio backtest failed');
     } finally {
       setJobBusy(false);
     }
   };
 
-  const addToCompare = (rep: PerformanceReport, stratName: string, stratId: string, stratVersion: number) => {
-    const datasetKey = `${rep.datasetInfo.symbol}|${rep.datasetInfo.marketType}|${rep.datasetInfo.timeframe}|${rep.datasetInfo.closedBarCount}|${rep.datasetInfo.startTs}`;
-    const assumptionsKey = `${rep.startingCapital}|${rep.intrabarPolicy}`;
+  const addToCompare = (
+    rep: PerformanceReport,
+    stratName: string,
+    stratId: string,
+    stratVersion: number,
+    meta?: { costModel?: ExecutionCostModel | null; riskConfig?: RiskConfig | null; parameters?: Record<string, number> }
+  ) => {
+    const datasetKey = `${rep.datasetInfo.symbol}|${rep.datasetInfo.marketType}|${rep.datasetInfo.timeframe}|${rep.datasetInfo.closedBarCount}|${rep.datasetInfo.startTs}|${rep.datasetInfo.dataFingerprint || ''}`;
+    const assumptionsKey = `${rep.startingCapital}|${rep.intrabarPolicy}|${rep.gapFillPolicy || ''}`;
     setCompareItems((prev) => [
       ...prev,
       {
@@ -768,6 +895,9 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
         report: rep,
         datasetKey,
         assumptionsKey,
+        costModel: meta?.costModel ?? rep.costModelSnapshot ?? null,
+        riskConfig: meta?.riskConfig ?? rep.riskConfigSnapshot ?? null,
+        parameters: meta?.parameters,
       },
     ]);
     onToast(`Added "${stratName}" to Compare workspace`);
@@ -775,8 +905,7 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
 
   if (!isOpen) return null;
 
-  const compareDatasetMismatch = new Set(compareItems.map((c) => c.datasetKey)).size > 1;
-  const compareAssumpMismatch = new Set(compareItems.map((c) => c.assumptionsKey)).size > 1;
+  const compareCompatibility = evaluateComparisonCompatibility(compareItems);
 
   const numInputCls =
     'w-full rounded border border-[#1E293B] bg-[#0B1120] px-2 py-1 text-xs font-mono text-slate-100 focus:border-[#2EC4B6] focus:outline-none';
@@ -859,14 +988,19 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
           ))}
         </div>
 
-        {/* Job Progress / Error Banner */}
-        {(jobBusy || jobError) && (
-          <div className="border-b border-[#1E293B] bg-[#0A1120] px-4 py-2">
+        {/* Job Progress / Lifecycle Status / Error Banner */}
+        {(jobBusy || jobStatus === 'cancelled' || jobError) && (
+          <div className="border-b border-[#1E293B] bg-[#0A1120] px-4 py-2 space-y-1">
             {jobBusy && (
               <div className="flex items-center gap-3">
                 <div className="flex-1">
                   <div className="mb-1 flex justify-between text-[10px] font-mono text-[#2EC4B6]">
-                    <span>{jobMessage || 'Running research job...'}</span>
+                    <span className="flex items-center gap-2">
+                      <span className="rounded border border-[#2EC4B6]/40 bg-[#2EC4B6]/10 px-1.5 py-0.5 text-[9px] uppercase">
+                        {jobStatus}
+                      </span>
+                      {jobMessage || 'Running research job...'}
+                    </span>
                     <span>{jobPct}%</span>
                   </div>
                   <div className="h-1.5 w-full overflow-hidden rounded bg-[#1E293B]">
@@ -878,19 +1012,35 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
                 </div>
                 <button
                   type="button"
+                  disabled={jobStatus === 'cancelling'}
                   onClick={() => quantJobRunner.cancelActive()}
-                  className="flex items-center gap-1 rounded border border-rose-500/50 bg-rose-500/15 px-2.5 py-1 text-xs font-mono text-rose-300 hover:bg-rose-500/25"
+                  className="flex items-center gap-1 rounded border border-rose-500/50 bg-rose-500/15 px-2.5 py-1 text-xs font-mono text-rose-300 hover:bg-rose-500/25 disabled:opacity-50"
                 >
-                  <Square className="h-3 w-3" /> Cancel
+                  <Square className="h-3 w-3" /> {jobStatus === 'cancelling' ? 'Cancelling...' : 'Cancel'}
+                </button>
+              </div>
+            )}
+            {!jobBusy && jobStatus === 'cancelled' && !jobError && (
+              <div className="flex items-center justify-between text-[11px] font-mono text-amber-300">
+                <span>Job status: CANCELLED (any completed evaluations were preserved).</span>
+                <button type="button" onClick={() => setJobStatus('idle')} className="text-slate-400 hover:text-white">
+                  Dismiss
                 </button>
               </div>
             )}
             {jobError && (
               <div className="flex items-center justify-between text-xs text-rose-300">
                 <span className="flex items-center gap-1.5">
-                  <AlertTriangle className="h-3.5 w-3.5 shrink-0" /> {jobError}
+                  <AlertTriangle className="h-3.5 w-3.5 shrink-0" /> [{jobStatus.toUpperCase()}] {jobError}
                 </span>
-                <button type="button" onClick={() => setJobError(null)} className="text-slate-400 hover:text-white">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setJobError(null);
+                    if (jobStatus === 'failed' || jobStatus === 'cancelled') setJobStatus('idle');
+                  }}
+                  className="text-slate-400 hover:text-white"
+                >
                   Dismiss
                 </button>
               </div>
@@ -1067,7 +1217,19 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
                         <button
                           type="button"
                           onClick={() =>
-                            addToCompare(btReport, draftStrategy.name, draftStrategy.id, draftStrategy.version)
+                            addToCompare(
+                              btReport,
+                              draftStrategy.name,
+                              draftStrategy.id,
+                              draftStrategy.version,
+                              {
+                                costModel: btReport.costModelSnapshot ?? costModel,
+                                riskConfig: btReport.riskConfigSnapshot ?? draftStrategy.risk,
+                                parameters: lastRun?.runType === 'backtest' && lastRun.report === btReport
+                                  ? lastRun.parameters
+                                  : Object.fromEntries(draftStrategy.parameters.map((p) => [p.id, p.value])),
+                              }
+                            )
                           }
                           className="rounded border border-[#1E293B] bg-[#0F172A] px-2.5 py-1.5 text-xs text-slate-200 hover:border-[#2EC4B6]"
                         >
@@ -1119,6 +1281,17 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
                       <option value="conservative_sl_first">Conservative (SL hit before TP)</option>
                       <option value="ohlc_path_heuristic">OHLC Path Heuristic</option>
                       <option value="optimistic_tp_first">Optimistic (TP hit before SL)</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className={lblCls}>Gap Fill Policy</label>
+                    <select
+                      className={numInputCls}
+                      value={gapFillPolicy}
+                      onChange={(e) => setGapFillPolicy(e.target.value as GapFillPolicy)}
+                    >
+                      <option value="realistic_gap_open">Gap Open Fill</option>
+                      <option value="trigger_price_assumed">Trigger Assumed</option>
                     </select>
                   </div>
                   <div>
@@ -1202,6 +1375,24 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
                 </div>
               ) : (
                 <>
+                  {/* Provenance & Execution Realism Disclosures */}
+                  <div className="rounded border border-[#1E293B] bg-[#080E1A] px-3 py-2 text-[10px] font-mono text-slate-400 flex flex-wrap gap-x-4 gap-y-1">
+                    <span>Provider: <strong className="text-slate-200">{btReport.datasetInfo.provider}</strong></span>
+                    <span>Source: <strong className="text-slate-200">{btReport.datasetInfo.sourceKind || 'unknown'}</strong></span>
+                    {btReport.datasetInfo.quoteAsset && (
+                      <span>Quote: <strong className="text-slate-200">{btReport.datasetInfo.quoteAsset}</strong></span>
+                    )}
+                    <span>Completeness: <strong className="text-slate-200">{btReport.datasetInfo.completenessPct != null ? `${btReport.datasetInfo.completenessPct.toFixed(1)}%` : 'N/A'}</strong></span>
+                    <span>Gap Policy: <strong className="text-slate-200">{btReport.gapFillPolicy || 'realistic_gap_open'}</strong></span>
+                    <span>Gap Fills: <strong className="text-slate-200">{btReport.gapAdjustedFillCount ?? 0}</strong></span>
+                    <span>Partial Fills: <strong className="text-slate-200">{btReport.partialFillCount ?? 0}</strong></span>
+                    <span>Unfilled: <strong className="text-slate-200">{btReport.unfilledOrderCount ?? 0}</strong></span>
+                    {btReport.datasetInfo.dataFingerprint && (
+                      <span>FP: <strong className="text-[#2EC4B6]">{btReport.datasetInfo.dataFingerprint}</strong></span>
+                    )}
+                    <span className="text-slate-500">Note: OHLC bar volume participation cap is NOT real order-book liquidity.</span>
+                  </div>
+
                   {/* Warnings / Limitations */}
                   {(btReport.insufficientSampleFlags.length > 0 || btReport.datasetInfo.missingBarCount > 0) && (
                     <div className="rounded border border-amber-500/40 bg-amber-950/25 px-3 py-2 text-[11px] text-amber-200 space-y-1">
@@ -1441,7 +1632,7 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
                       <option value="random">Random Search</option>
                       <option value="coarse_to_fine">Coarse-to-Fine</option>
                       <option value="genetic">Genetic (Evolutionary)</option>
-                      <option value="bayesian">Bayesian (RBF + UCB)</option>
+                      <option value="bayesian">RBF Surrogate Heuristic (UCB-style, non-GP)</option>
                     </select>
                   </div>
                   <div>
@@ -2019,6 +2210,101 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
                     </tbody>
                   </table>
                 </div>
+                {/* Shared-Account Portfolio Risk Limits */}
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 border-t border-[#1E293B] pt-2">
+                  <div>
+                    <label className={lblCls}>Base Currency</label>
+                    <input
+                      type="text"
+                      className={`${numInputCls} uppercase`}
+                      value={portfolioRiskConfig.baseCurrency}
+                      onChange={(e) =>
+                        setPortfolioRiskConfig({
+                          ...portfolioRiskConfig,
+                          baseCurrency: e.target.value.toUpperCase() || 'USDT',
+                        })
+                      }
+                    />
+                  </div>
+                  <div>
+                    <label className={lblCls}>Max Exp %</label>
+                    <input
+                      type="number"
+                      min={1}
+                      className={numInputCls}
+                      value={portfolioRiskConfig.maxCombinedExposurePct}
+                      onChange={(e) =>
+                        setPortfolioRiskConfig({
+                          ...portfolioRiskConfig,
+                          maxCombinedExposurePct: Math.max(1, Number(e.target.value) || 100),
+                        })
+                      }
+                    />
+                  </div>
+                  <div>
+                    <label className={lblCls}>Max Positions</label>
+                    <input
+                      type="number"
+                      min={1}
+                      className={numInputCls}
+                      value={portfolioRiskConfig.maxConcurrentPositions}
+                      onChange={(e) =>
+                        setPortfolioRiskConfig({
+                          ...portfolioRiskConfig,
+                          maxConcurrentPositions: Math.max(1, Math.round(Number(e.target.value) || 5)),
+                        })
+                      }
+                    />
+                  </div>
+                  <div>
+                    <label className={lblCls}>Max Leverage (x)</label>
+                    <input
+                      type="number"
+                      min={0.1}
+                      step="0.5"
+                      className={numInputCls}
+                      value={portfolioRiskConfig.maxLeverage}
+                      onChange={(e) =>
+                        setPortfolioRiskConfig({
+                          ...portfolioRiskConfig,
+                          maxLeverage: Math.max(0.1, Number(e.target.value) || 1),
+                        })
+                      }
+                    />
+                  </div>
+                  <div>
+                    <label className={lblCls}>Max Daily Loss %</label>
+                    <input
+                      type="number"
+                      min={0}
+                      placeholder="Off"
+                      className={numInputCls}
+                      value={portfolioRiskConfig.maxDailyLossPct ?? ''}
+                      onChange={(e) =>
+                        setPortfolioRiskConfig({
+                          ...portfolioRiskConfig,
+                          maxDailyLossPct: e.target.value === '' ? null : Math.max(0, Number(e.target.value) || 0),
+                        })
+                      }
+                    />
+                  </div>
+                  <div>
+                    <label className={lblCls}>Max DD Breaker %</label>
+                    <input
+                      type="number"
+                      min={0}
+                      placeholder="Off"
+                      className={numInputCls}
+                      value={portfolioRiskConfig.maxDrawdownPct ?? ''}
+                      onChange={(e) =>
+                        setPortfolioRiskConfig({
+                          ...portfolioRiskConfig,
+                          maxDrawdownPct: e.target.value === '' ? null : Math.max(0, Number(e.target.value) || 0),
+                        })
+                      }
+                    />
+                  </div>
+                </div>
               </div>
 
               {portfolioReport && (
@@ -2028,13 +2314,52 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
                       {portfolioReport.currencyWarnings.join(' · ')}
                     </div>
                   )}
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                  <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
                     <KpiCard label="Portfolio Return" value={fmtPct(portfolioReport.netReturnPct)} sub={fmtMoney(portfolioReport.netProfit)} tone={portfolioReport.netProfit >= 0 ? 'pos' : 'neg'} />
                     <KpiCard label="Max Drawdown" value={`-${portfolioReport.maxDrawdownPct.toFixed(2)}%`} tone="neg" />
                     <KpiCard label="Sharpe / Sortino" value={`${fmtNum(portfolioReport.sharpeRatio)} / ${fmtNum(portfolioReport.sortinoRatio)}`} />
-                    <KpiCard label="Timestamp Coverage" value={`${portfolioReport.alignmentSummary.fullyCoveredTimestamps}/${portfolioReport.alignmentSummary.totalTimestamps}`} sub={`${portfolioReport.alignmentSummary.partialTimestamps} partial`} />
+                    <KpiCard label="Peak Lev / Margin" value={`${fmtNum(portfolioReport.peakLeverageUsed ?? 0)}x`} sub={`${(portfolioReport.maxMarginUtilizationPct ?? 0).toFixed(0)}% utilization`} />
+                    <KpiCard label="Risk-Blocked" value={String(portfolioReport.portfolioRejectedCount ?? 0)} sub={portfolioReport.sharedAccountMode ? 'Shared-account' : 'Legacy'} tone={(portfolioReport.portfolioRejectedCount ?? 0) > 0 ? 'warn' : 'neutral'} />
+                    <KpiCard label="FX / Coverage" value={portfolioReport.fxStatus || 'single_currency'} sub={`${portfolioReport.alignmentSummary.fullyCoveredTimestamps}/${portfolioReport.alignmentSummary.totalTimestamps} full`} />
                   </div>
+                  {portfolioReport.fxNotes && portfolioReport.fxNotes.length > 0 && (
+                    <div className="rounded border border-[#1E293B] bg-[#080E1A] px-3 py-1.5 text-[10px] font-mono text-slate-400">
+                      {portfolioReport.fxNotes.join(' · ')}
+                    </div>
+                  )}
                   <EquityDrawdownChart curve={portfolioReport.combinedCurve} startingCapital={portfolioReport.startingCapital} />
+                  {portfolioReport.members.length > 0 && (
+                    <div className="rounded border border-[#1E293B] bg-[#060911] overflow-x-auto">
+                      <table className="w-full text-[10px] font-mono text-left">
+                        <thead className="bg-[#0B1120] text-slate-400 border-b border-[#1E293B]">
+                          <tr>
+                            <th className="p-1.5">Sleeve</th>
+                            <th className="p-1.5">Quote</th>
+                            <th className="p-1.5 text-right">Standalone Ret%</th>
+                            <th className="p-1.5 text-right">Portfolio Contrib%</th>
+                            <th className="p-1.5 text-right">Contrib $</th>
+                            <th className="p-1.5 text-right">Blocked Trades</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-[#1E293B]/50">
+                          {portfolioReport.members.map((m) => (
+                            <tr key={m.allocationId}>
+                              <td className="p-1.5 text-slate-200">{m.symbol} ({m.timeframe}) · {m.strategyName}</td>
+                              <td className="p-1.5 text-slate-400">{m.quoteAsset}</td>
+                              <td className={`p-1.5 text-right ${(m.standaloneReturnPct ?? m.report.netReturnPct) >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                                {fmtPct(m.standaloneReturnPct ?? m.report.netReturnPct)}
+                              </td>
+                              <td className={`p-1.5 text-right ${m.contributionPct >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                                {fmtPct(m.contributionPct)}
+                              </td>
+                              <td className="p-1.5 text-right text-slate-300">{fmtMoney(m.contributionPnl)}</td>
+                              <td className="p-1.5 text-right text-amber-300">{m.rejectedByPortfolioRisk ?? 0}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
                   {portfolioReport.correlations.length > 0 && (
                     <div className="rounded border border-[#1E293B] bg-[#060911] p-2.5 text-[10px] font-mono">
                       <div className="mb-1 uppercase text-slate-400">Pairwise Return Correlations (Overlapping Bars Only)</div>
@@ -2078,14 +2403,31 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
                 )}
               </div>
 
-              {(compareDatasetMismatch || compareAssumpMismatch) && (
-                <div className="rounded border border-amber-500/50 bg-amber-950/30 px-3 py-2 text-[11px] text-amber-200 flex items-center gap-2">
-                  <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-                  <span>
-                    {compareDatasetMismatch && 'Runs use DIFFERENT datasets/timeframes. '}
-                    {compareAssumpMismatch && 'Runs use DIFFERENT capital or intrabar policies. '}
-                    Compare metrics with caution.
-                  </span>
+              {compareItems.length >= 2 && (
+                <div
+                  className={`rounded border px-3 py-2 text-[11px] space-y-1 ${
+                    compareCompatibility.verdict === 'not_directly_comparable'
+                      ? 'border-rose-500/50 bg-rose-950/30 text-rose-200'
+                      : compareCompatibility.verdict === 'comparable_with_warnings'
+                        ? 'border-amber-500/50 bg-amber-950/30 text-amber-200'
+                        : 'border-emerald-500/40 bg-emerald-950/20 text-emerald-200'
+                  }`}
+                >
+                  <div className="flex items-center gap-2 font-mono text-[10px] uppercase">
+                    <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                    <span className="font-semibold">{compareCompatibility.verdict.replace(/_/g, ' ')}</span>
+                    <span className="normal-case font-sans opacity-90">— {compareCompatibility.summary}</span>
+                  </div>
+                  {compareCompatibility.materialDifferences.length > 0 && (
+                    <div className="text-[10px] pl-5">
+                      Material: {compareCompatibility.materialDifferences.join(' · ')}
+                    </div>
+                  )}
+                  {compareCompatibility.minorDifferences.length > 0 && (
+                    <div className="text-[10px] pl-5 opacity-85">
+                      Minor: {compareCompatibility.minorDifferences.join(' · ')}
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -2178,9 +2520,20 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
                         </div>
                         <div className="mt-0.5 text-[10px] font-mono text-slate-500">
                           {r.runTimestamp.replace('T', ' ').slice(0, 19)} UTC · Engine v{r.engineVersion} · Policy: {r.intrabarPolicy}
+                          {r.gapFillPolicy && ` · Gap: ${r.gapFillPolicy}`}
+                          {(r.datasetFingerprint || r.datasetInfo?.dataFingerprint) && ` · FP: ${r.datasetFingerprint || r.datasetInfo?.dataFingerprint}`}
                           {r.report && ` · Ret ${fmtPct(r.report.netReturnPct)} (${r.report.totalTrades} trades)`}
                           {r.mcSeed != null && ` · Seed ${r.mcSeed}`}
                         </div>
+                        {r.isCompactedSummary && (
+                          <div className="mt-0.5 text-[9px] font-mono text-amber-300">
+                            Compacted localStorage summary
+                            {r.archivedCounts
+                              ? ` (trades ${r.archivedCounts.storedTrades}/${r.archivedCounts.trades}, equity ${r.archivedCounts.storedEquityPoints}/${r.archivedCounts.equityPoints}, risk ${r.archivedCounts.storedRiskDecisions}/${r.archivedCounts.riskDecisions})`
+                              : ''}
+                            {r.storageNotice ? ` — ${r.storageNotice}` : ' · Full archive exported via JSON during this session.'}
+                          </div>
+                        )}
                       </div>
                       <div className="flex flex-wrap items-center gap-1.5">
                         {r.report && (
@@ -2191,7 +2544,8 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
                                 r.report!,
                                 r.strategySnapshot?.name || r.label,
                                 r.strategySnapshot?.id || r.id,
-                                r.strategySnapshot?.version || 1
+                                r.strategySnapshot?.version || 1,
+                                { costModel: r.costModel, riskConfig: r.riskConfig, parameters: r.parameters }
                               );
                               setTab('compare');
                             }}

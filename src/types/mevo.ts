@@ -515,6 +515,7 @@ export interface ChartAppearancePrefs {
   borderUpColor?: string;
   borderDownColor?: string;
   gridColor?: string;
+  gridStyle?: DrawingLineStyle;
   crosshairColor?: string;
   crosshairStyle?: DrawingLineStyle;
   axisTextColor?: string;

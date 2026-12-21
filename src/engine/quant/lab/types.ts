@@ -8,7 +8,28 @@
 
 import type { Bar, MarketType, Timeframe } from '../../../types/mevo';
 
-export const QUANT_ENGINE_VERSION = '5.0.0';
+export const QUANT_ENGINE_VERSION = '5.1.0';
+
+export type ResearchJobStatus =
+  | 'idle'
+  | 'queued'
+  | 'running'
+  | 'cancelling'
+  | 'cancelled'
+  | 'completed'
+  | 'failed';
+
+export type DataSourceKind =
+  | 'live'
+  | 'delayed'
+  | 'historical'
+  | 'cached'
+  | 'imported'
+  | 'synthetic'
+  | 'demo'
+  | 'unknown';
+
+export type GapFillPolicy = 'realistic_gap_open' | 'trigger_price_assumed';
 
 export type PriceField =
   | 'open'
@@ -266,11 +287,17 @@ export interface BacktestDatasetInfo {
   marketType: MarketType;
   timeframe: Timeframe;
   provider: string;
+  providerId?: string;
+  sourceKind?: DataSourceKind;
+  quoteAsset?: string;
+  dataFingerprint?: string;
   barCount: number;
   closedBarCount: number;
   startTs: number | null;
   endTs: number | null;
   missingBarCount: number;
+  completenessPct?: number | null;
+  freshnessAgeMs?: number | null;
   freshnessLabel: string;
   secondarySymbols?: string[];
   secondaryTimeframes?: Timeframe[];
@@ -293,6 +320,13 @@ export interface BacktestRunConfig {
   symbol?: string;
   timeframe?: Timeframe;
   provider?: string;
+  providerId?: string;
+  sourceKind?: DataSourceKind;
+  quoteAsset?: string;
+  freshnessAgeMs?: number | null;
+  freshnessLabel?: string;
+  /** Gap handling policy for pending stop/limit entries & SL/TP exits */
+  gapFillPolicy?: GapFillPolicy;
   /** Strategy identifier for portfolio attribution */
   strategyId?: string;
   strategyName?: string;
@@ -301,6 +335,8 @@ export interface BacktestRunConfig {
   /** Optional deterministic trade/slippage multipliers for Monte Carlo perturbation */
   costMultiplier?: number;
   slippageMultiplier?: number;
+  /** Optional dataset metadata override */
+  dataFingerprint?: string;
 }
 
 export interface PartialFillEvent {
@@ -311,6 +347,14 @@ export interface PartialFillEvent {
   reason: 'entry' | 'partial_tp' | 'exit' | 'reversal' | 'stop_loss' | 'take_profit' | 'trailing_stop' | 'break_even' | 'time_stop' | 'signal_exit' | 'end_of_test';
   fee: number;
   slippageCost: number;
+  triggerPrice?: number;
+  gapAdjusted?: boolean;
+  requestedQty?: number;
+  availableQty?: number;
+  remainingQty?: number;
+  unfilledQty?: number;
+  cancelledQty?: number;
+  isPartialFill?: boolean;
 }
 
 export interface SimulatedTrade {
@@ -355,6 +399,13 @@ export interface RiskDecisionRecord {
   reason: string;
   requestedQty: number;
   approvedQty: number;
+  availableQty?: number;
+  filledQty?: number;
+  remainingQty?: number;
+  unfilledQty?: number;
+  cancelledQty?: number;
+  isPartialFill?: boolean;
+  partialFillNote?: string;
   equityAtCheck: number;
 }
 
@@ -399,6 +450,12 @@ export interface MonthlyReturnCell {
   returnPct: number;
   netPnl: number;
   trades: number;
+  startEquity?: number;
+  endEquity?: number;
+  cashFlow?: number;
+  isIncompletePeriod?: boolean;
+  startTs?: number;
+  endTs?: number;
 }
 
 export interface HistogramBin {
@@ -415,6 +472,7 @@ export interface PerformanceReport {
   grossProfit: number;
   grossLoss: number;
   netReturnPct: number;
+  cumulativeReturnPct?: number;
   cagrPct: number | null;
   cagrNote: string;
   profitFactor: number | null;
@@ -445,11 +503,23 @@ export interface PerformanceReport {
   totalFunding: number;
   totalBorrow: number;
   rejectedOrdersCount: number;
+  gapAdjustedFillCount?: number;
+  partialFillCount?: number;
+  unfilledOrderCount?: number;
   longStats: DirectionStats;
   shortStats: DirectionStats;
   equityCurve: EquityPoint[];
   monthlyReturns: MonthlyReturnCell[];
-  yearlyReturns: Array<{ year: number; returnPct: number; netPnl: number; trades: number }>;
+  yearlyReturns: Array<{
+    year: number;
+    returnPct: number;
+    netPnl: number;
+    trades: number;
+    startEquity?: number;
+    endEquity?: number;
+    cashFlow?: number;
+    isIncompletePeriod?: boolean;
+  }>;
   returnHistogram: HistogramBin[];
   breakdowns: {
     bySession: BreakdownRow[];
@@ -464,6 +534,9 @@ export interface PerformanceReport {
   trades: SimulatedTrade[];
   riskDecisions: RiskDecisionRecord[];
   intrabarPolicy: IntrabarPolicy;
+  gapFillPolicy?: GapFillPolicy;
+  costModelSnapshot?: ExecutionCostModel | null;
+  riskConfigSnapshot?: RiskConfig | null;
   limitations: string[];
   datasetInfo: BacktestDatasetInfo;
 }
@@ -693,6 +766,15 @@ export interface PortfolioAllocation {
   enabled: boolean;
 }
 
+export interface PortfolioRiskConfig {
+  maxCombinedExposurePct: number;
+  maxConcurrentPositions: number;
+  maxLeverage: number;
+  maxDailyLossPct: number | null;
+  maxDrawdownPct: number | null;
+  baseCurrency: string;
+}
+
 export interface PortfolioMemberResult {
   allocationId: string;
   strategyId: string;
@@ -705,6 +787,8 @@ export interface PortfolioMemberResult {
   report: PerformanceReport;
   contributionPnl: number;
   contributionPct: number;
+  standaloneReturnPct?: number;
+  rejectedByPortfolioRisk?: number;
 }
 
 export interface CorrelationEntry {
@@ -731,8 +815,28 @@ export interface PortfolioReport {
     partialTimestamps: number;
     missingObservationsNote: string;
   };
+  sharedAccountMode?: boolean;
+  portfolioRiskConfig?: PortfolioRiskConfig;
+  peakLeverageUsed?: number;
+  maxMarginUtilizationPct?: number;
+  portfolioRejectedCount?: number;
+  portfolioRiskDecisions?: RiskDecisionRecord[];
+  fxStatus?: 'single_currency' | 'aligned' | 'mixed_nominal' | 'unavailable';
+  fxNotes?: string[];
   currencyWarnings: string[];
   limitations: string[];
+}
+
+export type ComparisonVerdict =
+  | 'directly_comparable'
+  | 'comparable_with_warnings'
+  | 'not_directly_comparable';
+
+export interface ComparisonCompatibilityReport {
+  verdict: ComparisonVerdict;
+  materialDifferences: string[];
+  minorDifferences: string[];
+  summary: string;
 }
 
 export interface StrategyComparisonItem {
@@ -743,6 +847,9 @@ export interface StrategyComparisonItem {
   report: PerformanceReport;
   datasetKey: string;
   assumptionsKey: string;
+  costModel?: ExecutionCostModel | null;
+  riskConfig?: RiskConfig | null;
+  parameters?: Record<string, number>;
 }
 
 export interface ResearchRunRecord {
@@ -754,8 +861,10 @@ export interface ResearchRunRecord {
   strategySnapshot: StrategyDefinition | null;
   parameters: Record<string, number>;
   datasetInfo: BacktestDatasetInfo | null;
+  datasetFingerprint?: string;
   startingCapital: number;
   intrabarPolicy: IntrabarPolicy;
+  gapFillPolicy?: GapFillPolicy;
   costModel: ExecutionCostModel | null;
   riskConfig: RiskConfig | null;
   mcSeed?: number;
@@ -766,5 +875,15 @@ export interface ResearchRunRecord {
   optimizerReport?: OptimizerReport;
   monteCarloReport?: MonteCarloReport;
   portfolioReport?: PortfolioReport;
+  isCompactedSummary?: boolean;
+  storageNotice?: string;
+  archivedCounts?: {
+    trades: number;
+    storedTrades: number;
+    equityPoints: number;
+    storedEquityPoints: number;
+    riskDecisions: number;
+    storedRiskDecisions: number;
+  };
   limitations: string[];
 }

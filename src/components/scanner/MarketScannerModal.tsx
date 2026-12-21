@@ -215,7 +215,7 @@ export const MarketScannerModal: React.FC<MarketScannerModalProps> = ({
   const [diffB, setDiffB] = useState<string>('');
 
   // Provider capabilities (honest disclosure!)
-  const providers = useMemo(() => adapter.listProviders(), [adapter]);
+  const providers = useMemo(() => adapter.getProviderDescriptors(), [adapter]);
 
   useEffect(() => {
     if (!isOpen) return;

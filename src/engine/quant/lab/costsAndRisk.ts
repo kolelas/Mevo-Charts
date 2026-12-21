@@ -386,22 +386,42 @@ export function evaluatePositionSizingAndRisk(input: RiskCheckInput): RiskDecisi
     rawQty = remainingPortNotional / (entryPrice * mult);
   }
 
-  // Cap by bar volume participation constraint (partial fill constraint)
+  // Cap by bar volume participation constraint (partial fill model — OHLC volume is NOT order-book liquidity)
+  let availableQty: number | undefined;
+  let preLotQty = rawQty;
+  let isPartialFill = false;
+  let partialFillNote: string | undefined;
   if (costModel.maxVolumeParticipationPct != null && costModel.maxVolumeParticipationPct > 0 && barVolume > 0) {
     const maxVolQty = barVolume * (costModel.maxVolumeParticipationPct / 100);
+    availableQty = maxVolQty;
     if (rawQty > maxVolQty) {
-      rawQty = maxVolQty;
+      preLotQty = maxVolQty;
+      isPartialFill = true;
+      partialFillNote = `Volume participation cap (${costModel.maxVolumeParticipationPct}% of OHLC bar vol; approximate — not order-book depth)`;
     }
   }
 
   // Quantize to exchange lot step and enforce min lot size
-  const q = quantizeLotSize(rawQty, costModel.lotStepSize, costModel.minLotSize);
+  const q = quantizeLotSize(preLotQty, costModel.lotStepSize, costModel.minLotSize);
   if (q.belowMin || q.qty <= 0) {
-    return reject(
-      `BELOW_MIN_LOT (computed ${rawQty.toFixed(6)} < min ${costModel.minLotSize})`,
+    const baseReject = reject(
+      `BELOW_MIN_LOT (computed ${preLotQty.toFixed(6)} < min ${costModel.minLotSize})`,
       requestedQty
     );
+    return {
+      ...baseReject,
+      availableQty,
+      filledQty: 0,
+      remainingQty: requestedQty,
+      unfilledQty: requestedQty,
+      cancelledQty: requestedQty,
+      isPartialFill: false,
+      partialFillNote,
+    };
   }
+
+  const unfilledQty = Math.max(0, requestedQty - q.qty);
+  const wasCapped = unfilledQty > requestedQty * 0.005;
 
   return {
     barIdx,
@@ -409,9 +429,16 @@ export function evaluatePositionSizingAndRisk(input: RiskCheckInput): RiskDecisi
     symbol,
     side,
     approved: true,
-    reason: q.qty < requestedQty * 0.995 ? 'APPROVED_CAPPED' : 'APPROVED',
+    reason: isPartialFill ? 'PARTIAL_FILL_VOLUME_CAP' : wasCapped ? 'APPROVED_CAPPED' : 'APPROVED',
     requestedQty,
     approvedQty: q.qty,
+    availableQty,
+    filledQty: q.qty,
+    remainingQty: unfilledQty,
+    unfilledQty,
+    cancelledQty: isPartialFill ? unfilledQty : 0,
+    isPartialFill,
+    partialFillNote,
     equityAtCheck: equity,
   };
 }

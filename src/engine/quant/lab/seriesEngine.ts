@@ -393,7 +393,11 @@ function computeIndicatorSeries(
             lowIdx = i;
           }
         }
-        return calcAnchoredVWAP(bars, lowIdx);
+        const raw = calcAnchoredVWAP(bars, lowIdx);
+        // Prevent look-ahead on warm-up bars [0..win-2] whose anchor low wasn't known yet
+        for (let i = win - 1; i < raw.length; i++) {
+          out[i] = raw[i];
+        }
       }
       return out;
     }
@@ -578,10 +582,11 @@ export function resolveOperandSeries(ctx: SeriesContext, op: OperandRef): (numbe
   const baseMs = TF_MS[ctx.baseTf] || 0;
   const useHtf = Boolean(targetTf && htfMs > baseMs);
 
+  const rawSpan = `${rawBars[0]?.t ?? 0}-${rawBars[rawBars.length - 1]?.t ?? 0}-${rawBars.length}`;
   let evalBars = rawBars;
   let htfMap: number[] | null = null;
   if (useHtf && targetTf) {
-    const hk = `${useSecondary ? op.symbol : ctx.baseSymbol}:${targetTf}:${rawBars.length}`;
+    const hk = `${useSecondary ? op.symbol : ctx.baseSymbol}:${targetTf}:${rawSpan}`;
     let entry = ctx.htfCache.get(hk);
     if (!entry) {
       entry = aggregateCausalHTF(rawBars, targetTf);
@@ -591,12 +596,13 @@ export function resolveOperandSeries(ctx: SeriesContext, op: OperandRef): (numbe
     htfMap = entry.closedHtfIdxAtBaseBar;
   }
 
+  const evalSpan = `${evalBars[0]?.t ?? 0}-${evalBars[evalBars.length - 1]?.t ?? 0}-${evalBars.length}`;
   let seriesKey: string;
   let computed: (number | null)[] | undefined;
 
   if (op.kind === 'price') {
     const field = op.priceField || 'close';
-    seriesKey = `px:${useSecondary ? op.symbol : ctx.baseSymbol}:${targetTf || ctx.baseTf}:${field}:${evalBars.length}`;
+    seriesKey = `px:${useSecondary ? op.symbol : ctx.baseSymbol}:${targetTf || ctx.baseTf}:${field}:${evalSpan}`;
     computed = ctx.cache.get(seriesKey);
     if (!computed) {
       computed = getPriceSeries(evalBars, field);
@@ -607,7 +613,7 @@ export function resolveOperandSeries(ctx: SeriesContext, op: OperandRef): (numbe
     const rawPeriod = op.periodParamId && ctx.params[op.periodParamId] != null ? ctx.params[op.periodParamId] : (op.period ?? 14);
     const rawMult = op.multParamId && ctx.params[op.multParamId] != null ? ctx.params[op.multParamId] : (op.mult ?? 2);
     const output = op.output || 'value';
-    seriesKey = `ind:${useSecondary ? op.symbol : ctx.baseSymbol}:${targetTf || ctx.baseTf}:${indId}:${rawPeriod}:${rawMult}:${output}:${evalBars.length}`;
+    seriesKey = `ind:${useSecondary ? op.symbol : ctx.baseSymbol}:${targetTf || ctx.baseTf}:${indId}:${rawPeriod}:${rawMult}:${output}:${evalSpan}`;
     computed = ctx.cache.get(seriesKey);
     if (!computed) {
       computed = computeIndicatorSeries(evalBars, indId, rawPeriod, rawMult, output);
@@ -622,7 +628,7 @@ export function resolveOperandSeries(ctx: SeriesContext, op: OperandRef): (numbe
     }
     const srcHash = hashString(scriptDef.source);
     const plotIdx = op.scriptPlotIdx ?? 0;
-    seriesKey = `ms:${scriptId}:${srcHash}:${useSecondary ? op.symbol : ctx.baseSymbol}:${targetTf || ctx.baseTf}:${plotIdx}:${evalBars.length}`;
+    seriesKey = `ms:${scriptId}:${srcHash}:${useSecondary ? op.symbol : ctx.baseSymbol}:${targetTf || ctx.baseTf}:${plotIdx}:${evalSpan}`;
     computed = ctx.cache.get(seriesKey);
     if (!computed) {
       let compiled = ctx.compiledScriptCache.get(srcHash);
@@ -653,7 +659,8 @@ export function resolveOperandSeries(ctx: SeriesContext, op: OperandRef): (numbe
   // Project back onto baseBars timeline causally (no look-ahead)
   if (!useSecondary && !useHtf) return computed;
 
-  const projKey = `proj:${seriesKey}:${ctx.baseSymbol}:${ctx.baseBars.length}`;
+  const baseSpan = `${ctx.baseBars[0]?.t ?? 0}-${ctx.baseBars[n - 1]?.t ?? 0}-${n}`;
+  const projKey = `proj:${seriesKey}:${ctx.baseSymbol}:${baseSpan}`;
   const cachedProj = ctx.cache.get(projKey);
   if (cachedProj) return cachedProj;
 

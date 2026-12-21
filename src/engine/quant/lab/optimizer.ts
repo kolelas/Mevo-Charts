@@ -10,7 +10,8 @@
  *  - random: Deterministic uniform/discrete random sampling
  *  - coarse_to_fine: Two-stage refinement around top coarse seeds
  *  - genetic: Tournament selection + crossover + mutation + elitism
- *  - bayesian: RBF kernel surrogate regression with UCB acquisition heuristic
+ *  - bayesian: RBF-weighted surrogate approximation with UCB-style selection
+ *    heuristic (NOT a full Gaussian-process posterior / Cholesky covariance model)
  */
 
 import type { Bar } from '../../../types/mevo';
@@ -520,7 +521,9 @@ export function runStrategyOptimizer(
     'Optimization on historical data risks overfitting. Always inspect untouched OOS holdout and Walk-Forward results.',
   ];
   if (optConfig.method === 'bayesian') {
-    limitations.push('Bayesian mode uses a lightweight RBF kernel surrogate + UCB acquisition approximation.');
+    limitations.push(
+      'RBF-weighted surrogate heuristic + UCB-style selection (bandwidth d²/0.25, exploration kappa=1.15). This is NOT a full Gaussian Process posterior (no covariance matrix inversion).'
+    );
   }
   if (!hasHoldout) {
     limitations.push('No untouched OOS holdout slice was reserved for this run (holdoutRatio=0 or insufficient bars).');
@@ -542,6 +545,375 @@ export function runStrategyOptimizer(
     surface2D,
     holdoutRange,
     inSampleRange: { startTs: isStartTs, endTs: isEndTs, barCount: isEnd - startBound },
+    limitations,
+  };
+}
+
+/**
+ * Cooperative async optimizer wrapper that yields to the event loop between
+ * evaluations so cancellation messages are delivered mid-run and completed
+ * candidate evaluations are preserved intact.
+ */
+export async function runStrategyOptimizerAsync(
+  bars: Bar[],
+  strategy: StrategyDefinition,
+  baseConfig: Omit<Parameters<typeof runUniversalBacktest>[2], 'paramOverrides'>,
+  optConfig: OptimizerConfig,
+  hooks?: OptimizerHooks,
+  runtimeCache?: UniversalBacktestRuntimeCache
+): Promise<OptimizerReport> {
+  const startedAt = Date.now();
+  const yieldNow = () => new Promise<void>((r) => setTimeout(r, 0));
+  const sharedCache: UniversalBacktestRuntimeCache = runtimeCache || {
+    seriesCache: new Map(),
+    compiledScriptCache: new Map(),
+  };
+
+  const closedBars =
+    bars.length > 0 && bars[bars.length - 1].isClosed === false ? bars.slice(0, -1) : bars;
+  const startBound = Math.max(0, baseConfig.startIdx ?? 0);
+  const endBound = Math.min(closedBars.length, baseConfig.endIdx ?? closedBars.length);
+  const windowLen = Math.max(0, endBound - startBound);
+  const holdoutFrac = Math.max(0, Math.min(0.45, optConfig.holdoutRatio ?? 0));
+  const holdoutBars = holdoutFrac > 0 ? Math.floor(windowLen * holdoutFrac) : 0;
+  const isEnd = endBound - holdoutBars;
+  const hasHoldout = holdoutBars >= 15 && isEnd - startBound >= 30;
+
+  const enabledSpecs = optConfig.paramSpecs.filter((s) => s.enabled);
+  const paramIds = enabledSpecs.map((s) => s.paramId);
+  const domains = enabledSpecs.map(enumerateParamValues);
+  const totalSpaceHint = enabledSpecs.length > 0 ? domains.reduce((acc, d) => acc * d.length, 1) : 1;
+  const rng = createSeededRng(optConfig.seed || 42);
+  const maxEvals = Math.max(1, optConfig.maxEvaluations || 64);
+  const maxDurationMs = Math.max(1000, optConfig.maxDurationMs || 60_000);
+
+  const seen = new Map<string, { params: Record<string, number>; score: number; report: PerformanceReport }>();
+  let evalCount = 0;
+  let cancelled = false;
+  let interruptedReason: string | null = null;
+  let bestScore = -Infinity;
+
+  const evaluateOne = async (params: Record<string, number>) => {
+    const key = paramsKey(params, paramIds);
+    const existing = seen.get(key);
+    if (existing) return existing;
+    // Yield to macrotask queue so cancel messages in Web Worker / main thread actually execute
+    await yieldNow();
+    if (hooks?.shouldCancel?.()) {
+      cancelled = true;
+      interruptedReason = 'Cancelled by user';
+      return null;
+    }
+    if (evalCount >= maxEvals) {
+      interruptedReason = `Evaluation budget reached (${maxEvals})`;
+      return null;
+    }
+    if (Date.now() - startedAt >= maxDurationMs) {
+      interruptedReason = `Time budget reached (${(maxDurationMs / 1000).toFixed(1)}s)`;
+      return null;
+    }
+    const report = runUniversalBacktest(
+      closedBars,
+      strategy,
+      {
+        ...baseConfig,
+        startIdx: startBound,
+        endIdx: isEnd,
+        paramOverrides: params,
+        suppressDiagnostics: true,
+      },
+      sharedCache
+    );
+    const score = computeObjectiveScore(report, optConfig.objective, optConfig.customWeights);
+    const rec = { params: { ...params }, score, report };
+    seen.set(key, rec);
+    evalCount++;
+    if (score > bestScore) bestScore = score;
+    hooks?.onProgress?.({
+      completed: evalCount,
+      totalHint: Math.min(maxEvals, totalSpaceHint),
+      bestScore,
+      elapsedMs: Date.now() - startedAt,
+    });
+    return rec;
+  };
+
+  const stopCheck = () => cancelled || interruptedReason != null;
+
+  if (enabledSpecs.length === 0) {
+    await evaluateOne({});
+  } else if (optConfig.method === 'grid') {
+    const queue: Array<Record<string, number>> = [];
+    const build = (axis: number, cur: Record<string, number>) => {
+      if (queue.length >= maxEvals * 2) return;
+      if (axis === enabledSpecs.length) {
+        queue.push({ ...cur });
+        return;
+      }
+      for (const val of domains[axis]) {
+        cur[enabledSpecs[axis].paramId] = val;
+        build(axis + 1, cur);
+      }
+    };
+    build(0, {});
+    for (const cand of queue) {
+      if (stopCheck()) break;
+      await evaluateOne(cand);
+    }
+  } else if (optConfig.method === 'random') {
+    let dupStreak = 0;
+    while (!stopCheck() && dupStreak < 40) {
+      const before = seen.size;
+      await evaluateOne(randomFromSpecs(enabledSpecs, domains, rng));
+      dupStreak = seen.size === before ? dupStreak + 1 : 0;
+    }
+  } else if (optConfig.method === 'coarse_to_fine') {
+    const coarseDomains = domains.map((d) =>
+      d.length <= 3 ? d : [d[0], d[Math.floor(d.length / 2)], d[d.length - 1]]
+    );
+    const queue: Array<Record<string, number>> = [];
+    const build = (axis: number, cur: Record<string, number>) => {
+      if (queue.length >= maxEvals) return;
+      if (axis === enabledSpecs.length) {
+        queue.push({ ...cur });
+        return;
+      }
+      for (const val of coarseDomains[axis]) {
+        cur[enabledSpecs[axis].paramId] = val;
+        build(axis + 1, cur);
+      }
+    };
+    build(0, {});
+    for (const cand of queue) {
+      if (stopCheck()) break;
+      await evaluateOne(cand);
+    }
+    const topSeeds = Array.from(seen.values()).sort((a, b) => b.score - a.score).slice(0, 4);
+    for (const seed of topSeeds) {
+      if (stopCheck()) break;
+      for (let ax = 0; ax < enabledSpecs.length && !stopCheck(); ax++) {
+        const spec = enabledSpecs[ax];
+        const dom = domains[ax];
+        const idx = dom.findIndex((v) => Math.abs(v - (seed.params[spec.paramId] ?? dom[0])) < 1e-6);
+        for (const delta of [-2, -1, 1, 2]) {
+          const ni = idx + delta;
+          if (!stopCheck() && idx >= 0 && ni >= 0 && ni < dom.length) {
+            await evaluateOne({ ...seed.params, [spec.paramId]: dom[ni] });
+          }
+        }
+      }
+    }
+  } else if (optConfig.method === 'genetic') {
+    const popSize = Math.max(6, Math.min(maxEvals, optConfig.populationSize ?? 16));
+    const gens = Math.max(2, optConfig.generations ?? Math.max(2, Math.floor(maxEvals / popSize)));
+    let pop: Array<{ params: Record<string, number>; score: number }> = [];
+    for (let i = 0; i < popSize && !stopCheck(); i++) {
+      const res = await evaluateOne(randomFromSpecs(enabledSpecs, domains, rng));
+      if (res) pop.push({ params: res.params, score: res.score });
+    }
+    const tournament = () => {
+      const a = pop[Math.floor(rng() * pop.length)];
+      const b = pop[Math.floor(rng() * pop.length)];
+      return a.score >= b.score ? a : b;
+    };
+    for (let g = 1; g < gens && !stopCheck() && pop.length >= 2; g++) {
+      pop.sort((a, b) => b.score - a.score);
+      const nextPop = pop.slice(0, Math.max(2, Math.floor(popSize * 0.25)));
+      while (nextPop.length < popSize && !stopCheck()) {
+        const p1 = tournament();
+        const p2 = tournament();
+        const child: Record<string, number> = {};
+        for (let ax = 0; ax < enabledSpecs.length; ax++) {
+          const spec = enabledSpecs[ax];
+          const dom = domains[ax];
+          let v = rng() < 0.5 ? p1.params[spec.paramId] : p2.params[spec.paramId];
+          if (rng() < 0.35) {
+            const curIdx = Math.max(0, dom.indexOf(v));
+            const shift = Math.floor(rng() * 5) - 2;
+            v = dom[Math.max(0, Math.min(dom.length - 1, curIdx + shift))];
+          }
+          child[spec.paramId] = snapToDomain(v, dom);
+        }
+        const res = await evaluateOne(child);
+        if (res) nextPop.push({ params: res.params, score: res.score });
+        else break;
+      }
+      pop = nextPop;
+    }
+  } else {
+    // RBF-weighted surrogate heuristic with UCB-style selection (not a full Gaussian Process)
+    const initCount = Math.max(4, Math.min(12, Math.floor(maxEvals * 0.3)));
+    const observed: Array<{ params: Record<string, number>; score: number }> = [];
+    for (let i = 0; i < initCount && !stopCheck(); i++) {
+      const res = await evaluateOne(randomFromSpecs(enabledSpecs, domains, rng));
+      if (res) observed.push({ params: res.params, score: res.score });
+    }
+    const poolSize = 48;
+    const kappa = 1.15;
+    while (!stopCheck() && observed.length > 0) {
+      const scores = observed.map((o) => o.score);
+      const meanY = scores.reduce((s, v) => s + v, 0) / scores.length;
+      const stdY = Math.max(1e-6, Math.sqrt(scores.reduce((s, v) => s + (v - meanY) ** 2, 0) / scores.length));
+      let bestCand: Record<string, number> | null = null;
+      let bestUcb = -Infinity;
+      for (let p = 0; p < poolSize; p++) {
+        const cand = randomFromSpecs(enabledSpecs, domains, rng);
+        if (seen.has(paramsKey(cand, paramIds))) continue;
+        let wSum = 0;
+        let wySum = 0;
+        let minDist = Infinity;
+        for (const obs of observed) {
+          const d = normalizedDist(cand, obs.params, enabledSpecs);
+          if (d < minDist) minDist = d;
+          const w = Math.exp(-(d * d) / 0.25);
+          wSum += w;
+          wySum += w * obs.score;
+        }
+        const predMean = wSum > 1e-8 ? wySum / wSum : meanY;
+        const uncertainty = stdY * Math.min(1, minDist / 0.8);
+        const ucb = predMean + kappa * uncertainty;
+        if (ucb > bestUcb) {
+          bestUcb = ucb;
+          bestCand = cand;
+        }
+      }
+      if (!bestCand) break;
+      const res = await evaluateOne(bestCand);
+      if (res) observed.push({ params: res.params, score: res.score });
+      else break;
+    }
+  }
+
+  // Finalize top candidates, untouched OOS holdout, sensitivity & surface
+  const allEvals = Array.from(seen.values()).sort((a, b) => b.score - a.score);
+  const topSubset = allEvals.slice(0, 40);
+  const candidates: OptimizerCandidateResult[] = [];
+  for (let idx = 0; idx < topSubset.length; idx++) {
+    const entry = topSubset[idx];
+    let oosReturnPct: number | null = null;
+    let oosTrades: number | null = null;
+    let oosSharpe: number | null = null;
+    let oosMaxDdPct: number | null = null;
+    if (hasHoldout && idx < 15 && !cancelled) {
+      await yieldNow();
+      if (!hooks?.shouldCancel?.()) {
+        const oosRep = runUniversalBacktest(
+          closedBars,
+          strategy,
+          { ...baseConfig, startIdx: isEnd, endIdx: endBound, paramOverrides: entry.params, suppressDiagnostics: true },
+          sharedCache
+        );
+        oosReturnPct = oosRep.netReturnPct;
+        oosTrades = oosRep.totalTrades;
+        oosSharpe = oosRep.sharpeRatio;
+        oosMaxDdPct = oosRep.maxDrawdownPct;
+      } else {
+        cancelled = true;
+      }
+    }
+    let stabilityScore: number | null = null;
+    if (enabledSpecs.length > 0 && allEvals.length >= 4) {
+      const neighbors = allEvals
+        .filter((o) => o !== entry)
+        .map((o) => ({ dist: normalizedDist(entry.params, o.params, enabledSpecs), score: o.score }))
+        .sort((a, b) => a.dist - b.dist)
+        .slice(0, 5);
+      const avgN = neighbors.reduce((s, n) => s + n.score, 0) / neighbors.length;
+      if (Math.abs(entry.score) > 1e-6 && entry.score > -1e5) {
+        stabilityScore = Math.max(0, Math.min(100, (1 - Math.abs(entry.score - avgN) / Math.max(1, Math.abs(entry.score))) * 100));
+      }
+    }
+    candidates.push({
+      rank: idx + 1,
+      params: entry.params,
+      objectiveScore: entry.score,
+      inSampleReturnPct: entry.report.netReturnPct,
+      inSampleNetProfit: entry.report.netProfit,
+      inSampleTrades: entry.report.totalTrades,
+      inSampleProfitFactor: entry.report.profitFactor,
+      inSampleSharpe: entry.report.sharpeRatio,
+      inSampleMaxDdPct: entry.report.maxDrawdownPct,
+      oosReturnPct,
+      oosTrades,
+      oosSharpe,
+      oosMaxDdPct,
+      stabilityScore,
+    });
+  }
+
+  const sensitivity: Record<string, ParameterSensitivityPoint[]> = {};
+  for (const spec of enabledSpecs) {
+    const byVal = new Map<number, number[]>();
+    for (const e of allEvals) {
+      if (e.score <= -1e5) continue;
+      const v = e.params[spec.paramId];
+      const list = byVal.get(v) || [];
+      list.push(e.score);
+      byVal.set(v, list);
+    }
+    sensitivity[spec.paramId] = Array.from(byVal.entries())
+      .sort((a, b) => a[0] - b[0])
+      .map(([value, list]) => ({
+        paramId: spec.paramId,
+        value,
+        avgScore: list.reduce((s, x) => s + x, 0) / list.length,
+        bestScore: Math.max(...list),
+        count: list.length,
+      }));
+  }
+
+  let surface2D: OptimizationSurface2D | null = null;
+  if (enabledSpecs.length >= 2) {
+    const xSpec = enabledSpecs[0];
+    const ySpec = enabledSpecs[1];
+    const xVals = Array.from(new Set(allEvals.map((e) => e.params[xSpec.paramId]))).sort((a, b) => a - b);
+    const yVals = Array.from(new Set(allEvals.map((e) => e.params[ySpec.paramId]))).sort((a, b) => a - b);
+    if (xVals.length > 0 && yVals.length > 0) {
+      const scores = yVals.map((yv) =>
+        xVals.map((xv) => {
+          const hits = allEvals.filter(
+            (e) =>
+              e.score > -1e5 &&
+              Math.abs(e.params[xSpec.paramId] - xv) < 1e-6 &&
+              Math.abs(e.params[ySpec.paramId] - yv) < 1e-6
+          );
+          return hits.length > 0 ? Math.max(...hits.map((h) => h.score)) : null;
+        })
+      );
+      surface2D = { xParamId: xSpec.paramId, yParamId: ySpec.paramId, xValues: xVals, yValues: yVals, scores };
+    }
+  }
+
+  const limitations: string[] = [
+    'Optimization on historical data risks overfitting. Always inspect untouched OOS holdout and Walk-Forward results.',
+  ];
+  if (optConfig.method === 'bayesian') {
+    limitations.push(
+      'RBF-weighted surrogate heuristic + UCB-style selection (bandwidth d²/0.25, exploration kappa=1.15). This is NOT a full Gaussian Process posterior (no covariance matrix inversion).'
+    );
+  }
+  if (!hasHoldout) {
+    limitations.push('No untouched OOS holdout slice was reserved for this run (holdoutRatio=0 or insufficient bars).');
+  }
+  if (interruptedReason) {
+    limitations.push(`Optimization stopped early: ${interruptedReason}. Preserved ${evalCount} completed evaluations.`);
+  }
+
+  return {
+    method: optConfig.method,
+    objective: optConfig.objective,
+    evaluationsCompleted: evalCount,
+    elapsedMs: Date.now() - startedAt,
+    cancelled,
+    interruptedReason,
+    totalSpaceHint,
+    candidates,
+    sensitivity,
+    surface2D,
+    holdoutRange: hasHoldout
+      ? { startTs: closedBars[isEnd]?.t ?? 0, endTs: closedBars[Math.max(isEnd, endBound - 1)]?.t ?? 0, barCount: endBound - isEnd }
+      : null,
+    inSampleRange: { startTs: closedBars[startBound]?.t ?? 0, endTs: closedBars[Math.max(startBound, isEnd - 1)]?.t ?? 0, barCount: isEnd - startBound },
     limitations,
   };
 }

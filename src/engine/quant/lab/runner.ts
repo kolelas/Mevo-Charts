@@ -6,8 +6,8 @@
  */
 
 import type { Bar } from '../../../types/mevo';
-import { runMonteCarloAnalysis } from './monteCarlo';
-import { runStrategyOptimizer } from './optimizer';
+import { runMonteCarloAnalysisAsync } from './monteCarlo';
+import { runStrategyOptimizerAsync } from './optimizer';
 import type { WorkerJobRequest, WorkerJobResponse } from './researchWorker';
 import { runUniversalBacktest } from './simulator';
 import type {
@@ -17,20 +17,31 @@ import type {
   OptimizerConfig,
   OptimizerReport,
   PerformanceReport,
+  ResearchJobStatus,
   StrategyDefinition,
   WalkForwardConfig,
   WalkForwardReport,
 } from './types';
-import { runUniversalWalkForward } from './walkForward';
+import { runUniversalWalkForwardAsync } from './walkForward';
 
 export interface ProgressCallback {
   (message: string, pct: number): void;
 }
 
+export interface JobStatusCallback {
+  (status: ResearchJobStatus): void;
+}
+
+const CANCEL_GRACE_MS = 1500;
+
 class QuantJobRunner {
   private worker: Worker | null = null;
   private activeJobId: string | null = null;
+  private activeStatus: ResearchJobStatus = 'idle';
+  private activeStatusCb: JobStatusCallback | null = null;
   private activeReject: ((err: Error) => void) | null = null;
+  private activeCleanup: (() => void) | null = null;
+  private cancelTimer: ReturnType<typeof setTimeout> | null = null;
   private mainCancelFlag = false;
 
   private ensureWorker(): Worker | null {
@@ -44,38 +55,87 @@ class QuantJobRunner {
     }
   }
 
+  private setStatus(status: ResearchJobStatus, cb?: JobStatusCallback | null): void {
+    this.activeStatus = status;
+    const listener = cb ?? this.activeStatusCb;
+    listener?.(status);
+  }
+
+  private clearCancelTimer(): void {
+    if (this.cancelTimer != null) {
+      clearTimeout(this.cancelTimer);
+      this.cancelTimer = null;
+    }
+  }
+
+  public getStatus(): ResearchJobStatus {
+    return this.activeStatus;
+  }
+
   public isRunning(): boolean {
     return this.activeJobId != null;
   }
 
   public cancelActive(): void {
-    this.mainCancelFlag = true;
     if (!this.activeJobId) return;
+    this.mainCancelFlag = true;
+    this.setStatus('cancelling');
     if (this.worker) {
       try {
         this.worker.postMessage({ jobId: this.activeJobId, kind: 'cancel' } satisfies WorkerJobRequest);
       } catch {
-        // ignore
+        // ignore postMessage errors during shutdown
       }
+      // Grace timer: if worker is blocked inside a single synchronous backtest, terminate cleanly
+      this.clearCancelTimer();
+      const targetJobId = this.activeJobId;
+      this.cancelTimer = setTimeout(() => {
+        if (this.activeJobId !== targetJobId) return;
+        const rejectFn = this.activeReject;
+        const statusCb = this.activeStatusCb;
+        const cleanupFn = this.activeCleanup;
+        cleanupFn?.();
+        if (this.worker) {
+          this.worker.terminate();
+          this.worker = null;
+        }
+        this.activeJobId = null;
+        this.activeReject = null;
+        this.activeCleanup = null;
+        this.activeStatusCb = null;
+        this.setStatus('cancelled', statusCb);
+        rejectFn?.(new Error('Research job cancelled (worker terminated after grace timeout).'));
+      }, CANCEL_GRACE_MS);
     }
   }
 
   public terminateWorker(): void {
+    this.clearCancelTimer();
+    const cleanupFn = this.activeCleanup;
+    const rejectFn = this.activeReject;
+    const statusCb = this.activeStatusCb;
+    cleanupFn?.();
     if (this.worker) {
       this.worker.terminate();
       this.worker = null;
     }
-    if (this.activeReject) {
-      this.activeReject(new Error('Job terminated'));
-      this.activeReject = null;
-    }
     this.activeJobId = null;
+    this.activeReject = null;
+    this.activeCleanup = null;
+    this.activeStatusCb = null;
+    this.setStatus('cancelled', statusCb);
+    rejectFn?.(new Error('Job terminated'));
   }
 
   private dispatch<T>(
-    payload: Omit<Exclude<WorkerJobRequest, { kind: 'cancel' }>, 'jobId'>,
+    payload: Exclude<WorkerJobRequest, { kind: 'cancel' }> extends infer U
+      ? U extends { jobId: string }
+        ? Omit<U, 'jobId'>
+        : never
+      : never,
     onProgress?: ProgressCallback,
-    mainFallback?: (shouldCancel: () => boolean) => T
+    onStatus?: JobStatusCallback,
+    mainFallback?: (shouldCancel: () => boolean) => Promise<T>
   ): Promise<T> {
     if (this.activeJobId) {
       return Promise.reject(new Error('A research job is already running. Wait for completion or cancel it first.'));
@@ -83,54 +143,109 @@ class QuantJobRunner {
 
     const jobId = `ql_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
     this.activeJobId = jobId;
+    this.activeStatusCb = onStatus ?? null;
     this.mainCancelFlag = false;
+    this.setStatus('queued', onStatus);
 
     const w = this.ensureWorker();
     if (w) {
       return new Promise<T>((resolve, reject) => {
-        this.activeReject = reject;
+        let settled = false;
+        const cleanup = () => {
+          this.clearCancelTimer();
+          w.removeEventListener('message', onMsg);
+          w.removeEventListener('error', onErr);
+          if (this.activeJobId === jobId) {
+            this.activeJobId = null;
+            this.activeReject = null;
+            this.activeCleanup = null;
+          }
+        };
         const onMsg = (ev: MessageEvent<WorkerJobResponse>) => {
           const d = ev.data;
-          if (!d || d.jobId !== jobId) return;
-          if (d.type === 'progress') {
+          if (!d || d.jobId !== jobId || settled) return;
+          if (d.type === 'status') {
+            this.setStatus(d.status, onStatus);
+          } else if (d.type === 'progress') {
             onProgress?.(d.message, d.pct);
           } else if (d.type === 'done') {
+            settled = true;
+            const statusCb = this.activeStatusCb;
             cleanup();
+            this.activeStatusCb = null;
+            this.setStatus(d.cancelled || this.mainCancelFlag ? 'cancelled' : 'completed', statusCb);
             resolve(d.result as T);
           } else if (d.type === 'error') {
+            settled = true;
+            const statusCb = this.activeStatusCb;
             cleanup();
+            this.activeStatusCb = null;
+            this.setStatus(this.mainCancelFlag ? 'cancelled' : 'failed', statusCb);
             reject(new Error(d.error));
           }
         };
         const onErr = (err: ErrorEvent) => {
+          if (settled) return;
+          settled = true;
+          const statusCb = this.activeStatusCb;
           cleanup();
+          this.activeStatusCb = null;
+          this.setStatus('failed', statusCb);
           reject(new Error(err.message || 'Worker error'));
         };
-        const cleanup = () => {
-          w.removeEventListener('message', onMsg);
-          w.removeEventListener('error', onErr);
-          this.activeJobId = null;
-          this.activeReject = null;
-        };
+        this.activeReject = reject;
+        this.activeCleanup = cleanup;
         w.addEventListener('message', onMsg);
         w.addEventListener('error', onErr);
-        w.postMessage({ ...payload, jobId } as WorkerJobRequest);
+        try {
+          w.postMessage({ ...payload, jobId } as WorkerJobRequest);
+        } catch (err) {
+          settled = true;
+          const statusCb = this.activeStatusCb;
+          cleanup();
+          this.activeStatusCb = null;
+          this.setStatus('failed', statusCb);
+          reject(err instanceof Error ? err : new Error('Failed to post job to research worker.'));
+        }
       });
     }
 
-    // Main-thread fallback when Worker API is unavailable
+    // Cooperative async main-thread fallback when Worker API is unavailable
     return new Promise<T>((resolve, reject) => {
       this.activeReject = reject;
-      setTimeout(() => {
-        try {
-          if (!mainFallback) throw new Error('No fallback executor available.');
-          const res = mainFallback(() => this.mainCancelFlag);
-          resolve(res);
-        } catch (err) {
-          reject(err instanceof Error ? err : new Error('Research execution failed'));
-        } finally {
+      this.activeCleanup = () => {
+        this.clearCancelTimer();
+      };
+      setTimeout(async () => {
+        if (this.mainCancelFlag) {
+          const statusCb = this.activeStatusCb;
           this.activeJobId = null;
           this.activeReject = null;
+          this.activeCleanup = null;
+          this.activeStatusCb = null;
+          this.setStatus('cancelled', statusCb);
+          reject(new Error('Cancelled by user'));
+          return;
+        }
+        this.setStatus('running', onStatus);
+        try {
+          if (!mainFallback) throw new Error('No fallback executor available.');
+          const res = await mainFallback(() => this.mainCancelFlag);
+          const statusCb = this.activeStatusCb;
+          this.activeJobId = null;
+          this.activeReject = null;
+          this.activeCleanup = null;
+          this.activeStatusCb = null;
+          this.setStatus(this.mainCancelFlag ? 'cancelled' : 'completed', statusCb);
+          resolve(res);
+        } catch (err) {
+          const statusCb = this.activeStatusCb;
+          this.activeJobId = null;
+          this.activeReject = null;
+          this.activeCleanup = null;
+          this.activeStatusCb = null;
+          this.setStatus(this.mainCancelFlag ? 'cancelled' : 'failed', statusCb);
+          reject(err instanceof Error ? err : new Error('Research execution failed'));
         }
       }, 0);
     });
@@ -140,12 +255,18 @@ class QuantJobRunner {
     bars: Bar[],
     strategy: StrategyDefinition,
     config: BacktestRunConfig,
-    onProgress?: ProgressCallback
+    onProgress?: ProgressCallback,
+    onStatus?: JobStatusCallback
   ): Promise<PerformanceReport> {
     return this.dispatch<PerformanceReport>(
       { kind: 'backtest', bars, strategy, config },
       onProgress,
-      () => runUniversalBacktest(bars, strategy, config)
+      onStatus,
+      async (shouldCancel) => {
+        await new Promise<void>((r) => setTimeout(r, 0));
+        if (shouldCancel()) throw new Error('Cancelled by user');
+        return runUniversalBacktest(bars, strategy, config);
+      }
     );
   }
 
@@ -154,13 +275,15 @@ class QuantJobRunner {
     strategy: StrategyDefinition,
     baseConfig: Omit<BacktestRunConfig, 'paramOverrides'>,
     optConfig: OptimizerConfig,
-    onProgress?: ProgressCallback
+    onProgress?: ProgressCallback,
+    onStatus?: JobStatusCallback
   ): Promise<OptimizerReport> {
     return this.dispatch<OptimizerReport>(
       { kind: 'optimizer', bars, strategy, baseConfig, optConfig },
       onProgress,
+      onStatus,
       (shouldCancel) =>
-        runStrategyOptimizer(bars, strategy, baseConfig, optConfig, {
+        runStrategyOptimizerAsync(bars, strategy, baseConfig, optConfig, {
           shouldCancel,
           onProgress: (p) =>
             onProgress?.(
@@ -176,13 +299,15 @@ class QuantJobRunner {
     strategy: StrategyDefinition,
     baseConfig: Omit<BacktestRunConfig, 'paramOverrides' | 'startIdx' | 'endIdx'>,
     wfConfig: WalkForwardConfig,
-    onProgress?: ProgressCallback
+    onProgress?: ProgressCallback,
+    onStatus?: JobStatusCallback
   ): Promise<WalkForwardReport> {
     return this.dispatch<WalkForwardReport>(
       { kind: 'walk_forward', bars, strategy, baseConfig, wfConfig },
       onProgress,
+      onStatus,
       (shouldCancel) =>
-        runUniversalWalkForward(bars, strategy, baseConfig, wfConfig, {
+        runUniversalWalkForwardAsync(bars, strategy, baseConfig, wfConfig, {
           shouldCancel,
           onProgress: (p) =>
             onProgress?.(
@@ -201,6 +326,7 @@ class QuantJobRunner {
       strategy?: StrategyDefinition;
       baseBacktestConfig?: BacktestRunConfig;
       onProgress?: ProgressCallback;
+      onStatus?: JobStatusCallback;
     }
   ): Promise<MonteCarloReport> {
     return this.dispatch<MonteCarloReport>(
@@ -213,8 +339,9 @@ class QuantJobRunner {
         mcConfig,
       },
       opts?.onProgress,
+      opts?.onStatus,
       (shouldCancel) =>
-        runMonteCarloAnalysis({
+        runMonteCarloAnalysisAsync({
           baselineReport,
           bars: opts?.bars,
           strategy: opts?.strategy,

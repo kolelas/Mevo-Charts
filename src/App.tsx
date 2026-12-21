@@ -866,7 +866,6 @@ export default function App() {
       id: Date.now() + Math.floor(Math.random() * 1000),
       p1: activeSelectedDrawing.p1 + bumpPx,
       p2: activeSelectedDrawing.p2 + bumpPx,
-      p3: activeSelectedDrawing.p3 != null ? activeSelectedDrawing.p3 + bumpPx : undefined,
       points: activeSelectedDrawing.points?.map((p) => ({ ...p, p: p.p + bumpPx })),
       fibLevels: activeSelectedDrawing.fibLevels?.map((l) => ({ ...l })),
       visibility: activeSelectedDrawing.visibility ? { ...activeSelectedDrawing.visibility } : undefined,
@@ -1066,7 +1065,20 @@ export default function App() {
       setCharts((prev) =>
         prev.map((c, i) => {
           if (i !== safeFocusedIdx) return c;
-          const nextScale: ScaleConfig = { ...(c.scaleConfig || {}), ...patch };
+          const baseScale: ScaleConfig = {
+            mode: c.logScale ? 'log' : 'normal',
+            inverted: false,
+            autoScale: c.autoScale ?? true,
+            scaleMult: 1,
+            visible: true,
+            topMarginPct: 8,
+            bottomMarginPct: 8,
+            ...(c.scaleConfig || {}),
+          };
+          const nextScale: ScaleConfig = {
+            ...baseScale,
+            ...patch,
+          };
           return {
             ...c,
             scaleConfig: nextScale,
@@ -1331,7 +1343,6 @@ export default function App() {
           id: Date.now() + Math.floor(Math.random() * 1000),
           p1: drawingClipboard.p1 + bumpPx,
           p2: drawingClipboard.p2 + bumpPx,
-          p3: drawingClipboard.p3 != null ? drawingClipboard.p3 + bumpPx : undefined,
           points: drawingClipboard.points?.map((p) => ({ ...p, p: p.p + bumpPx })),
           fibLevels: drawingClipboard.fibLevels?.map((l) => ({ ...l })),
         };

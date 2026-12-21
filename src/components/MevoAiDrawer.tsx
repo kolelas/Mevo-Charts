@@ -693,7 +693,7 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
   const { primaryChips, extraChips } = useMemo(() => {
     const sym = chart.symbol;
     const tf = chart.tf;
-    const modeLabelMap: Record<ChartConfig['type'], string> = {
+    const modeLabelMap: Partial<Record<ChartConfig['type'], string>> = {
       candle: 'Candlestick',
       hollow: 'Hollow Candle',
       ohlc: 'OHLC Bar',

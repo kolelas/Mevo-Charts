@@ -258,7 +258,7 @@ export class MarketScannerEngine {
       if (
         scan.loadHistoricalBars &&
         benchmarkBars.length < 25 &&
-        (benchMarket === 'spot' || benchMarket === 'usdm' || benchMarket === 'coinm')
+        benchMarket === 'spot'
       ) {
         try {
           const loaded = await adapter.ensureSeriesLoaded({

@@ -6,16 +6,51 @@
  * Editing a strategy increments its version without overwriting past run records.
  */
 
+import type { Bar } from '../../../types/mevo';
 import { PRESET_STRATEGIES, validateStrategyDefinition } from './presets';
 import type {
+  BacktestDatasetInfo,
+  ComparisonCompatibilityReport,
   PerformanceReport,
   ResearchRunRecord,
+  StrategyComparisonItem,
   StrategyDefinition,
 } from './types';
 
 export const QUANT_STRATEGIES_KEY = 'mevo_quant_strategies_v1';
 export const QUANT_RUNS_KEY = 'mevo_quant_runs_v1';
-const MAX_STORED_RUNS = 40;
+
+/** In-memory store keeping FULL uncompacted archives for the active session. */
+const fullArchiveCache = new Map<string, ResearchRunRecord>();
+
+/**
+ * Deterministic 64-bit FNV-1a hex fingerprint derived from actual OHLCV data
+ * and source provenance metadata (never random).
+ */
+export function computeDatasetFingerprint(bars: Bar[], info: Partial<BacktestDatasetInfo>): string {
+  let h1 = 0x811c9dc5;
+  let h2 = 0x01000193;
+  const feed = (str: string) => {
+    for (let i = 0; i < str.length; i++) {
+      const c = str.charCodeAt(i);
+      h1 ^= c;
+      h1 = Math.imul(h1, 0x01000193);
+      h2 ^= c + i;
+      h2 = Math.imul(h2, 0x85ebca6b);
+    }
+  };
+  feed(`${info.providerId || info.provider || 'unknown'}|${info.marketType || 'unknown'}|${info.symbol || 'UNKNOWN'}|${info.timeframe || 'unknown'}|${info.sourceKind || 'unknown'}|${bars.length}`);
+  if (bars.length > 0) {
+    const stride = Math.max(1, Math.floor(bars.length / 24));
+    for (let i = 0; i < bars.length; i += stride) {
+      const b = bars[i];
+      feed(`|${b.t}:${b.o.toFixed(6)}:${b.h.toFixed(6)}:${b.l.toFixed(6)}:${b.c.toFixed(6)}:${b.v.toFixed(4)}`);
+    }
+    const last = bars[bars.length - 1];
+    feed(`|L:${last.t}:${last.o.toFixed(6)}:${last.c.toFixed(6)}:${last.v.toFixed(4)}`);
+  }
+  return `ds_${(h1 >>> 0).toString(16).padStart(8, '0')}${(h2 >>> 0).toString(16).padStart(8, '0')}`;
+}
 
 function safeStorage(): Storage | null {
   try {
@@ -127,24 +162,37 @@ export function loadResearchRuns(): ResearchRunRecord[] {
   }
 }
 
+export function getFullResearchRunArchive(runId: string): ResearchRunRecord | null {
+  return fullArchiveCache.get(runId) ?? null;
+}
+
 export function saveResearchRun(run: ResearchRunRecord): { ok: boolean; runs: ResearchRunRecord[]; error?: string } {
+  const fullClone = deepClone(run);
+  fullArchiveCache.set(fullClone.id, fullClone);
+
   const current = loadResearchRuns();
+  const rep = fullClone.report;
+  const isTruncated =
+    Boolean(rep) &&
+    (rep!.equityCurve.length > 220 || rep!.trades.length > 250 || rep!.riskDecisions.length > 150);
+
   const compact: ResearchRunRecord = {
-    ...deepClone(run),
-    ...(run.report ? { report: compactReportForStorage(run.report) } : {}),
-    ...(run.walkForwardReport
+    ...fullClone,
+    datasetFingerprint: fullClone.datasetFingerprint || fullClone.datasetInfo?.dataFingerprint,
+    ...(fullClone.report ? { report: compactReportForStorage(fullClone.report) } : {}),
+    ...(fullClone.walkForwardReport
       ? {
           walkForwardReport: {
-            ...deepClone(run.walkForwardReport),
-            combinedOosReport: compactReportForStorage(run.walkForwardReport.combinedOosReport),
+            ...deepClone(fullClone.walkForwardReport),
+            combinedOosReport: compactReportForStorage(fullClone.walkForwardReport.combinedOosReport),
           },
         }
       : {}),
-    ...(run.monteCarloReport
+    ...(fullClone.monteCarloReport
       ? {
           monteCarloReport: {
-            ...deepClone(run.monteCarloReport),
-            samplePaths: run.monteCarloReport.samplePaths.slice(0, 15).map((p) => {
+            ...deepClone(fullClone.monteCarloReport),
+            samplePaths: fullClone.monteCarloReport.samplePaths.slice(0, 15).map((p) => {
               if (p.length <= 80) return p;
               const st = Math.ceil(p.length / 80);
               return p.filter((_, idx) => idx % st === 0);
@@ -152,26 +200,40 @@ export function saveResearchRun(run: ResearchRunRecord): { ok: boolean; runs: Re
           },
         }
       : {}),
+    isCompactedSummary: isTruncated,
+    archivedCounts: rep
+      ? {
+          trades: rep.trades.length,
+          storedTrades: Math.min(rep.trades.length, 250),
+          equityPoints: rep.equityCurve.length,
+          storedEquityPoints: Math.min(rep.equityCurve.length, 220),
+          riskDecisions: rep.riskDecisions.length,
+          storedRiskDecisions: Math.min(rep.riskDecisions.length, 150),
+        }
+      : undefined,
+    storageNotice: isTruncated
+      ? 'Compact summary stored in browser localStorage; export JSON during this session for the complete uncompacted archive.'
+      : 'Complete run stored locally in browser localStorage.',
   };
-  const next = [compact, ...current].slice(0, MAX_STORED_RUNS);
+
+  // Never silently delete older runs behind an arbitrary fixed history limit
+  const next = [compact, ...current.filter((r) => r.id !== compact.id)];
   const store = safeStorage();
-  if (!store) return { ok: false, runs: next, error: 'localStorage unavailable' };
+  if (!store) return { ok: false, runs: next, error: 'localStorage unavailable — full archive kept in session memory for export.' };
   try {
     store.setItem(QUANT_RUNS_KEY, JSON.stringify(next));
     return { ok: true, runs: next };
   } catch (err) {
-    // Retry with fewer runs on quota pressure
-    const trimmed = next.slice(0, 12);
-    try {
-      store.setItem(QUANT_RUNS_KEY, JSON.stringify(trimmed));
-      return { ok: true, runs: trimmed, error: 'Older runs trimmed to fit storage quota' };
-    } catch {
-      return { ok: false, runs: current, error: err instanceof Error ? err.message : 'Storage quota exceeded' };
-    }
+    return {
+      ok: false,
+      runs: [compact, ...current],
+      error: `Browser storage quota reached (${err instanceof Error ? err.message : 'quota exceeded'}). Older runs were NOT silently deleted — export and remove older runs manually to free space.`,
+    };
   }
 }
 
 export function deleteResearchRun(runId: string): ResearchRunRecord[] {
+  fullArchiveCache.delete(runId);
   const next = loadResearchRuns().filter((r) => r.id !== runId);
   const store = safeStorage();
   if (store) {
@@ -185,7 +247,107 @@ export function deleteResearchRun(runId: string): ResearchRunRecord[] {
 }
 
 export function exportResearchRunJson(run: ResearchRunRecord): string {
-  return JSON.stringify(run, null, 2);
+  const full = fullArchiveCache.get(run.id) ?? run;
+  return JSON.stringify(
+    {
+      archiveFormat: 'mevo-quant-research-archive-v1',
+      exportedAt: new Date().toISOString(),
+      isCompleteArchive: fullArchiveCache.has(run.id) || !run.isCompactedSummary,
+      record: full,
+    },
+    null,
+    2
+  );
+}
+
+/**
+ * Validates all material & minor comparability assumptions before presenting
+ * two or more strategy runs as directly comparable.
+ */
+export function evaluateComparisonCompatibility(
+  items: StrategyComparisonItem[]
+): ComparisonCompatibilityReport {
+  if (items.length < 2) {
+    return {
+      verdict: 'directly_comparable',
+      materialDifferences: [],
+      minorDifferences: [],
+      summary: 'Add at least two runs to evaluate comparability.',
+    };
+  }
+
+  const material: string[] = [];
+  const minor: string[] = [];
+  const ref = items[0];
+  const refDs = ref.report.datasetInfo;
+  const refCost = ref.costModel ?? ref.report.costModelSnapshot ?? null;
+  const refRisk = ref.riskConfig ?? ref.report.riskConfigSnapshot ?? null;
+
+  const checkMat = (label: string, vals: Array<string | number | null | undefined>) => {
+    const uniq = new Set(vals.map((v) => String(v ?? 'unknown')));
+    if (uniq.size > 1) material.push(`${label}: ${Array.from(uniq).join(' vs ')}`);
+  };
+  const checkMin = (label: string, vals: Array<string | number | null | undefined>) => {
+    const uniq = new Set(vals.map((v) => String(v ?? 'unknown')));
+    if (uniq.size > 1) minor.push(`${label}: ${Array.from(uniq).join(' vs ')}`);
+  };
+
+  checkMat('Instrument', items.map((c) => c.report.datasetInfo.symbol));
+  checkMat('Market', items.map((c) => c.report.datasetInfo.marketType));
+  checkMat('Provider', items.map((c) => c.report.datasetInfo.providerId || c.report.datasetInfo.provider));
+  checkMat('Data Source Kind', items.map((c) => c.report.datasetInfo.sourceKind || 'unknown'));
+  checkMat('Timeframe', items.map((c) => c.report.datasetInfo.timeframe));
+  checkMat('Start Timestamp', items.map((c) => c.report.datasetInfo.startTs));
+  checkMat('End Timestamp', items.map((c) => c.report.datasetInfo.endTs));
+  checkMat('Starting Capital', items.map((c) => c.report.startingCapital));
+  checkMat('Quote Currency', items.map((c) => c.report.datasetInfo.quoteAsset || 'unknown'));
+  checkMat('Intrabar Policy', items.map((c) => c.report.intrabarPolicy));
+  checkMat('Gap Fill Policy', items.map((c) => c.report.gapFillPolicy || 'realistic_gap_open'));
+
+  checkMin('Missing Bars', items.map((c) => c.report.datasetInfo.missingBarCount));
+  checkMin('Closed Bar Count', items.map((c) => c.report.datasetInfo.closedBarCount));
+  if (refCost) {
+    checkMat('Spread (bps)', items.map((c) => (c.costModel ?? c.report.costModelSnapshot)?.spreadBps ?? 'unknown'));
+    checkMat('Taker Comm (bps)', items.map((c) => (c.costModel ?? c.report.costModelSnapshot)?.commissionTakerBps ?? 'unknown'));
+    checkMat('Maker Comm (bps)', items.map((c) => (c.costModel ?? c.report.costModelSnapshot)?.commissionMakerBps ?? 'unknown'));
+    checkMat('Slippage (bps)', items.map((c) => (c.costModel ?? c.report.costModelSnapshot)?.slippageBps ?? 'unknown'));
+    checkMin('Funding (bps/8h)', items.map((c) => (c.costModel ?? c.report.costModelSnapshot)?.fundingRateBpsPer8h ?? 'unknown'));
+    checkMin('Borrow (%/yr)', items.map((c) => (c.costModel ?? c.report.costModelSnapshot)?.borrowRateAnnualPct ?? 'unknown'));
+  }
+  if (refRisk) {
+    checkMat('Sizing Mode', items.map((c) => (c.riskConfig ?? c.report.riskConfigSnapshot)?.sizingMode ?? 'unknown'));
+    checkMat('Leverage', items.map((c) => (c.riskConfig ?? c.report.riskConfigSnapshot)?.leverage ?? 'unknown'));
+    checkMin('Max DD Limit %', items.map((c) => (c.riskConfig ?? c.report.riskConfigSnapshot)?.maxDrawdownPct ?? 'none'));
+    checkMin('Max Daily Loss %', items.map((c) => (c.riskConfig ?? c.report.riskConfigSnapshot)?.maxDailyLossPct ?? 'none'));
+    checkMin('Max Concurrent Pos', items.map((c) => (c.riskConfig ?? c.report.riskConfigSnapshot)?.maxConcurrentPositions ?? 'unknown'));
+  }
+  checkMin('Strategy Config/Version', items.map((c) => `${c.strategyId}@v${c.strategyVersion}`));
+
+  // Mark unused variable cleanly
+  void refDs;
+
+  if (material.length > 0) {
+    return {
+      verdict: 'not_directly_comparable',
+      materialDifferences: material,
+      minorDifferences: minor,
+      summary: `Not directly comparable: ${material.length} material difference(s) detected.`,
+    };
+  }
+  if (minor.length > 0) {
+    return {
+      verdict: 'comparable_with_warnings',
+      materialDifferences: [],
+      minorDifferences: minor,
+      summary: `Comparable with warnings: ${minor.length} minor difference(s) detected.`,
+    };
+  }
+  return {
+    verdict: 'directly_comparable',
+    materialDifferences: [],
+    minorDifferences: [],
+    summary: 'Directly comparable: datasets, costs, capital, and execution assumptions match.',
+  };
 }
 
 export function exportTradesCsv(report: PerformanceReport): string {

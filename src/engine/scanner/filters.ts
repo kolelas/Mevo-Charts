@@ -94,8 +94,8 @@ export const METRIC_CATALOG: MetricFieldDef[] = [
   // Context
   { id: 'regime', label: 'Market Regime', category: 'context', type: 'string', description: 'Classified market regime label.' },
   { id: 'sessionUtc', label: 'UTC Session', category: 'context', type: 'string', description: 'Active UTC session bucket.' },
-  { id: 'relativeStrengthPct', label: 'Relative Strength %', category: 'context', unit: '%', requiresBenchmark: true, description: 'Performance spread vs selected benchmark.' },
-  { id: 'benchmarkCorr', label: 'Benchmark Correlation', category: 'context', requiresBenchmark: true, description: 'Pearson correlation vs benchmark on aligned bars.' },
+  { id: 'relativeStrengthPct', label: 'Relative Strength %', category: 'context', type: 'number', unit: '%', requiresBenchmark: true, description: 'Performance spread vs selected benchmark.' },
+  { id: 'benchmarkCorr', label: 'Benchmark Correlation', category: 'context', type: 'number', requiresBenchmark: true, description: 'Pearson correlation vs benchmark on aligned bars.' },
   { id: 'quoteAsset', label: 'Quote Asset', category: 'context', type: 'string', description: 'Instrument quote currency (e.g. USDT, USDC, USD).' },
   { id: 'contractType', label: 'Contract Type', category: 'context', type: 'string', description: 'SPOT, PERPETUAL, CURRENT_QUARTER, SYNTHETIC.' },
   { id: 'dataStatus', label: 'Data Status', category: 'context', type: 'string', description: 'live, delayed, historical, cached, resampled, synthetic, unavailable.' },

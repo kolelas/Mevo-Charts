@@ -26,10 +26,12 @@ import {
   isSessionAllowed,
   resolveParamMap,
 } from './seriesEngine';
+import { computeDatasetFingerprint } from './storage';
 import type {
   BacktestDatasetInfo,
   BacktestRunConfig,
   EquityPoint,
+  GapFillPolicy,
   PartialFillEvent,
   PerformanceReport,
   RiskDecisionRecord,
@@ -124,37 +126,60 @@ export function runUniversalBacktest(
 
   const symbol = config.symbol || 'UNKNOWN';
   const timeframe = config.timeframe || '1h';
-  const provider = config.provider || 'MEVO Market Feed';
+  const provider = config.provider || 'unknown';
+  const providerId = config.providerId || 'unknown';
   const marketType = config.costModel.marketType;
+  const sourceKind =
+    config.sourceKind ||
+    (marketType === 'synthetic' ? 'synthetic' : marketType === 'csv' ? 'imported' : 'unknown');
+  const gapFillPolicy: GapFillPolicy = config.gapFillPolicy || 'realistic_gap_open';
 
   const startIdx = Math.max(0, Math.min(closedBars.length, config.startIdx ?? 0));
   const endIdx = Math.max(startIdx, Math.min(closedBars.length, config.endIdx ?? closedBars.length));
-  const missingBarCount = closedBars.slice(startIdx, endIdx).filter((b) => b.hasMissingBaseBars).length;
+  const sliceBars = closedBars.slice(startIdx, endIdx);
+  const missingBarCount = sliceBars.filter((b) => b.hasMissingBaseBars).length;
+  const completenessPct =
+    sliceBars.length > 0 ? Math.max(0, Math.min(100, ((sliceBars.length - missingBarCount) / sliceBars.length) * 100)) : 0;
 
-  const datasetInfo: BacktestDatasetInfo = {
+  const baseDatasetInfo: BacktestDatasetInfo = {
     symbol,
     marketType,
     timeframe,
     provider,
+    providerId,
+    sourceKind,
+    quoteAsset: config.quoteAsset,
     barCount: rawBars.length,
     closedBarCount: Math.max(0, endIdx - startIdx),
     startTs: endIdx > startIdx ? closedBars[startIdx].t : null,
     endTs: endIdx > startIdx ? closedBars[endIdx - 1].t : null,
     missingBarCount,
+    completenessPct,
+    freshnessAgeMs: config.freshnessAgeMs ?? null,
     freshnessLabel:
-      rawBars.length > 0 && rawBars[rawBars.length - 1].isClosed === false
+      config.freshnessLabel ||
+      (rawBars.length > 0 && rawBars[rawBars.length - 1].isClosed === false
         ? 'Live forming bar excluded (closed-bar simulation)'
-        : 'Closed historical bars',
+        : 'Closed historical bars'),
     secondarySymbols: collectReferencedSecondarySymbols(strategy),
     secondaryTimeframes: collectReferencedTimeframes(strategy),
+  };
+  const datasetInfo: BacktestDatasetInfo = {
+    ...baseDatasetInfo,
+    dataFingerprint: config.dataFingerprint || computeDatasetFingerprint(sliceBars, baseDatasetInfo),
   };
 
   const limitations: string[] = [
     `Intrabar OHLC policy: ${config.intrabarPolicy}. Ordinary OHLC bars cannot establish true tick-level event order.`,
+    `Gap fill policy: ${gapFillPolicy} (${gapFillPolicy === 'realistic_gap_open' ? 'fills gapped stops/limits/SL/TP at bar open' : 'fills at trigger price even on bar open gaps'}).`,
+    `OHLC bar volume participation is an approximation — NOT actual order-book liquidity.`,
     `Cost model provenance — Spread: ${config.costModel.provenance.spread}, Commission: ${config.costModel.provenance.commission}, Slippage: ${config.costModel.provenance.slippage}, Funding: ${config.costModel.provenance.funding}.`,
   ];
-  if (marketType === 'synthetic') {
-    limitations.push('SYNTHETIC DEMO DATA: Results do not represent real historical exchange prices or fills.');
+  if (marketType === 'synthetic' || sourceKind === 'synthetic' || sourceKind === 'demo') {
+    limitations.push('SYNTHETIC / DEMO DATA: Results do not represent real historical exchange prices or fills.');
+  }
+  if (sourceKind === 'unknown' || provider === 'unknown') {
+    limitations.push('Data source / provider metadata was not supplied and is recorded as unknown.');
   }
   if (missingBarCount > 0) {
     limitations.push(`Dataset contains ${missingBarCount} bar(s) flagged with missing base candles; fills/indicators near gaps should be audited.`);
@@ -171,6 +196,9 @@ export function runUniversalBacktest(
       equityCurve: [],
       riskDecisions: [],
       intrabarPolicy: config.intrabarPolicy,
+      gapFillPolicy,
+      costModelSnapshot: config.costModel,
+      riskConfigSnapshot: strategy.risk,
       datasetInfo,
       limitations,
     });
@@ -277,6 +305,8 @@ export function runUniversalBacktest(
     atrVal: number | null;
     orderType: SimulatedTrade['orderType'];
     signalBarIdx: number;
+    triggerPrice?: number;
+    gapAdjusted?: boolean;
   }): boolean => {
     const eqNow = balance + calcUnrealized(params.refPrice);
     const decision = evaluatePositionSizingAndRisk({
@@ -355,6 +385,14 @@ export function runUniversalBacktest(
           reason: 'entry',
           fee: fill.totalFee,
           slippageCost: fill.slippageCost,
+          triggerPrice: params.triggerPrice,
+          gapAdjusted: params.gapAdjusted,
+          requestedQty: decision.requestedQty,
+          availableQty: decision.availableQty,
+          remainingQty: decision.remainingQty,
+          unfilledQty: decision.unfilledQty,
+          cancelledQty: decision.cancelledQty,
+          isPartialFill: decision.isPartialFill,
         },
       ],
       regimeAtEntry: seriesCtx.regimes[Math.max(0, params.signalBarIdx)] || 'ranging',
@@ -373,7 +411,8 @@ export function runUniversalBacktest(
     barIdx: number,
     ts: number,
     reason: PartialFillEvent['reason'],
-    isMaker: boolean
+    isMaker: boolean,
+    extra?: { triggerPrice?: number; gapAdjusted?: boolean }
   ): boolean => {
     const qty = Math.min(pos.remainingQty, Math.max(0, closeQty));
     if (qty <= 0) return false;
@@ -408,13 +447,18 @@ export function runUniversalBacktest(
       reason,
       fee: fill.totalFee,
       slippageCost: fill.slippageCost,
+      triggerPrice: extra?.triggerPrice,
+      gapAdjusted: extra?.gapAdjusted,
+      requestedQty: closeQty,
+      remainingQty: Math.max(0, pos.remainingQty),
+      isPartialFill: pos.remainingQty > 1e-10,
     });
 
     if (pos.remainingQty <= 1e-10) {
       const holdMs = Math.max(0, ts - pos.entryTs);
       const carry = computeHoldingCarryCosts({
         notional: pos.initialNotional,
-        holdingMs,
+        holdingMs: holdMs,
         side: pos.side,
         costModel: config.costModel,
         costMultiplier: costMult,
@@ -486,17 +530,40 @@ export function runUniversalBacktest(
         }
         if (triggered) {
           pendingOrders.splice(oi, 1);
+          let fillRef = po.triggerPrice;
+          let gapAdjusted = false;
+          if (gapFillPolicy === 'realistic_gap_open') {
+            if (po.orderType === 'stop') {
+              if (po.side === 'LONG' && bar.o > po.triggerPrice) {
+                fillRef = bar.o;
+                gapAdjusted = true;
+              } else if (po.side === 'SHORT' && bar.o < po.triggerPrice) {
+                fillRef = bar.o;
+                gapAdjusted = true;
+              }
+            } else if (po.orderType === 'limit') {
+              if (po.side === 'LONG' && bar.o < po.triggerPrice) {
+                fillRef = bar.o;
+                gapAdjusted = true;
+              } else if (po.side === 'SHORT' && bar.o > po.triggerPrice) {
+                fillRef = bar.o;
+                gapAdjusted = true;
+              }
+            }
+          }
           openPosition({
             side: po.side,
             barIdx: i,
             ts: bar.t,
-            refPrice: po.triggerPrice,
+            refPrice: fillRef,
             barVolume: bar.v,
-            isMaker: po.orderType === 'limit',
+            isMaker: po.orderType === 'limit' && !gapAdjusted,
             stopDist: po.stopDist,
             atrVal: po.atrVal,
             orderType: po.orderType,
             signalBarIdx: po.placedAtIdx,
+            triggerPrice: po.triggerPrice,
+            gapAdjusted,
           });
         }
       }
@@ -519,7 +586,7 @@ export function runUniversalBacktest(
       if (favMove * 100 > pos.mfePct) pos.mfePct = favMove * 100;
       if (advMove * 100 > pos.maePct) pos.maePct = advMove * 100;
 
-      // Check SL/TP hit via explicit intrabar policy
+      // Check SL/TP hit via explicit intrabar policy & realistic gap-open fill
       const hit = checkBarHit(bar, pos.side, pos.stopPx, pos.targetPx, config.intrabarPolicy);
       if (hit === 'stop_loss' && pos.stopPx != null) {
         const reason: PartialFillEvent['reason'] = pos.breakEvenMoved
@@ -527,7 +594,21 @@ export function runUniversalBacktest(
           : strategy.exits.trailingStopType !== 'none'
             ? 'trailing_stop'
             : 'stop_loss';
-        reducePosition(pos, pos.remainingQty, pos.stopPx, i, bar.t, reason, false);
+        let stopFillRef = pos.stopPx;
+        let stopGap = false;
+        if (gapFillPolicy === 'realistic_gap_open') {
+          if (pos.side === 'LONG' && bar.o < pos.stopPx) {
+            stopFillRef = bar.o;
+            stopGap = true;
+          } else if (pos.side === 'SHORT' && bar.o > pos.stopPx) {
+            stopFillRef = bar.o;
+            stopGap = true;
+          }
+        }
+        reducePosition(pos, pos.remainingQty, stopFillRef, i, bar.t, reason, false, {
+          triggerPrice: pos.stopPx,
+          gapAdjusted: stopGap,
+        });
         positions.splice(pi, 1);
         continue;
       }
@@ -548,8 +629,24 @@ export function runUniversalBacktest(
           const touched = pos.side === 'LONG' ? bar.h >= targetPx : bar.l <= targetPx;
           if (touched) {
             pos.firedPartials.add(pe.id);
+            let tpRef = targetPx;
+            let tpGap = false;
+            if (gapFillPolicy === 'realistic_gap_open') {
+              if (pos.side === 'LONG' && bar.o > targetPx) {
+                tpRef = bar.o;
+                tpGap = true;
+              } else if (pos.side === 'SHORT' && bar.o < targetPx) {
+                tpRef = bar.o;
+                tpGap = true;
+              }
+            }
             const qtyToClose = pos.initialQty * (Math.max(1, Math.min(100, pe.closePct)) / 100);
-            if (reducePosition(pos, qtyToClose, targetPx, i, bar.t, 'partial_tp', true)) {
+            if (
+              reducePosition(pos, qtyToClose, tpRef, i, bar.t, 'partial_tp', !tpGap, {
+                triggerPrice: targetPx,
+                gapAdjusted: tpGap,
+              })
+            ) {
               closedFull = true;
               break;
             }
@@ -562,7 +659,21 @@ export function runUniversalBacktest(
       }
 
       if (hit === 'take_profit' && pos.targetPx != null) {
-        reducePosition(pos, pos.remainingQty, pos.targetPx, i, bar.t, 'take_profit', true);
+        let tpFillRef = pos.targetPx;
+        let tpGap = false;
+        if (gapFillPolicy === 'realistic_gap_open') {
+          if (pos.side === 'LONG' && bar.o > pos.targetPx) {
+            tpFillRef = bar.o;
+            tpGap = true;
+          } else if (pos.side === 'SHORT' && bar.o < pos.targetPx) {
+            tpFillRef = bar.o;
+            tpGap = true;
+          }
+        }
+        reducePosition(pos, pos.remainingQty, tpFillRef, i, bar.t, 'take_profit', !tpGap, {
+          triggerPrice: pos.targetPx,
+          gapAdjusted: tpGap,
+        });
         positions.splice(pi, 1);
         continue;
       }
@@ -659,8 +770,8 @@ export function runUniversalBacktest(
           (sameSideCount === 0 || strategy.risk.allowPyramiding);
 
         if (canEnter) {
-          const stopDist = computeStopDist(nextBar.o, curAtr);
           if (strategy.orders.entryOrderType === 'market') {
+            const stopDist = computeStopDist(nextBar.o, curAtr);
             openPosition({
               side,
               barIdx: i + 1,
@@ -683,13 +794,14 @@ export function runUniversalBacktest(
                 : side === 'LONG'
                   ? bar.c * (1 + offFrac)
                   : bar.c * (1 - offFrac);
+            const roundedTrig = roundToTick(Math.max(1e-12, trigPx), config.costModel.tickSize);
             pendingOrders.push({
               side,
               orderType: strategy.orders.entryOrderType,
-              triggerPrice: roundToTick(Math.max(1e-12, trigPx), config.costModel.tickSize),
+              triggerPrice: roundedTrig,
               placedAtIdx: i,
               expiresAtIdx: i + Math.max(1, strategy.orders.orderExpiryBars || 3),
-              stopDist,
+              stopDist: computeStopDist(roundedTrig, curAtr),
               atrVal: curAtr,
             });
           }
@@ -740,6 +852,9 @@ export function runUniversalBacktest(
     equityCurve,
     riskDecisions,
     intrabarPolicy: config.intrabarPolicy,
+    gapFillPolicy,
+    costModelSnapshot: config.costModel,
+    riskConfigSnapshot: strategy.risk,
     datasetInfo,
     limitations,
   });

@@ -11,10 +11,13 @@ import type {
   BreakdownRow,
   DirectionStats,
   EquityPoint,
+  ExecutionCostModel,
+  GapFillPolicy,
   HistogramBin,
   IntrabarPolicy,
   MonthlyReturnCell,
   PerformanceReport,
+  RiskConfig,
   RiskDecisionRecord,
   SimulatedTrade,
 } from './types';
@@ -148,6 +151,10 @@ export function buildPerformanceReport(params: {
   equityCurve: EquityPoint[];
   riskDecisions: RiskDecisionRecord[];
   intrabarPolicy: IntrabarPolicy;
+  gapFillPolicy?: GapFillPolicy;
+  costModelSnapshot?: ExecutionCostModel | null;
+  riskConfigSnapshot?: RiskConfig | null;
+  cashFlows?: Array<{ ts: number; amount: number }>;
   datasetInfo: BacktestDatasetInfo;
   limitations: string[];
 }): PerformanceReport {
@@ -157,6 +164,10 @@ export function buildPerformanceReport(params: {
     equityCurve,
     riskDecisions,
     intrabarPolicy,
+    gapFillPolicy,
+    costModelSnapshot,
+    riskConfigSnapshot,
+    cashFlows,
     datasetInfo,
     limitations,
   } = params;
@@ -277,45 +288,124 @@ export function buildPerformanceReport(params: {
   const avgLoss = losingTrades > 0 ? grossLoss / losingTrades : 0;
   const payoffRatio = avgLoss > 0 ? avgWin / avgLoss : null;
 
-  // Monthly & Yearly matrices from trade exit timestamps
-  const monthMap = new Map<string, { year: number; month: number; pnl: number; trades: number }>();
-  const yearMap = new Map<number, { pnl: number; trades: number }>();
+  // Monthly & Yearly period returns using TRUE beginning-of-period mark-to-market equity
+  const tradeCountByMonth = new Map<string, number>();
+  const tradeCountByYear = new Map<number, number>();
   for (const t of trades) {
     const d = new Date(t.exitTs);
     const y = d.getUTCFullYear();
     const m = d.getUTCMonth() + 1;
     const mk = `${y}-${String(m).padStart(2, '0')}`;
-    const mc = monthMap.get(mk) || { year: y, month: m, pnl: 0, trades: 0 };
-    mc.pnl += t.netPnl;
-    mc.trades++;
-    monthMap.set(mk, mc);
-
-    const yc = yearMap.get(y) || { pnl: 0, trades: 0 };
-    yc.pnl += t.netPnl;
-    yc.trades++;
-    yearMap.set(y, yc);
+    tradeCountByMonth.set(mk, (tradeCountByMonth.get(mk) || 0) + 1);
+    tradeCountByYear.set(y, (tradeCountByYear.get(y) || 0) + 1);
   }
 
-  const monthlyReturns: MonthlyReturnCell[] = Array.from(monthMap.values())
-    .sort((a, b) => a.year - b.year || a.month - b.month)
-    .map((m) => ({
-      year: m.year,
-      month: m.month,
-      netPnl: m.pnl,
-      returnPct: startingCapital > 0 ? (m.pnl / startingCapital) * 100 : 0,
-      trades: m.trades,
-    }));
+  const flowByMonth = new Map<string, number>();
+  const flowByYear = new Map<number, number>();
+  if (cashFlows && cashFlows.length > 0) {
+    for (const cf of cashFlows) {
+      const d = new Date(cf.ts);
+      const y = d.getUTCFullYear();
+      const m = d.getUTCMonth() + 1;
+      const mk = `${y}-${String(m).padStart(2, '0')}`;
+      flowByMonth.set(mk, (flowByMonth.get(mk) || 0) + cf.amount);
+      flowByYear.set(y, (flowByYear.get(y) || 0) + cf.amount);
+    }
+  }
 
-  const yearlyReturns = Array.from(yearMap.entries())
-    .sort((a, b) => a[0] - b[0])
-    .map(([year, val]) => ({
-      year,
-      netPnl: val.pnl,
-      returnPct: startingCapital > 0 ? (val.pnl / startingCapital) * 100 : 0,
-      trades: val.trades,
-    }));
+  const monthEqBuckets = new Map<
+    string,
+    { year: number; month: number; startTs: number; endTs: number; endEq: number; firstDay: number; lastDay: number }
+  >();
+  const yearEqBuckets = new Map<
+    number,
+    { year: number; startTs: number; endTs: number; endEq: number; firstMonth: number; lastMonth: number }
+  >();
+
+  for (const pt of equityCurve) {
+    const d = new Date(pt.ts);
+    const y = d.getUTCFullYear();
+    const m = d.getUTCMonth() + 1;
+    const day = d.getUTCDate();
+    const mk = `${y}-${String(m).padStart(2, '0')}`;
+    const mb = monthEqBuckets.get(mk);
+    if (!mb) {
+      monthEqBuckets.set(mk, { year: y, month: m, startTs: pt.ts, endTs: pt.ts, endEq: pt.equity, firstDay: day, lastDay: day });
+    } else {
+      mb.endTs = pt.ts;
+      mb.endEq = pt.equity;
+      mb.lastDay = Math.max(mb.lastDay, day);
+    }
+    const yb = yearEqBuckets.get(y);
+    if (!yb) {
+      yearEqBuckets.set(y, { year: y, startTs: pt.ts, endTs: pt.ts, endEq: pt.equity, firstMonth: m, lastMonth: m });
+    } else {
+      yb.endTs = pt.ts;
+      yb.endEq = pt.equity;
+      yb.lastMonth = Math.max(yb.lastMonth, m);
+    }
+  }
+
+  const sortedMonths = Array.from(monthEqBuckets.values()).sort((a, b) => a.year - b.year || a.month - b.month);
+  let prevMonthEq = startingCapital;
+  const monthlyReturns: MonthlyReturnCell[] = sortedMonths.map((b, idx) => {
+    const mk = `${b.year}-${String(b.month).padStart(2, '0')}`;
+    const cashFlow = flowByMonth.get(mk) || 0;
+    const startEq = prevMonthEq;
+    const periodNetPnl = b.endEq - startEq - cashFlow;
+    const denom = startEq + Math.max(0, cashFlow);
+    const returnPct = denom > 0 ? (periodNetPnl / denom) * 100 : 0;
+    const daysInMonth = new Date(Date.UTC(b.year, b.month, 0)).getUTCDate();
+    const isIncompletePeriod =
+      (idx === 0 && b.firstDay > 1) || (idx === sortedMonths.length - 1 && b.lastDay < daysInMonth);
+    prevMonthEq = b.endEq;
+    return {
+      year: b.year,
+      month: b.month,
+      netPnl: periodNetPnl,
+      returnPct,
+      trades: tradeCountByMonth.get(mk) || 0,
+      startEquity: startEq,
+      endEquity: b.endEq,
+      cashFlow,
+      isIncompletePeriod,
+      startTs: b.startTs,
+      endTs: b.endTs,
+    };
+  });
+
+  const sortedYears = Array.from(yearEqBuckets.values()).sort((a, b) => a.year - b.year);
+  let prevYearEq = startingCapital;
+  const yearlyReturns = sortedYears.map((b, idx) => {
+    const cashFlow = flowByYear.get(b.year) || 0;
+    const startEq = prevYearEq;
+    const periodNetPnl = b.endEq - startEq - cashFlow;
+    const denom = startEq + Math.max(0, cashFlow);
+    const returnPct = denom > 0 ? (periodNetPnl / denom) * 100 : 0;
+    const isIncompletePeriod =
+      (idx === 0 && b.firstMonth > 1) || (idx === sortedYears.length - 1 && b.lastMonth < 12);
+    prevYearEq = b.endEq;
+    return {
+      year: b.year,
+      netPnl: periodNetPnl,
+      returnPct,
+      trades: tradeCountByYear.get(b.year) || 0,
+      startEquity: startEq,
+      endEquity: b.endEq,
+      cashFlow,
+      isIncompletePeriod,
+    };
+  });
 
   const rejectedOrdersCount = riskDecisions.filter((r) => !r.approved).length;
+  const partialFillCount = riskDecisions.filter((r) => r.isPartialFill).length;
+  const unfilledOrderCount = riskDecisions.filter((r) => (r.unfilledQty ?? 0) > 1e-10).length;
+  let gapAdjustedFillCount = 0;
+  for (const t of trades) {
+    for (const f of t.partialFills) {
+      if (f.gapAdjusted) gapAdjustedFillCount++;
+    }
+  }
   const longTrades = trades.filter((t) => t.side === 'LONG');
   const shortTrades = trades.filter((t) => t.side === 'SHORT');
 
@@ -326,6 +416,7 @@ export function buildPerformanceReport(params: {
     grossProfit,
     grossLoss,
     netReturnPct,
+    cumulativeReturnPct: netReturnPct,
     cagrPct,
     cagrNote,
     profitFactor,
@@ -356,6 +447,9 @@ export function buildPerformanceReport(params: {
     totalFunding,
     totalBorrow,
     rejectedOrdersCount,
+    gapAdjustedFillCount,
+    partialFillCount,
+    unfilledOrderCount,
     longStats: summarizeDirection(longTrades),
     shortStats: summarizeDirection(shortTrades),
     equityCurve,
@@ -403,6 +497,9 @@ export function buildPerformanceReport(params: {
     trades,
     riskDecisions,
     intrabarPolicy,
+    gapFillPolicy,
+    costModelSnapshot,
+    riskConfigSnapshot,
     limitations,
     datasetInfo,
   };
