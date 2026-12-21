@@ -569,6 +569,12 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
         id: `run_${Date.now().toString(36)}`,
         label: `${draftStrategy.name} · ${activeChart.symbol} ${activeChart.tf}`,
         runType: 'backtest',
+        status: rep.cancelled ? 'cancelled' : 'completed',
+        cancelled: Boolean(rep.cancelled),
+        isPartial: Boolean(rep.cancelled),
+        completenessSummary: rep.cancelled
+          ? `Cancelled after ${rep.barsProcessed ?? 0}/${rep.barsTotal ?? 0} bars (${rep.totalTrades} trades)`
+          : `${rep.barsProcessed ?? rep.datasetInfo.closedBarCount} closed bars · ${rep.totalTrades} trades`,
         engineVersion: QUANT_ENGINE_VERSION,
         runTimestamp: new Date().toISOString(),
         strategySnapshot: JSON.parse(JSON.stringify(draftStrategy)) as StrategyDefinition,
@@ -584,7 +590,11 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
         limitations: rep.limitations,
       };
       persistRun(rec);
-      onToast(`Backtest complete: ${fmtPct(rep.netReturnPct)} (${rep.totalTrades} trades)`);
+      onToast(
+        rep.cancelled
+          ? `Backtest cancelled: ${rep.barsProcessed ?? 0}/${rep.barsTotal ?? 0} bars processed (${rep.totalTrades} trades)`
+          : `Backtest complete: ${fmtPct(rep.netReturnPct)} (${rep.totalTrades} trades)`
+      );
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Backtest failed';
       if (msg.toLowerCase().includes('cancel')) {
@@ -637,10 +647,19 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
       );
       setOptReport(rep);
       const best = rep.candidates[0];
+      const optPartial = Boolean(!rep.cancelled && rep.interruptedReason);
       const rec: ResearchRunRecord = {
         id: `run_opt_${Date.now().toString(36)}`,
         label: `OPT(${optMethod}) ${draftStrategy.name} · ${activeChart.symbol}`,
         runType: 'optimizer',
+        status: rep.cancelled ? 'cancelled' : optPartial ? 'partially_completed' : 'completed',
+        cancelled: Boolean(rep.cancelled),
+        isPartial: Boolean(rep.cancelled || optPartial),
+        completenessSummary: rep.cancelled
+          ? `Cancelled after ${rep.evaluationsCompleted} evals`
+          : optPartial
+            ? `${rep.interruptedReason} (${rep.evaluationsCompleted} evals)`
+            : `${rep.evaluationsCompleted} evals completed`,
         engineVersion: QUANT_ENGINE_VERSION,
         runTimestamp: new Date().toISOString(),
         strategySnapshot: JSON.parse(JSON.stringify(draftStrategy)) as StrategyDefinition,
@@ -659,7 +678,9 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
       onToast(
         rep.cancelled
           ? `Optimizer cancelled (${rep.evaluationsCompleted} completed evals preserved)`
-          : `Optimizer finished (${rep.evaluationsCompleted} evals)`
+          : optPartial
+            ? `Optimizer stopped early (${rep.evaluationsCompleted} evals): ${rep.interruptedReason}`
+            : `Optimizer finished (${rep.evaluationsCompleted} evals)`
       );
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Optimization failed';
@@ -722,10 +743,22 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
         (st) => setJobStatus(st)
       );
       setWfReport(rep);
+      const wfPartial = Boolean(
+        !rep.cancelled &&
+          rep.requestedFolds != null &&
+          rep.completedFolds != null &&
+          rep.completedFolds < rep.requestedFolds
+      );
       const rec: ResearchRunRecord = {
         id: `run_wf_${Date.now().toString(36)}`,
         label: `WFA(${wfWindowMode}) ${draftStrategy.name} · ${activeChart.symbol}`,
         runType: 'walk_forward',
+        status: rep.cancelled ? 'cancelled' : wfPartial ? 'partially_completed' : 'completed',
+        cancelled: Boolean(rep.cancelled),
+        isPartial: Boolean(rep.cancelled || wfPartial),
+        completenessSummary: rep.cancelled
+          ? `Cancelled after ${rep.completedFolds ?? rep.folds.length}/${rep.requestedFolds ?? rep.folds.length} folds`
+          : `${rep.folds.length}/${rep.requestedFolds ?? rep.folds.length} folds evaluated`,
         engineVersion: QUANT_ENGINE_VERSION,
         runTimestamp: new Date().toISOString(),
         strategySnapshot: JSON.parse(JSON.stringify(draftStrategy)) as StrategyDefinition,
@@ -742,7 +775,11 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
         limitations: rep.limitations,
       };
       persistRun(rec);
-      onToast(`Walk-Forward complete: OOS ${fmtPct(rep.combinedOosReport.netReturnPct)}`);
+      onToast(
+        rep.cancelled
+          ? `Walk-Forward cancelled (${rep.folds.length}/${rep.requestedFolds ?? rep.folds.length} folds preserved)`
+          : `Walk-Forward complete: OOS ${fmtPct(rep.combinedOosReport.netReturnPct)}`
+      );
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Walk-forward failed';
       setJobStatus(msg.toLowerCase().includes('cancel') ? 'cancelled' : 'failed');
@@ -789,10 +826,19 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
         onStatus: (st) => setJobStatus(st),
       });
       setMcReport(rep);
+      const mcPartial = Boolean(
+        !rep.cancelled && rep.requestedIterations != null && rep.iterationsCompleted < rep.requestedIterations
+      );
       const rec: ResearchRunRecord = {
         id: `run_mc_${Date.now().toString(36)}`,
         label: `MC(${mcMethod}) ${draftStrategy.name}`,
         runType: 'monte_carlo',
+        status: rep.cancelled ? 'cancelled' : mcPartial ? 'partially_completed' : 'completed',
+        cancelled: Boolean(rep.cancelled),
+        isPartial: Boolean(rep.cancelled || mcPartial),
+        completenessSummary: rep.cancelled
+          ? `Cancelled after ${rep.iterationsCompleted}/${rep.requestedIterations ?? rep.iterationsCompleted} iterations`
+          : `${rep.iterationsCompleted}/${rep.requestedIterations ?? rep.iterationsCompleted} iterations completed`,
         engineVersion: QUANT_ENGINE_VERSION,
         runTimestamp: new Date().toISOString(),
         strategySnapshot: JSON.parse(JSON.stringify(draftStrategy)) as StrategyDefinition,
@@ -809,7 +855,11 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
         limitations: rep.limitations,
       };
       persistRun(rec);
-      onToast(`Monte Carlo done: Risk of Ruin ${rep.riskOfRuinPct.toFixed(1)}%`);
+      onToast(
+        rep.cancelled
+          ? `Monte Carlo cancelled (${rep.iterationsCompleted}/${rep.requestedIterations ?? rep.iterationsCompleted} iterations)`
+          : `Monte Carlo done: Risk of Ruin ${rep.riskOfRuinPct.toFixed(1)}%`
+      );
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Monte Carlo failed';
       setJobStatus(msg.toLowerCase().includes('cancel') ? 'cancelled' : 'failed');
@@ -884,10 +934,19 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
       );
 
       setPortfolioReport(rep);
+      const pfBlocked = rep.combinedTotalsValid === false;
       const rec: ResearchRunRecord = {
         id: `run_pf_${Date.now().toString(36)}`,
-        label: `Portfolio (${rep.members.length} sleeves)${rep.combinedTotalsValid === false ? ' [FX Blocked]' : ''}`,
+        label: `Portfolio (${rep.members.length} sleeves)${pfBlocked ? ' [FX Blocked]' : ''}`,
         runType: 'portfolio',
+        status: rep.cancelled ? 'cancelled' : pfBlocked ? 'partially_completed' : 'completed',
+        cancelled: Boolean(rep.cancelled),
+        isPartial: Boolean(rep.cancelled || pfBlocked),
+        completenessSummary: rep.cancelled
+          ? `Cancelled (${rep.alignmentSummary.totalTimestamps} timestamps)`
+          : pfBlocked
+            ? `FX blocked: ${rep.fxAffectedSymbols?.join(', ') || 'missing FX'}`
+            : `${rep.members.length} sleeves · ${rep.alignmentSummary.fullyCoveredTimestamps}/${rep.alignmentSummary.totalTimestamps} full timestamps`,
         engineVersion: QUANT_ENGINE_VERSION,
         runTimestamp: new Date().toISOString(),
         strategySnapshot: null,
@@ -2722,10 +2781,25 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
                       className="flex flex-wrap items-center justify-between gap-2 rounded border border-[#1E293B] bg-[#090F1C] p-2.5"
                     >
                       <div>
-                        <div className="flex items-center gap-2 text-xs font-medium text-slate-100">
+                        <div className="flex flex-wrap items-center gap-2 text-xs font-medium text-slate-100">
                           <span className="rounded bg-[#1E293B] px-1.5 py-0.5 text-[9px] font-mono uppercase text-[#2EC4B6]">
                             {r.runType.replace('_', ' ')}
                           </span>
+                          {(r.cancelled || r.status === 'cancelled') && (
+                            <span className="rounded border border-rose-500/40 bg-rose-950/50 px-1.5 py-0.5 text-[9px] font-mono uppercase text-rose-300">
+                              CANCELLED
+                            </span>
+                          )}
+                          {!(r.cancelled || r.status === 'cancelled') && (r.status === 'partially_completed' || r.isPartial) && (
+                            <span className="rounded border border-amber-500/40 bg-amber-950/50 px-1.5 py-0.5 text-[9px] font-mono uppercase text-amber-300">
+                              PARTIAL
+                            </span>
+                          )}
+                          {r.status === 'failed' && (
+                            <span className="rounded border border-rose-500/60 bg-rose-950/70 px-1.5 py-0.5 text-[9px] font-mono uppercase text-rose-200">
+                              FAILED
+                            </span>
+                          )}
                           {r.label}
                         </div>
                         <div className="mt-0.5 text-[10px] font-mono text-slate-500">
@@ -2734,12 +2808,13 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
                           {(r.datasetFingerprint || r.datasetInfo?.dataFingerprint) && ` · FP: ${r.datasetFingerprint || r.datasetInfo?.dataFingerprint}`}
                           {r.report && ` · Ret ${fmtPct(r.report.netReturnPct)} (${r.report.totalTrades} trades)`}
                           {r.mcSeed != null && ` · Seed ${r.mcSeed}`}
+                          {r.completenessSummary && ` · ${r.completenessSummary}`}
                         </div>
                         {r.isCompactedSummary && (
                           <div className="mt-0.5 text-[9px] font-mono text-amber-300">
                             Compacted localStorage summary
                             {r.archivedCounts
-                              ? ` (trades ${r.archivedCounts.storedTrades}/${r.archivedCounts.trades}, equity ${r.archivedCounts.storedEquityPoints}/${r.archivedCounts.equityPoints}, risk ${r.archivedCounts.storedRiskDecisions}/${r.archivedCounts.riskDecisions})`
+                              ? ` (trades ${r.archivedCounts.storedTrades}/${r.archivedCounts.trades}, equity ${r.archivedCounts.storedEquityPoints}/${r.archivedCounts.equityPoints}, risk ${r.archivedCounts.storedRiskDecisions}/${r.archivedCounts.riskDecisions}${r.archivedCounts.samplePaths != null ? `, paths ${r.archivedCounts.storedSamplePaths ?? r.archivedCounts.samplePaths}/${r.archivedCounts.samplePaths}` : ''})`
                               : ''}
                             {r.storageNotice ? ` — ${r.storageNotice}` : ' · Full archive exported via JSON during this session.'}
                           </div>

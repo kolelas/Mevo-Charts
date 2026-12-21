@@ -20,8 +20,9 @@ import type {
 } from '../../types/mevo';
 import type { MarketDataAdapter } from '../marketData';
 import { marketTypeToProviderId } from '../providers';
+import { TF_MS } from '../timeframes';
 import { evaluateFilterGroup } from './filters';
-import { computeScannerMetrics } from './metrics';
+import { computeDataQualityScore, computeScannerMetrics, resolveDataStatus } from './metrics';
 import { classifyMarketRegime, detectScanSignals, scoreScannerRow } from './regimeAndRanking';
 import type {
   RankingProfile,
@@ -172,7 +173,7 @@ function buildUnresolvedRow(params: {
     lookbackBars: scan.lookbackBars,
     nowMs,
     isLiveFeed: false,
-    providerId: marketTypeToProviderId(marketType),
+    providerId: 'unknown',
     provenance: 'unavailable',
     isUnresolved: true,
   });
@@ -638,6 +639,10 @@ export class MarketScannerEngine {
           if (bars.length > 0) this.lastRunBarsByKey.set(key, bars);
 
           const ticker = isLive ? adapter.getTicker24h(meta.marketType, meta.symbol) : null;
+          const tickersUpdatedAtMs = isLive ? adapter.getTickersUpdatedAt(meta.marketType) : null;
+          const wsConnected = isLive
+            ? Boolean(adapter.getMeta(meta.symbol, scan.timeframe, meta.marketType)?.wsConnected)
+            : false;
           const trades = isLive ? adapter.getTrades(meta.symbol, meta.marketType) : [];
           const orderBook = isLive ? adapter.getLiveOrderBookState(meta.symbol, meta.marketType) : null;
 
@@ -658,8 +663,13 @@ export class MarketScannerEngine {
             providerId,
             provenance,
             meta.marketType,
+            meta.status,
+            isLive ? 1 : 0,
+            wsConnected ? 1 : 0,
+            tickersUpdatedAtMs ?? -1,
             scan.timeframe,
             scan.higherTimeframe || 'none',
+            scan.benchmarkSymbol,
             scan.lookbackBars,
             fingerprintBars(bars),
             fingerprintBars(htfBars),
@@ -675,14 +685,95 @@ export class MarketScannerEngine {
             weightsSig,
           ].join('|');
 
+          const nowMs = Date.now();
           const cached = this.metricCache.get(key);
           if (cached && cached.sig === cacheSig) {
             this.status.cachedHitCount++;
-            rows.push(cached.row);
+            // Refresh LRU recency
+            this.metricCache.delete(key);
+            this.metricCache.set(key, cached);
+
+            // Re-evaluate time-dependent freshness, dataStatus, dataQualityScore & conditional scoring/filtering
+            const prevRow = cached.row;
+            const prevMetrics = prevRow.metrics;
+            const lastBar = bars.length ? bars[bars.length - 1] : null;
+            const stepMs = TF_MS[scan.timeframe] || 3_600_000;
+            const newFreshnessMs = lastBar
+              ? Math.max(0, nowMs - lastBar.t)
+              : tickersUpdatedAtMs != null && Number.isFinite(tickersUpdatedAtMs)
+                ? Math.max(0, nowMs - tickersUpdatedAtMs)
+                : null;
+            const newIsDevelopingBar = Boolean(
+              lastBar && (lastBar.isClosed === false || nowMs - lastBar.t < stepMs)
+            );
+            const newDataStatus = resolveDataStatus({
+              meta,
+              timeframe: scan.timeframe,
+              higherTimeframe: scan.higherTimeframe,
+              bars,
+              htfBars,
+              ticker,
+              trades,
+              orderBook,
+              benchmarkBars,
+              lookbackBars: scan.lookbackBars,
+              nowMs,
+              isLiveFeed: isLive,
+              providerId,
+              provenance,
+              tickersUpdatedAtMs,
+              wsConnected,
+            });
+            const newQualityScore = computeDataQualityScore({
+              dataStatus: newDataStatus,
+              barCount: prevMetrics.barCount,
+              missingBarCount: prevMetrics.missingBarCount,
+              cvdVerified: prevMetrics.cvdVerified,
+              isResampled: prevMetrics.isResampled,
+            });
+
+            const refreshedMetrics = {
+              ...prevMetrics,
+              freshnessMs: newFreshnessMs,
+              isDevelopingBar: newIsDevelopingBar,
+              dataStatus: newDataStatus,
+              dataQualityScore: newQualityScore,
+            };
+            const refreshedRegime = {
+              ...prevRow.regimeAssessment,
+              calculatedAtMs: nowMs,
+              dataQuality: newDataStatus,
+            };
+
+            const statusOrQualityChanged =
+              newDataStatus !== prevMetrics.dataStatus ||
+              newQualityScore !== prevMetrics.dataQualityScore ||
+              newIsDevelopingBar !== prevMetrics.isDevelopingBar;
+
+            const refreshedScore = statusOrQualityChanged
+              ? scoreScannerRow(
+                  refreshedMetrics,
+                  scan.rankingWeights,
+                  Boolean(rankingProfile?.preferHighVolatility)
+                )
+              : prevRow.score;
+            const refreshedFilter =
+              newDataStatus !== prevMetrics.dataStatus || newQualityScore !== prevMetrics.dataQualityScore
+                ? evaluateFilterGroup(refreshedMetrics, scan.filterGroup)
+                : { matched: prevRow.matchedFilters, reasons: prevRow.matchedFilterReasons };
+
+            rows.push({
+              ...prevRow,
+              metrics: refreshedMetrics,
+              regimeAssessment: refreshedRegime,
+              score: refreshedScore,
+              matchedFilters: refreshedFilter.matched,
+              matchedFilterReasons: refreshedFilter.reasons,
+              lastUpdatedMs: nowMs,
+            });
             return;
           }
 
-          const nowMs = Date.now();
           const metrics = computeScannerMetrics({
             meta,
             timeframe: scan.timeframe,
@@ -698,6 +789,8 @@ export class MarketScannerEngine {
             isLiveFeed: isLive,
             providerId,
             provenance,
+            tickersUpdatedAtMs,
+            wsConnected,
           });
 
           const regimeAssessment = classifyMarketRegime(metrics, nowMs);

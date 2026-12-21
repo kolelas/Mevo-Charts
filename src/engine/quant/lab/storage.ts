@@ -194,37 +194,100 @@ export function getFullResearchRunArchive(runId: string): ResearchRunRecord | nu
   return fullArchiveCache.get(runId) ?? null;
 }
 
-export function saveResearchRun(run: ResearchRunRecord): { ok: boolean; runs: ResearchRunRecord[]; error?: string } {
+export function saveResearchRun(
+  run: ResearchRunRecord,
+  opts?: { skipFullCache?: boolean; preserveCompactionState?: boolean }
+): { ok: boolean; runs: ResearchRunRecord[]; error?: string } {
   const fullClone = deepClone(run);
-  fullArchiveCache.set(fullClone.id, fullClone);
+  const importedCompacted = Boolean(opts?.preserveCompactionState && fullClone.isCompactedSummary);
+  if (!opts?.skipFullCache && !importedCompacted) {
+    fullArchiveCache.set(fullClone.id, fullClone);
+  } else {
+    fullArchiveCache.delete(fullClone.id);
+  }
 
   const current = loadResearchRuns();
   const rep = fullClone.report;
+  const wf = fullClone.walkForwardReport;
+  const mc = fullClone.monteCarloReport;
   const pfCompact = fullClone.portfolioReport
     ? compactPortfolioForStorage(fullClone.portfolioReport)
     : null;
-  const isTruncated =
-    (Boolean(rep) &&
-      (rep!.equityCurve.length > 220 || rep!.trades.length > 250 || rep!.riskDecisions.length > 150)) ||
-    Boolean(pfCompact?.wasCompacted);
+
+  const repTruncated =
+    Boolean(rep) &&
+    (rep!.equityCurve.length > 220 || rep!.trades.length > 250 || rep!.riskDecisions.length > 150);
+  const wfTruncated =
+    Boolean(wf) &&
+    (wf!.combinedOosReport.equityCurve.length > 220 ||
+      wf!.combinedOosReport.trades.length > 250 ||
+      wf!.combinedOosReport.riskDecisions.length > 150);
+  const mcTruncated =
+    Boolean(mc) &&
+    (mc!.samplePaths.length > 15 || mc!.samplePaths.some((p) => p.length > 80));
+  const pfTruncated = Boolean(pfCompact?.wasCompacted);
+
+  const isTruncated = importedCompacted || repTruncated || wfTruncated || mcTruncated || pfTruncated;
+
+  const computedArchivedCounts = rep
+    ? {
+        trades: rep.trades.length,
+        storedTrades: Math.min(rep.trades.length, 250),
+        equityPoints: rep.equityCurve.length,
+        storedEquityPoints: Math.min(rep.equityCurve.length, 220),
+        riskDecisions: rep.riskDecisions.length,
+        storedRiskDecisions: Math.min(rep.riskDecisions.length, 150),
+      }
+    : wf
+      ? {
+          trades: wf.combinedOosReport.trades.length,
+          storedTrades: Math.min(wf.combinedOosReport.trades.length, 250),
+          equityPoints: wf.combinedOosReport.equityCurve.length,
+          storedEquityPoints: Math.min(wf.combinedOosReport.equityCurve.length, 220),
+          riskDecisions: wf.combinedOosReport.riskDecisions.length,
+          storedRiskDecisions: Math.min(wf.combinedOosReport.riskDecisions.length, 150),
+          folds: wf.folds.length,
+          storedFolds: wf.folds.length,
+        }
+      : mc
+        ? {
+            trades: 0,
+            storedTrades: 0,
+            equityPoints: 0,
+            storedEquityPoints: 0,
+            riskDecisions: 0,
+            storedRiskDecisions: 0,
+            samplePaths: mc.samplePaths.length,
+            storedSamplePaths: Math.min(mc.samplePaths.length, 15),
+          }
+        : pfCompact
+          ? {
+              trades: fullClone.portfolioReport!.members.reduce((s, m) => s + m.report.trades.length, 0),
+              storedTrades: pfCompact.compacted.members.reduce((s, m) => s + m.report.trades.length, 0),
+              equityPoints: fullClone.portfolioReport!.combinedCurve.length,
+              storedEquityPoints: pfCompact.compacted.combinedCurve.length,
+              riskDecisions: (fullClone.portfolioReport!.portfolioRiskDecisions ?? []).length,
+              storedRiskDecisions: (pfCompact.compacted.portfolioRiskDecisions ?? []).length,
+            }
+          : undefined;
 
   const compact: ResearchRunRecord = {
     ...fullClone,
     datasetFingerprint: fullClone.datasetFingerprint || fullClone.datasetInfo?.dataFingerprint,
     ...(fullClone.report ? { report: compactReportForStorage(fullClone.report) } : {}),
-    ...(fullClone.walkForwardReport
+    ...(wf
       ? {
           walkForwardReport: {
-            ...deepClone(fullClone.walkForwardReport),
-            combinedOosReport: compactReportForStorage(fullClone.walkForwardReport.combinedOosReport),
+            ...deepClone(wf),
+            combinedOosReport: compactReportForStorage(wf.combinedOosReport),
           },
         }
       : {}),
-    ...(fullClone.monteCarloReport
+    ...(mc
       ? {
           monteCarloReport: {
-            ...deepClone(fullClone.monteCarloReport),
-            samplePaths: fullClone.monteCarloReport.samplePaths.slice(0, 15).map((p) => {
+            ...deepClone(mc),
+            samplePaths: mc.samplePaths.slice(0, 15).map((p) => {
               if (p.length <= 80) return p;
               const st = Math.ceil(p.length / 80);
               return p.filter((_, idx) => idx % st === 0);
@@ -234,28 +297,15 @@ export function saveResearchRun(run: ResearchRunRecord): { ok: boolean; runs: Re
       : {}),
     ...(pfCompact ? { portfolioReport: pfCompact.compacted } : {}),
     isCompactedSummary: isTruncated,
-    archivedCounts: rep
-      ? {
-          trades: rep.trades.length,
-          storedTrades: Math.min(rep.trades.length, 250),
-          equityPoints: rep.equityCurve.length,
-          storedEquityPoints: Math.min(rep.equityCurve.length, 220),
-          riskDecisions: rep.riskDecisions.length,
-          storedRiskDecisions: Math.min(rep.riskDecisions.length, 150),
-        }
-      : pfCompact
-        ? {
-            trades: fullClone.portfolioReport!.members.reduce((s, m) => s + m.report.trades.length, 0),
-            storedTrades: pfCompact.compacted.members.reduce((s, m) => s + m.report.trades.length, 0),
-            equityPoints: fullClone.portfolioReport!.combinedCurve.length,
-            storedEquityPoints: pfCompact.compacted.combinedCurve.length,
-            riskDecisions: (fullClone.portfolioReport!.portfolioRiskDecisions ?? []).length,
-            storedRiskDecisions: (pfCompact.compacted.portfolioRiskDecisions ?? []).length,
-          }
-        : undefined,
-    storageNotice: isTruncated
-      ? 'Compact summary stored in browser localStorage; export JSON during this session for the complete uncompacted archive.'
-      : 'Complete run stored locally in browser localStorage.',
+    archivedCounts:
+      importedCompacted && fullClone.archivedCounts ? fullClone.archivedCounts : computedArchivedCounts,
+    storageNotice:
+      importedCompacted
+        ? fullClone.storageNotice ||
+          'Imported compacted summary archive (full uncompacted arrays were not included in the imported JSON).'
+        : isTruncated
+          ? 'Compact summary stored in browser localStorage; export JSON during this session for the complete uncompacted archive.'
+          : 'Complete run stored locally in browser localStorage.',
   };
 
   // Never silently delete older runs behind an arbitrary fixed history limit
@@ -304,6 +354,25 @@ export function exportResearchRunJson(run: ResearchRunRecord): string {
 
 const VALID_RUN_TYPES = new Set(['backtest', 'walk_forward', 'optimizer', 'monte_carlo', 'portfolio']);
 
+function isFiniteNum(v: unknown): v is number {
+  return typeof v === 'number' && Number.isFinite(v);
+}
+
+function isValidPerformanceReportShape(v: unknown): boolean {
+  if (!v || typeof v !== 'object') return false;
+  const r = v as Record<string, unknown>;
+  return (
+    isFiniteNum(r.startingCapital) &&
+    isFiniteNum(r.endingEquity) &&
+    isFiniteNum(r.netReturnPct) &&
+    isFiniteNum(r.totalTrades) &&
+    Array.isArray(r.trades) &&
+    Array.isArray(r.equityCurve) &&
+    Array.isArray(r.riskDecisions) &&
+    Boolean(r.datasetInfo && typeof r.datasetInfo === 'object')
+  );
+}
+
 export function importResearchRunJson(
   rawJson: string
 ): { ok: true; record: ResearchRunRecord; runs: ResearchRunRecord[]; error?: string } | { ok: false; error: string } {
@@ -340,12 +409,42 @@ export function importResearchRunJson(
   if (typeof candidate.engineVersion !== 'string') {
     return { ok: false, error: 'Research record missing "engineVersion".' };
   }
-  if (typeof candidate.startingCapital !== 'number' || !Number.isFinite(candidate.startingCapital)) {
+  if (!isFiniteNum(candidate.startingCapital)) {
     return { ok: false, error: 'Research record missing valid numeric "startingCapital".' };
   }
 
+  if (candidate.report !== undefined && !isValidPerformanceReportShape(candidate.report)) {
+    return { ok: false, error: 'Research record has malformed "report" payload.' };
+  }
+  if (candidate.walkForwardReport !== undefined) {
+    const wf = candidate.walkForwardReport as Record<string, unknown>;
+    if (!wf || typeof wf !== 'object' || !Array.isArray(wf.folds) || !isValidPerformanceReportShape(wf.combinedOosReport)) {
+      return { ok: false, error: 'Research record has malformed "walkForwardReport" payload.' };
+    }
+  }
+  if (candidate.optimizerReport !== undefined) {
+    const opt = candidate.optimizerReport as Record<string, unknown>;
+    if (!opt || typeof opt !== 'object' || !Array.isArray(opt.candidates) || !isFiniteNum(opt.evaluationsCompleted)) {
+      return { ok: false, error: 'Research record has malformed "optimizerReport" payload.' };
+    }
+  }
+  if (candidate.monteCarloReport !== undefined) {
+    const mc = candidate.monteCarloReport as Record<string, unknown>;
+    if (!mc || typeof mc !== 'object' || !isFiniteNum(mc.iterationsCompleted) || !isFiniteNum(mc.riskOfRuinPct) || !Array.isArray(mc.samplePaths)) {
+      return { ok: false, error: 'Research record has malformed "monteCarloReport" payload.' };
+    }
+  }
+  if (candidate.portfolioReport !== undefined) {
+    const pf = candidate.portfolioReport as Record<string, unknown>;
+    if (!pf || typeof pf !== 'object' || !isFiniteNum(pf.startingCapital) || !isFiniteNum(pf.endingEquity) || !Array.isArray(pf.members) || !Array.isArray(pf.combinedCurve)) {
+      return { ok: false, error: 'Research record has malformed "portfolioReport" payload.' };
+    }
+  }
+
+  const importedIsCompacted = envelope.isCompleteArchive === false || candidate.isCompactedSummary === true;
   const record: ResearchRunRecord = {
     ...(candidate as unknown as ResearchRunRecord),
+    isCompactedSummary: importedIsCompacted,
     label: typeof candidate.label === 'string' && candidate.label.trim() ? candidate.label : `Imported ${candidate.runType}`,
     parameters:
       candidate.parameters && typeof candidate.parameters === 'object'
@@ -356,7 +455,10 @@ export function importResearchRunJson(
       : [],
   };
 
-  const saved = saveResearchRun(record);
+  const saved = saveResearchRun(record, {
+    skipFullCache: importedIsCompacted,
+    preserveCompactionState: importedIsCompacted,
+  });
   return { ok: true, record, runs: saved.runs, error: saved.error };
 }
 
@@ -517,10 +619,30 @@ export function exportTradesCsv(report: PerformanceReport): string {
 }
 
 export function buildAiResearchSummaryPrompt(run: ResearchRunRecord): string {
+  const isCancelled = Boolean(
+    run.cancelled ||
+      run.status === 'cancelled' ||
+      run.report?.cancelled ||
+      run.optimizerReport?.cancelled ||
+      run.walkForwardReport?.cancelled ||
+      run.monteCarloReport?.cancelled ||
+      run.portfolioReport?.cancelled
+  );
+  const statusLabel =
+    run.status === 'failed'
+      ? 'FAILED'
+      : isCancelled
+        ? 'CANCELLED (PARTIAL)'
+        : run.status === 'partially_completed' || run.isPartial
+          ? 'PARTIALLY COMPLETED'
+          : 'COMPLETED';
   const parts: string[] = [
-    `Analyze the following COMPLETED MEVO Quant Research Lab v${run.engineVersion} run (do NOT invent extra trades or metrics — interpret only these computed results):`,
-    `Run: ${run.label} (${run.runType}) at ${run.runTimestamp}`,
+    `Analyze the following ${statusLabel} MEVO Quant Research Lab v${run.engineVersion} run (do NOT invent extra trades or metrics — interpret only these computed results):`,
+    `Run: ${run.label} (${run.runType}) at ${run.runTimestamp} | Status: ${statusLabel}`,
   ];
+  if (run.completenessSummary) {
+    parts.push(`Completeness: ${run.completenessSummary}`);
+  }
   if (run.strategySnapshot) {
     parts.push(`Strategy: ${run.strategySnapshot.name} v${run.strategySnapshot.version} (${run.strategySnapshot.directionMode})`);
   }
@@ -543,6 +665,12 @@ export function buildAiResearchSummaryPrompt(run: ResearchRunRecord): string {
     parts.push(`Long: ${r.longStats.trades} trades, $${r.longStats.netPnl.toFixed(2)} | Short: ${r.shortStats.trades} trades, $${r.shortStats.netPnl.toFixed(2)}`);
     if (r.insufficientSampleFlags.length) parts.push(`Sample Warnings: ${r.insufficientSampleFlags.join('; ')}`);
   }
+  if (run.optimizerReport) {
+    const opt = run.optimizerReport;
+    parts.push(
+      `Optimizer (${opt.method}, ${opt.objective}): ${opt.evaluationsCompleted} evaluations${opt.interruptedReason ? ` (${opt.interruptedReason})` : ''}`
+    );
+  }
   if (run.walkForwardReport) {
     const wf = run.walkForwardReport;
     parts.push(
@@ -553,6 +681,12 @@ export function buildAiResearchSummaryPrompt(run: ResearchRunRecord): string {
     const mc = run.monteCarloReport;
     parts.push(
       `Monte Carlo (${mc.method}, seed=${mc.seed}, n=${mc.iterationsCompleted}): Return p5/p50/p95 = ${mc.returnPctStats.p5.toFixed(2)}% / ${mc.returnPctStats.p50.toFixed(2)}% / ${mc.returnPctStats.p95.toFixed(2)}%, MaxDD p50/p95 = ${mc.maxDrawdownPctStats.p50.toFixed(2)}% / ${mc.maxDrawdownPctStats.p95.toFixed(2)}%, RiskOfRuin=${mc.riskOfRuinPct.toFixed(1)}%`
+    );
+  }
+  if (run.portfolioReport) {
+    const pf = run.portfolioReport;
+    parts.push(
+      `Portfolio (${pf.members.length} sleeves, valid=${pf.combinedTotalsValid !== false}): Return=${pf.combinedTotalsValid === false ? 'BLOCKED' : `${pf.netReturnPct.toFixed(2)}%`}, MaxDD=${pf.combinedTotalsValid === false ? 'BLOCKED' : `${pf.maxDrawdownPct.toFixed(2)}%`}, FX=${pf.fxStatus || 'single_currency'}`
     );
   }
   if (run.limitations.length) {

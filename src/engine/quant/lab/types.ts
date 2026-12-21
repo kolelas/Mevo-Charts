@@ -868,10 +868,16 @@ export interface StrategyComparisonItem {
   parameters?: Record<string, number>;
 }
 
+export type ResearchRunStatus = 'completed' | 'cancelled' | 'partially_completed' | 'failed';
+
 export interface ResearchRunRecord {
   id: string;
   label: string;
   runType: 'backtest' | 'walk_forward' | 'optimizer' | 'monte_carlo' | 'portfolio';
+  status?: ResearchRunStatus;
+  cancelled?: boolean;
+  isPartial?: boolean;
+  completenessSummary?: string;
   engineVersion: string;
   runTimestamp: string;
   strategySnapshot: StrategyDefinition | null;
@@ -900,6 +906,10 @@ export interface ResearchRunRecord {
     storedEquityPoints: number;
     riskDecisions: number;
     storedRiskDecisions: number;
+    folds?: number;
+    storedFolds?: number;
+    samplePaths?: number;
+    storedSamplePaths?: number;
   };
   limitations: string[];
 }

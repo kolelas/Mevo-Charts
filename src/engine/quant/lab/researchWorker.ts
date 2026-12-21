@@ -83,16 +83,20 @@ export type WorkerJobResponse =
   | { jobId: string; type: 'error'; error: string };
 
 const cancelledJobs = new Set<string>();
+let activeJobId: string | null = null;
 
 self.onmessage = async (ev: MessageEvent<WorkerJobRequest>) => {
   const msg = ev.data;
   if (!msg) return;
   if (msg.kind === 'cancel') {
-    cancelledJobs.add(msg.jobId);
-    self.postMessage({ jobId: msg.jobId, type: 'status', status: 'cancelling' } satisfies WorkerJobResponse);
+    if (activeJobId === msg.jobId) {
+      cancelledJobs.add(msg.jobId);
+      self.postMessage({ jobId: msg.jobId, type: 'status', status: 'cancelling' } satisfies WorkerJobResponse);
+    }
     return;
   }
 
+  activeJobId = msg.jobId;
   const isCancelled = () => cancelledJobs.has(msg.jobId);
   self.postMessage({ jobId: msg.jobId, type: 'status', status: 'running' } satisfies WorkerJobResponse);
   try {
@@ -204,5 +208,8 @@ self.onmessage = async (ev: MessageEvent<WorkerJobRequest>) => {
     } satisfies WorkerJobResponse);
   } finally {
     cancelledJobs.delete(msg.jobId);
+    if (activeJobId === msg.jobId) {
+      activeJobId = null;
+    }
   }
 };

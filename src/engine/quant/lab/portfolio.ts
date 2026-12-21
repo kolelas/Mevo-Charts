@@ -1,24 +1,43 @@
 /**
  * MEVO Charts — Multi-Instrument & Multi-Strategy Shared-Account Portfolio Engine
  *
- * Performs chronological shared-account portfolio simulation across multiple
+ * Performs genuine chronological shared-account portfolio simulation across multiple
  * strategy/instrument sleeves on the union of observed closed-bar timestamps
- * without fabricating missing bars or FX rates. Enforces strict cross-currency
- * FX validation (blocking mixed-currency combined totals when FX is missing or
- * stale), dynamic live-equity position sizing, combined exposure, max concurrent
- * positions, max leverage, daily-loss and drawdown circuit breakers, and full
- * portfolio-level risk decision logging.
+ * without fabricating missing bars or FX rates. Evaluates causal strategy signals,
+ * pending orders, intrabar SL/TP/trailing/break-even exits directly against live
+ * shared-account open positions, enforces strict cross-currency FX validation
+ * (blocking mixed-currency combined totals when FX is missing or stale — never
+ * falling back to stale/entry rates), performs dynamic live-equity position sizing,
+ * and enforces combined exposure, max concurrent positions, max leverage, daily-loss,
+ * and drawdown circuit breakers.
  */
 
 import type { Bar } from '../../../types/mevo';
 import { buildPerformanceReport } from './analytics';
-import { getDefaultCostModelForMarket, quantizeLotSize } from './costsAndRisk';
-import { runUniversalBacktest, runUniversalBacktestAsync } from './simulator';
+import {
+  computeHoldingCarryCosts,
+  computeLegExecutionCost,
+  evaluatePositionSizingAndRisk,
+  getDefaultCostModelForMarket,
+  roundToTick,
+} from './costsAndRisk';
+import { classifySessionUtc, isSessionAllowed } from './seriesEngine';
+import {
+  checkBarHit,
+  computeSleeveStopDist,
+  computeSleeveTargetPx,
+  getAtrVal,
+  prepareStrategySleeveContext,
+  runUniversalBacktest,
+  runUniversalBacktestAsync,
+  type PreparedStrategySleeve,
+} from './simulator';
 import type {
   CorrelationEntry,
   EquityPoint,
   ExecutionCostModel,
   IntrabarPolicy,
+  PartialFillEvent,
   PortfolioAllocation,
   PortfolioMemberResult,
   PortfolioReport,
@@ -165,7 +184,7 @@ interface SleevePrep {
   strategy: StrategyDefinition;
   bars: Bar[];
   barCloseByTs: Map<number, number>;
-  barVolByTs: Map<number, number>;
+  prepared: PreparedStrategySleeve;
   quoteAsset: string;
   allocatedCapital: number;
   costModel: ExecutionCostModel;
@@ -177,11 +196,58 @@ interface SleevePrep {
 }
 
 interface OpenPortfolioPosition {
+  id: number;
   memberIdx: number;
-  trade: SimulatedTrade;
-  notionalInBase: number;
+  side: 'LONG' | 'SHORT';
+  entryIdx: number;
+  entryTs: number;
+  entryPx: number;
+  initialQty: number;
+  remainingQty: number;
+  initialNotionalQuote: number;
+  stopPx: number | null;
+  targetPx: number | null;
+  initialRiskDist: number;
+  trailAnchor: number;
+  breakEvenMoved: boolean;
+  firedPartials: Set<string>;
+  realizedGrossQuote: number;
+  totalFeesQuote: number;
+  totalSlippageQuote: number;
+  realizedBaseNetSoFar: number;
+  totalFeesBase: number;
+  totalSlippageBase: number;
+  maePct: number;
+  mfePct: number;
+  partialFills: PartialFillEvent[];
+  regimeAtEntry: SimulatedTrade['regimeAtEntry'];
+  sessionAtEntry: SimulatedTrade['sessionAtEntry'];
+  orderType: SimulatedTrade['orderType'];
+  weightedExitNum: number;
+  weightedExitDen: number;
   entryFxRate: number;
-  entryClosePx: number;
+}
+
+interface SleevePendingOrder {
+  side: 'LONG' | 'SHORT';
+  orderType: 'limit' | 'stop';
+  triggerPrice: number;
+  placedAtIdx: number;
+  expiresAtIdx: number;
+  stopDist: number | null;
+  atrVal: number | null;
+}
+
+interface ScheduledOpenAction {
+  executeAtTs: number;
+  executeBarIdx: number;
+  signalBarIdx: number;
+  signalClose: number;
+  atrVal: number | null;
+  sigLong: boolean;
+  sigShort: boolean;
+  sigExitLong: boolean;
+  sigExitShort: boolean;
 }
 
 function buildPairwiseCorrelations(sleeves: SleevePrep[]): CorrelationEntry[] {
@@ -287,44 +353,6 @@ function emptyPortfolioReport(params: {
   };
 }
 
-function scaleTradeForLiveEquity(
-  trade: SimulatedTrade,
-  liveQty: number,
-  costModel: ExecutionCostModel
-): SimulatedTrade {
-  if (Math.abs(liveQty - trade.qty) <= 1e-12) return trade;
-  const ratio = trade.qty > 0 ? liveQty / trade.qty : 1;
-  const mult = costModel.contractMultiplier || 1;
-  const initialNotional = trade.entryPx * liveQty * mult;
-  const grossPnl = trade.grossPnl * ratio;
-  const fees = trade.fees * ratio;
-  const slippageCost = trade.slippageCost * ratio;
-  const fundingCost = trade.fundingCost * ratio;
-  const borrowCost = trade.borrowCost * ratio;
-  const netPnl = grossPnl - fees - fundingCost - borrowCost;
-  return {
-    ...trade,
-    qty: liveQty,
-    initialNotional,
-    grossPnl,
-    netPnl,
-    netReturnPct: initialNotional > 0 ? (netPnl / initialNotional) * 100 : trade.netReturnPct,
-    fees,
-    slippageCost,
-    fundingCost,
-    borrowCost,
-    partialFills: trade.partialFills.map((pf) => ({
-      ...pf,
-      qty: pf.qty * ratio,
-      fee: pf.fee * ratio,
-      slippageCost: pf.slippageCost * ratio,
-      requestedQty: pf.requestedQty != null ? pf.requestedQty * ratio : undefined,
-      availableQty: pf.availableQty,
-      remainingQty: pf.remainingQty != null ? pf.remainingQty * ratio : undefined,
-    })),
-  };
-}
-
 function finalizeSharedAccountSimulation(params: {
   sleeves: SleevePrep[];
   weightSum: number;
@@ -336,8 +364,13 @@ function finalizeSharedAccountSimulation(params: {
   limitations: string[];
   cancelled?: boolean;
 }): {
-  checkAsyncStep?: () => void;
-  buildBlockedReport: (blockedReasons: string[], fxAffectedSymbols: string[], sortedTs: number[], fullyCovered: number, partial: number) => PortfolioReport;
+  buildBlockedReport: (
+    blockedReasons: string[],
+    fxAffectedSymbols: string[],
+    sortedTs: number[],
+    fullyCovered: number,
+    partial: number
+  ) => PortfolioReport;
 } {
   return {
     buildBlockedReport: (blockedReasons, fxAffectedSymbols, sortedTs, fullyCovered, partial) => {
@@ -481,15 +514,6 @@ function createPortfolioEngine(params: {
     };
   }
 
-  const entriesByTs = new Map<number, Array<{ memberIdx: number; trade: SimulatedTrade }>>();
-  for (let m = 0; m < sleeves.length; m++) {
-    for (const tr of sleeves[m].standaloneReport.trades) {
-      const list = entriesByTs.get(tr.entryTs) || [];
-      list.push({ memberIdx: m, trade: tr });
-      entriesByTs.set(tr.entryTs, list);
-    }
-  }
-
   let cashBalance = startingCapital;
   let peakEquity = startingCapital;
   let maxDdPct = 0;
@@ -498,8 +522,11 @@ function createPortfolioEngine(params: {
   let portfolioRejectedCount = 0;
   let currentDayKey = -1;
   let dailyStartEquity = startingCapital;
+  let nextPositionId = 1;
 
   const openPositions: OpenPortfolioPosition[] = [];
+  const pendingOrdersByMember: SleevePendingOrder[][] = sleeves.map(() => []);
+  const scheduledOpenActions: Array<ScheduledOpenAction | null> = sleeves.map(() => null);
   const lastCloseByMember = sleeves.map((s) => s.bars[0]?.c ?? 0);
   const acceptedTradesByMember: SimulatedTrade[][] = sleeves.map(() => []);
   const rejectedCountByMember: number[] = sleeves.map(() => 0);
@@ -507,53 +534,22 @@ function createPortfolioEngine(params: {
   const liveSizedCountByMember: number[] = sleeves.map(() => 0);
   const sleeveCurvePoints: EquityPoint[][] = sleeves.map(() => []);
   const sleevePeakEq = sleeves.map((s) => s.allocatedCapital);
+  const sleeveDailyStartEq = sleeves.map((s) => s.allocatedCapital);
   const portfolioRiskDecisions: RiskDecisionRecord[] = [];
   const combinedCurve: EquityPoint[] = [];
 
   let fullyCoveredTimestamps = 0;
   let partialTimestamps = 0;
   let runtimeBlockedReason: string | null = null;
-  let runtimeBlockedSymbol: string | null = null;
 
-  const stepTimestamp = (i: number) => {
-    if (runtimeBlockedReason) return;
-    const ts = sortedTs[i];
-    const dayKey = Math.floor(ts / 86_400_000);
-    let presentCount = 0;
-
-    for (let m = 0; m < sleeves.length; m++) {
-      const c = sleeves[m].barCloseByTs.get(ts);
-      if (c != null) {
-        presentCount++;
-        lastCloseByMember[m] = c;
-      }
-    }
-
-    if (presentCount === sleeves.length) fullyCoveredTimestamps++;
-    else partialTimestamps++;
-
-    // 1. Settle exiting positions at `ts`
-    for (let k = openPositions.length - 1; k >= 0; k--) {
-      const pos = openPositions[k];
-      if (pos.trade.exitTs <= ts) {
-        const fxCheck = getFxChecked(pos.memberIdx, pos.trade.exitTs);
-        if (fxCheck.rate == null) {
-          runtimeBlockedReason = fxCheck.reason || `Stale FX rate at exit for ${sleeves[pos.memberIdx].alloc.symbol}`;
-          runtimeBlockedSymbol = sleeves[pos.memberIdx].alloc.symbol;
-          return;
-        }
-        const fxExit = fxCheck.rate;
-        const realizedBasePnl = pos.trade.netPnl * fxExit;
-        cashBalance += realizedBasePnl;
-        realizedPnlByMember[pos.memberIdx] += realizedBasePnl;
-        acceptedTradesByMember[pos.memberIdx].push(
-          fxExit === 1 ? pos.trade : { ...pos.trade, netPnl: realizedBasePnl }
-        );
-        openPositions.splice(k, 1);
-      }
-    }
-
-    // 2. Mark-to-market unrealized P&L & combined exposure
+  const computeLiveMtmState = (ts: number, priceOverrideByMember?: Map<number, number>): {
+    ok: boolean;
+    unrealizedTotal: number;
+    combinedNotional: number;
+    memberUnrealized: number[];
+    memberExposureNotional: number[];
+    memberOpenPos: number[];
+  } => {
     let unrealizedTotal = 0;
     let combinedNotional = 0;
     const memberUnrealized = new Array<number>(sleeves.length).fill(0);
@@ -561,147 +557,802 @@ function createPortfolioEngine(params: {
     const memberOpenPos = new Array<number>(sleeves.length).fill(0);
 
     for (const pos of openPositions) {
-      const px = lastCloseByMember[pos.memberIdx] || pos.trade.entryPx;
+      const px = priceOverrideByMember?.get(pos.memberIdx) ?? lastCloseByMember[pos.memberIdx] ?? pos.entryPx;
       const mult = sleeves[pos.memberIdx].costModel.contractMultiplier || 1;
-      const dir = pos.trade.side === 'LONG' ? 1 : -1;
+      const dir = pos.side === 'LONG' ? 1 : -1;
       const fxCheck = getFxChecked(pos.memberIdx, ts);
       if (fxCheck.rate == null) {
-        runtimeBlockedReason = fxCheck.reason || `Stale FX rate during mark-to-market for ${sleeves[pos.memberIdx].alloc.symbol}`;
-        runtimeBlockedSymbol = sleeves[pos.memberIdx].alloc.symbol;
-        return;
+        const sym = sleeves[pos.memberIdx].alloc.symbol;
+        fxAffectedSet.add(sym);
+        runtimeBlockedReason =
+          fxCheck.reason || `Stale FX rate during mark-to-market for ${sym}`;
+        return {
+          ok: false,
+          unrealizedTotal: 0,
+          combinedNotional: 0,
+          memberUnrealized,
+          memberExposureNotional,
+          memberOpenPos,
+        };
       }
       const fxNow = fxCheck.rate;
-      const mtmPnl = (px - pos.trade.entryPx) * pos.trade.qty * mult * dir * fxNow;
+      const mtmPnl = (px - pos.entryPx) * pos.remainingQty * mult * dir * fxNow;
       unrealizedTotal += mtmPnl;
       memberUnrealized[pos.memberIdx] += mtmPnl;
-      const liveNotional = Math.abs(px * pos.trade.qty * mult * fxNow);
+      const liveNotional = Math.abs(px * pos.remainingQty * mult * fxNow);
       combinedNotional += liveNotional;
       memberExposureNotional[pos.memberIdx] += liveNotional;
       memberOpenPos[pos.memberIdx]++;
     }
 
-    let accountEquity = cashBalance + unrealizedTotal;
-    if (dayKey !== currentDayKey) {
-      currentDayKey = dayKey;
-      dailyStartEquity = Math.max(1e-6, accountEquity);
+    return {
+      ok: true,
+      unrealizedTotal,
+      combinedNotional,
+      memberUnrealized,
+      memberExposureNotional,
+      memberOpenPos,
+    };
+  };
+
+  const reducePortfolioPosition = (
+    pos: OpenPortfolioPosition,
+    closeQty: number,
+    refPrice: number,
+    barIdx: number,
+    ts: number,
+    reason: PartialFillEvent['reason'],
+    isMaker: boolean,
+    fxExitOverride?: number,
+    extra?: { triggerPrice?: number; gapAdjusted?: boolean }
+  ): { closed: boolean; fxOk: boolean } => {
+    const qty = Math.min(pos.remainingQty, Math.max(0, closeQty));
+    if (qty <= 0) return { closed: false, fxOk: true };
+
+    const s = sleeves[pos.memberIdx];
+    const mult = s.costModel.contractMultiplier || 1;
+
+    let fxExit = fxExitOverride;
+    if (fxExit == null) {
+      const fxCheck = getFxChecked(pos.memberIdx, ts);
+      if (fxCheck.rate == null) {
+        fxAffectedSet.add(s.alloc.symbol);
+        runtimeBlockedReason = fxCheck.reason || `Stale FX rate at exit for ${s.alloc.symbol}`;
+        return { closed: false, fxOk: false };
+      }
+      fxExit = fxCheck.rate;
     }
 
-    const dailyLossPct =
-      dailyStartEquity > 0 ? Math.max(0, ((dailyStartEquity - accountEquity) / dailyStartEquity) * 100) : 0;
-    const currentDdPct = peakEquity > 0 ? Math.min(100, Math.max(0, ((peakEquity - accountEquity) / peakEquity) * 100)) : 0;
+    const fill = computeLegExecutionCost({
+      referencePrice: refPrice,
+      qty,
+      action: pos.side === 'LONG' ? 'SELL' : 'BUY',
+      isMaker,
+      costModel: s.costModel,
+    });
 
-    // 3. Evaluate candidate entries at `ts` using LIVE shared portfolio equity sizing
-    const candidates = entriesByTs.get(ts);
-    if (candidates && candidates.length > 0) {
-      for (const cand of candidates) {
-        const s = sleeves[cand.memberIdx];
-        const fxCheck = getFxChecked(cand.memberIdx, ts);
-        if (fxCheck.rate == null) {
-          runtimeBlockedReason = fxCheck.reason || `Stale FX rate at entry for ${s.alloc.symbol}`;
-          runtimeBlockedSymbol = s.alloc.symbol;
-          return;
+    const grossLegQuote =
+      (pos.side === 'LONG' ? fill.execPrice - pos.entryPx : pos.entryPx - fill.execPrice) *
+      qty *
+      mult;
+    pos.realizedGrossQuote += grossLegQuote;
+    pos.totalFeesQuote += fill.totalFee;
+    pos.totalSlippageQuote += fill.slippageCost;
+    pos.remainingQty -= qty;
+    pos.weightedExitNum += fill.execPrice * qty;
+    pos.weightedExitDen += qty;
+
+    const legNetBase = (grossLegQuote - fill.totalFee) * fxExit;
+    cashBalance += legNetBase;
+    realizedPnlByMember[pos.memberIdx] += legNetBase;
+    pos.realizedBaseNetSoFar += legNetBase;
+    pos.totalFeesBase += fill.totalFee * fxExit;
+    pos.totalSlippageBase += fill.slippageCost * fxExit;
+
+    pos.partialFills.push({
+      barIdx,
+      ts,
+      price: fill.execPrice,
+      qty,
+      reason,
+      fee: fill.totalFee,
+      slippageCost: fill.slippageCost,
+      triggerPrice: extra?.triggerPrice,
+      gapAdjusted: extra?.gapAdjusted,
+      requestedQty: closeQty,
+      remainingQty: Math.max(0, pos.remainingQty),
+      isPartialFill: pos.remainingQty > 1e-10,
+    });
+
+    if (pos.remainingQty <= 1e-10) {
+      const holdMs = Math.max(0, ts - pos.entryTs);
+      const carry = computeHoldingCarryCosts({
+        notional: pos.initialNotionalQuote,
+        holdingMs: holdMs,
+        side: pos.side,
+        costModel: s.costModel,
+      });
+      const carryBase = (carry.fundingCost + carry.borrowCost) * fxExit;
+      cashBalance -= carryBase;
+      realizedPnlByMember[pos.memberIdx] += -carryBase;
+      pos.realizedBaseNetSoFar -= carryBase;
+
+      const avgExitPx = pos.weightedExitDen > 0 ? pos.weightedExitNum / pos.weightedExitDen : fill.execPrice;
+      const riskCashQuote = Math.max(1e-8, pos.initialRiskDist * pos.initialQty * mult);
+      const netQuoteEquiv = pos.realizedGrossQuote - pos.totalFeesQuote - carry.fundingCost - carry.borrowCost;
+      const initialNotionalBase = pos.initialNotionalQuote * pos.entryFxRate;
+
+      acceptedTradesByMember[pos.memberIdx].push({
+        id: pos.id,
+        strategyId: s.strategy.id,
+        symbol: s.alloc.symbol,
+        side: pos.side,
+        entryIdx: pos.entryIdx,
+        exitIdx: barIdx,
+        entryTs: pos.entryTs,
+        exitTs: ts,
+        entryPx: pos.entryPx,
+        exitPx: avgExitPx,
+        qty: pos.initialQty,
+        initialNotional: pos.initialNotionalQuote,
+        grossPnl: pos.realizedGrossQuote * fxExit,
+        netPnl: pos.realizedBaseNetSoFar,
+        netReturnPct: initialNotionalBase > 0 ? (pos.realizedBaseNetSoFar / initialNotionalBase) * 100 : 0,
+        rMultiple: netQuoteEquiv / riskCashQuote,
+        fees: pos.totalFeesBase,
+        slippageCost: pos.totalSlippageBase,
+        fundingCost: carry.fundingCost * fxExit,
+        borrowCost: carry.borrowCost * fxExit,
+        holdingBars: Math.max(1, barIdx - pos.entryIdx + 1),
+        holdingHours: holdMs / 3_600_000,
+        exitReason: reason,
+        regimeAtEntry: pos.regimeAtEntry,
+        sessionAtEntry: pos.sessionAtEntry,
+        wasPartialExit: pos.partialFills.filter((f) => f.reason === 'partial_tp').length > 0,
+        partialFills: pos.partialFills,
+        maePct: pos.maePct,
+        mfePct: pos.mfePct,
+        orderType: pos.orderType,
+      });
+      return { closed: true, fxOk: true };
+    }
+    return { closed: false, fxOk: true };
+  };
+
+  const stepTimestamp = (i: number) => {
+    if (runtimeBlockedReason) return;
+    const ts = sortedTs[i];
+    const dayKey = Math.floor(ts / 86_400_000);
+    let presentCount = 0;
+
+    const activeBarIdxByMember = new Array<number>(sleeves.length).fill(-1);
+    const activeOpenPrices = new Map<number, number>();
+    for (let m = 0; m < sleeves.length; m++) {
+      const idx = sleeves[m].prepared.barIndexByTs.get(ts) ?? -1;
+      activeBarIdxByMember[m] = idx;
+      if (idx >= 0) {
+        presentCount++;
+        const bar = sleeves[m].bars[idx];
+        lastCloseByMember[m] = bar.c;
+        activeOpenPrices.set(m, bar.o);
+      }
+    }
+
+    if (presentCount === sleeves.length) fullyCoveredTimestamps++;
+    else partialTimestamps++;
+
+    // 1. Initialize daily start equity at UTC day rollover using prior close / current open
+    if (dayKey !== currentDayKey) {
+      const rollMtm = computeLiveMtmState(ts, activeOpenPrices);
+      if (!rollMtm.ok) return;
+      currentDayKey = dayKey;
+      dailyStartEquity = Math.max(1e-6, cashBalance + rollMtm.unrealizedTotal);
+      for (let m = 0; m < sleeves.length; m++) {
+        const mBal = sleeves[m].allocatedCapital + realizedPnlByMember[m];
+        sleeveDailyStartEq[m] = Math.max(1e-6, mBal + rollMtm.memberUnrealized[m]);
+      }
+    }
+
+    // 2. Execute scheduled open exits & reversals from prior closed bar signals
+    for (let m = 0; m < sleeves.length; m++) {
+      const barIdx = activeBarIdxByMember[m];
+      const act = scheduledOpenActions[m];
+      if (barIdx < 0 || !act || act.executeAtTs !== ts) continue;
+      const s = sleeves[m];
+      const bar = s.bars[barIdx];
+
+      for (let pi = openPositions.length - 1; pi >= 0; pi--) {
+        const pos = openPositions[pi];
+        if (pos.memberIdx !== m) continue;
+        const opp = pos.side === 'LONG' ? act.sigShort : act.sigLong;
+        const ruleExit = pos.side === 'LONG' ? act.sigExitLong : act.sigExitShort;
+        if (ruleExit || (opp && (s.strategy.exits.exitOnOppositeSignal || s.strategy.exits.reverseOnOppositeSignal))) {
+          const res = reducePortfolioPosition(
+            pos,
+            pos.remainingQty,
+            bar.o,
+            barIdx,
+            ts,
+            opp && s.strategy.exits.reverseOnOppositeSignal ? 'reversal' : 'signal_exit',
+            false
+          );
+          if (!res.fxOk) return;
+          if (res.closed) openPositions.splice(pi, 1);
         }
-        const fxEntry = fxCheck.rate;
+      }
+    }
 
-        const sizingMode = s.strategy.risk.sizingMode;
-        const usesLiveEquitySizing =
-          sizingMode === 'pct_equity_risk' ||
-          sizingMode === 'stop_distance' ||
-          sizingMode === 'volatility_atr';
+    // 3. Recompute MTM equity, exposure, and risk state before evaluating new entries
+    const preEntryMtm = computeLiveMtmState(ts, activeOpenPrices);
+    if (!preEntryMtm.ok) return;
+    let accountEquity = cashBalance + preEntryMtm.unrealizedTotal;
+    let combinedNotional = preEntryMtm.combinedNotional;
+    const memberExposureNotional = preEntryMtm.memberExposureNotional;
+    const memberUnrealized = preEntryMtm.memberUnrealized;
+    const memberOpenPos = preEntryMtm.memberOpenPos;
 
-        const liveAllocatedEquity = Math.max(0, accountEquity) * (s.alloc.capitalWeightPct / weightSum);
-        const equityScale = usesLiveEquitySizing && s.allocatedCapital > 0
-          ? liveAllocatedEquity / s.allocatedCapital
-          : 1;
+    const attemptPortfolioEntry = (entryParams: {
+      memberIdx: number;
+      side: 'LONG' | 'SHORT';
+      barIdx: number;
+      refPrice: number;
+      barVolume: number;
+      isMaker: boolean;
+      stopDist: number | null;
+      atrVal: number | null;
+      orderType: SimulatedTrade['orderType'];
+      signalBarIdx: number;
+      triggerPrice?: number;
+      gapAdjusted?: boolean;
+    }): boolean => {
+      const m = entryParams.memberIdx;
+      const s = sleeves[m];
+      const prep = s.prepared;
+      const mult = s.costModel.contractMultiplier || 1;
 
-        let desiredQty = cand.trade.qty * equityScale;
-        const mult = s.costModel.contractMultiplier || 1;
-        const barVol = s.barVolByTs.get(ts) ?? 0;
+      const fxCheck = getFxChecked(m, ts);
+      if (fxCheck.rate == null) {
+        fxAffectedSet.add(s.alloc.symbol);
+        runtimeBlockedReason = fxCheck.reason || `Stale FX rate at entry for ${s.alloc.symbol}`;
+        return false;
+      }
+      const fxEntry = fxCheck.rate;
 
-        if (s.costModel.maxPositionNotional != null && s.costModel.maxPositionNotional > 0) {
-          const maxQtyNotional = s.costModel.maxPositionNotional / Math.max(1e-12, cand.trade.entryPx * mult);
-          if (desiredQty > maxQtyNotional) desiredQty = maxQtyNotional;
-        }
-        if (s.costModel.maxVolumeParticipationPct != null && s.costModel.maxVolumeParticipationPct > 0 && barVol > 0) {
-          const maxVolQty = barVol * (s.costModel.maxVolumeParticipationPct / 100);
-          if (desiredQty > maxVolQty) desiredQty = maxVolQty;
-        }
+      const dailyLossPct =
+        dailyStartEquity > 0 ? Math.max(0, ((dailyStartEquity - accountEquity) / dailyStartEquity) * 100) : 0;
+      const currentDdPct =
+        peakEquity > 0 ? Math.min(100, Math.max(0, ((peakEquity - accountEquity) / peakEquity) * 100)) : 0;
 
-        const q = quantizeLotSize(desiredQty, s.costModel.lotStepSize, s.costModel.minLotSize);
-        const liveQty = q.qty;
-        const scaledTrade = liveQty > 0 ? scaleTradeForLiveEquity(cand.trade, liveQty, s.costModel) : cand.trade;
+      const liveAllocatedEquity = Math.max(0, accountEquity) * (s.alloc.capitalWeightPct / weightSum);
+      const liveEqQuote = liveAllocatedEquity / fxEntry;
+      const sleeveRisk =
+        s.strategy.risk.sizingMode === 'fixed_cash_risk'
+          ? { ...s.strategy.risk, fixedCashRisk: s.strategy.risk.fixedCashRisk / fxEntry }
+          : s.strategy.risk;
 
-        const tradeNotional = Math.abs(scaledTrade.initialNotional * fxEntry);
-        const projectedNotional = combinedNotional + tradeNotional;
+      const sleeveDecision = evaluatePositionSizingAndRisk({
+        barIdx: entryParams.barIdx,
+        ts,
+        symbol: s.alloc.symbol,
+        side: entryParams.side,
+        entryPrice: entryParams.refPrice,
+        stopDistance: entryParams.stopDist,
+        atrValue: entryParams.atrVal,
+        barVolume: entryParams.barVolume,
+        equity: liveEqQuote,
+        peakEquity: Math.max(liveEqQuote, (sleevePeakEq[m] || s.allocatedCapital) / fxEntry),
+        dailyStartEquity: Math.max(1e-6, (sleeveDailyStartEq[m] || liveAllocatedEquity) / fxEntry),
+        currentOpenPositions: memberOpenPos[m],
+        currentPortfolioNotional: memberExposureNotional[m] / fxEntry,
+        risk: sleeveRisk,
+        costModel: s.costModel,
+      });
+
+      const sizingMode = s.strategy.risk.sizingMode;
+      const usesLiveEquitySizing =
+        sizingMode === 'pct_equity_risk' ||
+        sizingMode === 'stop_distance' ||
+        sizingMode === 'volatility_atr';
+
+      let rejectReason: string | null = null;
+      if (!sleeveDecision.approved || sleeveDecision.approvedQty <= 0) {
+        rejectReason = sleeveDecision.reason;
+      } else {
+        const tradeNotionalBase = Math.abs(entryParams.refPrice * sleeveDecision.approvedQty * mult * fxEntry);
+        const projectedNotional = combinedNotional + tradeNotionalBase;
         const safeEquity = Math.max(1e-6, accountEquity);
         const projectedExposurePct = (projectedNotional / safeEquity) * 100;
         const projectedLeverage = projectedNotional / safeEquity;
 
-        let rejectReason: string | null = null;
         if (riskCfg.maxDrawdownPct != null && currentDdPct >= riskCfg.maxDrawdownPct) {
           rejectReason = `Portfolio drawdown circuit breaker active (${currentDdPct.toFixed(2)}% >= ${riskCfg.maxDrawdownPct.toFixed(2)}%)`;
         } else if (riskCfg.maxDailyLossPct != null && dailyLossPct >= riskCfg.maxDailyLossPct) {
           rejectReason = `Portfolio daily-loss breaker active (${dailyLossPct.toFixed(2)}% >= ${riskCfg.maxDailyLossPct.toFixed(2)}%)`;
         } else if (accountEquity <= 0) {
           rejectReason = 'Portfolio equity depleted (<= 0)';
-        } else if (q.belowMin || liveQty <= 0) {
-          rejectReason = `Live equity sized qty ${desiredQty.toFixed(6)} below min lot ${s.costModel.minLotSize}`;
         } else if (openPositions.length >= riskCfg.maxConcurrentPositions) {
           rejectReason = `Max portfolio concurrent positions reached (${openPositions.length}/${riskCfg.maxConcurrentPositions})`;
         } else if (projectedLeverage > riskCfg.maxLeverage + 1e-9) {
           rejectReason = `Max portfolio leverage exceeded (${projectedLeverage.toFixed(2)}x > ${riskCfg.maxLeverage.toFixed(2)}x)`;
         } else if (projectedExposurePct > riskCfg.maxCombinedExposurePct + 1e-6) {
           rejectReason = `Max combined exposure exceeded (${projectedExposurePct.toFixed(1)}% > ${riskCfg.maxCombinedExposurePct.toFixed(1)}%)`;
-        }
+        } else {
+          const fill = computeLegExecutionCost({
+            referencePrice: entryParams.refPrice,
+            qty: sleeveDecision.approvedQty,
+            action: entryParams.side === 'LONG' ? 'BUY' : 'SELL',
+            isMaker: entryParams.isMaker,
+            costModel: s.costModel,
+          });
+          const entryFeeBase = fill.totalFee * fxEntry;
+          cashBalance -= entryFeeBase;
+          realizedPnlByMember[m] -= entryFeeBase;
+          accountEquity -= entryFeeBase;
 
-        if (rejectReason) {
-          portfolioRejectedCount++;
-          rejectedCountByMember[cand.memberIdx]++;
+          const stopPx =
+            entryParams.stopDist != null && entryParams.stopDist > 0
+              ? roundToTick(
+                  entryParams.side === 'LONG'
+                    ? fill.execPrice - entryParams.stopDist
+                    : fill.execPrice + entryParams.stopDist,
+                  s.costModel.tickSize
+                )
+              : null;
+          const targetPx = computeSleeveTargetPx(
+            s.strategy,
+            prep.tpVal,
+            s.costModel.tickSize,
+            entryParams.side,
+            fill.execPrice,
+            entryParams.stopDist,
+            entryParams.atrVal
+          );
+          const riskDist =
+            entryParams.stopDist != null && entryParams.stopDist > 0
+              ? entryParams.stopDist
+              : fill.execPrice * 0.02;
+          const initialNotionalQuote = fill.execPrice * sleeveDecision.approvedQty * mult;
+          const execNotionalBase = initialNotionalQuote * fxEntry;
+
+          if (usesLiveEquitySizing) liveSizedCountByMember[m]++;
+          openPositions.push({
+            id: nextPositionId++,
+            memberIdx: m,
+            side: entryParams.side,
+            entryIdx: entryParams.barIdx,
+            entryTs: ts,
+            entryPx: fill.execPrice,
+            initialQty: sleeveDecision.approvedQty,
+            remainingQty: sleeveDecision.approvedQty,
+            initialNotionalQuote,
+            stopPx,
+            targetPx,
+            initialRiskDist: riskDist,
+            trailAnchor: fill.execPrice,
+            breakEvenMoved: false,
+            firedPartials: new Set(),
+            realizedGrossQuote: 0,
+            totalFeesQuote: fill.totalFee,
+            totalSlippageQuote: fill.slippageCost,
+            realizedBaseNetSoFar: -entryFeeBase,
+            totalFeesBase: entryFeeBase,
+            totalSlippageBase: fill.slippageCost * fxEntry,
+            maePct: 0,
+            mfePct: 0,
+            partialFills: [
+              {
+                barIdx: entryParams.barIdx,
+                ts,
+                price: fill.execPrice,
+                qty: sleeveDecision.approvedQty,
+                reason: 'entry',
+                fee: fill.totalFee,
+                slippageCost: fill.slippageCost,
+                triggerPrice: entryParams.triggerPrice,
+                gapAdjusted: entryParams.gapAdjusted,
+                requestedQty: sleeveDecision.requestedQty,
+                availableQty: sleeveDecision.availableQty,
+                remainingQty: sleeveDecision.remainingQty,
+                unfilledQty: sleeveDecision.unfilledQty,
+                cancelledQty: sleeveDecision.cancelledQty,
+                isPartialFill: sleeveDecision.isPartialFill,
+              },
+            ],
+            regimeAtEntry: prep.seriesCtx.regimes[Math.max(0, entryParams.signalBarIdx)] || 'ranging',
+            sessionAtEntry: classifySessionUtc(ts),
+            orderType: entryParams.orderType,
+            weightedExitNum: 0,
+            weightedExitDen: 0,
+            entryFxRate: fxEntry,
+          });
+
+          combinedNotional += execNotionalBase;
+          memberExposureNotional[m] += execNotionalBase;
+          memberOpenPos[m]++;
           portfolioRiskDecisions.push({
             barIdx: i,
             ts,
             symbol: s.alloc.symbol,
-            side: cand.trade.side,
-            approved: false,
-            reason: rejectReason,
-            requestedQty: desiredQty,
-            approvedQty: 0,
+            side: entryParams.side,
+            approved: true,
+            reason: `Approved (live eq $${liveAllocatedEquity.toFixed(0)}, port exp ${projectedExposurePct.toFixed(1)}%, lev ${projectedLeverage.toFixed(2)}x)`,
+            requestedQty: sleeveDecision.requestedQty,
+            approvedQty: sleeveDecision.approvedQty,
+            availableQty: sleeveDecision.availableQty,
+            filledQty: sleeveDecision.filledQty,
+            remainingQty: sleeveDecision.remainingQty,
+            unfilledQty: sleeveDecision.unfilledQty,
+            cancelledQty: sleeveDecision.cancelledQty,
+            isPartialFill: sleeveDecision.isPartialFill,
+            partialFillNote: sleeveDecision.partialFillNote,
             equityAtCheck: accountEquity,
           });
-          continue;
+          return true;
         }
+      }
 
-        if (usesLiveEquitySizing) liveSizedCountByMember[cand.memberIdx]++;
-        openPositions.push({
-          memberIdx: cand.memberIdx,
-          trade: scaledTrade,
-          notionalInBase: tradeNotional,
-          entryFxRate: fxEntry,
-          entryClosePx: lastCloseByMember[cand.memberIdx] || scaledTrade.entryPx,
-        });
-        combinedNotional += tradeNotional;
-        memberExposureNotional[cand.memberIdx] += tradeNotional;
-        memberOpenPos[cand.memberIdx]++;
+      if (rejectReason) {
+        portfolioRejectedCount++;
+        rejectedCountByMember[m]++;
         portfolioRiskDecisions.push({
           barIdx: i,
           ts,
           symbol: s.alloc.symbol,
-          side: scaledTrade.side,
-          approved: true,
-          reason: `Approved (live eq $${liveAllocatedEquity.toFixed(0)}, port exp ${projectedExposurePct.toFixed(1)}%, lev ${projectedLeverage.toFixed(2)}x)`,
-          requestedQty: desiredQty,
-          approvedQty: liveQty,
+          side: entryParams.side,
+          approved: false,
+          reason: rejectReason,
+          requestedQty: sleeveDecision.requestedQty,
+          approvedQty: 0,
           equityAtCheck: accountEquity,
         });
       }
+      return false;
+    };
+
+    const tryTriggerPendingOrder = (
+      m: number,
+      po: SleevePendingOrder,
+      barIdx: number,
+      bar: Bar
+    ): 'triggered' | 'expired' | 'pending' => {
+      if (barIdx > po.expiresAtIdx) return 'expired';
+      const triggered =
+        po.orderType === 'limit'
+          ? po.side === 'LONG'
+            ? bar.l <= po.triggerPrice
+            : bar.h >= po.triggerPrice
+          : po.side === 'LONG'
+            ? bar.h >= po.triggerPrice
+            : bar.l <= po.triggerPrice;
+      if (!triggered) return 'pending';
+
+      const s = sleeves[m];
+      const gapFillPolicy = s.prepared.gapFillPolicy;
+      let fillRef = po.triggerPrice;
+      let gapAdjusted = false;
+      if (gapFillPolicy === 'realistic_gap_open') {
+        if (po.orderType === 'stop') {
+          if (po.side === 'LONG' && bar.o > po.triggerPrice) {
+            fillRef = bar.o;
+            gapAdjusted = true;
+          } else if (po.side === 'SHORT' && bar.o < po.triggerPrice) {
+            fillRef = bar.o;
+            gapAdjusted = true;
+          }
+        } else if (po.orderType === 'limit') {
+          if (po.side === 'LONG' && bar.o < po.triggerPrice) {
+            fillRef = bar.o;
+            gapAdjusted = true;
+          } else if (po.side === 'SHORT' && bar.o > po.triggerPrice) {
+            fillRef = bar.o;
+            gapAdjusted = true;
+          }
+        }
+      }
+
+      const memberPositions = openPositions.filter((p) => p.memberIdx === m);
+      const sameSideCount = memberPositions.filter((p) => p.side === po.side).length;
+      const canEnter =
+        memberPositions.length < Math.max(1, s.strategy.risk.maxConcurrentPositions) &&
+        (sameSideCount === 0 || s.strategy.risk.allowPyramiding);
+
+      if (canEnter) {
+        attemptPortfolioEntry({
+          memberIdx: m,
+          side: po.side,
+          barIdx,
+          refPrice: fillRef,
+          barVolume: bar.v,
+          isMaker: po.orderType === 'limit' && !gapAdjusted,
+          stopDist: po.stopDist,
+          atrVal: po.atrVal,
+          orderType: po.orderType,
+          signalBarIdx: po.placedAtIdx,
+          triggerPrice: po.triggerPrice,
+          gapAdjusted,
+        });
+      }
+      return 'triggered';
+    };
+
+    // 3b. Evaluate pending limit/stop orders & scheduled market entries in deterministic sleeve order
+    for (let m = 0; m < sleeves.length; m++) {
+      const barIdx = activeBarIdxByMember[m];
+      if (barIdx < 0) continue;
+      const s = sleeves[m];
+      const bar = s.bars[barIdx];
+
+      const pending = pendingOrdersByMember[m];
+      for (let oi = pending.length - 1; oi >= 0; oi--) {
+        const res = tryTriggerPendingOrder(m, pending[oi], barIdx, bar);
+        if (runtimeBlockedReason) return;
+        if (res === 'expired' || res === 'triggered') {
+          pending.splice(oi, 1);
+        }
+      }
+
+      const act = scheduledOpenActions[m];
+      if (act && act.executeAtTs === ts) {
+        scheduledOpenActions[m] = null;
+        const sessOk = isSessionAllowed(bar.t, s.strategy.sessionFilter);
+        const regimeOk =
+          !s.strategy.regimeFilter.enabled ||
+          s.strategy.regimeFilter.allowedRegimes.includes(s.prepared.seriesCtx.regimes[act.signalBarIdx]);
+
+        if (sessOk && regimeOk && act.sigLong !== act.sigShort) {
+          const side: 'LONG' | 'SHORT' = act.sigLong ? 'LONG' : 'SHORT';
+          const memberPositions = openPositions.filter((p) => p.memberIdx === m);
+          const sameSideCount = memberPositions.filter((p) => p.side === side).length;
+          const canEnter =
+            memberPositions.length < Math.max(1, s.strategy.risk.maxConcurrentPositions) &&
+            (sameSideCount === 0 || s.strategy.risk.allowPyramiding);
+
+          if (canEnter) {
+            if (s.strategy.orders.entryOrderType === 'market') {
+              const stopDist = computeSleeveStopDist(s.strategy, s.prepared.stopVal, bar.o, act.atrVal);
+              attemptPortfolioEntry({
+                memberIdx: m,
+                side,
+                barIdx,
+                refPrice: bar.o,
+                barVolume: bar.v,
+                isMaker: false,
+                stopDist,
+                atrVal: act.atrVal,
+                orderType: 'market',
+                signalBarIdx: act.signalBarIdx,
+              });
+              if (runtimeBlockedReason) return;
+            } else {
+              const offFrac = (s.strategy.orders.entryOffsetBps || 0) / 10_000;
+              const trigPx =
+                s.strategy.orders.entryOrderType === 'limit'
+                  ? side === 'LONG'
+                    ? act.signalClose * (1 - offFrac)
+                    : act.signalClose * (1 + offFrac)
+                  : side === 'LONG'
+                    ? act.signalClose * (1 + offFrac)
+                    : act.signalClose * (1 - offFrac);
+              const roundedTrig = roundToTick(Math.max(1e-12, trigPx), s.costModel.tickSize);
+              const newPo: SleevePendingOrder = {
+                side,
+                orderType: s.strategy.orders.entryOrderType,
+                triggerPrice: roundedTrig,
+                placedAtIdx: act.signalBarIdx,
+                expiresAtIdx: act.signalBarIdx + Math.max(1, s.strategy.orders.orderExpiryBars || 3),
+                stopDist: computeSleeveStopDist(s.strategy, s.prepared.stopVal, roundedTrig, act.atrVal),
+                atrVal: act.atrVal,
+              };
+              const immediate = tryTriggerPendingOrder(m, newPo, barIdx, bar);
+              if (runtimeBlockedReason) return;
+              if (immediate === 'pending') {
+                pending.push(newPo);
+              }
+            }
+          }
+        }
+      }
     }
 
-    accountEquity = cashBalance + unrealizedTotal;
+    // 4. Manage open positions intrabar ONLY for sleeves observing a closed bar at `ts`
+    for (let pi = openPositions.length - 1; pi >= 0; pi--) {
+      const pos = openPositions[pi];
+      const m = pos.memberIdx;
+      const barIdx = activeBarIdxByMember[m];
+      if (barIdx < 0) continue;
+
+      const s = sleeves[m];
+      const bar = s.bars[barIdx];
+      const gapFillPolicy = s.prepared.gapFillPolicy;
+      const curAtr = getAtrVal(s.prepared.atrSeries, barIdx);
+
+      const favMove =
+        pos.side === 'LONG'
+          ? (bar.h - pos.entryPx) / pos.entryPx
+          : (pos.entryPx - bar.l) / pos.entryPx;
+      const advMove =
+        pos.side === 'LONG'
+          ? (pos.entryPx - bar.l) / pos.entryPx
+          : (bar.h - pos.entryPx) / pos.entryPx;
+      if (favMove * 100 > pos.mfePct) pos.mfePct = favMove * 100;
+      if (advMove * 100 > pos.maePct) pos.maePct = advMove * 100;
+
+      const hit = checkBarHit(bar, pos.side, pos.stopPx, pos.targetPx, intrabarPolicy);
+      if (hit === 'stop_loss' && pos.stopPx != null) {
+        const reason: PartialFillEvent['reason'] = pos.breakEvenMoved
+          ? 'break_even'
+          : s.strategy.exits.trailingStopType !== 'none'
+            ? 'trailing_stop'
+            : 'stop_loss';
+        let stopFillRef = pos.stopPx;
+        let stopGap = false;
+        if (gapFillPolicy === 'realistic_gap_open') {
+          if (pos.side === 'LONG' && bar.o < pos.stopPx) {
+            stopFillRef = bar.o;
+            stopGap = true;
+          } else if (pos.side === 'SHORT' && bar.o > pos.stopPx) {
+            stopFillRef = bar.o;
+            stopGap = true;
+          }
+        }
+        const res = reducePortfolioPosition(pos, pos.remainingQty, stopFillRef, barIdx, ts, reason, false, undefined, {
+          triggerPrice: pos.stopPx,
+          gapAdjusted: stopGap,
+        });
+        if (!res.fxOk) return;
+        openPositions.splice(pi, 1);
+        continue;
+      }
+
+      if (s.strategy.exits.partialExits.length > 0 && pos.remainingQty > 0) {
+        let closedFull = false;
+        for (const pe of s.strategy.exits.partialExits) {
+          if (pos.firedPartials.has(pe.id)) continue;
+          const targetPx =
+            pe.triggerType === 'rr'
+              ? pos.side === 'LONG'
+                ? pos.entryPx + pos.initialRiskDist * pe.triggerValue
+                : pos.entryPx - pos.initialRiskDist * pe.triggerValue
+              : pos.side === 'LONG'
+                ? pos.entryPx * (1 + pe.triggerValue / 100)
+                : pos.entryPx * (1 - pe.triggerValue / 100);
+          const touched = pos.side === 'LONG' ? bar.h >= targetPx : bar.l <= targetPx;
+          if (touched) {
+            pos.firedPartials.add(pe.id);
+            let tpRef = targetPx;
+            let tpGap = false;
+            if (gapFillPolicy === 'realistic_gap_open') {
+              if (pos.side === 'LONG' && bar.o > targetPx) {
+                tpRef = bar.o;
+                tpGap = true;
+              } else if (pos.side === 'SHORT' && bar.o < targetPx) {
+                tpRef = bar.o;
+                tpGap = true;
+              }
+            }
+            const qtyToClose = pos.initialQty * (Math.max(1, Math.min(100, pe.closePct)) / 100);
+            const res = reducePortfolioPosition(pos, qtyToClose, tpRef, barIdx, ts, 'partial_tp', !tpGap, undefined, {
+              triggerPrice: targetPx,
+              gapAdjusted: tpGap,
+            });
+            if (!res.fxOk) return;
+            if (res.closed) {
+              closedFull = true;
+              break;
+            }
+          }
+        }
+        if (closedFull) {
+          openPositions.splice(pi, 1);
+          continue;
+        }
+      }
+
+      if (hit === 'take_profit' && pos.targetPx != null) {
+        let tpFillRef = pos.targetPx;
+        let tpGap = false;
+        if (gapFillPolicy === 'realistic_gap_open') {
+          if (pos.side === 'LONG' && bar.o > pos.targetPx) {
+            tpFillRef = bar.o;
+            tpGap = true;
+          } else if (pos.side === 'SHORT' && bar.o < pos.targetPx) {
+            tpFillRef = bar.o;
+            tpGap = true;
+          }
+        }
+        const res = reducePortfolioPosition(pos, pos.remainingQty, tpFillRef, barIdx, ts, 'take_profit', !tpGap, undefined, {
+          triggerPrice: pos.targetPx,
+          gapAdjusted: tpGap,
+        });
+        if (!res.fxOk) return;
+        openPositions.splice(pi, 1);
+        continue;
+      }
+
+      if (s.strategy.exits.maxHoldBars != null && s.strategy.exits.maxHoldBars > 0) {
+        const held = barIdx - pos.entryIdx + 1;
+        if (held >= s.strategy.exits.maxHoldBars) {
+          const res = reducePortfolioPosition(pos, pos.remainingQty, bar.c, barIdx, ts, 'time_stop', false);
+          if (!res.fxOk) return;
+          openPositions.splice(pi, 1);
+          continue;
+        }
+      }
+
+      if (s.strategy.exits.breakEvenEnabled && !pos.breakEvenMoved && pos.initialRiskDist > 0) {
+        const curR =
+          pos.side === 'LONG'
+            ? (bar.h - pos.entryPx) / pos.initialRiskDist
+            : (pos.entryPx - bar.l) / pos.initialRiskDist;
+        if (curR >= s.strategy.exits.breakEvenTriggerR) {
+          const off = pos.entryPx * (s.strategy.exits.breakEvenOffsetBps / 10_000);
+          const bePx = pos.side === 'LONG' ? pos.entryPx + off : pos.entryPx - off;
+          if (pos.side === 'LONG' && (pos.stopPx == null || bePx > pos.stopPx)) {
+            pos.stopPx = roundToTick(bePx, s.costModel.tickSize);
+            pos.breakEvenMoved = true;
+          } else if (pos.side === 'SHORT' && (pos.stopPx == null || bePx < pos.stopPx)) {
+            pos.stopPx = roundToTick(bePx, s.costModel.tickSize);
+            pos.breakEvenMoved = true;
+          }
+        }
+      }
+
+      if (s.strategy.exits.trailingStopType !== 'none' && s.strategy.exits.trailingStopValue > 0) {
+        const trailDist =
+          s.strategy.exits.trailingStopType === 'fixed_pct'
+            ? bar.c * (s.strategy.exits.trailingStopValue / 100)
+            : curAtr != null
+              ? curAtr * s.strategy.exits.trailingStopValue
+              : null;
+        if (trailDist != null && trailDist > 0) {
+          if (pos.side === 'LONG') {
+            pos.trailAnchor = Math.max(pos.trailAnchor, bar.h);
+            const candidate = roundToTick(pos.trailAnchor - trailDist, s.costModel.tickSize);
+            if (pos.stopPx == null || candidate > pos.stopPx) pos.stopPx = candidate;
+          } else {
+            pos.trailAnchor = Math.min(pos.trailAnchor, bar.l);
+            const candidate = roundToTick(pos.trailAnchor + trailDist, s.costModel.tickSize);
+            if (pos.stopPx == null || candidate < pos.stopPx) pos.stopPx = candidate;
+          }
+        }
+      }
+    }
+
+    // 5. Evaluate causal closed-bar signals on each active sleeve -> schedule for its next bar open
+    for (let m = 0; m < sleeves.length; m++) {
+      const barIdx = activeBarIdxByMember[m];
+      if (barIdx < 0) continue;
+      const prep = sleeves[m].prepared;
+      if (barIdx + 1 >= prep.closedBars.length) continue;
+      const nextBar = prep.closedBars[barIdx + 1];
+      const sigLong = prep.allowLong && prep.entryLong.evaluate(barIdx);
+      const sigShort = prep.allowShort && prep.entryShort.evaluate(barIdx);
+      const sigExitLong = prep.exitLong.evaluate(barIdx);
+      const sigExitShort = prep.exitShort.evaluate(barIdx);
+
+      scheduledOpenActions[m] = {
+        executeAtTs: nextBar.t,
+        executeBarIdx: barIdx + 1,
+        signalBarIdx: barIdx,
+        signalClose: prep.closedBars[barIdx].c,
+        atrVal: getAtrVal(prep.atrSeries, barIdx),
+        sigLong,
+        sigShort,
+        sigExitLong,
+        sigExitShort,
+      };
+    }
+
+    // 6. End-of-timestamp mark-to-market using closing prices (never fabricating OHLC)
+    const endMtm = computeLiveMtmState(ts);
+    if (!endMtm.ok) return;
+
+    accountEquity = cashBalance + endMtm.unrealizedTotal;
     if (accountEquity > peakEquity) peakEquity = accountEquity;
     const ddPct = peakEquity > 0 ? Math.min(100, Math.max(0, ((peakEquity - accountEquity) / peakEquity) * 100)) : 0;
     if (ddPct > maxDdPct) maxDdPct = ddPct;
 
-    const effLev = accountEquity > 0 ? combinedNotional / accountEquity : 0;
+    const effLev = accountEquity > 0 ? endMtm.combinedNotional / accountEquity : 0;
     const expPct = effLev * 100;
     if (effLev > peakLeverageUsed) peakLeverageUsed = effLev;
     const marginUtil = riskCfg.maxLeverage > 0 ? (effLev / riskCfg.maxLeverage) * 100 : 0;
@@ -719,10 +1370,10 @@ function createPortfolioEngine(params: {
 
     for (let m = 0; m < sleeves.length; m++) {
       const mBal = sleeves[m].allocatedCapital + realizedPnlByMember[m];
-      const mEq = mBal + memberUnrealized[m];
+      const mEq = mBal + endMtm.memberUnrealized[m];
       if (mEq > sleevePeakEq[m]) sleevePeakEq[m] = mEq;
       const mDd = sleevePeakEq[m] > 0 ? Math.min(100, Math.max(0, ((sleevePeakEq[m] - mEq) / sleevePeakEq[m]) * 100)) : 0;
-      const mExp = mEq > 0 ? (memberExposureNotional[m] / mEq) * 100 : 0;
+      const mExp = mEq > 0 ? (endMtm.memberExposureNotional[m] / mEq) * 100 : 0;
       sleeveCurvePoints[m].push({
         barIdx: sleeveCurvePoints[m].length,
         ts,
@@ -730,14 +1381,14 @@ function createPortfolioEngine(params: {
         balance: mBal,
         drawdownPct: mDd,
         exposurePct: mExp,
-        openPositions: memberOpenPos[m],
+        openPositions: endMtm.memberOpenPos[m],
       });
     }
   };
 
   const finalize = (processedTs: number, cancelled: boolean): PortfolioReport => {
     if (runtimeBlockedReason) {
-      const affected = runtimeBlockedSymbol ? [runtimeBlockedSymbol] : [];
+      const affected = Array.from(fxAffectedSet);
       const blocked = [runtimeBlockedReason];
       currencyWarnings.push(runtimeBlockedReason);
       const helper = finalizeSharedAccountSimulation({
@@ -754,27 +1405,57 @@ function createPortfolioEngine(params: {
       return helper.buildBlockedReport(blocked, affected, sortedTs.slice(0, processedTs), fullyCoveredTimestamps, partialTimestamps);
     }
 
-    // Close open positions on last processed timestamp
+    // Close any remaining open positions on last processed timestamp with STRICT causal FX validation
     if (openPositions.length > 0 && processedTs > 0) {
       const finalTs = sortedTs[processedTs - 1];
+      const finalFxByPosId = new Map<number, number>();
+      const finalizeBlockedReasons: string[] = [];
+
       for (const pos of openPositions) {
-        const px = lastCloseByMember[pos.memberIdx] || pos.trade.entryPx;
-        const mult = sleeves[pos.memberIdx].costModel.contractMultiplier || 1;
-        const dir = pos.trade.side === 'LONG' ? 1 : -1;
         const fxCheck = getFxChecked(pos.memberIdx, finalTs);
-        const fxExit = fxCheck.rate ?? pos.entryFxRate;
-        const realizedBasePnl = ((px - pos.trade.entryPx) * pos.trade.qty * mult * dir - pos.trade.fees) * fxExit;
-        cashBalance += realizedBasePnl;
-        realizedPnlByMember[pos.memberIdx] += realizedBasePnl;
-        acceptedTradesByMember[pos.memberIdx].push({
-          ...pos.trade,
-          exitTs: finalTs,
-          exitPx: px,
-          exitReason: 'end_of_test',
-          netPnl: realizedBasePnl,
-        });
+        if (fxCheck.rate == null) {
+          const sym = sleeves[pos.memberIdx].alloc.symbol;
+          fxAffectedSet.add(sym);
+          finalizeBlockedReasons.push(
+            fxCheck.reason || `Missing or stale causal FX rate at final close for ${sym}.`
+          );
+        } else {
+          finalFxByPosId.set(pos.id, fxCheck.rate);
+        }
       }
-      openPositions.length = 0;
+
+      if (finalizeBlockedReasons.length > 0) {
+        const uniqReasons = Array.from(new Set(finalizeBlockedReasons));
+        currencyWarnings.push(...uniqReasons);
+        const helper = finalizeSharedAccountSimulation({
+          sleeves,
+          weightSum,
+          startingCapital,
+          intrabarPolicy,
+          riskCfg,
+          fxNotes,
+          currencyWarnings,
+          limitations,
+          cancelled,
+        });
+        return helper.buildBlockedReport(
+          uniqReasons,
+          Array.from(fxAffectedSet),
+          sortedTs.slice(0, processedTs),
+          fullyCoveredTimestamps,
+          partialTimestamps
+        );
+      }
+
+      for (let pi = openPositions.length - 1; pi >= 0; pi--) {
+        const pos = openPositions[pi];
+        const px = lastCloseByMember[pos.memberIdx] || pos.entryPx;
+        const barIdx = Math.max(0, (sleeves[pos.memberIdx].prepared.barIndexByTs.get(finalTs) ?? sleeves[pos.memberIdx].bars.length - 1));
+        const fxFinal = finalFxByPosId.get(pos.id)!;
+        reducePortfolioPosition(pos, pos.remainingQty, px, barIdx, finalTs, 'end_of_test', false, fxFinal);
+        openPositions.splice(pi, 1);
+      }
+
       if (combinedCurve.length > 0) {
         const last = combinedCurve[combinedCurve.length - 1];
         last.equity = cashBalance;
@@ -783,6 +1464,17 @@ function createPortfolioEngine(params: {
         last.exposurePct = 0;
         if (cashBalance > peakEquity) peakEquity = cashBalance;
         last.drawdownPct = peakEquity > 0 ? Math.min(100, Math.max(0, ((peakEquity - cashBalance) / peakEquity) * 100)) : 0;
+      }
+      for (let m = 0; m < sleeves.length; m++) {
+        const pts = sleeveCurvePoints[m];
+        if (pts.length > 0) {
+          const last = pts[pts.length - 1];
+          const mBal = sleeves[m].allocatedCapital + realizedPnlByMember[m];
+          last.equity = mBal;
+          last.balance = mBal;
+          last.openPositions = 0;
+          last.exposurePct = 0;
+        }
       }
     }
 
@@ -794,11 +1486,14 @@ function createPortfolioEngine(params: {
         equityCurve: sleeveCurvePoints[m],
         riskDecisions: portfolioRiskDecisions.filter((d) => d.symbol === s.alloc.symbol),
         intrabarPolicy,
+        costModelSnapshot: s.costModel,
+        riskConfigSnapshot: s.strategy.risk,
         datasetInfo: s.standaloneReport.datasetInfo,
         limitations: [
           ...s.standaloneReport.limitations,
-          `Portfolio-constrained sleeve: ${rejectedCountByMember[m]} candidate trade(s) blocked by shared-account risk limits.`,
+          `Portfolio-constrained sleeve: ${rejectedCountByMember[m]} candidate trade(s) blocked by shared-account or live sizing limits.`,
         ],
+        cancelled,
       });
       const contribPnl = realizedPnlByMember[m];
       return {
@@ -952,8 +1647,8 @@ export function runPortfolioBacktest(params: {
   const weightSum = active.reduce((s, a) => s + a.capitalWeightPct, 0);
 
   const limitations: string[] = [
-    'Shared-account chronological portfolio simulation evaluates sleeve candidate signals on observed closed-bar timestamps, sizes equity-based entries off live shared portfolio equity, and enforces combined exposure, leverage, position-count, daily-loss, and drawdown limits.',
-    'Missing timestamps and missing cross-currency FX rates are NEVER fabricated.',
+    'Shared-account chronological portfolio simulation evaluates sleeve strategy signals, pending orders, and intrabar exits directly against live open positions on observed closed-bar timestamps, dynamically sizes positions off live portfolio equity, and enforces combined exposure, leverage, position-count, daily-loss, and drawdown limits.',
+    'Missing timestamps and missing/stale cross-currency FX rates are NEVER fabricated or fallen back to stale entry rates.',
   ];
   const currencyWarnings: string[] = [];
   const fxNotes: string[] = [];
@@ -985,7 +1680,13 @@ export function runPortfolioBacktest(params: {
     const allocatedCap = params.startingCapital * (alloc.capitalWeightPct / weightSum);
     const costModel =
       params.costModelOverrides?.[alloc.id] || getDefaultCostModelForMarket(alloc.marketType, alloc.symbol);
-    const standaloneReport = runUniversalBacktest(closedBars, strat, {
+    if (alloc.marketType === 'coinm') {
+      limitations.push(
+        `Sleeve ${alloc.symbol} (COIN-M) uses linear quote-P&L approximation (inverse contract convexity is not modeled).`
+      );
+    }
+
+    const sleeveConfig = {
       startingCapital: allocatedCap,
       intrabarPolicy: params.intrabarPolicy,
       costModel,
@@ -993,13 +1694,13 @@ export function runPortfolioBacktest(params: {
       timeframe: alloc.timeframe,
       strategyId: strat.id,
       strategyName: strat.name,
-    });
+    };
+    const standaloneReport = runUniversalBacktest(closedBars, strat, sleeveConfig);
+    const prepared = prepareStrategySleeveContext(closedBars, strat, sleeveConfig);
 
     const barCloseByTs = new Map<number, number>();
-    const barVolByTs = new Map<number, number>();
     for (const b of closedBars) {
       barCloseByTs.set(b.t, b.c);
-      barVolByTs.set(b.t, b.v);
     }
     const standaloneCurveByTs = new Map<number, EquityPoint>();
     for (const pt of standaloneReport.equityCurve) standaloneCurveByTs.set(pt.ts, pt);
@@ -1013,7 +1714,7 @@ export function runPortfolioBacktest(params: {
       strategy: strat,
       bars: closedBars,
       barCloseByTs,
-      barVolByTs,
+      prepared,
       quoteAsset: fxMeta.quote,
       allocatedCapital: allocatedCap,
       costModel,
@@ -1073,8 +1774,8 @@ export async function runPortfolioBacktestAsync(
   const weightSum = active.reduce((s, a) => s + a.capitalWeightPct, 0);
 
   const limitations: string[] = [
-    'Shared-account chronological portfolio simulation evaluates sleeve candidate signals on observed closed-bar timestamps, sizes equity-based entries off live shared portfolio equity, and enforces combined exposure, leverage, position-count, daily-loss, and drawdown limits.',
-    'Missing timestamps and missing cross-currency FX rates are NEVER fabricated.',
+    'Shared-account chronological portfolio simulation evaluates sleeve strategy signals, pending orders, and intrabar exits directly against live open positions on observed closed-bar timestamps, dynamically sizes positions off live portfolio equity, and enforces combined exposure, leverage, position-count, daily-loss, and drawdown limits.',
+    'Missing timestamps and missing/stale cross-currency FX rates are NEVER fabricated or fallen back to stale entry rates.',
   ];
   const currencyWarnings: string[] = [];
   const fxNotes: string[] = [];
@@ -1119,18 +1820,24 @@ export async function runPortfolioBacktestAsync(
     const allocatedCap = params.startingCapital * (alloc.capitalWeightPct / weightSum);
     const costModel =
       params.costModelOverrides?.[alloc.id] || getDefaultCostModelForMarket(alloc.marketType, alloc.symbol);
+    if (alloc.marketType === 'coinm') {
+      limitations.push(
+        `Sleeve ${alloc.symbol} (COIN-M) uses linear quote-P&L approximation (inverse contract convexity is not modeled).`
+      );
+    }
+    const sleeveConfig = {
+      startingCapital: allocatedCap,
+      intrabarPolicy: params.intrabarPolicy,
+      costModel,
+      symbol: alloc.symbol,
+      timeframe: alloc.timeframe,
+      strategyId: strat.id,
+      strategyName: strat.name,
+    };
     const standaloneReport = await runUniversalBacktestAsync(
       closedBars,
       strat,
-      {
-        startingCapital: allocatedCap,
-        intrabarPolicy: params.intrabarPolicy,
-        costModel,
-        symbol: alloc.symbol,
-        timeframe: alloc.timeframe,
-        strategyId: strat.id,
-        strategyName: strat.name,
-      },
+      sleeveConfig,
       undefined,
       { shouldCancel: hooks?.shouldCancel }
     );
@@ -1140,11 +1847,10 @@ export async function runPortfolioBacktestAsync(
       break;
     }
 
+    const prepared = prepareStrategySleeveContext(closedBars, strat, sleeveConfig);
     const barCloseByTs = new Map<number, number>();
-    const barVolByTs = new Map<number, number>();
     for (const b of closedBars) {
       barCloseByTs.set(b.t, b.c);
-      barVolByTs.set(b.t, b.v);
     }
     const standaloneCurveByTs = new Map<number, EquityPoint>();
     for (const pt of standaloneReport.equityCurve) standaloneCurveByTs.set(pt.ts, pt);
@@ -1158,7 +1864,7 @@ export async function runPortfolioBacktestAsync(
       strategy: strat,
       bars: closedBars,
       barCloseByTs,
-      barVolByTs,
+      prepared,
       quoteAsset: fxMeta.quote,
       allocatedCapital: allocatedCap,
       costModel,
@@ -1196,7 +1902,7 @@ export async function runPortfolioBacktestAsync(
 
   let processedTs = 0;
   for (let i = 0; i < engine.sortedTs.length; i++) {
-    if (i % 180 === 0) {
+    if (i % 120 === 0) {
       await yieldNow();
       if (hooks?.shouldCancel?.()) {
         cancelled = true;

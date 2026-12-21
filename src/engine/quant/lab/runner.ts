@@ -38,7 +38,7 @@ export interface JobStatusCallback {
   (status: ResearchJobStatus): void;
 }
 
-const CANCEL_GRACE_MS = 1500;
+const CANCEL_GRACE_MS = 8000;
 
 class QuantJobRunner {
   private worker: Worker | null = null;
@@ -92,7 +92,7 @@ class QuantJobRunner {
       } catch {
         // ignore postMessage errors during shutdown
       }
-      // Grace timer: if worker is blocked inside a single synchronous backtest, terminate cleanly
+      // Grace timer: allow cooperative async loops time to unwind and return partial results
       this.clearCancelTimer();
       const targetJobId = this.activeJobId;
       this.cancelTimer = setTimeout(() => {
@@ -169,7 +169,7 @@ class QuantJobRunner {
         };
         const onMsg = (ev: MessageEvent<WorkerJobResponse>) => {
           const d = ev.data;
-          if (!d || d.jobId !== jobId || settled) return;
+          if (!d || d.jobId !== jobId || this.activeJobId !== jobId || settled) return;
           if (d.type === 'status') {
             this.setStatus(d.status, onStatus);
           } else if (d.type === 'progress') {

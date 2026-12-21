@@ -12,7 +12,6 @@ import type {
   Bar,
   DataProvenanceKind,
   LiveOrderBookState,
-  MarketDataProviderId,
   NormalizedTrade,
   SymbolMetadata,
   Ticker24h,
@@ -32,7 +31,7 @@ import {
 import { marketTypeToProviderId, resolveProvenanceKind } from '../providers';
 import { evaluateCvdWindow } from '../quant/agents';
 import { TF_MS } from '../timeframes';
-import type { DataStatusKind, ScannerMetrics } from './types';
+import type { DataStatusKind, ScannerMetrics, ScannerProviderId } from './types';
 
 function classifySessionUtcSimple(tsMs: number): string {
   const h = new Date(tsMs).getUTCHours();
@@ -189,13 +188,47 @@ export interface ComputeMetricsInput {
   lookbackBars: number;
   nowMs?: number;
   isLiveFeed: boolean;
-  providerId?: MarketDataProviderId;
+  providerId?: ScannerProviderId;
   provenance?: DataProvenanceKind;
   isUnresolved?: boolean;
+  tickersUpdatedAtMs?: number | null;
+  wsConnected?: boolean;
+}
+
+export function computeDataQualityScore(params: {
+  dataStatus: DataStatusKind;
+  barCount: number;
+  missingBarCount: number;
+  cvdVerified: boolean;
+  isResampled: boolean;
+}): number {
+  const { dataStatus, barCount, missingBarCount, cvdVerified, isResampled } = params;
+  if (dataStatus === 'unavailable') return 0;
+  if (dataStatus === 'synthetic') return 40;
+  let qScore = 100;
+  if (barCount < 20) qScore -= 35;
+  else if (barCount < 60) qScore -= 15;
+  if (missingBarCount > 0) qScore -= Math.min(20, missingBarCount * 3);
+  if (dataStatus === 'delayed') qScore -= 10;
+  if (dataStatus === 'cached') qScore -= 25;
+  if (!cvdVerified) qScore -= 8;
+  if (isResampled) qScore -= 5;
+  return Math.max(0, Math.min(100, qScore));
 }
 
 export function resolveDataStatus(input: ComputeMetricsInput): DataStatusKind {
-  const { meta, bars, ticker, timeframe, nowMs = Date.now(), isLiveFeed, provenance, isUnresolved } = input;
+  const {
+    meta,
+    bars,
+    ticker,
+    timeframe,
+    nowMs = Date.now(),
+    isLiveFeed,
+    provenance,
+    isUnresolved,
+    tickersUpdatedAtMs,
+    wsConnected,
+  } = input;
   if (isUnresolved) return 'unavailable';
   if (meta.marketType === 'synthetic' || provenance === 'synthetic-research') return 'synthetic';
   if (bars.some((b) => b.isResampled || b.sourceLayer === 'resampled') || provenance === 'derived-resampled') {
@@ -214,7 +247,16 @@ export function resolveDataStatus(input: ComputeMetricsInput): DataStatusKind {
     if (ageMs <= step * 8) return 'delayed';
     return 'cached';
   }
-  return ticker ? 'live' : 'unavailable';
+  if (ticker) {
+    if (tickersUpdatedAtMs != null && Number.isFinite(tickersUpdatedAtMs)) {
+      const tickerAgeMs = Math.max(0, nowMs - tickersUpdatedAtMs);
+      if (tickerAgeMs <= 120_000) return 'live';
+      if (tickerAgeMs <= 600_000) return 'delayed';
+      return 'cached';
+    }
+    return wsConnected ? 'live' : 'cached';
+  }
+  return 'unavailable';
 }
 
 export function computeScannerMetrics(input: ComputeMetricsInput): ScannerMetrics {
@@ -233,14 +275,16 @@ export function computeScannerMetrics(input: ComputeMetricsInput): ScannerMetric
     providerId,
     provenance,
     isUnresolved,
+    tickersUpdatedAtMs,
   } = input;
 
   const dataStatus = resolveDataStatus(input);
-  const resolvedProviderId: MarketDataProviderId =
-    providerId ??
-    (meta.marketType === 'csv' || bars.some((b) => b.sourceLayer === 'csv')
-      ? 'local-csv'
-      : marketTypeToProviderId(meta.marketType));
+  const resolvedProviderId: ScannerProviderId = isUnresolved
+    ? 'unknown'
+    : providerId ??
+      (meta.marketType === 'csv' || bars.some((b) => b.sourceLayer === 'csv')
+        ? 'local-csv'
+        : marketTypeToProviderId(meta.marketType));
   const resolvedProvenance: DataProvenanceKind = isUnresolved
     ? 'unavailable'
     : provenance ??
@@ -281,7 +325,11 @@ export function computeScannerMetrics(input: ComputeMetricsInput): ScannerMetric
   const missingBarCount = countMissingBars(bars, timeframe);
   const isResampled = bars.some((b) => b.isResampled || b.sourceLayer === 'resampled');
   const isSynthetic = meta.marketType === 'synthetic';
-  const freshnessMs = lastBar ? Math.max(0, nowMs - lastBar.t) : null;
+  const freshnessMs = lastBar
+    ? Math.max(0, nowMs - lastBar.t)
+    : tickersUpdatedAtMs != null && Number.isFinite(tickersUpdatedAtMs)
+      ? Math.max(0, nowMs - tickersUpdatedAtMs)
+      : null;
 
   // Base defaults (null = unavailable, never fabricated!)
   let dailyHigh: number | null = null;
@@ -669,19 +717,13 @@ export function computeScannerMetrics(input: ComputeMetricsInput): ScannerMetric
   }
 
   // Data Quality Score (0..100 honest completeness indicator)
-  let qScore = 100;
-  if (dataStatus === 'unavailable') qScore = 0;
-  else if (dataStatus === 'synthetic') qScore = 40;
-  else {
-    if (bars.length < 20) qScore -= 35;
-    else if (bars.length < 60) qScore -= 15;
-    if (missingBarCount > 0) qScore -= Math.min(20, missingBarCount * 3);
-    if (dataStatus === 'delayed') qScore -= 10;
-    if (dataStatus === 'cached') qScore -= 25;
-    if (!cvdVerified) qScore -= 8;
-    if (isResampled) qScore -= 5;
-  }
-  qScore = Math.max(0, Math.min(100, qScore));
+  const qScore = computeDataQualityScore({
+    dataStatus,
+    barCount: bars.length,
+    missingBarCount,
+    cvdVerified,
+    isResampled,
+  });
 
   void closes; // reserved for future metric additions
 

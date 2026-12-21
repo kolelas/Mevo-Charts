@@ -236,13 +236,35 @@ export function loadScanHistory(): ScanHistorySnapshot[] {
 
 export function saveScanSnapshot(snap: ScanHistorySnapshot): ScanSnapshotSaveResult {
   const fullSnap = deepClone(snap);
+  const originalRowCount = fullSnap.originalRowCount ?? fullSnap.fullRows?.length ?? fullSnap.rows.length;
+  fullSnap.originalRowCount = originalRowCount;
+  fullSnap.storedRowCount = fullSnap.rows.length;
   fullSnapshotCache.set(fullSnap.id, fullSnap);
 
   const current = loadScanHistory().filter((h) => h.id !== fullSnap.id);
   const truncatedRows = Math.max(0, fullSnap.rows.length - MAX_STORED_ROWS_PER_SNAPSHOT);
+  const strippedFullRows = Boolean(fullSnap.fullRows && fullSnap.fullRows.length > 0);
+  const storedRows = truncatedRows > 0 ? fullSnap.rows.slice(0, MAX_STORED_ROWS_PER_SNAPSHOT) : fullSnap.rows;
+  const isCompacted = truncatedRows > 0 || strippedFullRows;
+  const compactNoticeParts: string[] = [];
+  if (truncatedRows > 0) {
+    compactNoticeParts.push(
+      `Compact localStorage summary retains top ${storedRows.length}/${originalRowCount} rows (${truncatedRows} truncated).`
+    );
+  } else if (strippedFullRows) {
+    compactNoticeParts.push(
+      `Full indicator rows stored in active session archive; localStorage persists compact ${storedRows.length}-row summary.`
+    );
+  }
+
   const compactForStorage: ScanHistorySnapshot = {
     ...fullSnap,
-    rows: truncatedRows > 0 ? fullSnap.rows.slice(0, MAX_STORED_ROWS_PER_SNAPSHOT) : fullSnap.rows,
+    fullRows: undefined,
+    originalRowCount,
+    storedRowCount: storedRows.length,
+    isCompactedSummary: isCompacted,
+    ...(compactNoticeParts.length ? { storageNotice: compactNoticeParts.join(' ') } : {}),
+    rows: storedRows,
   };
 
   const combined = [compactForStorage, ...current];
@@ -252,7 +274,7 @@ export function saveScanSnapshot(snap: ScanHistorySnapshot): ScanSnapshotSaveRes
   const warnings: string[] = [];
   if (truncatedRows > 0) {
     warnings.push(
-      `Snapshot "${snap.scanName}" stored top ${MAX_STORED_ROWS_PER_SNAPSHOT} of ${snap.rows.length} rows in browser localStorage (${truncatedRows} rows kept in full session archive).`
+      `Snapshot "${snap.scanName}" stored top ${MAX_STORED_ROWS_PER_SNAPSHOT} of ${originalRowCount} rows in browser localStorage (${truncatedRows} rows kept in full session archive).`
     );
   }
   if (trimmedSnapshots > 0) {
@@ -308,6 +330,7 @@ export function deleteScanSnapshot(id: string): {
   const next = loadScanHistory().filter((h) => h.id !== id);
   const compactList = next.map((snap) => ({
     ...snap,
+    fullRows: undefined,
     rows: snap.rows.slice(0, MAX_STORED_ROWS_PER_SNAPSHOT),
   }));
   const write = writeStorageItem(SCANNER_HISTORY_KEY, JSON.stringify(compactList), 'scan history');
@@ -316,6 +339,58 @@ export function deleteScanSnapshot(id: string): {
     snapshots: next,
     ...(write.error ? { error: write.error } : {}),
   };
+}
+
+function isSnapshotCompleteArchive(snap: ScanHistorySnapshot): boolean {
+  if (snap.fullRows && snap.fullRows.length > 0) return true;
+  if (snap.isCompactedSummary) return false;
+  if (
+    snap.originalRowCount != null &&
+    snap.storedRowCount != null &&
+    snap.storedRowCount < snap.originalRowCount
+  ) {
+    return false;
+  }
+  return true;
+}
+
+export function exportScanSnapshotJson(snap: ScanHistorySnapshot): string {
+  const full = getFullScanSnapshot(snap.id) ?? deepClone(snap);
+  const complete = isSnapshotCompleteArchive(full);
+  return JSON.stringify(
+    {
+      archiveFormat: 'mevo-scanner-snapshot-v1',
+      exportedAt: new Date().toISOString(),
+      isCompleteArchive: complete,
+      ...(complete
+        ? {}
+        : {
+            compactionNote:
+              full.storageNotice ||
+              'Compacted localStorage summary (full uncompacted session rows unavailable after reload).',
+          }),
+      snapshot: full,
+    },
+    null,
+    2
+  );
+}
+
+export function exportAllScanHistoryJson(snapshots: ScanHistorySnapshot[]): string {
+  const hydrated = snapshots.map((s) => getFullScanSnapshot(s.id) ?? deepClone(s));
+  const compactedCount = hydrated.filter((s) => !isSnapshotCompleteArchive(s)).length;
+  return JSON.stringify(
+    {
+      archiveFormat: 'mevo-scanner-history-v1',
+      exportedAt: new Date().toISOString(),
+      snapshotCount: hydrated.length,
+      allCompleteArchives: compactedCount === 0,
+      compactedSummaryCount: compactedCount,
+      snapshots: hydrated,
+    },
+    null,
+    2
+  );
 }
 
 export function compareScanSnapshots(prev: ScanHistorySnapshot, next: ScanHistorySnapshot): ScanSnapshotDiff {
@@ -453,8 +528,10 @@ export function buildAiMarketIntelligencePrompt(params: {
   if (breadth.warnings.length) lines.push(`Warnings: ${breadth.warnings.join(' | ')}`);
   if (focusRow) {
     const m = focusRow.metrics;
+    const freshStr = m.freshnessMs != null ? `${Math.round(m.freshnessMs / 1000)}s` : 'N/A';
+    const updatedStr = new Date(focusRow.lastUpdatedMs).toISOString();
     lines.push(
-      `Focus Instrument: ${m.symbol} (${m.marketType}, provider=${m.providerId}, provenance=${m.provenance}, status=${m.dataStatus}) | Price=${m.price}, 24h=${m.change24hPct?.toFixed(2) ?? 'N/A'}%, RelVol=${m.relativeVolume?.toFixed(2) ?? 'N/A'}×, RSI=${m.rsi14?.toFixed(1) ?? 'N/A'}, ADX=${m.adx14?.toFixed(1) ?? 'N/A'}, Regime=${focusRow.regimeAssessment.label} (ev=${focusRow.regimeAssessment.evidenceScore}), Score=${focusRow.score.overallScore}/100 (cov=${focusRow.score.coveragePct}%)`
+      `Focus Instrument: ${m.symbol} (${m.marketType}, provider=${m.providerId}, provenance=${m.provenance}, status=${m.dataStatus}, freshness=${freshStr}, updated=${updatedStr}) | Price=${m.price}, 24h=${m.change24hPct?.toFixed(2) ?? 'N/A'}%, RelVol=${m.relativeVolume?.toFixed(2) ?? 'N/A'}×, RSI=${m.rsi14?.toFixed(1) ?? 'N/A'}, ADX=${m.adx14?.toFixed(1) ?? 'N/A'}, Regime=${focusRow.regimeAssessment.label} (ev=${focusRow.regimeAssessment.evidenceScore}), Score=${focusRow.score.overallScore}/100 (cov=${focusRow.score.coveragePct}%)`
     );
     lines.push(`Positive Drivers: ${focusRow.score.positiveDrivers.join('; ') || 'None'}`);
     lines.push(`Negative Drivers: ${focusRow.score.negativeDrivers.join('; ') || 'None'}`);
@@ -464,8 +541,9 @@ export function buildAiMarketIntelligencePrompt(params: {
     lines.push(`Top Matched Results (${matched.length} shown):`);
     for (const r of matched) {
       const m = r.metrics;
+      const freshStr = m.freshnessMs != null ? `${Math.round(m.freshnessMs / 1000)}s` : 'N/A';
       lines.push(
-        `- ${m.symbol} (${m.marketType}/${m.providerId}/${m.dataStatus}): score=${r.score.overallScore} (cov ${r.score.coveragePct}%), chg24h=${m.change24hPct?.toFixed(2) ?? 'N/A'}%, relVol=${m.relativeVolume?.toFixed(2) ?? 'N/A'}×, rsi=${m.rsi14?.toFixed(1) ?? 'N/A'}, regime=${r.regimeAssessment.label}, signals=[${r.signals.map((s) => s.label).join(',')}]`
+        `- ${m.symbol} (${m.marketType}/${m.providerId}/${m.dataStatus}, fresh=${freshStr}, updated=${new Date(r.lastUpdatedMs).toISOString()}): score=${r.score.overallScore} (cov ${r.score.coveragePct}%), chg24h=${m.change24hPct?.toFixed(2) ?? 'N/A'}%, relVol=${m.relativeVolume?.toFixed(2) ?? 'N/A'}×, rsi=${m.rsi14?.toFixed(1) ?? 'N/A'}, regime=${r.regimeAssessment.label}, signals=[${r.signals.map((s) => s.label).join(',')}]`
       );
     }
   }

@@ -125,6 +125,10 @@ export function computeBreadthSummary(params: {
     }))
     .sort((a, b) => (b.chgPct ?? -Infinity) - (a.chgPct ?? -Infinity));
 
+  const syntheticCount = validRows.filter((r) => r.metrics.isSynthetic).length;
+  const csvCount = validRows.filter((r) => r.metrics.marketType === 'csv').length;
+  const liveExchangeCount = Math.max(0, availableCount - syntheticCount - csvCount);
+
   const warnings: string[] = [];
   if (unresolvedCount > 0) {
     warnings.push(
@@ -141,14 +145,23 @@ export function computeBreadthSummary(params: {
       `Only ${withBarHistoryCount}/${availableCount} resolved instruments have ≥ 20 loaded bars for EMA/ATR/regime breadth.`
     );
   }
-  if (validRows.some((r) => r.metrics.isSynthetic)) {
-    warnings.push('Breadth contains synthetic demo instruments (non-live).');
+  if (syntheticCount > 0) {
+    warnings.push(`Breadth contains ${syntheticCount}/${availableCount} synthetic demo instrument(s) (PRNG — non-live).`);
+  }
+  if (csvCount > 0) {
+    warnings.push(`Breadth includes ${csvCount}/${availableCount} static local CSV/JSON instrument(s).`);
   }
   if (totalCatalogSymbols > availableCount && totalCatalogSymbols > 0) {
     warnings.push(
       `Universe coverage: ${availableCount} of ${totalCatalogSymbols} catalog symbols (${coveragePct.toFixed(1)}%).`
     );
   }
+
+  const mixParts: string[] = [];
+  if (liveExchangeCount > 0) mixParts.push(`${liveExchangeCount} exchange`);
+  if (syntheticCount > 0) mixParts.push(`${syntheticCount} synthetic`);
+  if (csvCount > 0) mixParts.push(`${csvCount} CSV`);
+  const mixSuffix = mixParts.length ? ` [${mixParts.join(', ')}]` : '';
 
   return {
     universeLabel,
@@ -190,7 +203,7 @@ export function computeBreadthSummary(params: {
       }))
       .sort((a, b) => b.count - a.count)
       .slice(0, 8),
-    completenessNote: `Breadth over ${availableCount} resolved instruments (${withBarHistoryCount}/${availableCount} w/ ≥ 20 bars${unresolvedCount ? `, ${unresolvedCount} unresolved excluded` : ''}) of ${totalCatalogSymbols} catalog symbols.`,
+    completenessNote: `Breadth over ${availableCount} resolved instruments${mixSuffix} (${withBarHistoryCount}/${availableCount} w/ ≥ 20 bars${unresolvedCount ? `, ${unresolvedCount} unresolved excluded` : ''}) of ${totalCatalogSymbols} catalog symbols.`,
     warnings,
   };
 }
@@ -245,12 +258,16 @@ export function computeCrossMarketCorrelationReport(params: {
       const a = usable[i];
       const b = usable[j];
       const res = alignAndCorrelate(a.bars, b.bars, lookbackBars);
-      let sessionWarning: string | null = null;
+      const warnParts: string[] = [];
       if (res.overlap < minOverlapRequired) {
-        sessionWarning = `Insufficient aligned overlap (${res.overlap} bars; min ${minOverlapRequired} required).`;
-      } else if (a.marketType !== b.marketType) {
-        sessionWarning = `Cross-market pair (${a.marketType} vs ${b.marketType}) — verify trading hours/settlement.`;
+        warnParts.push(`Insufficient aligned overlap (${res.overlap} bars; min ${minOverlapRequired} required).`);
       }
+      if (a.marketType === 'synthetic' || b.marketType === 'synthetic') {
+        warnParts.push('Synthetic demo series (PRNG — non-live) — correlation does not reflect real market co-movement.');
+      } else if (a.marketType !== b.marketType && res.overlap >= minOverlapRequired) {
+        warnParts.push(`Cross-market pair (${a.marketType} vs ${b.marketType}) — verify trading hours/settlement.`);
+      }
+      const sessionWarning = warnParts.length ? warnParts.join(' ') : null;
       pairs.push({
         a: a.symbol,
         b: b.symbol,

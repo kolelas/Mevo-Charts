@@ -708,6 +708,19 @@ export async function runStrategyOptimizerAsync(
           }
         }
       }
+      // Joint neighborhood jitter matching synchronous coarse_to_fine
+      for (let k = 0; k < 6 && !stopCheck(); k++) {
+        const p: Record<string, number> = { ...seed.params };
+        for (let ax = 0; ax < enabledSpecs.length; ax++) {
+          const spec = enabledSpecs[ax];
+          const dom = domains[ax];
+          const idx = Math.max(0, dom.findIndex((v) => Math.abs(v - (seed.params[spec.paramId] ?? dom[0])) < 1e-6));
+          const delta = Math.floor(rng() * 3) - 1;
+          const ni = Math.max(0, Math.min(dom.length - 1, idx + delta));
+          p[spec.paramId] = dom[ni];
+        }
+        await evaluateOne(p);
+      }
     }
   } else if (optConfig.method === 'genetic') {
     const popSize = Math.max(6, Math.min(maxEvals, optConfig.populationSize ?? 16));

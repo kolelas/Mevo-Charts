@@ -276,12 +276,14 @@ export function runUniversalWalkForward(
         (folds.length >= 2 && oosConsistencyPct < 50))
   );
 
+  const syncCancelled = Boolean(hooks?.shouldCancel?.());
   const combinedOosReport = buildPerformanceReport({
     startingCapital: baseConfig.startingCapital,
     trades: allOosTrades,
     equityCurve: combinedOosEquity,
     riskDecisions: [],
     intrabarPolicy: baseConfig.intrabarPolicy,
+    cancelled: syncCancelled,
     datasetInfo: {
       symbol: baseConfig.symbol || 'UNKNOWN',
       marketType: baseConfig.costModel.marketType,
@@ -299,6 +301,7 @@ export function runUniversalWalkForward(
         ? 'Optimization-based walk-forward: parameters selected strictly inside each training fold and locked prior to OOS evaluation.'
         : 'Fixed-parameter walk-forward: evaluates unchanged baseline parameters across chronological splits (NOT optimization-based walk-forward).',
       'Sequential folds share the same single underlying asset series and are not fully independent trials.',
+      ...(syncCancelled ? [`Walk-forward cancelled after ${folds.length}/${foldsCount} fold(s). Partial OOS summary returned.`] : []),
     ],
   });
 
@@ -632,6 +635,7 @@ export async function runUniversalWalkForwardAsync(
     equityCurve: combinedOosEquity,
     riskDecisions: [],
     intrabarPolicy: baseConfig.intrabarPolicy,
+    cancelled,
     datasetInfo: {
       symbol: baseConfig.symbol || 'UNKNOWN',
       marketType: baseConfig.costModel.marketType,

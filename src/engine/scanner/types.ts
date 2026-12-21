@@ -16,6 +16,8 @@ import type {
 
 export const SCANNER_ENGINE_VERSION = '6.0.0';
 
+export type ScannerProviderId = MarketDataProviderId | 'unknown';
+
 export type DataStatusKind =
   | 'live'
   | 'delayed'
@@ -65,7 +67,7 @@ export interface ScannerMetrics {
   symbol: string;
   name: string;
   marketType: MarketType;
-  providerId: MarketDataProviderId;
+  providerId: ScannerProviderId;
   exchange: string;
   contractType: string;
   baseAsset: string;
@@ -402,13 +404,23 @@ export interface ScanSnapshotRowCompact {
   key: string;
   symbol: string;
   marketType: MarketType;
+  providerId?: ScannerProviderId;
+  provenance?: DataProvenanceKind;
+  freshnessMs?: number | null;
+  dataQualityScore?: number;
   price: number | null;
   change24hPct: number | null;
   relativeVolume: number | null;
+  rsi14?: number | null;
+  adx14?: number | null;
+  atrPct?: number | null;
+  relativeStrengthPct?: number | null;
   regime: MarketRegimeId;
+  regimeEvidenceScore?: number | null;
   score: number;
   dataStatus: DataStatusKind;
   matched: boolean;
+  isUnresolved?: boolean;
 }
 
 export interface ScanHistorySnapshot {
@@ -423,13 +435,25 @@ export interface ScanHistorySnapshot {
   benchmarkSymbol: string;
   marketTypes: MarketType[];
   universeMode: UniverseMode;
+  rankingProfileId?: string;
   totalScanned: number;
   matchedCount: number;
   withBarsCount: number;
+  universeCoverage?: {
+    totalCatalogCount: number;
+    eligibleCount: number;
+    unresolvedCount: number;
+    coveragePct: number;
+  };
+  originalRowCount?: number;
+  storedRowCount?: number;
+  isCompactedSummary?: boolean;
+  storageNotice?: string;
   warnings: string[];
   filterSnapshot: ScanFilterGroup;
   rankingWeights: RankingWeights;
   rows: ScanSnapshotRowCompact[];
+  fullRows?: ScannerResultRow[];
 }
 
 export interface ScanSnapshotDiff {

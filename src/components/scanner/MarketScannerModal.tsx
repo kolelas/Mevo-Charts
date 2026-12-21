@@ -48,7 +48,9 @@ import {
   DEFAULT_VISIBLE_COLUMNS,
   deleteScanSnapshot,
   duplicateScan,
+  exportAllScanHistoryJson,
   exportScanResultsCsv,
+  exportScanSnapshotJson,
   loadFavorites,
   loadRankingProfiles,
   loadScanHistory,
@@ -305,9 +307,19 @@ export const MarketScannerModal: React.FC<MarketScannerModalProps> = ({
         benchmarkSymbol: scanToRun.benchmarkSymbol,
         marketTypes: [...scanToRun.marketTypes],
         universeMode: scanToRun.universeMode,
+        rankingProfileId: scanToRun.rankingProfileId,
         totalScanned: res.scannedCount,
         matchedCount: res.rows.filter((r) => r.matchedFilters && !r.isUnresolved).length,
         withBarsCount: breadthSnap.withBarHistoryCount,
+        universeCoverage: {
+          totalCatalogCount: res.totalCatalogCount,
+          eligibleCount: res.eligibleCount,
+          unresolvedCount: res.unresolvedSymbols.length,
+          coveragePct: res.coveragePct,
+        },
+        originalRowCount: res.rows.length,
+        storedRowCount: res.rows.length,
+        isCompactedSummary: false,
         warnings: breadthSnap.warnings,
         filterSnapshot: JSON.parse(JSON.stringify(scanToRun.filterGroup)),
         rankingWeights: { ...scanToRun.rankingWeights },
@@ -315,14 +327,25 @@ export const MarketScannerModal: React.FC<MarketScannerModalProps> = ({
           key: r.key,
           symbol: r.metrics.symbol,
           marketType: r.metrics.marketType,
+          providerId: r.metrics.providerId,
+          provenance: r.metrics.provenance,
+          freshnessMs: r.metrics.freshnessMs,
+          dataQualityScore: r.metrics.dataQualityScore,
           price: r.metrics.price,
           change24hPct: r.metrics.change24hPct,
           relativeVolume: r.metrics.relativeVolume,
+          rsi14: r.metrics.rsi14,
+          adx14: r.metrics.adx14,
+          atrPct: r.metrics.atrPct,
+          relativeStrengthPct: r.metrics.relativeStrengthPct,
           regime: r.metrics.regime,
+          regimeEvidenceScore: r.regimeAssessment.evidenceScore,
           score: r.score.overallScore,
           dataStatus: r.metrics.dataStatus,
           matched: r.matchedFilters,
+          isUnresolved: r.isUnresolved,
         })),
+        fullRows: res.rows,
       };
       const snapSave = saveScanSnapshot(snap);
       setHistory(snapSave.snapshots);
@@ -1766,38 +1789,72 @@ export const MarketScannerModal: React.FC<MarketScannerModalProps> = ({
                 </div>
               ) : (
                 <div className="space-y-2">
-                  {history.map((h) => (
-                    <div key={h.id} className="flex flex-wrap items-center justify-between gap-2 rounded border border-[#1E293B] bg-[#090F1C] p-2.5 text-xs">
-                      <div>
-                        <div className="font-semibold text-slate-100">
-                          {h.scanName} <span className="font-mono text-[10px] text-slate-500">v{h.scanVersion}</span>
+                  <div className="flex items-center justify-between text-[11px] font-mono text-slate-400">
+                    <span>{history.length} saved snapshot(s)</span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        downloadText(
+                          `mevo_scan_history_${new Date().toISOString().slice(0, 10)}.json`,
+                          exportAllScanHistoryJson(history),
+                          'application/json'
+                        )
+                      }
+                      className="flex items-center gap-1 rounded border border-[#1E293B] bg-[#090F1C] px-2.5 py-1 text-[10px] text-slate-200 hover:border-[#2EC4B6]"
+                    >
+                      <Download className="h-3 w-3" /> Export All JSON
+                    </button>
+                  </div>
+                  {history.map((h) => {
+                    const hasSessionFull = Boolean(h.fullRows && h.fullRows.length > 0);
+                    const isCompactedOnly = Boolean(!hasSessionFull && h.isCompactedSummary);
+                    return (
+                      <div key={h.id} className="flex flex-wrap items-center justify-between gap-2 rounded border border-[#1E293B] bg-[#090F1C] p-2.5 text-xs">
+                        <div>
+                          <div className="flex flex-wrap items-center gap-1.5 font-semibold text-slate-100">
+                            <span>{h.scanName}</span>
+                            <span className="font-mono text-[10px] text-slate-500">v{h.scanVersion}</span>
+                            {hasSessionFull ? (
+                              <span className="rounded border border-emerald-500/35 bg-emerald-950/30 px-1.5 py-0.5 text-[9px] font-mono text-emerald-300">
+                                FULL ARCHIVE ({h.fullRows!.length} rows)
+                              </span>
+                            ) : isCompactedOnly ? (
+                              <span
+                                title={h.storageNotice || 'Compacted localStorage summary'}
+                                className="rounded border border-amber-500/35 bg-amber-950/30 px-1.5 py-0.5 text-[9px] font-mono text-amber-300"
+                              >
+                                COMPACTED ({h.storedRowCount ?? h.rows.length}/{h.originalRowCount ?? h.rows.length} rows)
+                              </span>
+                            ) : null}
+                          </div>
+                          <div className="text-[10px] font-mono text-slate-400">
+                            {h.executedAt.replace('T', ' ').slice(0, 19)} UTC · {h.marketTypes.join('/')} · {h.timeframe} · Matched {h.matchedCount}/{h.totalScanned} ({h.withBarsCount} w/ bars)
+                            {h.universeCoverage ? ` · Cov ${h.universeCoverage.coveragePct.toFixed(1)}%` : ''}
+                          </div>
                         </div>
-                        <div className="text-[10px] font-mono text-slate-400">
-                          {h.executedAt.replace('T', ' ').slice(0, 19)} UTC · {h.marketTypes.join('/')} · {h.timeframe} · Matched {h.matchedCount}/{h.totalScanned} ({h.withBarsCount} w/ bars)
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => downloadText(`mevo_scan_snap_${h.id}.json`, exportScanSnapshotJson(h), 'application/json')}
+                            className="rounded border border-[#1E293B] px-2 py-1 text-[10px] font-mono text-slate-300 hover:border-[#2EC4B6]"
+                          >
+                            JSON
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const delRes = deleteScanSnapshot(h.id);
+                              setHistory(delRes.snapshots);
+                              applyStorageFeedback({ ok: delRes.ok, error: delRes.error });
+                            }}
+                            className="p-1 text-slate-500 hover:text-rose-400"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
                         </div>
                       </div>
-                      <div className="flex items-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => downloadText(`mevo_scan_snap_${h.id}.json`, JSON.stringify(h, null, 2), 'application/json')}
-                          className="rounded border border-[#1E293B] px-2 py-1 text-[10px] font-mono text-slate-300"
-                        >
-                          JSON
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const delRes = deleteScanSnapshot(h.id);
-                            setHistory(delRes.snapshots);
-                            applyStorageFeedback({ ok: delRes.ok, error: delRes.error });
-                          }}
-                          className="p-1 text-slate-500 hover:text-rose-400"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
-                      </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </div>

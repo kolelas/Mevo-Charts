@@ -88,12 +88,31 @@ export interface UniversalBacktestAsyncHooks {
   yieldEveryBars?: number;
 }
 
-function getAtrVal(atrSeries: (number | null)[], i: number): number | null {
+export interface PreparedStrategySleeve {
+  closedBars: Bar[];
+  barIndexByTs: Map<number, number>;
+  datasetInfo: BacktestDatasetInfo;
+  limitations: string[];
+  gapFillPolicy: GapFillPolicy;
+  paramMap: Record<string, number>;
+  seriesCtx: ReturnType<typeof createSeriesContext>;
+  entryLong: ReturnType<typeof compileConditionGroup>;
+  entryShort: ReturnType<typeof compileConditionGroup>;
+  exitLong: ReturnType<typeof compileConditionGroup>;
+  exitShort: ReturnType<typeof compileConditionGroup>;
+  atrSeries: (number | null)[];
+  stopVal: number;
+  tpVal: number;
+  allowLong: boolean;
+  allowShort: boolean;
+}
+
+export function getAtrVal(atrSeries: (number | null)[], i: number): number | null {
   const v = atrSeries[i];
   return v != null && Number.isFinite(v) && v > 0 ? v : null;
 }
 
-function checkBarHit(
+export function checkBarHit(
   bar: Bar,
   side: 'LONG' | 'SHORT',
   stopPx: number | null,
@@ -115,6 +134,161 @@ function checkBarHit(
     return dOpenHigh <= dOpenLow ? 'stop_loss' : 'take_profit';
   }
   return 'stop_loss';
+}
+
+export function computeSleeveStopDist(
+  strategy: StrategyDefinition,
+  stopVal: number,
+  entryPx: number,
+  atrVal: number | null
+): number | null {
+  if (strategy.exits.stopLossType === 'fixed_pct' && stopVal > 0) {
+    return entryPx * (stopVal / 100);
+  }
+  if (strategy.exits.stopLossType === 'atr_mult' && stopVal > 0 && atrVal != null) {
+    return atrVal * stopVal;
+  }
+  return null;
+}
+
+export function computeSleeveTargetPx(
+  strategy: StrategyDefinition,
+  tpVal: number,
+  tickSize: number,
+  side: 'LONG' | 'SHORT',
+  entryPx: number,
+  stopDist: number | null,
+  atrVal: number | null
+): number | null {
+  let dist: number | null = null;
+  if (strategy.exits.takeProfitType === 'fixed_pct' && tpVal > 0) {
+    dist = entryPx * (tpVal / 100);
+  } else if (strategy.exits.takeProfitType === 'rr_mult' && tpVal > 0 && stopDist != null && stopDist > 0) {
+    dist = stopDist * tpVal;
+  } else if (strategy.exits.takeProfitType === 'atr_mult' && tpVal > 0 && atrVal != null) {
+    dist = atrVal * tpVal;
+  }
+  if (dist == null || dist <= 0) return null;
+  return roundToTick(side === 'LONG' ? entryPx + dist : Math.max(1e-12, entryPx - dist), tickSize);
+}
+
+export function prepareStrategySleeveContext(
+  rawBars: Bar[],
+  strategy: StrategyDefinition,
+  config: BacktestRunConfig,
+  runtimeCache?: UniversalBacktestRuntimeCache
+): PreparedStrategySleeve {
+  const closedBars =
+    rawBars.length > 0 && rawBars[rawBars.length - 1].isClosed === false
+      ? rawBars.slice(0, -1)
+      : rawBars;
+  const symbol = config.symbol || 'UNKNOWN';
+  const timeframe = config.timeframe || '1h';
+  const provider = config.provider || 'unknown';
+  const providerId = config.providerId || 'unknown';
+  const marketType = config.costModel.marketType;
+  const sourceKind =
+    config.sourceKind ||
+    (marketType === 'synthetic' ? 'synthetic' : marketType === 'csv' ? 'imported' : 'unknown');
+  const gapFillPolicy: GapFillPolicy = config.gapFillPolicy || 'realistic_gap_open';
+
+  const startIdx = Math.max(0, Math.min(closedBars.length, config.startIdx ?? 0));
+  const endIdx = Math.max(startIdx, Math.min(closedBars.length, config.endIdx ?? closedBars.length));
+  const barsTotal = Math.max(0, endIdx - startIdx);
+  const sliceBars = closedBars.slice(startIdx, endIdx);
+  const missingBarCount = sliceBars.filter((b) => b.hasMissingBaseBars).length;
+  const completenessPct =
+    sliceBars.length > 0 ? Math.max(0, Math.min(100, ((sliceBars.length - missingBarCount) / sliceBars.length) * 100)) : 0;
+
+  const baseDatasetInfo: BacktestDatasetInfo = {
+    symbol,
+    marketType,
+    timeframe,
+    provider,
+    providerId,
+    sourceKind,
+    quoteAsset: config.quoteAsset,
+    barCount: rawBars.length,
+    closedBarCount: barsTotal,
+    startTs: endIdx > startIdx ? closedBars[startIdx].t : null,
+    endTs: endIdx > startIdx ? closedBars[endIdx - 1].t : null,
+    missingBarCount,
+    completenessPct,
+    freshnessAgeMs: config.freshnessAgeMs ?? null,
+    freshnessLabel:
+      config.freshnessLabel ||
+      (rawBars.length > 0 && rawBars[rawBars.length - 1].isClosed === false
+        ? 'Live forming bar excluded (closed-bar simulation)'
+        : 'Closed historical bars'),
+    secondarySymbols: collectReferencedSecondarySymbols(strategy),
+    secondaryTimeframes: collectReferencedTimeframes(strategy),
+  };
+  const datasetInfo: BacktestDatasetInfo = {
+    ...baseDatasetInfo,
+    dataFingerprint: config.dataFingerprint || computeDatasetFingerprint(sliceBars, baseDatasetInfo),
+  };
+
+  const limitations: string[] = [];
+  const paramMap = resolveParamMap(strategy, config.paramOverrides);
+  const seriesCtx = createSeriesContext({
+    bars: closedBars,
+    baseTf: timeframe,
+    baseSymbol: symbol,
+    paramMap,
+    secondaryBarsBySymbol: config.secondaryBarsBySymbol,
+    scriptSourcesById: config.scriptSourcesById,
+    sharedCache: runtimeCache?.seriesCache,
+    sharedCompiledScripts: runtimeCache?.compiledScriptCache,
+  });
+
+  const entryLong = compileConditionGroup(seriesCtx, strategy.entryLong);
+  const entryShort = compileConditionGroup(seriesCtx, strategy.entryShort);
+  const exitLong = compileConditionGroup(seriesCtx, strategy.exitLong);
+  const exitShort = compileConditionGroup(seriesCtx, strategy.exitShort);
+
+  if (seriesCtx.scriptErrors.length > 0) {
+    limitations.push(...Array.from(new Set(seriesCtx.scriptErrors)).slice(0, 3));
+  }
+
+  const atrKey = `ind:${symbol}:${timeframe}:atr:${strategy.exits.atrPeriod || 14}:1:value:${closedBars.length}`;
+  let atrSeries = seriesCtx.cache.get(atrKey);
+  if (!atrSeries) {
+    atrSeries = calcATR(closedBars, Math.max(2, strategy.exits.atrPeriod || 14));
+    seriesCtx.cache.set(atrKey, atrSeries);
+  }
+
+  const stopVal =
+    strategy.exits.stopLossParamId && paramMap[strategy.exits.stopLossParamId] != null
+      ? paramMap[strategy.exits.stopLossParamId]
+      : strategy.exits.stopLossValue;
+  const tpVal =
+    strategy.exits.takeProfitParamId && paramMap[strategy.exits.takeProfitParamId] != null
+      ? paramMap[strategy.exits.takeProfitParamId]
+      : strategy.exits.takeProfitValue;
+
+  const barIndexByTs = new Map<number, number>();
+  for (let i = 0; i < closedBars.length; i++) {
+    barIndexByTs.set(closedBars[i].t, i);
+  }
+
+  return {
+    closedBars,
+    barIndexByTs,
+    datasetInfo,
+    limitations,
+    gapFillPolicy,
+    paramMap,
+    seriesCtx,
+    entryLong,
+    entryShort,
+    exitLong,
+    exitShort,
+    atrSeries,
+    stopVal,
+    tpVal,
+    allowLong: strategy.directionMode === 'both' || strategy.directionMode === 'long',
+    allowShort: strategy.directionMode === 'both' || strategy.directionMode === 'short',
+  };
 }
 
 function createBacktestSession(
@@ -938,7 +1112,7 @@ export async function runUniversalBacktestAsync(
   const session = createBacktestSession(rawBars, strategy, config, runtimeCache);
   if (session.earlyReport) return session.earlyReport;
 
-  const yieldEvery = Math.max(40, hooks?.yieldEveryBars ?? 180);
+  const yieldEvery = Math.max(30, hooks?.yieldEveryBars ?? 120);
   let lastProcessedIdx = session.startIdx - 1;
   let barsProcessed = 0;
   let cancelled = false;
