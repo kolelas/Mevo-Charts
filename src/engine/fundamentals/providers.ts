@@ -1,7 +1,15 @@
 // src/engine/fundamentals/providers.ts
 // MEVO CHARTS — Multi-Asset Fundamental Intelligence Data Providers
 
-import { FundamentalRecord, CryptoFundamentals, ForexMacroFundamentals, EquityFundamentals, CommoditiesFuturesFundamentals, SyntheticFundamentals } from './types';
+import {
+  FundamentalRecord,
+  LiveFundingProvenance,
+  CryptoFundamentals,
+  ForexMacroFundamentals,
+  EquityFundamentals,
+  CommoditiesFuturesFundamentals,
+  SyntheticFundamentals,
+} from './types';
 
 export interface FxPairFundamentalContext {
   baseCurrency: string;
@@ -12,7 +20,13 @@ export interface FxPairFundamentalContext {
   note: string;
 }
 
-export type LiveFundingStatus = 'idle' | 'live' | 'stale' | 'error';
+export type LiveFundingStatus =
+  | 'idle'
+  | 'live'
+  | 'cached_fresh'
+  | 'stale'
+  | 'unavailable'
+  | 'error';
 
 export interface LiveFundingHealth {
   lastFetchedMs: number;
@@ -20,6 +34,132 @@ export interface LiveFundingHealth {
   error: string | null;
   status: LiveFundingStatus;
   updatedCount: number;
+}
+
+export interface FundingDisplayState {
+  state: LiveFundingProvenance;
+  badgeText: string;
+  cardTitle: string;
+  subText: string;
+  footerLabel: string;
+  footerValue: string;
+  syncNotice: string | null;
+  showWarning: boolean;
+  warningPrefix: string;
+  warningMessage: string | null;
+  isLiveGreen: boolean;
+}
+
+function parseUpstreamFundingTs(val: unknown): number | null {
+  return typeof val === 'number' && Number.isFinite(val) && val > 0 ? val : null;
+}
+
+export function describeFundingDisplayState(
+  record: FundamentalRecord,
+  fundingStatus: LiveFundingHealth
+): FundingDisplayState {
+  const hasTimestamp =
+    typeof record.liveFundingUpdatedMs === 'number' &&
+    Number.isFinite(record.liveFundingUpdatedMs) &&
+    record.liveFundingUpdatedMs > 0;
+  const shortTime = hasTimestamp
+    ? new Date(record.liveFundingUpdatedMs!).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+    : null;
+  const fullTime = hasTimestamp
+    ? new Date(record.liveFundingUpdatedMs!).toLocaleString()
+    : null;
+  const clockTime = hasTimestamp
+    ? new Date(record.liveFundingUpdatedMs!).toLocaleTimeString()
+    : null;
+  const err = record.liveFundingError || (record.liveFundingProvenance !== 'live_verified' ? fundingStatus.error : null);
+  const prov: LiveFundingProvenance = record.liveFundingProvenance ?? 'baseline_snapshot';
+  const rate8h =
+    record.crypto?.fundingRate8h != null
+      ? `${(record.crypto.fundingRate8h * 100).toFixed(4)}%`
+      : '—';
+  const hasNumericFunding =
+    record.crypto?.fundingRateAnnualizedPct !== undefined ||
+    record.crypto?.fundingRate8h !== undefined;
+
+  if (!hasNumericFunding || prov === 'unavailable') {
+    return {
+      state: 'unavailable',
+      badgeText: 'Funding Unavailable',
+      cardTitle: 'Funding Unavailable',
+      subText: `8h: ${rate8h} · Unavailable`,
+      footerLabel: 'Last Funding Update',
+      footerValue: hasTimestamp ? `${clockTime} (Unavailable)` : 'Unavailable',
+      syncNotice: hasTimestamp ? `Last upstream update ${fullTime} (unavailable)` : null,
+      showWarning: true,
+      warningPrefix: 'Funding data unavailable: ',
+      warningMessage: err || 'No usable funding rate data is currently available.',
+      isLiveGreen: false,
+    };
+  }
+
+  if (prov === 'live_verified' && hasTimestamp) {
+    return {
+      state: 'live_verified',
+      badgeText: `Live Funding (${shortTime})`,
+      cardTitle: 'Live Funding (Annualized)',
+      subText: `8h: ${rate8h} · Live ${shortTime}`,
+      footerLabel: 'Last Upstream Funding Update',
+      footerValue: clockTime!,
+      syncNotice: `Upstream verified ${fullTime}`,
+      showWarning: false,
+      warningPrefix: '',
+      warningMessage: null,
+      isLiveGreen: true,
+    };
+  }
+
+  if (prov === 'cached_fresh' && hasTimestamp) {
+    return {
+      state: 'cached_fresh',
+      badgeText: `Cached Funding (${shortTime})`,
+      cardTitle: 'Cached Funding (Annualized)',
+      subText: `8h: ${rate8h} · Cached ${shortTime}`,
+      footerLabel: 'Last Upstream Funding Update',
+      footerValue: `${clockTime} (Cached)`,
+      syncNotice: `Served from fresh cache · Upstream ${fullTime}`,
+      showWarning: false,
+      warningPrefix: '',
+      warningMessage: null,
+      isLiveGreen: false,
+    };
+  }
+
+  if (prov === 'stale_live') {
+    return {
+      state: 'stale_live',
+      badgeText: hasTimestamp ? `Stale Funding (${shortTime})` : 'Stale Funding',
+      cardTitle: 'Stale Funding (Ann.)',
+      subText: hasTimestamp ? `8h: ${rate8h} · Stale ${shortTime}` : `8h: ${rate8h} · Stale`,
+      footerLabel: 'Last Upstream Funding Update',
+      footerValue: hasTimestamp ? `${clockTime} (Stale)` : 'Unavailable',
+      syncNotice: hasTimestamp ? `Last verified upstream update ${fullTime} (stale)` : 'Stale funding data (upstream timestamp unavailable)',
+      showWarning: true,
+      warningPrefix: 'Showing last known live funding (stale): ',
+      warningMessage: err || 'Upstream funding feed is degraded or incomplete.',
+      isLiveGreen: false,
+    };
+  }
+
+  // Historical baseline snapshot
+  const offline = Boolean(err);
+  return {
+    state: 'baseline_snapshot',
+    badgeText: offline ? 'Funding Feed Offline — Baseline' : 'Funding: Baseline Snapshot',
+    cardTitle: 'Baseline Funding (Annualized)',
+    subText: offline ? `8h: ${rate8h} · Baseline (Feed offline)` : `8h: ${rate8h} · Baseline Snapshot`,
+    footerLabel: 'Last Upstream Funding Update',
+    footerValue: offline ? 'Unavailable (Baseline shown)' : 'Never (Baseline shown)',
+    syncNotice: null,
+    showWarning: offline,
+    warningPrefix: 'Showing historical baseline funding: ',
+    warningMessage: err || null,
+    isLiveGreen: false,
+  };
 }
 
 export class FundamentalDataProvider {
@@ -49,7 +189,11 @@ export class FundamentalDataProvider {
 
   private markRecordFundingDegraded(rec: FundamentalRecord, errorMsg: string): boolean {
     if (!rec.crypto) return false;
-    const hadPriorLive = rec.liveFundingProvenance === 'live_verified' || rec.liveFundingProvenance === 'stale_live' || rec.liveFundingUpdatedMs != null;
+    const hadPriorLive =
+      rec.liveFundingProvenance === 'live_verified' ||
+      rec.liveFundingProvenance === 'cached_fresh' ||
+      rec.liveFundingProvenance === 'stale_live' ||
+      rec.liveFundingUpdatedMs != null;
     if (hadPriorLive) {
       rec.liveFundingProvenance = 'stale_live';
     } else if (!rec.liveFundingProvenance) {
@@ -70,8 +214,8 @@ export class FundamentalDataProvider {
   }
 
   /**
-   * Fetches real live USD-M funding rates from server proxy `/api/calendar`
-   * which returns `fundingList` from Binance Futures premiumIndex.
+   * Fetches USD-M funding rates from server proxy `/api/calendar`, preserving
+   * true upstream `fundingTs` and strict health/provenance semantics.
    */
   public async fetchLiveFundingRates(): Promise<void> {
     const attemptAt = Date.now();
@@ -79,29 +223,89 @@ export class FundamentalDataProvider {
     try {
       const res = await fetch('/api/calendar');
       if (!res.ok) {
-        const msg = `Funding feed HTTP ${res.status}`;
+        let serverMsg: string | null = null;
+        try {
+          const errBody = (await res.json()) as { fundingError?: unknown; error?: unknown };
+          if (typeof errBody.fundingError === 'string' && errBody.fundingError.trim()) {
+            serverMsg = errBody.fundingError.trim();
+          } else if (typeof errBody.error === 'string' && errBody.error.trim()) {
+            serverMsg = errBody.error.trim();
+          }
+        } catch {
+          // ignore non-JSON error bodies
+        }
+        const msg = serverMsg || `Funding feed HTTP ${res.status}`;
         const hadPriorLive = this.markAllCryptoFundingDegraded(msg);
         this.lastLiveFundingError = msg;
         this.lastLiveFundingUpdatedCount = 0;
-        this.lastLiveFundingStatus = hadPriorLive ? 'stale' : 'error';
+        this.lastLiveFundingStatus = hadPriorLive ? 'stale' : 'unavailable';
         return;
       }
+
       const data = (await res.json()) as {
         fundingList?: Array<{ symbol: string; lastFundingRate: number | string }>;
         fundingRates?: Array<{ symbol: string; lastFundingRate: number | string }>;
+        fundingTs?: number | null;
+        fundingLastAttemptTs?: number | null;
         fundingStatus?: number | null;
         fundingError?: string | null;
         fundingHealth?: string | null;
+        fundingCached?: boolean;
       };
+
+      const upstreamTs = parseUpstreamFundingTs(data.fundingTs);
       const serverFundingError =
         typeof data.fundingError === 'string' && data.fundingError.trim().length > 0
           ? data.fundingError.trim()
           : null;
-      const serverFundingFailed =
+      const rawHealth =
+        typeof data.fundingHealth === 'string' ? data.fundingHealth.trim().toLowerCase() : null;
+      const hasHttpFailure =
+        typeof data.fundingStatus === 'number' && data.fundingStatus >= 400;
+      const serverDegraded =
         serverFundingError !== null ||
-        (typeof data.fundingStatus === 'number' && data.fundingStatus >= 400) ||
-        data.fundingHealth === 'unavailable' ||
-        data.fundingHealth === 'error';
+        hasHttpFailure ||
+        rawHealth === 'unavailable' ||
+        rawHealth === 'error' ||
+        rawHealth === 'stale_live' ||
+        rawHealth === 'stale';
+
+      const isHealthyLive =
+        !serverDegraded &&
+        data.fundingStatus === 200 &&
+        data.fundingCached !== true &&
+        rawHealth === 'live' &&
+        upstreamTs !== null;
+
+      const isHealthyCached =
+        !serverDegraded &&
+        data.fundingStatus === 200 &&
+        (rawHealth === 'cached_fresh' || rawHealth === 'cached' || data.fundingCached === true) &&
+        upstreamTs !== null;
+
+      // Never treat non-empty fallback/unverified rows as live_verified or fabricate Date.now()
+      if (!isHealthyLive && !isHealthyCached) {
+        const msg =
+          serverFundingError ||
+          (hasHttpFailure
+            ? `Funding feed HTTP ${data.fundingStatus}`
+            : rawHealth === 'unavailable' || rawHealth === 'error'
+              ? 'Live funding feed unavailable.'
+              : rawHealth === 'stale_live' || rawHealth === 'stale'
+                ? 'Upstream funding refresh failed; retained values are stale.'
+                : upstreamTs === null
+                  ? 'Funding feed response missing verified upstream timestamp.'
+                  : `Funding feed health unverified (${rawHealth || 'unknown'}).`);
+        const hadPriorLive = this.markAllCryptoFundingDegraded(msg);
+        this.lastLiveFundingError = msg;
+        this.lastLiveFundingUpdatedCount = 0;
+        this.lastLiveFundingStatus = hadPriorLive
+          ? 'stale'
+          : rawHealth === 'unavailable' || hasHttpFailure
+            ? 'unavailable'
+            : 'error';
+        return;
+      }
 
       const fundingItems = Array.isArray(data.fundingList)
         ? data.fundingList
@@ -109,7 +313,7 @@ export class FundamentalDataProvider {
           ? data.fundingRates
           : [];
 
-      const fetchedAt = Date.now();
+      const targetProvenance: LiveFundingProvenance = isHealthyLive ? 'live_verified' : 'cached_fresh';
       const updatedSymbols = new Set<string>();
       for (const item of fundingItems) {
         const sym = item?.symbol?.toUpperCase();
@@ -119,25 +323,19 @@ export class FundamentalDataProvider {
         if (Number.isFinite(rate8h) && existing && existing.crypto) {
           existing.crypto.fundingRate8h = rate8h;
           existing.crypto.fundingRateAnnualizedPct = rate8h * 3 * 365 * 100;
-          existing.liveFundingProvenance = 'live_verified';
-          existing.liveFundingUpdatedMs = fetchedAt;
+          existing.liveFundingProvenance = targetProvenance;
+          existing.liveFundingUpdatedMs = upstreamTs;
           existing.liveFundingError = null;
           updatedSymbols.add(sym);
         }
       }
 
       if (updatedSymbols.size === 0) {
-        const msg =
-          serverFundingError ||
-          (typeof data.fundingStatus === 'number' && data.fundingStatus >= 400
-            ? `Funding feed HTTP ${data.fundingStatus}`
-            : serverFundingFailed
-              ? 'Live funding feed unavailable.'
-              : 'No matching funding rate symbols returned by live feed.');
+        const msg = 'No matching funding rate symbols returned by live feed.';
         const hadPriorLive = this.markAllCryptoFundingDegraded(msg);
         this.lastLiveFundingError = msg;
         this.lastLiveFundingUpdatedCount = 0;
-        this.lastLiveFundingStatus = hadPriorLive ? 'stale' : 'error';
+        this.lastLiveFundingStatus = hadPriorLive ? 'stale' : 'unavailable';
         return;
       }
 
@@ -146,27 +344,30 @@ export class FundamentalDataProvider {
       this.cache.forEach((rec, sym) => {
         if (rec.crypto && !updatedSymbols.has(sym)) {
           missingSymbols.push(sym);
-          const reason =
-            serverFundingError || `Live funding missing for ${sym} in latest feed response.`;
-          if (this.markRecordFundingDegraded(rec, reason)) {
+          if (
+            this.markRecordFundingDegraded(
+              rec,
+              `Live funding missing for ${sym} in latest feed response.`
+            )
+          ) {
             missingPriorLive = true;
           }
         }
       });
 
-      this.lastLiveFundingFetch = fetchedAt;
+      this.lastLiveFundingFetch = upstreamTs;
       this.lastLiveFundingUpdatedCount = updatedSymbols.size;
 
-      if (serverFundingFailed) {
-        this.lastLiveFundingError =
-          serverFundingError || `Funding feed reported degraded status (${data.fundingHealth || data.fundingStatus}).`;
-        this.lastLiveFundingStatus = 'stale';
-      } else if (missingSymbols.length > 0) {
+      if (missingSymbols.length > 0) {
         this.lastLiveFundingError = `Partial funding update: missing ${missingSymbols.join(', ')}.`;
-        this.lastLiveFundingStatus = missingPriorLive ? 'stale' : 'live';
+        this.lastLiveFundingStatus = missingPriorLive
+          ? 'stale'
+          : isHealthyLive
+            ? 'live'
+            : 'cached_fresh';
       } else {
         this.lastLiveFundingError = null;
-        this.lastLiveFundingStatus = 'live';
+        this.lastLiveFundingStatus = isHealthyLive ? 'live' : 'cached_fresh';
       }
     } catch (e) {
       const msg = e instanceof Error ? e.message : 'Unable to reach live funding feed.';

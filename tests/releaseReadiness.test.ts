@@ -1,10 +1,17 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 
 import {
   evaluateEquityValuation,
 } from '../src/engine/fundamentals/calculator';
-import { FundamentalDataProvider } from '../src/engine/fundamentals/providers';
+import {
+  describeFundingDisplayState,
+  FundamentalDataProvider,
+  fundamentalDataProvider,
+} from '../src/engine/fundamentals/providers';
+import { FundamentalModal } from '../src/components/fundamentals/FundamentalModal';
 import { CalendarAlertEngine } from '../src/engine/calendar/eventAlerts';
 import { CalendarEngineManager } from '../src/engine/calendar/manager';
 import {
@@ -219,9 +226,14 @@ describe('Release Readiness: Fundamentals, Calendar & Replay', () => {
     assert.equal(btcBefore.liveFundingProvenance, 'baseline_snapshot');
 
     const origFetch = globalThis.fetch;
+    const upstreamTs = Date.UTC(2025, 4, 15, 12, 0, 0);
     globalThis.fetch = (async () =>
       new Response(
         JSON.stringify({
+          fundingStatus: 200,
+          fundingHealth: 'live',
+          fundingCached: false,
+          fundingTs: upstreamTs,
           fundingList: [{ symbol: 'BTCUSDT', lastFundingRate: '0.00025' }],
         }),
         { status: 200, headers: { 'Content-Type': 'application/json' } }
@@ -235,7 +247,7 @@ describe('Release Readiness: Fundamentals, Calendar & Replay', () => {
       assert.equal(btcAfter.observationDate, '2024-12-20');
       assert.equal(btcAfter.retrievalDateMs, null);
       assert.equal(btcAfter.liveFundingProvenance, 'live_verified');
-      assert.ok(btcAfter.liveFundingUpdatedMs != null);
+      assert.equal(btcAfter.liveFundingUpdatedMs, upstreamTs);
       assert.equal(btcAfter.crypto.fundingRate8h, 0.00025);
     } finally {
       globalThis.fetch = origFetch;
@@ -1341,30 +1353,76 @@ describe('Final Remaining Corrections: Alert Provenance, Deep Package Schema & L
     });
   });
 
-  it('tracks FundamentalDataProvider live funding status across initial error, live sync, HTTP 502 stale downgrade, partial/empty response, server fundingError, and recovery', async () => {
+  it('enforces exact upstream fundingTs and all provenance states across live, cached_fresh, fallback, partial, empty, initial failure, recovery, and UI rendering', async () => {
     const origFetch = globalThis.fetch;
-    try {
-      const provider = new FundamentalDataProvider();
+    const tLive1 = Date.UTC(2025, 4, 15, 10, 0, 0);
+    const tCached = Date.UTC(2025, 4, 15, 10, 0, 8);
+    const tFallback = Date.UTC(2025, 4, 15, 9, 0, 0);
+    const tRecovery = Date.UTC(2025, 4, 15, 10, 5, 0);
+    const tPartial = Date.UTC(2025, 4, 15, 10, 6, 0);
 
-      // 1) Initial network failure preserves baseline snapshot and records error status
+    try {
+      // Scenario 7: Initial upstream failure preserves baseline snapshot and identifies feed as error/unavailable
+      const freshProvider = new FundamentalDataProvider();
+      const initialBtcRate = freshProvider.getRecord('BTCUSDT')!.crypto!.fundingRate8h;
       globalThis.fetch = (async () => {
         throw new Error('Network unreachable');
       }) as typeof fetch;
-      await provider.fetchLiveFundingRates();
-      const btcInitialFail = provider.getRecord('BTCUSDT')!;
-      assert.equal(provider.getLiveFundingStatus().status, 'error');
-      assert.equal(provider.getLiveFundingStatus().error, 'Network unreachable');
-      assert.equal(btcInitialFail.liveFundingProvenance, 'baseline_snapshot');
-      assert.equal(btcInitialFail.liveFundingError, 'Network unreachable');
-      assert.equal(btcInitialFail.observationDate, '2024-12-20');
-      assert.equal(btcInitialFail.retrievalDateMs, null);
+      await freshProvider.fetchLiveFundingRates();
+      const btcInitFail = freshProvider.getRecord('BTCUSDT')!;
+      assert.equal(freshProvider.getLiveFundingStatus().status, 'error');
+      assert.equal(freshProvider.getLiveFundingStatus().lastFetchedMs, 0);
+      assert.ok((freshProvider.getLiveFundingStatus().lastAttemptMs ?? 0) > 0);
+      assert.equal(btcInitFail.liveFundingProvenance, 'baseline_snapshot');
+      assert.equal(btcInitFail.liveFundingUpdatedMs, null);
+      assert.equal(btcInitFail.crypto!.fundingRate8h, initialBtcRate);
+      assert.equal(btcInitFail.liveFundingError, 'Network unreachable');
+      assert.equal(btcInitFail.observationDate, '2024-12-20');
+      assert.equal(btcInitFail.retrievalDateMs, null);
 
-      // 2) Successful full live refresh promotes all crypto symbols to live_verified
+      // Scenario 3 (before any live sync): HTTP 200 with failed upstream + non-empty fallback list must NOT overwrite baseline or mark live_verified
+      globalThis.fetch = (async () =>
+        new Response(
+          JSON.stringify({
+            fundingStatus: 502,
+            fundingHealth: 'stale_live',
+            fundingCached: true,
+            fundingTs: tFallback,
+            fundingError: 'Binance funding upstream HTTP 502',
+            fundingList: [{ symbol: 'BTCUSDT', lastFundingRate: '0.00999' }],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        )) as typeof fetch;
+      await freshProvider.fetchLiveFundingRates();
+      const btcFallbackInit = freshProvider.getRecord('BTCUSDT')!;
+      assert.equal(btcFallbackInit.liveFundingProvenance, 'baseline_snapshot');
+      assert.notEqual(btcFallbackInit.liveFundingProvenance, 'live_verified');
+      assert.equal(btcFallbackInit.crypto!.fundingRate8h, initialBtcRate);
+      assert.equal(btcFallbackInit.liveFundingUpdatedMs, null);
+      assert.equal(freshProvider.getLiveFundingStatus().lastFetchedMs, 0);
+      assert.ok(btcFallbackInit.liveFundingError?.includes('502'));
+
+      // Legacy ambiguous HTTP 200 response lacking fundingTs/fundingHealth must NOT fabricate Date.now() or become live_verified
+      globalThis.fetch = (async () =>
+        new Response(
+          JSON.stringify({
+            fundingList: [{ symbol: 'BTCUSDT', lastFundingRate: '0.00888' }],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        )) as typeof fetch;
+      await freshProvider.fetchLiveFundingRates();
+      assert.equal(freshProvider.getRecord('BTCUSDT')!.liveFundingProvenance, 'baseline_snapshot');
+      assert.equal(freshProvider.getRecord('BTCUSDT')!.liveFundingUpdatedMs, null);
+      assert.equal(freshProvider.getLiveFundingStatus().lastFetchedMs, 0);
+
+      // Scenario 1: Healthy live response -> live_verified with exact server fundingTs
       globalThis.fetch = (async () =>
         new Response(
           JSON.stringify({
             fundingStatus: 200,
             fundingHealth: 'live',
+            fundingCached: false,
+            fundingTs: tLive1,
             fundingList: [
               { symbol: 'BTCUSDT', lastFundingRate: '0.0002' },
               { symbol: 'ETHUSDT', lastFundingRate: '0.00015' },
@@ -1373,79 +1431,210 @@ describe('Final Remaining Corrections: Alert Provenance, Deep Package Schema & L
           }),
           { status: 200, headers: { 'Content-Type': 'application/json' } }
         )) as typeof fetch;
-      await provider.fetchLiveFundingRates();
-      const btcLive = provider.getRecord('BTCUSDT')!;
-      const liveTs = btcLive.liveFundingUpdatedMs;
-      assert.equal(provider.getLiveFundingStatus().status, 'live');
-      assert.equal(provider.getLiveFundingStatus().error, null);
-      assert.equal(provider.getLiveFundingStatus().updatedCount, 3);
+      await freshProvider.fetchLiveFundingRates();
+      const btcLive = freshProvider.getRecord('BTCUSDT')!;
+      assert.equal(freshProvider.getLiveFundingStatus().status, 'live');
+      assert.equal(freshProvider.getLiveFundingStatus().lastFetchedMs, tLive1);
+      assert.equal(freshProvider.getLiveFundingStatus().error, null);
+      assert.equal(freshProvider.getLiveFundingStatus().updatedCount, 3);
       assert.equal(btcLive.liveFundingProvenance, 'live_verified');
+      assert.equal(btcLive.liveFundingUpdatedMs, tLive1);
       assert.equal(btcLive.crypto?.fundingRate8h, 0.0002);
       assert.equal(btcLive.liveFundingError, null);
-      assert.ok(typeof liveTs === 'number' && liveTs > 0);
 
-      // 3) HTTP 502 after live sync downgrades to stale_live while preserving last live rate & timestamp
-      globalThis.fetch = (async () => new Response('Bad Gateway', { status: 502 })) as typeof fetch;
-      await provider.fetchLiveFundingRates();
-      const btcStale = provider.getRecord('BTCUSDT')!;
-      assert.equal(provider.getLiveFundingStatus().status, 'stale');
-      assert.ok(provider.getLiveFundingStatus().error?.includes('502'));
-      assert.equal(btcStale.liveFundingProvenance, 'stale_live');
-      assert.equal(btcStale.crypto?.fundingRate8h, 0.0002);
-      assert.equal(btcStale.liveFundingUpdatedMs, liveTs);
-      assert.ok(btcStale.liveFundingError?.includes('502'));
-
-      // 4) Recovery to live
+      // Scenario 2: Healthy cached response -> cached_fresh, retains original upstream fundingTs, NOT live_verified
       globalThis.fetch = (async () =>
         new Response(
           JSON.stringify({
             fundingStatus: 200,
-            fundingHealth: 'live',
+            fundingHealth: 'cached_fresh',
+            fundingCached: true,
+            fundingTs: tCached,
             fundingList: [
-              { symbol: 'BTCUSDT', lastFundingRate: '0.00025' },
-              { symbol: 'ETHUSDT', lastFundingRate: '0.00018' },
+              { symbol: 'BTCUSDT', lastFundingRate: '0.00021' },
+              { symbol: 'ETHUSDT', lastFundingRate: '0.00016' },
               { symbol: 'SOLUSDT', lastFundingRate: '0.00031' },
             ],
           }),
           { status: 200, headers: { 'Content-Type': 'application/json' } }
         )) as typeof fetch;
-      await provider.fetchLiveFundingRates();
-      assert.equal(provider.getLiveFundingStatus().status, 'live');
-      assert.equal(provider.getRecord('BTCUSDT')!.liveFundingProvenance, 'live_verified');
+      await freshProvider.fetchLiveFundingRates();
+      const btcCached = freshProvider.getRecord('BTCUSDT')!;
+      assert.equal(freshProvider.getLiveFundingStatus().status, 'cached_fresh');
+      assert.equal(freshProvider.getLiveFundingStatus().lastFetchedMs, tCached);
+      assert.equal(btcCached.liveFundingProvenance, 'cached_fresh');
+      assert.notEqual(btcCached.liveFundingProvenance, 'live_verified');
+      assert.equal(btcCached.liveFundingUpdatedMs, tCached);
+      assert.equal(btcCached.crypto?.fundingRate8h, 0.00021);
+      const cachedDisplay = describeFundingDisplayState(btcCached, freshProvider.getLiveFundingStatus());
+      assert.equal(cachedDisplay.isLiveGreen, false);
+      assert.ok(cachedDisplay.badgeText.startsWith('Cached Funding'));
+      assert.ok(!cachedDisplay.cardTitle.toLowerCase().includes('live'));
 
-      // 5) HTTP 200 with unmatched/partial symbols downgrades missing previously-live symbols to stale_live
+      // Scenario 3 (after prior live/cached): Proxy HTTP 200 with failed upstream & non-empty fallback list -> stale_live, preserves previous rate & timestamp
       globalThis.fetch = (async () =>
         new Response(
           JSON.stringify({
+            fundingStatus: 502,
+            fundingHealth: 'stale_live',
+            fundingCached: true,
+            fundingTs: tFallback,
+            fundingError: 'Upstream HTTP 502',
+            fundingList: [{ symbol: 'BTCUSDT', lastFundingRate: '0.00555' }],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        )) as typeof fetch;
+      await freshProvider.fetchLiveFundingRates();
+      const btcFallbackStale = freshProvider.getRecord('BTCUSDT')!;
+      assert.equal(freshProvider.getLiveFundingStatus().status, 'stale');
+      assert.equal(btcFallbackStale.liveFundingProvenance, 'stale_live');
+      assert.equal(btcFallbackStale.crypto?.fundingRate8h, 0.00021);
+      assert.equal(btcFallbackStale.liveFundingUpdatedMs, tCached);
+      assert.equal(freshProvider.getLiveFundingStatus().lastFetchedMs, tCached);
+
+      // Scenario 4: Failed HTTP 502 refresh after prior successful update -> stale_live, preserves previous values & timestamp
+      globalThis.fetch = (async () => new Response('Bad Gateway', { status: 502 })) as typeof fetch;
+      await freshProvider.fetchLiveFundingRates();
+      const btcHttpFail = freshProvider.getRecord('BTCUSDT')!;
+      assert.equal(freshProvider.getLiveFundingStatus().status, 'stale');
+      assert.equal(btcHttpFail.liveFundingProvenance, 'stale_live');
+      assert.equal(btcHttpFail.crypto?.fundingRate8h, 0.00021);
+      assert.equal(btcHttpFail.liveFundingUpdatedMs, tCached);
+      assert.ok(btcHttpFail.liveFundingError?.includes('502'));
+
+      // Scenario 8: Recovery -> live_verified with new genuine upstream fundingTs
+      globalThis.fetch = (async () =>
+        new Response(
+          JSON.stringify({
+            fundingStatus: 200,
+            fundingHealth: 'live',
+            fundingCached: false,
+            fundingTs: tRecovery,
+            fundingList: [
+              { symbol: 'BTCUSDT', lastFundingRate: '0.00025' },
+              { symbol: 'ETHUSDT', lastFundingRate: '0.00018' },
+              { symbol: 'SOLUSDT', lastFundingRate: '0.00032' },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        )) as typeof fetch;
+      await freshProvider.fetchLiveFundingRates();
+      assert.equal(freshProvider.getLiveFundingStatus().status, 'live');
+      assert.equal(freshProvider.getLiveFundingStatus().lastFetchedMs, tRecovery);
+      assert.equal(freshProvider.getRecord('BTCUSDT')!.liveFundingProvenance, 'live_verified');
+      assert.equal(freshProvider.getRecord('BTCUSDT')!.liveFundingUpdatedMs, tRecovery);
+      assert.equal(freshProvider.getRecord('BTCUSDT')!.liveFundingError, null);
+
+      // Scenario 5: Partial symbol response -> returned symbol live_verified with tPartial; missing symbols stale_live retaining tRecovery
+      globalThis.fetch = (async () =>
+        new Response(
+          JSON.stringify({
+            fundingStatus: 200,
+            fundingHealth: 'live',
+            fundingCached: false,
+            fundingTs: tPartial,
             fundingList: [{ symbol: 'BTCUSDT', lastFundingRate: '0.00027' }],
           }),
           { status: 200, headers: { 'Content-Type': 'application/json' } }
         )) as typeof fetch;
-      await provider.fetchLiveFundingRates();
-      assert.equal(provider.getRecord('BTCUSDT')!.liveFundingProvenance, 'live_verified');
-      assert.equal(provider.getRecord('ETHUSDT')!.liveFundingProvenance, 'stale_live');
-      assert.equal(provider.getRecord('SOLUSDT')!.liveFundingProvenance, 'stale_live');
-      assert.equal(provider.getLiveFundingStatus().status, 'stale');
-      assert.ok(provider.getLiveFundingStatus().error?.includes('Partial funding update'));
+      await freshProvider.fetchLiveFundingRates();
+      assert.equal(freshProvider.getRecord('BTCUSDT')!.liveFundingProvenance, 'live_verified');
+      assert.equal(freshProvider.getRecord('BTCUSDT')!.liveFundingUpdatedMs, tPartial);
+      assert.equal(freshProvider.getRecord('ETHUSDT')!.liveFundingProvenance, 'stale_live');
+      assert.equal(freshProvider.getRecord('ETHUSDT')!.liveFundingUpdatedMs, tRecovery);
+      assert.equal(freshProvider.getRecord('ETHUSDT')!.crypto?.fundingRate8h, 0.00018);
+      assert.equal(freshProvider.getRecord('SOLUSDT')!.liveFundingProvenance, 'stale_live');
+      assert.equal(freshProvider.getRecord('SOLUSDT')!.liveFundingUpdatedMs, tRecovery);
+      assert.equal(freshProvider.getLiveFundingStatus().status, 'stale');
+      assert.ok(freshProvider.getLiveFundingStatus().error?.includes('Partial funding update'));
 
-      // 6) HTTP 200 with server-side fundingStatus: 502 / fundingError degrades all symbols cleanly
+      // Scenario 6: No matching symbols -> must NOT fabricate a new successful timestamp or live status
       globalThis.fetch = (async () =>
         new Response(
           JSON.stringify({
-            events: [],
-            fundingStatus: 502,
-            fundingHealth: 'unavailable',
-            fundingError: 'Binance Futures HTTP 502',
-            fundingList: [],
+            fundingStatus: 200,
+            fundingHealth: 'live',
+            fundingCached: false,
+            fundingTs: Date.UTC(2025, 4, 15, 11, 0, 0),
+            fundingList: [{ symbol: 'UNKNOWNUSDT', lastFundingRate: '0.0001' }],
           }),
           { status: 200, headers: { 'Content-Type': 'application/json' } }
         )) as typeof fetch;
-      await provider.fetchLiveFundingRates();
-      assert.equal(provider.getLiveFundingStatus().status, 'stale');
-      assert.equal(provider.getLiveFundingStatus().error, 'Binance Futures HTTP 502');
-      assert.equal(provider.getRecord('BTCUSDT')!.liveFundingProvenance, 'stale_live');
-      assert.equal(provider.getRecord('BTCUSDT')!.observationDate, '2024-12-20');
-      assert.equal(provider.getRecord('BTCUSDT')!.retrievalDateMs, null);
+      await freshProvider.fetchLiveFundingRates();
+      assert.equal(freshProvider.getRecord('BTCUSDT')!.liveFundingProvenance, 'stale_live');
+      assert.equal(freshProvider.getRecord('BTCUSDT')!.liveFundingUpdatedMs, tPartial);
+      assert.equal(freshProvider.getLiveFundingStatus().lastFetchedMs, tPartial);
+      assert.equal(freshProvider.getLiveFundingStatus().status, 'stale');
+
+      // UI rendering check on FundamentalModal using singleton provider with explicit restore in finally
+      const btcSingleton = fundamentalDataProvider.getRecord('BTCUSDT')!;
+      const savedSnap = {
+        prov: btcSingleton.liveFundingProvenance,
+        ts: btcSingleton.liveFundingUpdatedMs,
+        err: btcSingleton.liveFundingError,
+        rate8h: btcSingleton.crypto?.fundingRate8h,
+        ann: btcSingleton.crypto?.fundingRateAnnualizedPct,
+      };
+      try {
+        // Cached state must NOT render green live badge/text
+        globalThis.fetch = (async () =>
+          new Response(
+            JSON.stringify({
+              fundingStatus: 200,
+              fundingHealth: 'cached_fresh',
+              fundingCached: true,
+              fundingTs: tCached,
+              fundingList: [
+                { symbol: 'BTCUSDT', lastFundingRate: '0.0002' },
+                { symbol: 'ETHUSDT', lastFundingRate: '0.00015' },
+                { symbol: 'SOLUSDT', lastFundingRate: '0.0003' },
+              ],
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }
+          )) as typeof fetch;
+        await fundamentalDataProvider.fetchLiveFundingRates();
+        const cachedHtml = renderToStaticMarkup(
+          createElement(FundamentalModal, { isOpen: true, activeSymbol: 'BTCUSDT', onClose: () => {} })
+        );
+        assert.ok(cachedHtml.includes('Cached Funding'), 'UI must label cached funding explicitly');
+        assert.ok(!cachedHtml.includes('Live Funding ('), 'UI must not label cached data as live');
+        assert.ok(
+          !cachedHtml.includes('bg-emerald-500/10 border-emerald-500/25 text-emerald-300'),
+          'UI must not render cached funding badge in live green'
+        );
+
+        // Stale state must NOT render green live badge/text and must show warning
+        globalThis.fetch = (async () => new Response('Unavailable', { status: 503 })) as typeof fetch;
+        await fundamentalDataProvider.fetchLiveFundingRates();
+        const staleHtml = renderToStaticMarkup(
+          createElement(FundamentalModal, { isOpen: true, activeSymbol: 'BTCUSDT', onClose: () => {} })
+        );
+        assert.ok(staleHtml.includes('Stale Funding'), 'UI must label stale funding explicitly');
+        assert.ok(staleHtml.includes('Showing last known live funding (stale)'), 'UI must show stale warning banner');
+        assert.ok(!staleHtml.includes('Live Funding ('), 'UI must not label stale data as live');
+        assert.ok(
+          !staleHtml.includes('bg-emerald-500/10 border-emerald-500/25 text-emerald-300'),
+          'UI must not render stale funding badge in live green'
+        );
+        assert.ok(staleHtml.includes('(Stale)'), 'UI footer must tag timestamp as stale');
+
+        // Unavailable state renders clearly
+        const unavailableDisplay = describeFundingDisplayState(
+          { ...btcSingleton, liveFundingProvenance: 'unavailable', liveFundingUpdatedMs: null, liveFundingError: 'Feed down' },
+          fundamentalDataProvider.getLiveFundingStatus()
+        );
+        assert.equal(unavailableDisplay.state, 'unavailable');
+        assert.equal(unavailableDisplay.isLiveGreen, false);
+        assert.equal(unavailableDisplay.badgeText, 'Funding Unavailable');
+      } finally {
+        btcSingleton.liveFundingProvenance = savedSnap.prov;
+        btcSingleton.liveFundingUpdatedMs = savedSnap.ts;
+        btcSingleton.liveFundingError = savedSnap.err;
+        if (btcSingleton.crypto && savedSnap.rate8h !== undefined) {
+          btcSingleton.crypto.fundingRate8h = savedSnap.rate8h;
+          btcSingleton.crypto.fundingRateAnnualizedPct = savedSnap.ann;
+        }
+      }
     } finally {
       globalThis.fetch = origFetch;
     }

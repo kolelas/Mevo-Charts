@@ -10,7 +10,8 @@ import {
   calculateYieldSpreadBps,
   calculateRealPolicyRate,
   saveFundamentalNote,
-  loadFundamentalNotes
+  loadFundamentalNotes,
+  describeFundingDisplayState
 } from '../../engine/fundamentals';
 import {
   X,
@@ -44,7 +45,10 @@ export const FundamentalModal: React.FC<FundamentalModalProps> = ({
   onSelectSymbol
 }) => {
   const [currentSymbol, setCurrentSymbol] = useState<string>(activeSymbol || 'BTCUSDT');
-  const [record, setRecord] = useState<FundamentalRecord | undefined>(undefined);
+  const [record, setRecord] = useState<FundamentalRecord | undefined>(() => {
+    const data = fundamentalDataProvider.getRecord(activeSymbol || 'BTCUSDT');
+    return data ? { ...data, crypto: data.crypto ? { ...data.crypto } : undefined } : undefined;
+  });
   const [fundingStatus, setFundingStatus] = useState(() => fundamentalDataProvider.getLiveFundingStatus());
   const [isRefreshingFunding, setIsRefreshingFunding] = useState<boolean>(false);
   const [userNote, setUserNote] = useState<string>('');
@@ -88,6 +92,7 @@ export const FundamentalModal: React.FC<FundamentalModalProps> = ({
   if (!isOpen) return null;
 
   const fxPair = fundamentalDataProvider.getFxPairContext(currentSymbol);
+  const fundingDisplay = record?.crypto ? describeFundingDisplayState(record, fundingStatus) : null;
 
   const handleSaveNote = () => {
     saveFundamentalNote(currentSymbol, userNote);
@@ -150,25 +155,21 @@ export const FundamentalModal: React.FC<FundamentalModalProps> = ({
                     {provenanceLabel}
                   </span>
                 )}
-                {record?.crypto && (
+                {record?.crypto && fundingDisplay && (
                   <span
                     className={`px-2 py-0.5 text-[10px] font-mono rounded border ${
-                      record.liveFundingProvenance === 'live_verified'
+                      fundingDisplay.state === 'live_verified'
                         ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-300'
-                        : record.liveFundingProvenance === 'stale_live'
+                        : fundingDisplay.state === 'cached_fresh'
+                        ? 'bg-sky-500/10 border-sky-500/25 text-sky-300'
+                        : fundingDisplay.state === 'stale_live'
                         ? 'bg-amber-500/15 border-amber-500/35 text-amber-300'
-                        : record.liveFundingError || fundingStatus.error
+                        : fundingDisplay.state === 'unavailable' || fundingDisplay.showWarning
                         ? 'bg-rose-500/10 border-rose-500/25 text-rose-300'
                         : 'bg-white/5 border-white/10 text-white/60'
                     }`}
                   >
-                    {record.liveFundingProvenance === 'live_verified' && record.liveFundingUpdatedMs
-                      ? `Live Funding (${new Date(record.liveFundingUpdatedMs).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })})`
-                      : record.liveFundingProvenance === 'stale_live' && record.liveFundingUpdatedMs
-                      ? `Stale Live Funding (${new Date(record.liveFundingUpdatedMs).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })})`
-                      : record.liveFundingError || fundingStatus.error
-                      ? 'Funding Feed Offline — Baseline'
-                      : 'Funding: Baseline Snapshot'}
+                    {fundingDisplay.badgeText}
                   </span>
                 )}
               </div>
@@ -263,19 +264,19 @@ export const FundamentalModal: React.FC<FundamentalModalProps> = ({
 
                     <div className="p-3 rounded-lg bg-white/[0.02] border border-white/5">
                       <div className="text-[10px] text-white/40 uppercase font-semibold">
-                        {record.liveFundingProvenance === 'live_verified'
-                          ? 'Live Funding (Annualized)'
-                          : record.liveFundingProvenance === 'stale_live'
-                            ? 'Stale Live Funding (Ann.)'
-                            : 'Baseline Funding (Annualized)'}
+                        {fundingDisplay?.cardTitle || 'Baseline Funding (Annualized)'}
                       </div>
                       <div
                         className={`text-base font-bold font-mono mt-0.5 ${
-                          record.liveFundingProvenance === 'live_verified'
+                          fundingDisplay?.state === 'live_verified'
                             ? 'text-emerald-400'
-                            : record.liveFundingProvenance === 'stale_live'
-                              ? 'text-amber-300'
-                              : 'text-white/85'
+                            : fundingDisplay?.state === 'cached_fresh'
+                              ? 'text-sky-300'
+                              : fundingDisplay?.state === 'stale_live'
+                                ? 'text-amber-300'
+                                : fundingDisplay?.state === 'unavailable'
+                                  ? 'text-rose-300'
+                                  : 'text-white/85'
                         }`}
                       >
                         {record.crypto.fundingRateAnnualizedPct !== undefined
@@ -283,29 +284,18 @@ export const FundamentalModal: React.FC<FundamentalModalProps> = ({
                           : '—'}
                       </div>
                       <div className="text-[10px] text-white/40">
-                        8h: {record.crypto.fundingRate8h != null ? `${(record.crypto.fundingRate8h * 100).toFixed(4)}%` : '—'}
-                        {record.liveFundingProvenance === 'live_verified' && record.liveFundingUpdatedMs
-                          ? ` · Live ${new Date(record.liveFundingUpdatedMs).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
-                          : record.liveFundingProvenance === 'stale_live' && record.liveFundingUpdatedMs
-                            ? ` · Stale ${new Date(record.liveFundingUpdatedMs).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
-                            : record.liveFundingError || fundingStatus.error
-                              ? ' · Feed offline'
-                              : ' · Snapshot'}
+                        {fundingDisplay?.subText}
                       </div>
                     </div>
                   </div>
 
-                  {(record.liveFundingError || (fundingStatus.error && record.liveFundingProvenance !== 'live_verified')) && (
+                  {fundingDisplay?.showWarning && (
                     <div className="p-2.5 rounded-lg bg-amber-500/10 border border-amber-500/30 text-xs flex items-center justify-between gap-3 flex-wrap">
                       <div className="flex items-start gap-2 text-amber-200/95">
                         <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
                         <span>
-                          <strong>
-                            {record.liveFundingProvenance === 'stale_live'
-                              ? 'Showing last known live funding (stale): '
-                              : 'Showing historical baseline funding: '}
-                          </strong>
-                          {record.liveFundingError || fundingStatus.error}
+                          <strong>{fundingDisplay.warningPrefix}</strong>
+                          {fundingDisplay.warningMessage}
                         </span>
                       </div>
                       <button
@@ -323,20 +313,22 @@ export const FundamentalModal: React.FC<FundamentalModalProps> = ({
                   <div className="text-[11px] text-white/50 flex flex-wrap items-center justify-between gap-2 px-1">
                     <span>
                       Static protocol &amp; supply metrics reflect snapshot date{' '}
-                      <strong className="text-white/75">{record.observationDate || '2024-12-20'}</strong>; only perpetual funding updates live.
+                      <strong className="text-white/75">{record.observationDate || '2024-12-20'}</strong>; only perpetual funding updates from the upstream feed.
                     </span>
                     <div className="flex items-center gap-2 flex-wrap">
-                      {record.liveFundingUpdatedMs && (
+                      {fundingDisplay?.syncNotice && (
                         <span
                           className={`font-mono ${
-                            record.liveFundingProvenance === 'live_verified'
+                            fundingDisplay.state === 'live_verified'
                               ? 'text-emerald-300/90'
-                              : 'text-amber-300/90'
+                              : fundingDisplay.state === 'cached_fresh'
+                                ? 'text-sky-300/90'
+                                : fundingDisplay.state === 'stale_live'
+                                  ? 'text-amber-300/90'
+                                  : 'text-rose-300/90'
                           }`}
                         >
-                          {record.liveFundingProvenance === 'live_verified'
-                            ? `Funding synced ${new Date(record.liveFundingUpdatedMs).toLocaleString()}`
-                            : `Last live sync ${new Date(record.liveFundingUpdatedMs).toLocaleString()} (stale)`}
+                          {fundingDisplay.syncNotice}
                         </span>
                       )}
                       <button
@@ -344,7 +336,7 @@ export const FundamentalModal: React.FC<FundamentalModalProps> = ({
                         onClick={() => void handleRefreshFunding()}
                         disabled={isRefreshingFunding}
                         className="px-2 py-0.5 rounded bg-white/5 hover:bg-white/10 border border-white/10 text-white/70 hover:text-white text-[10px] flex items-center gap-1 disabled:opacity-50"
-                        title="Refresh live perpetual funding rates"
+                        title="Refresh perpetual funding rates"
                       >
                         <RefreshCw className={`w-2.5 h-2.5 ${isRefreshingFunding ? 'animate-spin' : ''}`} />
                         Refresh Funding
@@ -610,25 +602,24 @@ export const FundamentalModal: React.FC<FundamentalModalProps> = ({
                 Baseline Date: <span className="text-white/60 font-mono">{record.observationDate}</span>
               </span>
             )}
-            {record?.crypto && (
+            {record?.crypto && fundingDisplay && (
               <span>
-                Last Funding Sync:{' '}
-                {record.liveFundingUpdatedMs ? (
-                  <span
-                    className={`font-mono ${
-                      record.liveFundingProvenance === 'live_verified'
-                        ? 'text-emerald-300/80'
-                        : 'text-amber-300/85'
-                    }`}
-                  >
-                    {new Date(record.liveFundingUpdatedMs).toLocaleTimeString()}
-                    {record.liveFundingProvenance === 'stale_live' ? ' (Stale)' : ''}
-                  </span>
-                ) : (
-                  <span className="text-white/50 font-mono">
-                    {fundingStatus.error ? 'Unavailable' : 'Never'}
-                  </span>
-                )}
+                {fundingDisplay.footerLabel}:{' '}
+                <span
+                  className={`font-mono ${
+                    fundingDisplay.state === 'live_verified'
+                      ? 'text-emerald-300/80'
+                      : fundingDisplay.state === 'cached_fresh'
+                        ? 'text-sky-300/85'
+                        : fundingDisplay.state === 'stale_live'
+                          ? 'text-amber-300/85'
+                          : fundingDisplay.state === 'unavailable'
+                            ? 'text-rose-300/85'
+                            : 'text-white/50'
+                  }`}
+                >
+                  {fundingDisplay.footerValue}
+                </span>
               </span>
             )}
           </div>

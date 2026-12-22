@@ -89,6 +89,13 @@ export interface SyntheticFundamentals {
   regimeState: string;
 }
 
+export type LiveFundingProvenance =
+  | 'live_verified'
+  | 'cached_fresh'
+  | 'stale_live'
+  | 'baseline_snapshot'
+  | 'unavailable';
+
 export interface FundamentalRecord {
   symbol: string;
   assetClass: AssetClass;
@@ -96,7 +103,7 @@ export interface FundamentalRecord {
   observationDate?: string;
   retrievalDateMs?: number | null;
   provenance: FundamentalProvenance;
-  liveFundingProvenance?: 'live_verified' | 'stale_live' | 'baseline_snapshot' | 'unavailable';
+  liveFundingProvenance?: LiveFundingProvenance;
   liveFundingUpdatedMs?: number | null;
   liveFundingError?: string | null;
   crypto?: CryptoFundamentals;

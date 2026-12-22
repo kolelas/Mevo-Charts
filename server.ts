@@ -155,6 +155,7 @@ async function startServer() {
     funding: { symbol: string; markPrice: number; lastFundingRate: number; nextFundingTime: number } | null;
     fundingList: Array<{ symbol: string; markPrice: number; indexPrice: number; lastFundingRate: number; nextFundingTime: number }>;
     fundingTs: number;
+    fundingLastAttemptTs: number;
     fundingStatus: number | null;
     fundingError: string | null;
   } | null = null;
@@ -163,13 +164,26 @@ async function startServer() {
     const force = req.query.refresh === '1';
     const now = Date.now();
     const EVENT_TTL_MS = 1_800_000;
+    const FUNDING_TTL_MS = 15_000;
     const FAILURE_BACKOFF_MS = 60_000;
 
-    const fundingFresh = Boolean(
+    const fundingHealthyFresh = Boolean(
       calendarCache &&
+        calendarCache.fundingStatus === 200 &&
+        !calendarCache.fundingError &&
         calendarCache.fundingList.length > 0 &&
-        now - calendarCache.fundingTs < 15_000
+        calendarCache.fundingTs > 0 &&
+        now - calendarCache.fundingTs < FUNDING_TTL_MS
     );
+    const fundingFailureBackoff = Boolean(
+      calendarCache &&
+        (calendarCache.fundingError != null ||
+          calendarCache.fundingStatus !== 200 ||
+          calendarCache.fundingList.length === 0) &&
+        calendarCache.fundingLastAttemptTs > 0 &&
+        now - calendarCache.fundingLastAttemptTs < FUNDING_TTL_MS
+    );
+    const fundingFresh = fundingHealthyFresh || fundingFailureBackoff;
     const eventsHealthyFresh = Boolean(
       calendarCache &&
         calendarCache.eventsStatus === 200 &&
@@ -200,6 +214,26 @@ async function startServer() {
       return 'unavailable';
     };
 
+    const computeFundingHealth = (params: {
+      fundingCount: number;
+      fundingStatus: number | null;
+      fundingError: string | null;
+      fundingTs: number;
+      fundingCached: boolean;
+    }): 'live' | 'cached_fresh' | 'stale_live' | 'unavailable' => {
+      const healthy =
+        params.fundingStatus === 200 &&
+        !params.fundingError &&
+        params.fundingCount > 0 &&
+        params.fundingTs > 0;
+      if (healthy && !params.fundingCached) return 'live';
+      if (healthy && params.fundingCached && now - params.fundingTs < FUNDING_TTL_MS) {
+        return 'cached_fresh';
+      }
+      if (params.fundingCount > 0 && params.fundingTs > 0) return 'stale_live';
+      return 'unavailable';
+    };
+
     if (!force && fundingFresh && eventsFresh && calendarCache) {
       const eventsHealth = computeEventsHealth({
         eventsCount: calendarCache.events.length,
@@ -207,6 +241,13 @@ async function startServer() {
         eventsError: calendarCache.eventsError,
         eventsTs: calendarCache.eventsTs,
         eventsCached: true,
+      });
+      const fundingHealth = computeFundingHealth({
+        fundingCount: calendarCache.fundingList.length,
+        fundingStatus: calendarCache.fundingStatus,
+        fundingError: calendarCache.fundingError,
+        fundingTs: calendarCache.fundingTs,
+        fundingCached: true,
       });
       res.json({
         updatedAt: calendarCache.ts,
@@ -219,9 +260,12 @@ async function startServer() {
         eventsHealth,
         funding: calendarCache.funding,
         fundingList: calendarCache.fundingList,
+        fundingTs: calendarCache.fundingTs || null,
+        fundingLastAttemptTs: calendarCache.fundingLastAttemptTs || null,
+        fundingCached: calendarCache.fundingList.length > 0,
         fundingStatus: calendarCache.fundingStatus,
         fundingError: calendarCache.fundingError,
-        fundingHealth: calendarCache.fundingList.length > 0 ? 'cached' : 'unavailable',
+        fundingHealth,
         cached: true,
       });
       return;
@@ -315,11 +359,13 @@ async function startServer() {
       let funding = calendarCache?.funding || null;
       let fundingList = calendarCache?.fundingList || [];
       let fundingTs = calendarCache?.fundingTs || 0;
+      let fundingLastAttemptTs = calendarCache?.fundingLastAttemptTs || 0;
       let fundingStatus: number | null = calendarCache?.fundingStatus ?? null;
       let fundingError: string | null = calendarCache?.fundingError ?? null;
       let fundingCached = !shouldFetchFunding && fundingList.length > 0;
 
       if (shouldFetchFunding) {
+        fundingLastAttemptTs = now;
         if (fundRes.status === 'fulfilled' && fundRes.value) {
           fundingStatus = fundRes.value.status;
           if (fundRes.value.ok) {
@@ -332,7 +378,7 @@ async function startServer() {
                 nextFundingTime?: number;
               }>;
               if (Array.isArray(rawList)) {
-                fundingList = rawList
+                const nextFundingList = rawList
                   .filter((pm) => pm.symbol && MAJOR_PERPS.has(pm.symbol))
                   .map((pm) => ({
                     symbol: pm.symbol!,
@@ -343,18 +389,23 @@ async function startServer() {
                   }))
                   .filter((x) => Number.isFinite(x.markPrice) && Number.isFinite(x.lastFundingRate))
                   .sort((a, b) => a.symbol.localeCompare(b.symbol));
-                const btc = fundingList.find((x) => x.symbol === 'BTCUSDT') || fundingList[0];
-                if (btc) {
+                if (nextFundingList.length > 0) {
+                  fundingList = nextFundingList;
+                  const btc = fundingList.find((x) => x.symbol === 'BTCUSDT') || fundingList[0];
                   funding = {
                     symbol: btc.symbol,
                     markPrice: btc.markPrice,
                     lastFundingRate: btc.lastFundingRate,
                     nextFundingTime: btc.nextFundingTime,
                   };
+                  fundingTs = now;
+                  fundingError = null;
+                  fundingCached = false;
+                } else {
+                  // Preserve any previously verified rows & original fundingTs instead of fabricating a fresh timestamp
+                  fundingError = 'Binance funding endpoint returned no matching symbols.';
+                  fundingCached = fundingList.length > 0;
                 }
-                fundingTs = now;
-                fundingError = fundingList.length === 0 ? 'Binance funding endpoint returned no matching symbols.' : null;
-                fundingCached = false;
               } else {
                 fundingStatus = 502;
                 fundingError = 'Binance funding endpoint returned an invalid payload.';
@@ -384,7 +435,12 @@ async function startServer() {
           error: eventsError || fundingError || 'Live economic calendar and funding endpoints are temporarily unavailable.',
           eventsStatus,
           eventsError,
+          eventsTs: eventsTs || null,
+          eventsCached: false,
           eventsHealth: 'unavailable',
+          fundingTs: fundingTs || null,
+          fundingLastAttemptTs: fundingLastAttemptTs || null,
+          fundingCached: false,
           fundingStatus,
           fundingError,
           fundingHealth: 'unavailable',
@@ -402,6 +458,7 @@ async function startServer() {
         funding,
         fundingList,
         fundingTs,
+        fundingLastAttemptTs,
         fundingStatus,
         fundingError,
       };
@@ -413,14 +470,13 @@ async function startServer() {
         eventsTs,
         eventsCached,
       });
-      const fundingHealth =
-        fundingStatus === 200 && !fundingError && fundingList.length > 0
-          ? fundingCached
-            ? 'cached'
-            : 'live'
-          : fundingList.length > 0
-            ? 'cached'
-            : 'unavailable';
+      const fundingHealth = computeFundingHealth({
+        fundingCount: fundingList.length,
+        fundingStatus,
+        fundingError,
+        fundingTs,
+        fundingCached,
+      });
 
       res.json({
         updatedAt: calendarCache.ts,
@@ -433,6 +489,9 @@ async function startServer() {
         eventsHealth,
         funding,
         fundingList,
+        fundingTs: fundingTs || null,
+        fundingLastAttemptTs: fundingLastAttemptTs || null,
+        fundingCached,
         fundingStatus,
         fundingError,
         fundingHealth,
@@ -441,8 +500,16 @@ async function startServer() {
     } catch (err) {
       res.status(502).json({
         error: err instanceof Error ? err.message : 'Unable to reach live calendar feeds.',
+        eventsTs: calendarCache?.eventsTs || null,
+        eventsCached: Boolean(calendarCache?.events.length),
         eventsHealth: 'unavailable',
-        fundingHealth: 'unavailable',
+        fundingTs: calendarCache?.fundingTs || null,
+        fundingLastAttemptTs: calendarCache?.fundingLastAttemptTs || null,
+        fundingCached: Boolean(calendarCache?.fundingList.length),
+        fundingHealth:
+          calendarCache && calendarCache.fundingList.length > 0 && calendarCache.fundingTs > 0
+            ? 'stale_live'
+            : 'unavailable',
       });
     }
   });
