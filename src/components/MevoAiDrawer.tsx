@@ -37,6 +37,10 @@ interface MevoAiDrawerProps {
   onOpenAlertBuilderDraft?: (alert: InstitutionalAlert) => void;
   onToast: (msg: string) => void;
   onOpenScriptStudio?: (scriptSource?: string) => void;
+  replayContextSummary?: string;
+  journalContextSummary?: string;
+  intelligenceContextSummary?: string;
+  onOpenIntelligence?: () => void;
 }
 
 function formatMessageText(text: string): React.ReactNode {
@@ -222,6 +226,10 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
   onOpenAlertBuilderDraft,
   onToast,
   onOpenScriptStudio,
+  replayContextSummary,
+  journalContextSummary,
+  intelligenceContextSummary,
+  onOpenIntelligence,
 }) => {
   const [authed, setAuthed] = useState(false);
   const [role, setRole] = useState<'analyst' | 'operator'>('analyst');
@@ -453,6 +461,25 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
       ? `Validation Challenges: ${report.validationChallenges.join(' ; ')}`
       : 'Validation Challenges: None flagged.';
 
+    const batch9Lines: string[] = [];
+    if (replayContextSummary) {
+      batch9Lines.push(`Replay Context (STRICTLY HISTORICAL / NO LOOK-AHEAD): ${replayContextSummary}`);
+    }
+    if (journalContextSummary) {
+      batch9Lines.push(`Trading Journal Summary: ${journalContextSummary}`);
+    }
+    if (intelligenceContextSummary) {
+      batch9Lines.push(`Institutional Intelligence (Batch 10): ${intelligenceContextSummary}`);
+      batch9Lines.push(
+        'Batch 10 Evidence Policy: Organize findings across Specialist Roles (Technical, Structure, Order-Flow, Quant, Macro/Fundamental, Risk). Strictly separate: (1) Observed Facts, (2) Calculated Metrics, (3) AI Interpretation (Draft), (4) Unavailable/Stale Evidence, and (5) Uncertain Conclusions. Never fabricate prices, correlations, backtests, or events; never silently activate scripts or execute trades.'
+      );
+    }
+    if (batch9Lines.length > 0 && !intelligenceContextSummary) {
+      batch9Lines.push(
+        'Integrity Policy: Strictly separate observed historical facts from interpretation, separate actual imported trades from hypothetical replay trades, NEVER fabricate trades or performance metrics, and treat all AI reviews/summaries as drafts until the user accepts them.'
+      );
+    }
+
     const telemetry = [
       `Symbol: ${chart.symbol} (${instOf(chart.symbol).name}) | Market: ${(meta.marketType || 'spot').toUpperCase()} | Series: ${chart.seriesType || 'kline'} | Timeframe: ${chart.tf} | Chart Mode: ${chart.type} | Dock Tab: ${rightTab}`,
       `Feed: ${meta.provider} (${meta.status}) | Layers: ${meta.layersLoaded?.join(' + ') || 'none'} | Timestamp Unit: ${report.dataQuality.timestampUnit} | Bars Loaded: ${bars.length} | Missing Base Bars: ${report.dataQuality.missingBarsDetected} | Incomplete Trailing: ${report.dataQuality.incompleteTrailingBar}`,
@@ -460,6 +487,7 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
       `Active Indicators: ${activeInds}`,
       ...specialistLines,
       challengesLine,
+      ...batch9Lines,
     ].join('\n');
 
     return { report, telemetry };
@@ -886,6 +914,34 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
       },
       { ...responseChip },
       {
+        label: 'Summarise replay session',
+        prompt: `Draft a concise research summary of the current historical replay context on ${sym} (${tf}). Clearly distinguish observed historical facts from hypotheses, note any gaps or indicator warmup limits, and do not invent trades.`,
+      },
+      {
+        label: 'Audit journal mistakes',
+        prompt: `Review my Trading Journal summary and highlight recurring mistakes, risk-management patterns, or small-sample warnings. Keep actual imported and hypothetical replay trades strictly separated. Draft recommendations only.`,
+      },
+      {
+        label: 'Compare strategy journal stats',
+        prompt: `Draft a comparison of strategy, timeframe, and actual vs hypothetical performance strictly from the provided Trading Journal telemetry. Explicitly state data limitations where sample size is small.`,
+      },
+      {
+        label: 'Audit market regime & evidence',
+        prompt: `Audit the current causal market regime, multi-timeframe alignment, data quality, and evidence records for ${sym} (${tf}). Separate observed facts, calculated metrics, interpretation, missing evidence, and uncertain conclusions across specialist roles.`,
+      },
+      {
+        label: 'Cross-market correlation check',
+        prompt: `Review cross-market correlation, relative strength, and breadth context for ${sym} (${tf}). Flag any missing/unaligned timestamps or small-sample limitations. Draft analysis only.`,
+      },
+      {
+        label: 'Draft research package report',
+        prompt: `Draft a structured institutional research package summary for ${sym} (${tf}) referencing the active regime, data quality state, evidence snapshots, and methodology limitations.`,
+      },
+      {
+        label: 'Build indicator from prompt',
+        prompt: `Draft a causal //@version=1 MEVO Script indicator for ${sym} (${tf}) with zero look-ahead risk and explain inputs, calculations, and repaint considerations.`,
+      },
+      {
         label: `Propose ${sym} ${tf} alert`,
         prompt: `Propose ${sym} alert level above recent close on ${tf}.`,
       },
@@ -984,6 +1040,15 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
                 </span>
               </div>
               <div style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
+                {onOpenIntelligence && (
+                  <button
+                    onClick={onOpenIntelligence}
+                    title="Open Institutional Intelligence Hub"
+                    style={{ color: 'var(--accent-purple)', fontSize: 10 }}
+                  >
+                    ◆ Intel
+                  </button>
+                )}
                 <button onClick={() => setHistoryOpen((v) => !v)} title="Conversation History">
                   Hist
                 </button>

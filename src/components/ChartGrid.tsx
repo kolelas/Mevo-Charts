@@ -14,6 +14,8 @@ import {
   type SnapIndicatorState,
   type EconomicEventHitbox,
   type ChartEconomicEventOverlay,
+  type ChartReplayMarkerOverlay,
+  type ReplayMarkerHitbox,
 } from '../engine/chartRenderer';
 import {
   mapEventsToCandleClusters,
@@ -106,6 +108,9 @@ interface ChartCellProps {
   economicEvents?: CalendarEvent[];
   showEconomicEvents?: boolean;
   onInspectEconomicEvent?: (event: CalendarEvent) => void;
+  isReplayActive?: boolean;
+  replayMarkers?: ChartReplayMarkerOverlay[];
+  onInspectReplayMarker?: (marker: ChartReplayMarkerOverlay) => void;
 }
 
 const ChartCell: React.FC<ChartCellProps> = ({
@@ -153,6 +158,9 @@ const ChartCell: React.FC<ChartCellProps> = ({
   economicEvents = [],
   showEconomicEvents = true,
   onInspectEconomicEvent,
+  isReplayActive = false,
+  replayMarkers = [],
+  onInspectReplayMarker,
 }) => {
   const wrapRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -195,8 +203,10 @@ const ChartCell: React.FC<ChartCellProps> = ({
   const drawNowRef = useRef<() => void>(() => {});
   const alertHitboxesRef = useRef<AlertOverlayHitbox[]>([]);
   const economicEventHitboxesRef = useRef<EconomicEventHitbox[]>([]);
+  const replayMarkerHitboxesRef = useRef<ReplayMarkerHitbox[]>([]);
   const [hoveredAlertTip, setHoveredAlertTip] = useState<{ x: number; y: number; text: string } | null>(null);
   const [hoveredEventTip, setHoveredEventTip] = useState<{ x: number; y: number; text: string; eventId: string } | null>(null);
+  const [hoveredReplayTip, setHoveredReplayTip] = useState<{ x: number; y: number; text: string; markerId: string } | null>(null);
   const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; price: number } | null>(null);
 
   // Cancel unfinished multi-click tool if tool changes
@@ -376,15 +386,18 @@ const ChartCell: React.FC<ChartCellProps> = ({
       selectedDrawingIds,
       hiddenGroupIds,
       snapIndicator: snapIndicatorRef.current,
-      orderBook: liveOrderBook,
+      orderBook: isReplayActive ? null : liveOrderBook,
       alertLines: chartAlertLines,
       alertMarkers: chartAlertMarkers,
       economicEvents: chartEconomicEvents,
       showEconomicEvents,
+      isReplayActive,
+      replayMarkers,
     });
     chart.geom = chartWithTemp.geom;
     alertHitboxesRef.current = res.alertHitboxes || [];
     economicEventHitboxesRef.current = res.economicEventHitboxes || [];
+    replayMarkerHitboxesRef.current = res.replayMarkerHitboxes || [];
 
     const ob = res.ohlcBar;
     const sig = `${ob ? `${ob.t}|${ob.o}|${ob.h}|${ob.l}|${ob.c}|${ob.v}|${ob.isClosed}` : 'null'}|${
@@ -429,6 +442,8 @@ const ChartCell: React.FC<ChartCellProps> = ({
     renderNonce,
     chartAlertLines,
     chartAlertMarkers,
+    isReplayActive,
+    replayMarkers,
   ]);
 
   useEffect(() => {
@@ -554,6 +569,15 @@ const ChartCell: React.FC<ChartCellProps> = ({
           onInspectEconomicEvent(matched);
           return;
         }
+      }
+
+      // 0.75) Check Batch 9 replay marker click
+      const replayHit = replayMarkerHitboxesRef.current.find(
+        (hb) => x >= hb.x1 && x <= hb.x2 && y >= hb.y1 && y <= hb.y2
+      );
+      if (replayHit && onInspectReplayMarker) {
+        onInspectReplayMarker(replayHit.marker);
+        return;
       }
       // 1) Check handle hit on selected drawings first
       const selectedDrawings = chart.drawings.filter((d) => selectedDrawingIds.includes(d.id));
@@ -809,9 +833,21 @@ const ChartCell: React.FC<ChartCellProps> = ({
         }
         return { x, y, text: eventHitTip.tooltip, eventId: eventHitTip.eventId };
       });
+
+      const replayHitTip = replayMarkerHitboxesRef.current.find(
+        (hb) => x >= hb.x1 && x <= hb.x2 && y >= hb.y1 && y <= hb.y2
+      );
+      setHoveredReplayTip((prev) => {
+        if (!replayHitTip) return prev ? null : prev;
+        if (prev && prev.text === replayHitTip.tooltip && Math.abs(prev.x - x) < 6 && Math.abs(prev.y - y) < 6) {
+          return prev;
+        }
+        return { x, y, text: replayHitTip.tooltip, markerId: replayHitTip.markerId };
+      });
     } else {
       if (hoveredAlertTip) setHoveredAlertTip(null);
       if (hoveredEventTip) setHoveredEventTip(null);
+      if (hoveredReplayTip) setHoveredReplayTip(null);
     }
 
     // Active drawing drag (move or handle resize)
@@ -1066,6 +1102,7 @@ const ChartCell: React.FC<ChartCellProps> = ({
     : null;
   const scrolledAway = chart.offset > 0 || (chart.futureOffsetBars || 0) > 0;
   const showRealQuote =
+    !isReplayActive &&
     liveOrderBook &&
     liveOrderBook.bestBid > 0 &&
     liveOrderBook.bestAsk > 0 &&
@@ -1130,8 +1167,8 @@ const ChartCell: React.FC<ChartCellProps> = ({
             <span className="chart-ohlc">
               {ohlcBar ? (
                 <>
-                  <span style={{ fontSize: 8.5, marginRight: 4, color: isHistoricalHover ? '#E2A856' : '#2EC4B6', fontWeight: 700 }}>
-                    {isHistoricalHover ? 'HIST' : 'LIVE'}
+                  <span style={{ fontSize: 8.5, marginRight: 4, color: isReplayActive || isHistoricalHover ? '#FBBF24' : '#2EC4B6', fontWeight: 700 }}>
+                    {isReplayActive ? 'REPLAY · HIST' : isHistoricalHover ? 'HIST' : 'LIVE'}
                   </span>
                   O <span className={up ? 'bull' : 'bear'}>{fmtPx(ohlcBar.o, chart.symbol, priceDecOverride)}</span> H{' '}
                   {fmtPx(ohlcBar.h, chart.symbol, priceDecOverride)} L {fmtPx(ohlcBar.l, chart.symbol, priceDecOverride)} C{' '}
@@ -1274,6 +1311,17 @@ const ChartCell: React.FC<ChartCellProps> = ({
             <div className="text-[9px] text-rose-300 font-semibold mt-1">Click pin to inspect event & configure alerts</div>
           </div>
         )}
+        {hoveredReplayTip && !ctxMenu && (
+          <div
+            className="pointer-events-none absolute z-20 rounded border border-amber-400/45 bg-[#0C0B14]/95 px-2.5 py-1.5 text-[10px] text-slate-200 shadow-xl whitespace-pre-line font-sans leading-tight max-w-xs"
+            style={{
+              left: Math.max(8, Math.min(hoveredReplayTip.x - 100, 420)),
+              top: Math.max(8, hoveredReplayTip.y - 54),
+            }}
+          >
+            {hoveredReplayTip.text}
+          </div>
+        )}
         {ctxMenu && onQuickCreateAlertAtPrice && (
           <div
             onMouseDown={(e) => e.stopPropagation()}
@@ -1378,6 +1426,9 @@ interface ChartGridProps {
   economicEvents?: CalendarEvent[];
   showEconomicEvents?: boolean;
   onInspectEconomicEvent?: (event: CalendarEvent) => void;
+  isReplayActive?: boolean;
+  getReplayMarkers?: (chart: ChartConfig) => ChartReplayMarkerOverlay[];
+  onInspectReplayMarker?: (marker: ChartReplayMarkerOverlay) => void;
 }
 
 export const ChartGrid: React.FC<ChartGridProps> = ({
@@ -1424,6 +1475,9 @@ export const ChartGrid: React.FC<ChartGridProps> = ({
   economicEvents,
   showEconomicEvents,
   onInspectEconomicEvent,
+  isReplayActive = false,
+  getReplayMarkers,
+  onInspectReplayMarker,
 }) => {
   const gridRef = useRef<HTMLDivElement>(null);
   const [colWidthsByCols, setColWidthsByCols] = useState<Record<number, number[]>>({
@@ -1574,6 +1628,9 @@ export const ChartGrid: React.FC<ChartGridProps> = ({
             economicEvents={economicEvents}
             showEconomicEvents={showEconomicEvents}
             onInspectEconomicEvent={onInspectEconomicEvent}
+            isReplayActive={isReplayActive}
+            replayMarkers={getReplayMarkers ? getReplayMarkers(chart) : undefined}
+            onInspectReplayMarker={onInspectReplayMarker}
           />
         );
       })}

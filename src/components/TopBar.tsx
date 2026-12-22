@@ -1,5 +1,5 @@
 import React, { useRef } from 'react';
-import type { FeedMode, MarketType, SeriesType } from '../types/mevo';
+import type { FeedMode, MarketType, SeriesType, UiThemeId } from '../types/mevo';
 
 interface TopBarProps {
   activeSymbol: string;
@@ -28,6 +28,10 @@ interface TopBarProps {
   onOpenScanner?: () => void;
   onOpenCalendar?: () => void;
   onOpenFundamentals?: () => void;
+  onOpenJournal?: () => void;
+  onOpenIntelligence?: () => void;
+  uiTheme?: UiThemeId;
+  onToggleTheme?: () => void;
   onOpenNotificationCentre?: () => void;
   unreadNotificationsCount?: number;
   notificationCentreOpen?: boolean;
@@ -63,6 +67,10 @@ export const TopBar: React.FC<TopBarProps> = ({
   onOpenScanner,
   onOpenCalendar,
   onOpenFundamentals,
+  onOpenJournal,
+  onOpenIntelligence,
+  uiTheme = 'modern',
+  onToggleTheme,
   onOpenNotificationCentre,
   unreadNotificationsCount = 0,
   notificationCentreOpen = false,
@@ -208,7 +216,41 @@ export const TopBar: React.FC<TopBarProps> = ({
             <span style={{ fontSize: 11 }}>📊</span> Fundamentals
           </button>
         )}
-        <button className={replayActive ? 'active' : ''} onClick={onToggleReplay} title="Historical Bar Replay">
+        {onOpenJournal && (
+          <button
+            onClick={onOpenJournal}
+            title="Trading Journal, Trade Import, Calendar Heatmap & Performance Analytics"
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 5,
+              color: '#FBBF24',
+              fontWeight: 600,
+            }}
+          >
+            <span style={{ fontSize: 11 }}>▤</span> Journal
+          </button>
+        )}
+        {onOpenIntelligence && (
+          <button
+            onClick={onOpenIntelligence}
+            title="Institutional Intelligence Hub — Evidence Engine, Regime, AI Chart Builder, Cross-Market & Research Packages"
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 5,
+              color: 'var(--accent-purple)',
+              fontWeight: 600,
+            }}
+          >
+            <span style={{ fontSize: 11, color: 'var(--brass)' }}>◆</span> Intelligence
+          </button>
+        )}
+        <button
+          className={replayActive ? 'active' : ''}
+          onClick={onToggleReplay}
+          title="Historical Market Replay Engine (Timestamp-Synced, No Look-Ahead)"
+        >
           Replay
         </button>
         <button
@@ -259,6 +301,21 @@ export const TopBar: React.FC<TopBarProps> = ({
         {onOpenWorkspaces && (
           <button onClick={onOpenWorkspaces} title="Manage Saved Workspaces">
             Workspaces
+          </button>
+        )}
+        {onToggleTheme && (
+          <button
+            onClick={onToggleTheme}
+            title={`Switch UI Theme (Current: ${uiTheme === 'legacy' ? 'Legacy Theme' : 'Modern Theme'})`}
+            className="mono"
+            style={{
+              fontSize: 10,
+              borderColor: 'var(--border-strong)',
+              color: uiTheme === 'legacy' ? '#93C5FD' : 'var(--brass-bright)',
+              padding: '2px 7px',
+            }}
+          >
+            {uiTheme === 'legacy' ? 'Legacy' : 'Modern'}
           </button>
         )}
         {onOpenSettings && (

@@ -797,7 +797,10 @@ export interface MevoDataSettings {
   preferredResamplingLabel: boolean;
 }
 
+export type UiThemeId = 'modern' | 'legacy';
+
 export interface MevoInterfaceSettings {
+  uiTheme?: UiThemeId;
   defaultRightCollapsed: boolean;
   defaultBottomCollapsed: boolean;
   defaultRightTab: RightTab;

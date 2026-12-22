@@ -60,6 +60,8 @@ interface RightDockProps {
   onClosePaperTrade: (idx: number) => void;
   onUpdateJournal: (text: string) => void;
   onOpenFullScanner?: () => void;
+  onOpenJournal?: () => void;
+  onLogPaperTradeToJournal?: (side: 'LONG' | 'SHORT', qty: number, note: string) => void;
 }
 
 export const RightDock: React.FC<RightDockProps> = ({
@@ -90,6 +92,8 @@ export const RightDock: React.FC<RightDockProps> = ({
   onClosePaperTrade,
   onUpdateJournal,
   onOpenFullScanner,
+  onOpenJournal,
+  onLogPaperTradeToJournal,
 }) => {
   const [scannerFilter, setScannerFilter] = useState<string>('ALL');
   const [scannerQuery, setScannerQuery] = useState<string>('');
@@ -1474,6 +1478,39 @@ export const RightDock: React.FC<RightDockProps> = ({
             Sim Short
           </button>
         </div>
+        {(onOpenJournal || onLogPaperTradeToJournal) && (
+          <div style={{ display: 'flex', gap: 5, marginTop: 6 }}>
+            {onOpenJournal && (
+              <button
+                onClick={onOpenJournal}
+                style={{
+                  flex: 1,
+                  justifyContent: 'center',
+                  fontSize: 10,
+                  color: '#FBBF24',
+                  background: 'rgba(251, 191, 36, 0.08)',
+                  border: '1px solid rgba(251, 191, 36, 0.35)',
+                }}
+              >
+                Open Full Journal
+              </button>
+            )}
+            {onLogPaperTradeToJournal && (
+              <button
+                onClick={() => onLogPaperTradeToJournal('LONG', Math.max(0.01, parseFloat(simQty) || 0.5), simNote)}
+                title="Log current setup into Trading Journal as Hypothetical Replay / Manual"
+                style={{
+                  fontSize: 10,
+                  color: '#C4B5FD',
+                  background: 'rgba(139, 92, 246, 0.1)',
+                  border: '1px solid rgba(139, 92, 246, 0.35)',
+                }}
+              >
+                + Log Long
+              </button>
+            )}
+          </div>
+        )}
       </div>
 
       <div className="p-card">

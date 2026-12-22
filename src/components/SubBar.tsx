@@ -72,6 +72,7 @@ export const SubBar: React.FC<SubBarProps> = ({
   autoScale,
   showVP,
   showSessions,
+  showStructure,
   showFootprint,
   showEconomicEvents = true,
   magnetMode = 'off',

@@ -18,11 +18,58 @@ import { QuantLabModal } from './components/quant/QuantLabModal';
 import { MarketScannerModal } from './components/scanner/MarketScannerModal';
 import { EventDetailModal } from './components/calendar/EventDetailModal';
 import { FundamentalModal } from './components/fundamentals/FundamentalModal';
+import { JournalWorkspaceModal } from './components/journal/JournalWorkspaceModal';
+import { ReplayControlBar } from './components/replay/ReplayControlBar';
+import { ReplaySessionsModal } from './components/replay/ReplaySessionsModal';
+import { IntelligenceHubModal } from './components/intelligence/IntelligenceHubModal';
+import {
+  computeMarketRegimeReport,
+  evaluateSymbolDataQuality,
+  loadEvidenceRecords,
+  loadResearchPackages,
+  QUALITY_STATE_LABELS,
+  REGIME_LABELS,
+  saveEvidenceRecords,
+  saveResearchPackages,
+  type EvidenceRecord,
+  type ResearchPackageRecord,
+} from './engine/intelligence';
 import {
   calendarAlertEngine,
   calendarEngineManager,
   type CalendarEvent,
 } from './engine/calendar';
+import {
+  computeJournalAnalytics,
+  createFillLeg,
+  generateJournalId,
+  JOURNAL_SCHEMA_VERSION,
+  loadJournalNotes,
+  loadJournalTrades,
+  recalculateTradeMetrics,
+  saveJournalNotes,
+  saveJournalTrades,
+  type JournalStandaloneNote,
+  type JournalTradeRecord,
+} from './engine/journal';
+import {
+  buildReplayDataSourceIdentity,
+  buildReplayEventMarkers,
+  computeIndicatorWarmupReport,
+  detectHistoricalGaps,
+  duplicateReplaySession,
+  findSessionJumpTimestamp,
+  generateReplayId,
+  loadReplaySessions,
+  REPLAY_SCHEMA_VERSION,
+  saveReplaySessions,
+  sliceBarsAtReplayTimestamp,
+  stepReplayTimestamp,
+  upsertReplaySession,
+  type ReplayAnnotation,
+  type ReplayRuntimeState,
+  type ReplaySessionRecord,
+} from './engine/replay';
 import { TopBar } from './components/TopBar';
 import {
   AlertEngineManager,
@@ -103,6 +150,7 @@ import type {
   SyncState,
   TimeAxisConfig,
   Timeframe,
+  UiThemeId,
   VisibleTimeRange,
   WorkspaceRecord,
 } from './types/mevo';
@@ -304,12 +352,46 @@ export default function App() {
     boot.restoredWs?.dock.bottomHeight ?? boot.settings.interface.defaultBottomHeight
   );
 
-  const [replay, setReplay] = useState<{ active: boolean; playing: boolean; idx: number; speed: number }>({
+  const [replay, setReplay] = useState<ReplayRuntimeState>({
     active: false,
     playing: false,
-    idx: 180,
-    speed: 400,
+    sessionId: null,
+    currentTimestampMs: null,
+    startTimestampMs: null,
+    speedMs: 420,
+    multiChartSync: true,
+    showMarkers: true,
+    timezone: 'UTC',
   });
+  const [replaySessionsOpen, setReplaySessionsOpen] = useState(false);
+  const [replaySessions, setReplaySessions] = useState<ReplaySessionRecord[]>(() => loadReplaySessions().sessions);
+  const [journalOpen, setJournalOpen] = useState(false);
+  const [journalTrades, setJournalTrades] = useState<JournalTradeRecord[]>(() => loadJournalTrades().trades);
+  const [journalNotesList, setJournalNotesList] = useState<JournalStandaloneNote[]>(() => loadJournalNotes());
+  const [sessionAnnotations, setSessionAnnotations] = useState<ReplayAnnotation[]>([]);
+  const [intelligenceOpen, setIntelligenceOpen] = useState(false);
+  const [evidenceRecords, setEvidenceRecords] = useState<EvidenceRecord[]>(() => loadEvidenceRecords().records);
+  const [researchPackages, setResearchPackages] = useState<ResearchPackageRecord[]>(() => loadResearchPackages().packages);
+  const [uiTheme, setUiTheme] = useState<UiThemeId>(() => {
+    try {
+      const stored = window.localStorage.getItem('mevo_ui_theme_v1');
+      if (stored === 'legacy' || stored === 'modern') return stored;
+    } catch {
+      // ignore
+    }
+    return boot.settings.interface.uiTheme === 'legacy' ? 'legacy' : 'modern';
+  });
+
+  useEffect(() => {
+    if (typeof document !== 'undefined') {
+      document.documentElement.setAttribute('data-theme', uiTheme);
+    }
+    try {
+      window.localStorage.setItem('mevo_ui_theme_v1', uiTheme);
+    } catch {
+      // ignore
+    }
+  }, [uiTheme]);
 
   const alertEngineRef = useRef<AlertEngineManager | null>(null);
   if (!alertEngineRef.current) {
@@ -436,6 +518,9 @@ export default function App() {
   // Persist settings changes safely
   const handleUpdateSettings = useCallback((next: MevoSettings) => {
     setSettings(next);
+    if (next.interface.uiTheme === 'legacy' || next.interface.uiTheme === 'modern') {
+      setUiTheme(next.interface.uiTheme);
+    }
     const res = settingsRepoRef.current.save(next);
     if (!res.ok && res.error) {
       setStorageWarning(res.error);
@@ -444,6 +529,33 @@ export default function App() {
       setStorageWarning(null);
     }
   }, [showToast]);
+
+  const handleToggleTheme = useCallback(() => {
+    const nextTheme: UiThemeId = uiTheme === 'modern' ? 'legacy' : 'modern';
+    setUiTheme(nextTheme);
+    handleUpdateSettings({
+      ...settings,
+      interface: {
+        ...settings.interface,
+        uiTheme: nextTheme,
+      },
+    });
+    showToast(`Switched to ${nextTheme === 'modern' ? 'Modern Theme' : 'Legacy Theme'}`);
+  }, [uiTheme, settings, handleUpdateSettings, showToast]);
+
+  const persistEvidenceRecords = useCallback((next: EvidenceRecord[]) => {
+    setEvidenceRecords(next);
+    saveEvidenceRecords(next);
+  }, []);
+
+  const persistResearchPackages = useCallback(
+    (next: ResearchPackageRecord[], message?: string) => {
+      setResearchPackages(next);
+      saveResearchPackages(next);
+      if (message) showToast(message);
+    },
+    [showToast]
+  );
 
   // Helper to persist workspace store safely
   const persistWorkspaceStore = useCallback(
@@ -621,17 +733,15 @@ export default function App() {
         chart.contractType,
         chart.pair
       );
-      if (replay.active && full.length) {
-        const end = Math.max(20, Math.min(full.length, replay.idx));
-        return full.slice(0, end);
+      if (replay.active && full.length && (replay.multiChartSync || chart.id === activeChart.id)) {
+        return sliceBarsAtReplayTimestamp(full, replay.currentTimestampMs).visibleBars;
       }
       return full;
     },
-    [adapter, replay.active, replay.idx, feedMode, dataRevision]
+    [adapter, replay.active, replay.currentTimestampMs, replay.multiChartSync, activeChart.id, feedMode, dataRevision]
   );
 
-  const activeBars = useMemo(() => getDisplayBars(activeChart), [getDisplayBars, activeChart]);
-  const totalReplayBars = useMemo(
+  const activeFullBars = useMemo(
     () =>
       adapter.getBars(
         activeChart.symbol,
@@ -641,7 +751,7 @@ export default function App() {
         activeChart.seriesType,
         activeChart.contractType,
         activeChart.pair
-      ).length,
+      ),
     [
       adapter,
       activeChart.symbol,
@@ -655,18 +765,400 @@ export default function App() {
     ]
   );
 
-  // Replay timer
+  const activeReplaySlice = useMemo(
+    () => sliceBarsAtReplayTimestamp(activeFullBars, replay.active ? replay.currentTimestampMs : null),
+    [activeFullBars, replay.active, replay.currentTimestampMs]
+  );
+
+  const activeBars = useMemo(() => getDisplayBars(activeChart), [getDisplayBars, activeChart]);
+
+  const activeReplayGaps = useMemo(
+    () => (replay.active ? detectHistoricalGaps(activeFullBars, activeChart.tf) : []),
+    [replay.active, activeFullBars, activeChart.tf]
+  );
+
+  const activeWarmupReport = useMemo(
+    () => (replay.active ? computeIndicatorWarmupReport(activeReplaySlice.visibleBars.length, activeChart.indicators) : []),
+    [replay.active, activeReplaySlice.visibleBars.length, activeChart.indicators]
+  );
+
+  const activeReplaySession = useMemo(
+    () => (replay.sessionId ? replaySessions.find((s) => s.id === replay.sessionId) || null : null),
+    [replay.sessionId, replaySessions]
+  );
+
+  const persistReplaySessions = useCallback(
+    (next: ReplaySessionRecord[], message?: string) => {
+      setReplaySessions(next);
+      const res = saveReplaySessions(next);
+      if (!res.ok) {
+        showToast(res.error || 'Replay storage write failed');
+      } else if (res.quotaWarning) {
+        showToast(res.quotaWarning);
+      } else if (message) {
+        showToast(message);
+      }
+    },
+    [showToast]
+  );
+
+  const persistJournalTrades = useCallback(
+    (next: JournalTradeRecord[], message?: string) => {
+      setJournalTrades(next);
+      const res = saveJournalTrades(next);
+      if (!res.ok) {
+        showToast(res.error || 'Journal storage write failed');
+      } else if (res.quotaWarning) {
+        showToast(res.quotaWarning);
+      } else if (message) {
+        showToast(message);
+      }
+    },
+    [showToast]
+  );
+
+  const persistJournalNotes = useCallback(
+    (next: JournalStandaloneNote[], message?: string) => {
+      setJournalNotesList(next);
+      const res = saveJournalNotes(next);
+      if (!res.ok) {
+        showToast(res.error || 'Journal notes storage write failed');
+      } else if (message) {
+        showToast(message);
+      }
+    },
+    [showToast]
+  );
+
+  // Deterministic timestamp-based Replay timer
   useEffect(() => {
-    if (!replay.active || !replay.playing) return;
+    if (!replay.active || !replay.playing || !activeFullBars.length) return;
     const timer = window.setInterval(() => {
       setReplay((prev) => {
-        if (prev.idx < totalReplayBars) return { ...prev, idx: prev.idx + 1 };
-        showToast('Replay reached latest bar');
-        return { ...prev, playing: false };
+        const nextStep = stepReplayTimestamp(activeFullBars, prev.currentTimestampMs, 1);
+        if (!nextStep || nextStep.timestampMs === prev.currentTimestampMs) {
+          showToast('Replay reached latest loaded historical bar');
+          return { ...prev, playing: false };
+        }
+        return { ...prev, currentTimestampMs: nextStep.timestampMs };
       });
-    }, replay.speed);
+    }, replay.speedMs);
     return () => window.clearInterval(timer);
-  }, [replay.active, replay.playing, replay.speed, totalReplayBars, showToast]);
+  }, [replay.active, replay.playing, replay.speedMs, activeFullBars, showToast]);
+
+  const handleSaveReplaySession = useCallback(
+    (name?: string, tags?: string[], notes?: string, forceNew = false) => {
+      const meta = adapter.getMeta(
+        activeChart.symbol,
+        activeChart.tf,
+        activeChart.marketType,
+        activeChart.seriesType,
+        activeChart.contractType,
+        activeChart.pair
+      );
+      const effMarket: MarketType = activeChart.marketType || meta.marketType || 'spot';
+      const gaps = detectHistoricalGaps(activeFullBars, activeChart.tf);
+      const dataSource = buildReplayDataSourceIdentity(activeChart, meta, activeFullBars, gaps);
+      const curTs =
+        (replay.active ? replay.currentTimestampMs : null) ??
+        (activeFullBars.length ? activeFullBars[activeFullBars.length - 1].t : Date.now());
+      const startTs =
+        (replay.active ? replay.startTimestampMs : null) ??
+        (activeFullBars.length ? activeFullBars[0].t : curTs);
+
+      const existing = !forceNew && replay.sessionId ? replaySessions.find((s) => s.id === replay.sessionId) : null;
+      const nowIso = new Date().toISOString();
+      const linkedIds = Array.from(
+        new Set([
+          ...(existing?.linkedJournalIds || []),
+          ...journalTrades
+            .filter((t) => existing && t.replaySessionId === existing.id)
+            .map((t) => t.id),
+        ])
+      );
+
+      const record: ReplaySessionRecord = {
+        id: existing ? existing.id : generateReplayId('rpl'),
+        schemaVersion: REPLAY_SCHEMA_VERSION,
+        name: name?.trim() || existing?.name || `${activeChart.symbol} ${activeChart.tf} Replay`,
+        symbol: activeChart.symbol,
+        exchange: meta.exchange || 'Unknown',
+        marketType: effMarket,
+        seriesType: activeChart.seriesType,
+        contractType: activeChart.contractType,
+        pair: activeChart.pair,
+        timeframe: activeChart.tf,
+        startTimestampMs: startTs,
+        currentTimestampMs: curTs,
+        playbackSpeedMs: replay.speedMs,
+        layout,
+        chartType: activeChart.type,
+        chartAppearance: activeChart.appearance,
+        logScale: Boolean(activeChart.logScale),
+        indicators: JSON.parse(JSON.stringify(activeChart.indicators)),
+        drawings: JSON.parse(JSON.stringify(activeChart.drawings)),
+        linkedJournalIds: linkedIds,
+        annotations: sessionAnnotations.length ? sessionAnnotations : existing?.annotations || [],
+        researchNotes: notes !== undefined ? notes : existing?.researchNotes || '',
+        dataSource,
+        missingIntervals: gaps,
+        tags: tags !== undefined ? tags : existing?.tags || [],
+        multiChartSync: replay.multiChartSync,
+        createdAt: existing?.createdAt || nowIso,
+        updatedAt: nowIso,
+      };
+      const next = upsertReplaySession(replaySessions, record);
+      persistReplaySessions(next, existing ? `Updated replay session "${record.name}"` : `Saved replay session "${record.name}"`);
+      setReplay((prev) => ({ ...prev, sessionId: record.id }));
+    },
+    [
+      adapter,
+      activeChart,
+      activeFullBars,
+      replay,
+      replaySessions,
+      journalTrades,
+      layout,
+      sessionAnnotations,
+      persistReplaySessions,
+    ]
+  );
+
+  const handleResumeReplaySession = useCallback(
+    (session: ReplaySessionRecord) => {
+      setCharts((prev) =>
+        prev.map((c, i) =>
+          i === safeFocusedIdx
+            ? {
+                ...c,
+                symbol: session.symbol,
+                marketType: session.marketType,
+                seriesType: session.seriesType,
+                contractType: session.contractType,
+                pair: session.pair,
+                tf: session.timeframe,
+                type: session.chartType,
+                logScale: session.logScale,
+                indicators: JSON.parse(JSON.stringify(session.indicators)),
+                drawings: JSON.parse(JSON.stringify(session.drawings)),
+                appearance: session.chartAppearance || c.appearance,
+                offset: 0,
+              }
+            : c
+        )
+      );
+      setSessionAnnotations(session.annotations || []);
+      setReplay({
+        active: true,
+        playing: false,
+        sessionId: session.id,
+        currentTimestampMs: session.currentTimestampMs,
+        startTimestampMs: session.startTimestampMs,
+        speedMs: session.playbackSpeedMs || 420,
+        multiChartSync: session.multiChartSync !== false,
+        showMarkers: true,
+        timezone: activeChart.timeAxisConfig?.timezone || 'UTC',
+      });
+      setReplaySessionsOpen(false);
+      showToast(`Resumed replay session "${session.name}"`);
+    },
+    [safeFocusedIdx, activeChart.timeAxisConfig?.timezone, showToast]
+  );
+
+  const handleQuickLogReplayTrade = useCallback(
+    (direction: 'long' | 'short', note: string, customQty?: number) => {
+      const curBar = activeBars[activeBars.length - 1];
+      if (!curBar) {
+        showToast('No historical bar available at current replay timestamp');
+        return;
+      }
+      const ts = replay.active ? (replay.currentTimestampMs ?? curBar.t) : curBar.t;
+      const qty = customQty && customQty > 0 ? customQty : 1;
+      const nowIso = new Date().toISOString();
+      const rec = recalculateTradeMetrics({
+        id: generateJournalId('trd'),
+        schemaVersion: JOURNAL_SCHEMA_VERSION,
+        classification: replay.active ? 'hypothetical_replay' : 'manual_historical',
+        status: 'open',
+        outcome: 'open',
+        symbol: activeChart.symbol,
+        exchange: activeChart.marketType ? activeChart.marketType.toUpperCase() : 'SPOT',
+        marketType: activeChart.marketType || 'spot',
+        direction,
+        timeframe: activeChart.tf,
+        entryTimestampMs: ts,
+        entryPrice: curBar.c,
+        positionSize: qty,
+        remainingSize: qty,
+        fees: 0,
+        fundingCost: 0,
+        grossPnl: 0,
+        realizedPnl: 0,
+        strategyName: activeReplaySession?.name || 'Replay Study',
+        setupCategory: '',
+        marketRegime: '',
+        tags: replay.active ? ['hypothetical-replay'] : ['manual'],
+        replaySessionId: replay.sessionId || undefined,
+        fills: [
+          createFillLeg({
+            side: 'entry',
+            timestampMs: ts,
+            price: curBar.c,
+            quantity: qty,
+            fee: 0,
+            note: note || undefined,
+          }),
+        ],
+        annotations: {
+          preTradeThesis: note,
+          entryReasoning: '',
+          riskAssessment: '',
+          exitReasoning: '',
+          postTradeReview: '',
+          lessonsLearned: '',
+          mistakesAndRuleViolations: '',
+        },
+        revisionHistory: [],
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      });
+      persistJournalTrades(
+        [rec, ...journalTrades],
+        `Logged ${replay.active ? 'HYPOTHETICAL REPLAY' : 'MANUAL'} ${direction.toUpperCase()} on ${rec.symbol} @ ${rec.entryPrice.toPrecision(6)}`
+      );
+      if (replay.sessionId && activeReplaySession) {
+        const updatedSession: ReplaySessionRecord = {
+          ...activeReplaySession,
+          linkedJournalIds: Array.from(new Set([...activeReplaySession.linkedJournalIds, rec.id])),
+          updatedAt: nowIso,
+        };
+        persistReplaySessions(upsertReplaySession(replaySessions, updatedSession));
+      }
+    },
+    [
+      activeBars,
+      activeChart,
+      replay.active,
+      replay.currentTimestampMs,
+      replay.sessionId,
+      activeReplaySession,
+      journalTrades,
+      replaySessions,
+      persistJournalTrades,
+      persistReplaySessions,
+      showToast,
+    ]
+  );
+
+  const getReplayMarkersForChart = useCallback(
+    (chartObj: ChartConfig) => {
+      if (!replay.active || !replay.showMarkers) return [];
+      return buildReplayEventMarkers({
+        symbol: chartObj.symbol,
+        currentTimestampMs: replay.currentTimestampMs,
+        journalTrades,
+        annotations: sessionAnnotations,
+        alertHistory: alertSnap.history,
+        calendarEvents: calendarEventsList,
+        marketType: chartObj.marketType,
+      });
+    },
+    [
+      replay.active,
+      replay.showMarkers,
+      replay.currentTimestampMs,
+      journalTrades,
+      sessionAnnotations,
+      alertSnap.history,
+      calendarEventsList,
+    ]
+  );
+
+  const replayContextSummary = useMemo(() => {
+    if (!replay.active) return undefined;
+    const unready = activeWarmupReport.filter((w) => !w.ready).map((w) => w.label);
+    return `ACTIVE REPLAY (${activeChart.symbol} ${activeChart.tf}) | Session="${activeReplaySession?.name || 'Unsaved'}" | Timestamp=${
+      replay.currentTimestampMs ? new Date(replay.currentTimestampMs).toISOString() : '—'
+    } | VisibleBars=${activeReplaySlice.visibleBars.length}/${activeReplaySlice.totalBars} | GapsDetected=${activeReplayGaps.length} | WarmupPending=${
+      unready.length ? unready.join(', ') : 'None'
+    } | Annotations=${sessionAnnotations.length}`;
+  }, [
+    replay.active,
+    replay.currentTimestampMs,
+    activeChart.symbol,
+    activeChart.tf,
+    activeReplaySession,
+    activeReplaySlice.visibleBars.length,
+    activeReplaySlice.totalBars,
+    activeReplayGaps.length,
+    activeWarmupReport,
+    sessionAnnotations.length,
+  ]);
+
+  const journalContextSummary = useMemo(() => {
+    if (!journalTrades.length && !journalNotesList.length) return 'No trading journal records stored yet.';
+    const actual = journalTrades.filter((t) => t.classification === 'actual_imported');
+    const hypo = journalTrades.filter((t) => t.classification === 'hypothetical_replay');
+    const manual = journalTrades.filter((t) => t.classification === 'manual_historical');
+    const aStats = computeJournalAnalytics(actual);
+    const hStats = computeJournalAnalytics(hypo);
+    return `Total=${journalTrades.length} trades, ${journalNotesList.length} notes | ACTUAL_IMPORTED: ${actual.length} (${aStats.closedCount} closed, Net=$${aStats.netRealizedPnl.toFixed(2)}, WR=${aStats.winRatePct != null ? `${aStats.winRatePct.toFixed(1)}%` : 'N/A'}) | HYPOTHETICAL_REPLAY: ${hypo.length} (${hStats.closedCount} closed, Net=$${hStats.netRealizedPnl.toFixed(2)}, WR=${hStats.winRatePct != null ? `${hStats.winRatePct.toFixed(1)}%` : 'N/A'}) | MANUAL_HISTORICAL: ${manual.length}.`;
+  }, [journalTrades, journalNotesList.length]);
+
+  const activeDataQuality = useMemo(() => {
+    const meta = adapter.getMeta(
+      activeChart.symbol,
+      activeChart.tf,
+      activeMarket,
+      activeChart.seriesType,
+      activeChart.contractType,
+      activeChart.pair
+    );
+    return evaluateSymbolDataQuality({
+      symbol: activeChart.symbol,
+      marketType: activeMarket,
+      timeframe: activeChart.tf,
+      bars: activeBars,
+      meta,
+    });
+  }, [adapter, activeChart.symbol, activeChart.tf, activeChart.seriesType, activeChart.contractType, activeChart.pair, activeMarket, activeBars, dataRevision]);
+
+  const activeRegimeReport = useMemo(() => {
+    return computeMarketRegimeReport({
+      symbol: activeChart.symbol,
+      marketType: activeMarket,
+      timeframe: activeChart.tf,
+      bars: activeBars,
+      mtfBars: {
+        'Short-Term': { timeframe: '15m', bars: adapter.getBars(activeChart.symbol, '15m', activeMarket) },
+        'Intraday': { timeframe: '1h', bars: adapter.getBars(activeChart.symbol, '1h', activeMarket) },
+        'Medium-Term': { timeframe: '4h', bars: adapter.getBars(activeChart.symbol, '4h', activeMarket) },
+        'Higher-TF': { timeframe: '1d', bars: adapter.getBars(activeChart.symbol, '1d', activeMarket) },
+      },
+    });
+  }, [adapter, activeChart.symbol, activeChart.tf, activeMarket, activeBars, dataRevision]);
+
+  const intelligenceContextSummary = useMemo(() => {
+    const m = activeRegimeReport.current.metrics;
+    return [
+      `Regime=${REGIME_LABELS[activeRegimeReport.current.primaryRegime]} (${activeRegimeReport.current.isConfirmed ? 'confirmed' : 'provisional'})`,
+      `SecondaryFlags=${activeRegimeReport.current.secondaryFlags.map((f) => REGIME_LABELS[f]).join(', ') || 'None'}`,
+      `ADX=${m.adx != null ? m.adx.toFixed(1) : 'N/A'}, RSI=${m.rsi != null ? m.rsi.toFixed(1) : 'N/A'}, ATR%=${m.atrPct != null ? m.atrPct.toFixed(2) : 'N/A'}, VolPctile=${m.volPercentile != null ? m.volPercentile.toFixed(0) : 'N/A'}`,
+      `DataQuality=${QUALITY_STATE_LABELS[activeDataQuality.qualityState]} (${activeDataQuality.barCount} bars, ${activeDataQuality.missingIntervals} gaps, ${activeDataQuality.duplicateTimestamps} dups)`,
+      `EvidenceStored=${evidenceRecords.length} | ResearchPackages=${researchPackages.length}`,
+      `MTF=${activeRegimeReport.alignmentSummary}`,
+    ].join(' | ');
+  }, [activeRegimeReport, activeDataQuality, evidenceRecords.length, researchPackages.length]);
+
+  const handleCaptureActiveChartSnapshot = useCallback((): string | null => {
+    const canvas = canvasRegistryRef.current.get(activeChart.id);
+    if (!canvas) return null;
+    try {
+      return canvas.toDataURL('image/png', 0.85);
+    } catch {
+      return null;
+    }
+  }, [activeChart.id]);
 
   // Institutional Batch 7 alert evaluator (multi-symbol, multi-timeframe, causal closed-bar/intrabar, watchlist targets)
   useEffect(() => {
@@ -1360,13 +1852,50 @@ export default function App() {
         setSettingsOpen(false);
         setWsManagerOpen(false);
         setChartConfigOpen(false);
+        setReplaySessionsOpen(false);
+        setJournalOpen(false);
+        setIntelligenceOpen(false);
         setSelectedDrawingIdsByChart((prev) => ({ ...prev, [activeChart.id]: [] }));
         return;
       }
-      if (e.key === ' ' && replay.active) {
-        e.preventDefault();
-        setReplay((prev) => ({ ...prev, playing: !prev.playing }));
-        return;
+      if (replay.active) {
+        if (e.key === ' ') {
+          e.preventDefault();
+          setReplay((prev) => ({ ...prev, playing: !prev.playing }));
+          return;
+        }
+        if (e.key === 'ArrowLeft') {
+          e.preventDefault();
+          if (e.shiftKey) {
+            const jmp = findSessionJumpTimestamp(activeFullBars, replay.currentTimestampMs, 'prev', replay.timezone, activeChart.marketType);
+            if (jmp) setReplay((prev) => ({ ...prev, playing: false, currentTimestampMs: jmp.timestampMs }));
+          } else {
+            const st = stepReplayTimestamp(activeFullBars, replay.currentTimestampMs, -1);
+            if (st) setReplay((prev) => ({ ...prev, playing: false, currentTimestampMs: st.timestampMs }));
+          }
+          return;
+        }
+        if (e.key === 'ArrowRight') {
+          e.preventDefault();
+          if (e.shiftKey) {
+            const jmp = findSessionJumpTimestamp(activeFullBars, replay.currentTimestampMs, 'next', replay.timezone, activeChart.marketType);
+            if (jmp) setReplay((prev) => ({ ...prev, playing: false, currentTimestampMs: jmp.timestampMs }));
+          } else {
+            const st = stepReplayTimestamp(activeFullBars, replay.currentTimestampMs, 1);
+            if (st) setReplay((prev) => ({ ...prev, playing: false, currentTimestampMs: st.timestampMs }));
+          }
+          return;
+        }
+        if (e.key === 'Home' && activeFullBars.length) {
+          e.preventDefault();
+          setReplay((prev) => ({ ...prev, playing: false, currentTimestampMs: activeFullBars[0].t }));
+          return;
+        }
+        if (e.key === 'End' && activeFullBars.length) {
+          e.preventDefault();
+          setReplay((prev) => ({ ...prev, playing: false, currentTimestampMs: activeFullBars[activeFullBars.length - 1].t }));
+          return;
+        }
       }
       if (hit(e, 'undo')) {
         e.preventDefault();
@@ -1469,6 +1998,10 @@ export default function App() {
   }, [
     shortcuts,
     replay.active,
+    replay.currentTimestampMs,
+    replay.timezone,
+    activeFullBars,
+    activeChart.marketType,
     activeChart.id,
     activeSelectedDrawing,
     activeSelectedIds.length,
@@ -1780,9 +2313,7 @@ export default function App() {
       });
 
       if (res.addedDisplayBars > 0) {
-        if (replay.active) {
-          setReplay((prev) => ({ ...prev, idx: prev.idx + res.addedDisplayBars }));
-        }
+        // Timestamp-based replay automatically preserves exact bar position across left-backfills
         showToast(`Loaded +${res.addedDisplayBars} earlier ${target.tf} bars for ${target.symbol}`);
       } else if (!res.hasMoreHistory) {
         showToast(`Reached earliest available exchange history for ${target.symbol}`);
@@ -2067,19 +2598,32 @@ export default function App() {
           setBottomCollapsed(false);
         }}
         onOpenFundamentals={() => setIsFundamentalModalOpen(true)}
+        onOpenJournal={() => setJournalOpen(true)}
+        onOpenIntelligence={() => setIntelligenceOpen(true)}
+        uiTheme={uiTheme}
+        onToggleTheme={handleToggleTheme}
         onOpenNotificationCentre={() => setNotifCentreOpen((v) => !v)}
         unreadNotificationsCount={alertSnap.unreadCount}
         notificationCentreOpen={notifCentreOpen}
         onToggleReplay={() => {
           setReplay((prev) => {
             const nextActive = !prev.active;
-            showToast(nextActive ? 'Replay Mode enabled' : 'Replay Mode exited');
-            return {
-              ...prev,
-              active: nextActive,
-              playing: false,
-              idx: nextActive ? Math.max(40, Math.floor(totalReplayBars * 0.7)) : prev.idx,
-            };
+            if (nextActive) {
+              const initIdx = Math.max(0, Math.min(activeFullBars.length - 1, Math.floor(activeFullBars.length * 0.7)));
+              const initTs = activeFullBars.length ? activeFullBars[initIdx].t : Date.now();
+              const startTs = activeFullBars.length ? activeFullBars[0].t : initTs;
+              showToast('Historical Replay active — timestamp-synced, zero look-ahead');
+              return {
+                ...prev,
+                active: true,
+                playing: false,
+                currentTimestampMs: initTs,
+                startTimestampMs: startTs,
+                timezone: activeChart.timeAxisConfig?.timezone || 'UTC',
+              };
+            }
+            showToast('Exited Historical Replay');
+            return { ...prev, active: false, playing: false };
           });
         }}
         onImportFile={handleImportFile}
@@ -2290,51 +2834,88 @@ export default function App() {
             economicEvents={calendarEventsList}
             showEconomicEvents={showEconomicEvents}
             onInspectEconomicEvent={(event) => setSelectedCalendarEvent(event)}
+            isReplayActive={replay.active}
+            getReplayMarkers={getReplayMarkersForChart}
+            onInspectReplayMarker={(marker) => {
+              if (marker.kind === 'trade_entry_long' || marker.kind === 'trade_entry_short' || marker.kind === 'trade_exit') {
+                setJournalOpen(true);
+              } else {
+                showToast(`${marker.title}: ${marker.detail}`);
+              }
+            }}
           />
 
-          <div className={`mevo-replay-bar ${replay.active ? 'show' : ''}`}>
-            <span className="brass mono" style={{ fontSize: 10, fontWeight: 700 }}>
-              REPLAY MODE
-            </span>
-            <button
-              onClick={() =>
-                setReplay((prev) => ({ ...prev, playing: false, idx: Math.max(25, prev.idx - 1) }))
+          <ReplayControlBar
+            replay={replay}
+            activeChart={activeChart}
+            slice={activeReplaySlice}
+            warmupReport={activeWarmupReport}
+            sessionName={activeReplaySession?.name || null}
+            gapsCount={activeReplayGaps.length}
+            lastClosePrice={activeBars[activeBars.length - 1]?.c ?? null}
+            onPlayPause={() => setReplay((prev) => ({ ...prev, playing: !prev.playing }))}
+            onStep={(delta) => {
+              const st = stepReplayTimestamp(activeFullBars, replay.currentTimestampMs, delta);
+              if (st) setReplay((prev) => ({ ...prev, playing: false, currentTimestampMs: st.timestampMs }));
+            }}
+            onJumpBoundary={(target) => {
+              if (!activeFullBars.length) return;
+              const ts = target === 'start' ? activeFullBars[0].t : activeFullBars[activeFullBars.length - 1].t;
+              setReplay((prev) => ({ ...prev, playing: false, currentTimestampMs: ts }));
+            }}
+            onJumpSession={(direction) => {
+              const jmp = findSessionJumpTimestamp(
+                activeFullBars,
+                replay.currentTimestampMs,
+                direction,
+                replay.timezone,
+                activeChart.marketType
+              );
+              if (jmp) {
+                setReplay((prev) => ({ ...prev, playing: false, currentTimestampMs: jmp.timestampMs }));
+                showToast(`Jumped to ${jmp.dateKey} session`);
               }
-            >
-              ◀ Step
-            </button>
-            <button
-              className="active"
-              onClick={() => setReplay((prev) => ({ ...prev, playing: !prev.playing }))}
-            >
-              {replay.playing ? '❚❚ Pause' : '▶ Play'}
-            </button>
-            <button
-              onClick={() =>
-                setReplay((prev) => ({ ...prev, playing: false, idx: Math.min(totalReplayBars, prev.idx + 1) }))
+            }}
+            onScrubToPercent={(pct) => {
+              if (!activeFullBars.length) return;
+              const idx = Math.max(0, Math.min(activeFullBars.length - 1, Math.round((pct / 100) * (activeFullBars.length - 1))));
+              setReplay((prev) => ({ ...prev, playing: false, currentTimestampMs: activeFullBars[idx].t }));
+            }}
+            onSpeedChange={(speedMs) => setReplay((prev) => ({ ...prev, speedMs }))}
+            onToggleMultiSync={() =>
+              setReplay((prev) => {
+                const next = !prev.multiChartSync;
+                showToast(
+                  next
+                    ? 'Multi-chart replay timestamp sync enabled'
+                    : 'Multi-chart replay sync disabled (secondary charts show latest data)'
+                );
+                return { ...prev, multiChartSync: next };
+              })
+            }
+            onToggleMarkers={() => setReplay((prev) => ({ ...prev, showMarkers: !prev.showMarkers }))}
+            onAddAnnotation={(ann) => {
+              const fullAnn: ReplayAnnotation = {
+                ...ann,
+                id: generateReplayId('ann'),
+                createdAt: new Date().toISOString(),
+              };
+              const nextAnns = [fullAnn, ...sessionAnnotations];
+              setSessionAnnotations(nextAnns);
+              if (activeReplaySession) {
+                persistReplaySessions(
+                  upsertReplaySession(replaySessions, { ...activeReplaySession, annotations: nextAnns }),
+                  'Pinned annotation to replay session'
+                );
+              } else {
+                showToast('Pinned annotation (save replay session to persist)');
               }
-            >
-              Step ▶
-            </button>
-            <select
-              value={replay.speed}
-              onChange={(e) => setReplay((prev) => ({ ...prev, speed: Number(e.target.value) }))}
-            >
-              <option value={800}>0.5× Speed</option>
-              <option value={400}>1× Speed</option>
-              <option value={180}>2× Speed</option>
-              <option value={80}>5× Speed</option>
-            </select>
-            <span className="mono muted" style={{ fontSize: 10 }}>
-              Bar {Math.min(replay.idx, totalReplayBars)} / {totalReplayBars}
-            </span>
-            <button
-              onClick={() => setReplay((prev) => ({ ...prev, active: false, playing: false }))}
-              style={{ borderColor: 'var(--bear)', color: 'var(--bear)' }}
-            >
-              Exit Replay
-            </button>
-          </div>
+            }}
+            onQuickLogTrade={(dir, note) => handleQuickLogReplayTrade(dir, note)}
+            onOpenSessions={() => setReplaySessionsOpen(true)}
+            onSaveSession={() => handleSaveReplaySession()}
+            onExit={() => setReplay((prev) => ({ ...prev, active: false, playing: false }))}
+          />
 
           <div className="resizer-h" onMouseDown={() => (dragModeRef.current = 'bottom')} />
 
@@ -2493,6 +3074,10 @@ export default function App() {
           }}
           onClosePaperTrade={(idx) => setPaperTrades((prev) => prev.filter((_, i) => i !== idx))}
           onUpdateJournal={setJournalNotes}
+          onOpenJournal={() => setJournalOpen(true)}
+          onLogPaperTradeToJournal={(side, qty, note) =>
+            handleQuickLogReplayTrade(side === 'SHORT' ? 'short' : 'long', note, qty)
+          }
         />
 
         <MevoAiDrawer
@@ -2503,6 +3088,10 @@ export default function App() {
           adapter={adapter}
           rightTab={rightTab}
           externalPrompt={externalAiPrompt}
+          replayContextSummary={replayContextSummary}
+          journalContextSummary={journalContextSummary}
+          intelligenceContextSummary={intelligenceContextSummary}
+          onOpenIntelligence={() => setIntelligenceOpen(true)}
           onConsumeExternalPrompt={() => setExternalAiPrompt(null)}
           onClose={() => {
             setAiOpen(false);
@@ -2888,6 +3477,152 @@ export default function App() {
           onNotify={showToast}
         />
       )}
+
+      <ReplaySessionsModal
+        open={replaySessionsOpen}
+        sessions={replaySessions}
+        activeSessionId={replay.sessionId}
+        replayActive={replay.active}
+        onClose={() => setReplaySessionsOpen(false)}
+        onSaveCurrentAsNew={(name, tags, notes) => handleSaveReplaySession(name, tags, notes, true)}
+        onUpdateActive={() => handleSaveReplaySession()}
+        onResumeSession={handleResumeReplaySession}
+        onRenameSession={(id, name) => {
+          const next = replaySessions.map((s) =>
+            s.id === id ? { ...s, name, updatedAt: new Date().toISOString() } : s
+          );
+          persistReplaySessions(next, `Renamed session to "${name}"`);
+        }}
+        onDuplicateSession={(id) => {
+          const src = replaySessions.find((s) => s.id === id);
+          if (!src) return;
+          const dup = duplicateReplaySession(src);
+          persistReplaySessions([dup, ...replaySessions], `Duplicated "${src.name}"`);
+        }}
+        onDeleteSession={(id) => {
+          const next = replaySessions.filter((s) => s.id !== id);
+          persistReplaySessions(next, 'Deleted replay session');
+          if (replay.sessionId === id) setReplay((prev) => ({ ...prev, sessionId: null }));
+        }}
+        onReplaceAllSessions={(sessions, message) => persistReplaySessions(sessions, message)}
+      />
+
+      <JournalWorkspaceModal
+        open={journalOpen}
+        trades={journalTrades}
+        notes={journalNotesList}
+        replaySessions={replaySessions}
+        activeSymbol={activeChart.symbol}
+        activeMarket={activeMarket}
+        activeTimeframe={activeChart.tf}
+        activePrice={activeBars[activeBars.length - 1]?.c ?? null}
+        activeReplaySessionId={replay.sessionId}
+        activeReplayTimestampMs={replay.active ? replay.currentTimestampMs : null}
+        onClose={() => setJournalOpen(false)}
+        onUpsertTrade={(trade) => {
+          const exists = journalTrades.some((t) => t.id === trade.id);
+          const next = exists
+            ? journalTrades.map((t) => (t.id === trade.id ? trade : t))
+            : [trade, ...journalTrades];
+          persistJournalTrades(next, exists ? `Updated ${trade.symbol} trade record` : `Saved ${trade.symbol} trade record`);
+        }}
+        onDeleteTrade={(id) => {
+          persistJournalTrades(
+            journalTrades.filter((t) => t.id !== id),
+            'Deleted journal trade record'
+          );
+        }}
+        onBulkAddTrades={(newTrades, message) => {
+          persistJournalTrades([...newTrades, ...journalTrades], message);
+        }}
+        onReplaceAllJournal={(newTrades, newNotes, message) => {
+          persistJournalTrades(newTrades);
+          persistJournalNotes(newNotes, message);
+        }}
+        onUpsertNote={(note) => {
+          const exists = journalNotesList.some((n) => n.id === note.id);
+          const next = exists
+            ? journalNotesList.map((n) => (n.id === note.id ? note : n))
+            : [note, ...journalNotesList];
+          persistJournalNotes(next, 'Saved journal research note');
+        }}
+        onDeleteNote={(id) => {
+          persistJournalNotes(
+            journalNotesList.filter((n) => n.id !== id),
+            'Deleted research note'
+          );
+        }}
+        onJumpToReplay={(timestampMs, symbol, tf) => {
+          setCharts((prev) =>
+            prev.map((c, i) => (i === safeFocusedIdx ? { ...c, symbol, tf, offset: 0 } : c))
+          );
+          setReplay((prev) => ({
+            ...prev,
+            active: true,
+            playing: false,
+            currentTimestampMs: timestampMs,
+            startTimestampMs: prev.startTimestampMs ?? timestampMs,
+          }));
+          setJournalOpen(false);
+          showToast(`Jumped replay to ${symbol} (${tf}) entry bar`);
+        }}
+        onCaptureSnapshot={handleCaptureActiveChartSnapshot}
+        onAskAiDraft={(prompt) => {
+          setExternalAiPrompt(prompt);
+          setAiOpen(true);
+          setAiMinimized(false);
+          showToast('Draft review prompt sent to MEVO AI');
+        }}
+        onToast={showToast}
+      />
+
+      <IntelligenceHubModal
+        open={intelligenceOpen}
+        activeChart={activeChart}
+        activeMarket={activeMarket}
+        activeBars={activeBars}
+        adapter={adapter}
+        evidenceRecords={evidenceRecords}
+        researchPackages={researchPackages}
+        activeRegimeReport={activeRegimeReport}
+        activeDataQuality={activeDataQuality}
+        replaySessionIds={replaySessions.map((s) => s.id)}
+        journalTradeIds={journalTrades.map((t) => t.id)}
+        onClose={() => setIntelligenceOpen(false)}
+        onAddEvidence={(rec) => persistEvidenceRecords([rec, ...evidenceRecords])}
+        onDeleteEvidence={(id) => persistEvidenceRecords(evidenceRecords.filter((e) => e.id !== id))}
+        onReplacePackages={persistResearchPackages}
+        onAddApprovedIndicator={(ind, title) => {
+          setCharts((prev) =>
+            prev.map((c, i) =>
+              i === safeFocusedIdx
+                ? {
+                    ...c,
+                    indicators: [
+                      ...c.indicators,
+                      { ...ind, width: ind.width ?? 1.4, visible: true },
+                    ],
+                  }
+                : c
+            )
+          );
+          showToast(`Approved & added ${title} to ${activeChart.symbol}`);
+        }}
+        onOpenScriptStudio={(source) => handleOpenScriptStudio(source)}
+        onJumpToChart={(symbol, tf) => {
+          setCharts((prev) =>
+            prev.map((c, i) => (i === safeFocusedIdx ? { ...c, symbol, tf, offset: 0 } : c))
+          );
+          setIntelligenceOpen(false);
+          showToast(`Focused ${symbol} (${tf})`);
+        }}
+        onAskAi={(prompt) => {
+          setExternalAiPrompt(prompt);
+          setAiOpen(true);
+          setAiMinimized(false);
+        }}
+        onToast={showToast}
+      />
 
       {toastMsg && <div className="mevo-toast">{toastMsg}</div>}
     </div>

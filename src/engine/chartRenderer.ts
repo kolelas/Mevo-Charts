@@ -121,6 +121,34 @@ export interface EconomicEventHitbox {
   tooltip: string;
 }
 
+export interface ChartReplayMarkerOverlay {
+  id: string;
+  kind:
+    | 'trade_entry_long'
+    | 'trade_entry_short'
+    | 'trade_exit'
+    | 'annotation'
+    | 'alert_event'
+    | 'economic_event'
+    | 'structure_obs';
+  timestampMs: number;
+  price?: number | null;
+  title: string;
+  detail: string;
+  sourceId?: string;
+  tone: 'gold' | 'emerald' | 'rose' | 'purple' | 'amber' | 'slate';
+}
+
+export interface ReplayMarkerHitbox {
+  markerId: string;
+  marker: ChartReplayMarkerOverlay;
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  tooltip: string;
+}
+
 export interface ChartRenderResult {
   ohlcBar: Bar | null;
   lastBar?: Bar | null;
@@ -132,6 +160,7 @@ export interface ChartRenderResult {
   crosshairTs?: number | null;
   alertHitboxes?: AlertOverlayHitbox[];
   economicEventHitboxes?: EconomicEventHitbox[];
+  replayMarkerHitboxes?: ReplayMarkerHitbox[];
 }
 
 function nowPerfMs(): number {
@@ -187,6 +216,8 @@ export function renderChartCanvas(
     alertMarkers?: ChartAlertMarkerOverlay[];
     economicEvents?: ChartEconomicEventOverlay[];
     showEconomicEvents?: boolean;
+    isReplayActive?: boolean;
+    replayMarkers?: ChartReplayMarkerOverlay[];
   }
 ): ChartRenderResult {
   const renderStartMs = nowPerfMs();
@@ -1436,8 +1467,8 @@ export function renderChartCanvas(
     ctx.restore();
   }
 
-  // Live Bid / Ask reference lines (only when real non-zero quotes exist)
-  if (showBidAskLines && options.orderBook && options.orderBook.bestBid > 0 && options.orderBook.bestAsk > 0) {
+  // Live Bid / Ask reference lines (strictly suppressed during historical replay so live prices never leak)
+  if (!options.isReplayActive && showBidAskLines && options.orderBook && options.orderBook.bestBid > 0 && options.orderBook.bestAsk > 0) {
     const isReal = options.orderBook.depthMode !== 'synthetic-demo' && options.orderBook.depthMode !== 'unavailable';
     if (isReal) {
       const by = yToPx(options.orderBook.bestBid);
@@ -1493,6 +1524,7 @@ export function renderChartCanvas(
   // Batch 7 Alert Overlay Layer (horizontal price thresholds + triggered historical markers, separate from drawings)
   const alertHitboxes: AlertOverlayHitbox[] = [];
   const economicEventHitboxes: EconomicEventHitbox[] = [];
+  const replayMarkerHitboxes: ReplayMarkerHitbox[] = [];
   if (options.alertLines && options.alertLines.length > 0) {
     options.alertLines.forEach((al) => {
       if (!Number.isFinite(al.price) || al.price <= 0) return;
@@ -1649,6 +1681,95 @@ export function renderChartCanvas(
         x2: cx + 11,
         y2: pinY + 11,
         tooltip: tooltipText
+      });
+    });
+  }
+
+  // Batch 9 Replay Event & Journal Markers Layer (strictly <= current replay timestamp)
+  if (options.replayMarkers && options.replayMarkers.length > 0 && bars.length > 0) {
+    const minVisibleTs = slice[0]?.t ?? 0;
+    const maxVisibleTs = (slice[slice.length - 1]?.t ?? 0) + stepMs;
+    const toneColor = (tone: ChartReplayMarkerOverlay['tone']) => {
+      switch (tone) {
+        case 'emerald':
+          return '#34D399';
+        case 'rose':
+          return '#FB7185';
+        case 'gold':
+          return '#FBBF24';
+        case 'purple':
+          return '#A78BFA';
+        case 'amber':
+          return '#F59E0B';
+        default:
+          return '#94A3B8';
+      }
+    };
+
+    options.replayMarkers.forEach((rm) => {
+      if (rm.timestampMs < minVisibleTs - stepMs || rm.timestampMs > maxVisibleTs + stepMs) return;
+      const match = findNearestBarIndexByTimestamp(bars, rm.timestampMs, stepMs * 1.5);
+      if (!match || match.index < startIdx || match.index >= endIdx) return;
+
+      const cx = iToX(match.index - startIdx);
+      const col = toneColor(rm.tone);
+      const isLong = rm.kind === 'trade_entry_long';
+      const isShort = rm.kind === 'trade_entry_short';
+      const isExit = rm.kind === 'trade_exit';
+
+      const anchorY =
+        rm.price != null && Number.isFinite(rm.price)
+          ? Math.max(12, Math.min(mainH - 18, yToPx(rm.price)))
+          : isLong
+            ? Math.min(mainH - 22, yToPx(match.bar.l) + 14)
+            : Math.max(14, yToPx(match.bar.h) - 14);
+
+      ctx.save();
+      ctx.fillStyle = col;
+      ctx.strokeStyle = '#090A0F';
+      ctx.lineWidth = 1.4;
+
+      if (isLong) {
+        ctx.beginPath();
+        ctx.moveTo(cx, anchorY - 5);
+        ctx.lineTo(cx - 5.5, anchorY + 5);
+        ctx.lineTo(cx + 5.5, anchorY + 5);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      } else if (isShort) {
+        ctx.beginPath();
+        ctx.moveTo(cx, anchorY + 5);
+        ctx.lineTo(cx - 5.5, anchorY - 5);
+        ctx.lineTo(cx + 5.5, anchorY - 5);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      } else if (isExit) {
+        ctx.beginPath();
+        ctx.moveTo(cx, anchorY - 6);
+        ctx.lineTo(cx + 6, anchorY);
+        ctx.lineTo(cx, anchorY + 6);
+        ctx.lineTo(cx - 6, anchorY);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      } else {
+        ctx.beginPath();
+        ctx.arc(cx, anchorY, 5.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      }
+      ctx.restore();
+
+      replayMarkerHitboxes.push({
+        markerId: rm.id,
+        marker: rm,
+        x1: cx - 9,
+        y1: anchorY - 9,
+        x2: cx + 9,
+        y2: anchorY + 9,
+        tooltip: `${rm.title}\n${rm.detail}`,
       });
     });
   }
@@ -2162,5 +2283,6 @@ export function renderChartCanvas(
     crosshairTs,
     alertHitboxes,
     economicEventHitboxes,
+    replayMarkerHitboxes,
   };
 }

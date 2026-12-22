@@ -366,6 +366,7 @@ export function createDefaultSettings(): MevoSettings {
       preferredResamplingLabel: true,
     },
     interface: {
+      uiTheme: 'modern',
       defaultRightCollapsed: false,
       defaultBottomCollapsed: false,
       defaultRightTab: 'scanner',
@@ -465,6 +466,7 @@ export function validateAndMigrateSettings(raw: unknown): {
             : defaults.data.preferredResamplingLabel,
       },
       interface: {
+        uiTheme: ui.uiTheme === 'legacy' || ui.uiTheme === 'modern' ? ui.uiTheme : defaults.interface.uiTheme,
         defaultRightCollapsed:
           typeof ui.defaultRightCollapsed === 'boolean'
             ? ui.defaultRightCollapsed

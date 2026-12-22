@@ -13,6 +13,7 @@ import type {
   SettingsCategory,
   SyncState,
   Timeframe,
+  UiThemeId,
   WorkspaceRecord,
 } from '../types/mevo';
 
@@ -689,6 +690,24 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
             {cat === 'interface' && (
               <>
+                <div style={rowStyle}>
+                  <div style={labelStyle}>
+                    <span>Terminal UI Theme</span>
+                    <span style={subStyle}>Modern Theme is the default obsidian/purple workspace; Legacy Theme restores the original blue slate design</span>
+                  </div>
+                  <select
+                    value={settings.interface.uiTheme ?? 'modern'}
+                    onChange={(e) =>
+                      update('interface', {
+                        uiTheme: e.target.value as UiThemeId,
+                      })
+                    }
+                  >
+                    <option value="modern">Modern Theme (Default)</option>
+                    <option value="legacy">Legacy Theme (Original)</option>
+                  </select>
+                </div>
+
                 <div style={rowStyle}>
                   <div style={labelStyle}>
                     <span>Preferred Startup Layout</span>
