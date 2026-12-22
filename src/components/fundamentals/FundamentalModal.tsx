@@ -42,8 +42,6 @@ export const FundamentalModal: React.FC<FundamentalModalProps> = ({
   activeSymbol,
   onSelectSymbol
 }) => {
-  if (!isOpen) return null;
-
   const [currentSymbol, setCurrentSymbol] = useState<string>(activeSymbol || 'BTCUSDT');
   const [record, setRecord] = useState<FundamentalRecord | undefined>(undefined);
   const [userNote, setUserNote] = useState<string>('');
@@ -54,12 +52,26 @@ export const FundamentalModal: React.FC<FundamentalModalProps> = ({
   }, [activeSymbol]);
 
   useEffect(() => {
-    const data = fundamentalDataProvider.getRecord(currentSymbol);
-    setRecord(data);
+    if (!isOpen) return;
+    let cancelled = false;
+    const syncRecord = () => {
+      if (cancelled) return;
+      const data = fundamentalDataProvider.getRecord(currentSymbol);
+      setRecord(data ? { ...data, crypto: data.crypto ? { ...data.crypto } : undefined } : undefined);
+    };
+    syncRecord();
     const notes = loadFundamentalNotes();
     setUserNote(notes[currentSymbol.toUpperCase()] || '');
     setNoteSaved(false);
-  }, [currentSymbol]);
+    void fundamentalDataProvider.fetchLiveFundingRates().then(syncRecord);
+    return () => {
+      cancelled = true;
+    };
+  }, [currentSymbol, isOpen]);
+
+  if (!isOpen) return null;
+
+  const fxPair = fundamentalDataProvider.getFxPairContext(currentSymbol);
 
   const handleSaveNote = () => {
     saveFundamentalNote(currentSymbol, userNote);
@@ -79,20 +91,32 @@ export const FundamentalModal: React.FC<FundamentalModalProps> = ({
     { label: 'Gold', sym: 'XAUUSD' }
   ];
 
+  const provenanceLabel = !record
+    ? ''
+    : record.provenance === 'live_verified'
+      ? 'Live Feed'
+      : record.provenance === 'verified_macro'
+        ? 'Verified Macro DB'
+        : record.provenance === 'baseline_snapshot'
+          ? `Baseline Snapshot${record.observationDate ? ` (${record.observationDate})` : ''}`
+          : record.provenance === 'synthetic'
+            ? 'Synthetic Demo'
+            : 'Sample';
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in duration-150">
       <div
-        className="bg-[#101216] border border-white/10 rounded-xl max-w-3xl w-full shadow-2xl flex flex-col max-h-[90vh] overflow-hidden"
+        className="bg-[#0B0C14] border border-white/10 rounded-xl max-w-3xl w-full shadow-2xl flex flex-col max-h-[90vh] overflow-hidden"
         onClick={e => e.stopPropagation()}
       >
         {/* Modal Header */}
         <div className="p-4 border-b border-white/10 flex items-center justify-between bg-white/[0.02]">
           <div className="flex items-center gap-3">
-            <div className="p-2 rounded-lg bg-blue-500/10 border border-blue-500/20 text-blue-400">
+            <div className="p-2 rounded-lg bg-indigo-500/10 border border-indigo-500/20 text-indigo-300">
               <Database className="w-5 h-5" />
             </div>
             <div>
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 flex-wrap">
                 <h2 className="text-base font-bold text-white tracking-tight">
                   Fundamental Intelligence & Macro Terminal
                 </h2>
@@ -100,12 +124,14 @@ export const FundamentalModal: React.FC<FundamentalModalProps> = ({
                   {record ? record.assetClass.toUpperCase() : 'MULTI-ASSET'}
                 </span>
                 {record && (
-                  <span className="px-2 py-0.5 text-[10px] font-mono rounded bg-emerald-500/10 border border-emerald-500/20 text-emerald-400">
-                    {record.provenance === 'live_verified'
-                      ? 'Live Feed'
-                      : record.provenance === 'verified_macro'
-                      ? 'Verified Macro DB'
-                      : 'Sample'}
+                  <span
+                    className={`px-2 py-0.5 text-[10px] font-mono rounded border ${
+                      record.provenance === 'synthetic'
+                        ? 'bg-amber-500/10 border-amber-500/20 text-amber-300'
+                        : 'bg-white/5 border-white/10 text-white/75'
+                    }`}
+                  >
+                    {provenanceLabel}
                   </span>
                 )}
               </div>
@@ -123,15 +149,18 @@ export const FundamentalModal: React.FC<FundamentalModalProps> = ({
         </div>
 
         {/* Quick Symbol Selector Bar */}
-        <div className="flex items-center gap-1.5 px-4 py-2 border-b border-white/5 bg-[#14161c] overflow-x-auto custom-scrollbar">
+        <div className="flex items-center gap-1.5 px-4 py-2 border-b border-white/5 bg-[#10111B] overflow-x-auto custom-scrollbar">
           <span className="text-[11px] font-semibold text-white/40 mr-1 shrink-0">Instrument:</span>
           {QUICK_SYMBOLS.map(item => (
             <button
               key={item.sym}
-              onClick={() => setCurrentSymbol(item.sym)}
+              onClick={() => {
+                setCurrentSymbol(item.sym);
+                onSelectSymbol?.(item.sym);
+              }}
               className={`px-2.5 py-1 text-xs font-mono font-medium rounded shrink-0 transition-all ${
                 currentSymbol.toUpperCase() === item.sym.toUpperCase()
-                  ? 'bg-blue-600 text-white shadow-sm'
+                  ? 'bg-indigo-600/80 text-white shadow-sm'
                   : 'bg-white/5 hover:bg-white/10 text-white/70 hover:text-white border border-white/10'
               }`}
             >
@@ -142,6 +171,18 @@ export const FundamentalModal: React.FC<FundamentalModalProps> = ({
 
         {/* Scrollable Content */}
         <div className="p-5 overflow-y-auto space-y-5 text-sm custom-scrollbar flex-1">
+          {fxPair && (
+            <div className="p-3 rounded-lg bg-white/[0.03] border border-white/10 text-xs text-white/75 flex items-center justify-between gap-3 flex-wrap">
+              <span>{fxPair.note}</span>
+              {fxPair.rateDifferentialBps != null && (
+                <span className="font-mono text-amber-300">
+                  Policy Spread ({fxPair.baseCurrency}-{fxPair.quoteCurrency}): {fxPair.rateDifferentialBps >= 0 ? '+' : ''}
+                  {fxPair.rateDifferentialBps} bps
+                </span>
+              )}
+            </div>
+          )}
+
           {!record ? (
             <div className="flex flex-col items-center justify-center py-12 text-white/40 space-y-2">
               <Database className="w-10 h-10 opacity-30" />
@@ -158,11 +199,11 @@ export const FundamentalModal: React.FC<FundamentalModalProps> = ({
                   {/* Top Stats Cards */}
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                     <div className="p-3 rounded-lg bg-white/[0.02] border border-white/5">
-                      <div className="text-[10px] text-white/40 uppercase font-semibold">Market Cap</div>
+                      <div className="text-[10px] text-white/40 uppercase font-semibold">Market Cap (Snapshot)</div>
                       <div className="text-base font-bold font-mono text-white mt-0.5">
                         ${(record.crypto.marketCapUsd / 1e9).toFixed(1)}B
                       </div>
-                      <div className="text-[10px] text-white/40">USD Valuation</div>
+                      <div className="text-[10px] text-white/40">{record.observationDate || 'Snapshot'}</div>
                     </div>
 
                     <div className="p-3 rounded-lg bg-white/[0.02] border border-white/5">
@@ -184,14 +225,23 @@ export const FundamentalModal: React.FC<FundamentalModalProps> = ({
                     </div>
 
                     <div className="p-3 rounded-lg bg-white/[0.02] border border-white/5">
-                      <div className="text-[10px] text-white/40 uppercase font-semibold">Live Funding (Annualized)</div>
+                      <div className="text-[10px] text-white/40 uppercase font-semibold">
+                        {record.liveFundingProvenance === 'live_verified'
+                          ? 'Live Funding (Annualized)'
+                          : 'Baseline Funding (Annualized)'}
+                      </div>
                       <div className="text-base font-bold font-mono text-emerald-400 mt-0.5">
                         {record.crypto.fundingRateAnnualizedPct !== undefined
                           ? `${record.crypto.fundingRateAnnualizedPct.toFixed(2)}%`
                           : '—'}
                       </div>
                       <div className="text-[10px] text-white/40">
-                        8h: {record.crypto.fundingRate8h ? `${(record.crypto.fundingRate8h * 100).toFixed(4)}%` : '—'}
+                        8h: {record.crypto.fundingRate8h != null ? `${(record.crypto.fundingRate8h * 100).toFixed(4)}%` : '—'}
+                        {record.liveFundingProvenance === 'live_verified' && record.liveFundingUpdatedMs
+                          ? ` · Live ${new Date(record.liveFundingUpdatedMs).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
+                          : record.liveFundingError
+                            ? ' · Feed offline'
+                            : ' · Snapshot'}
                       </div>
                     </div>
                   </div>

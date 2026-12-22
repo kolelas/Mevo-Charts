@@ -41,8 +41,6 @@ export const EventDetailModal: React.FC<EventDetailModalProps> = ({
   onSelectSymbol,
   activeSymbol
 }) => {
-  if (!isOpen || !event) return null;
-
   const [hasAlert, setHasAlert] = useState<boolean>(false);
   const [existingAlert, setExistingAlert] = useState<CalendarEventAlertConfig | null>(null);
   const [leadTimeMinutes, setLeadTimeMinutes] = useState<number>(15);
@@ -62,12 +60,15 @@ export const EventDetailModal: React.FC<EventDetailModalProps> = ({
     } else {
       setHasAlert(false);
       setExistingAlert(null);
+      setLeadTimeMinutes(15);
     }
 
     const notes = loadEventNotes();
     setUserNote(notes[event.id] || '');
     setNoteSaved(false);
   }, [event]);
+
+  if (!isOpen || !event) return null;
 
   const handleToggleAlert = () => {
     if (hasAlert) {
@@ -123,11 +124,11 @@ export const EventDetailModal: React.FC<EventDetailModalProps> = ({
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm animate-in fade-in duration-150">
       <div
-        className="bg-[#111318] border border-white/10 rounded-xl max-w-2xl w-full shadow-2xl flex flex-col max-h-[90vh] overflow-hidden"
+        className="bg-[#0B0C14] border border-white/[0.08] rounded-lg max-w-2xl w-full shadow-2xl flex flex-col max-h-[90vh] overflow-hidden"
         onClick={e => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="p-4 border-b border-white/10 flex items-start justify-between bg-white/[0.02]">
+        <div className="p-4 border-b border-white/[0.07] flex items-start justify-between bg-[#0F101A]">
           <div className="space-y-1">
             <div className="flex items-center gap-2">
               <span className={`px-2 py-0.5 text-xs font-semibold uppercase tracking-wider rounded border ${impactColor}`}>
@@ -250,8 +251,8 @@ export const EventDetailModal: React.FC<EventDetailModalProps> = ({
                     onClick={() => onSelectSymbol && onSelectSymbol(sym)}
                     className={`px-2.5 py-1 rounded text-xs font-mono font-medium transition-all ${
                       activeSymbol === sym
-                        ? 'bg-blue-600 text-white shadow-sm'
-                        : 'bg-white/5 hover:bg-white/10 text-white/80 hover:text-white border border-white/10'
+                        ? 'bg-indigo-500/25 text-indigo-200 border border-indigo-400/40'
+                        : 'bg-white/[0.04] hover:bg-white/[0.08] text-white/80 hover:text-white border border-white/[0.08]'
                     }`}
                   >
                     {sym}
@@ -262,20 +263,20 @@ export const EventDetailModal: React.FC<EventDetailModalProps> = ({
           )}
 
           {/* Alert Configuration Bridge */}
-          <div className="p-4 rounded-lg bg-blue-950/20 border border-blue-500/20 space-y-3">
+          <div className="p-4 rounded bg-indigo-950/20 border border-indigo-500/20 space-y-3">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
-                <Bell className="w-4 h-4 text-blue-400" />
+                <Bell className="w-4 h-4 text-indigo-400" />
                 <span className="font-semibold text-white text-xs uppercase tracking-wider">
                   Event Notification Alert
                 </span>
               </div>
               <button
                 onClick={handleToggleAlert}
-                className={`px-3 py-1 text-xs font-semibold rounded-lg flex items-center gap-1.5 transition-all ${
+                className={`px-3 py-1 text-xs font-semibold rounded flex items-center gap-1.5 transition-all ${
                   hasAlert
                     ? 'bg-rose-500/20 text-rose-300 border border-rose-500/30 hover:bg-rose-500/30'
-                    : 'bg-blue-600 text-white hover:bg-blue-500 shadow-sm'
+                    : 'bg-indigo-500/30 text-indigo-100 border border-indigo-400/40 hover:bg-indigo-500/40'
                 }`}
               >
                 {hasAlert ? (

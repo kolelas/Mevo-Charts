@@ -7,6 +7,7 @@ import { CryptoFundamentals, ForexMacroFundamentals, EquityFundamentals } from '
  * Calculates sovereign yield curve spread (10Y minus 2Y) in basis points
  */
 export function calculateYieldSpreadBps(yield10y: number, yield2y: number): number {
+  if (!Number.isFinite(yield10y) || !Number.isFinite(yield2y)) return 0;
   return Math.round((yield10y - yield2y) * 100);
 }
 
@@ -14,6 +15,7 @@ export function calculateYieldSpreadBps(yield10y: number, yield2y: number): numb
  * Calculates real policy interest rate (Policy rate minus YoY CPI)
  */
 export function calculateRealPolicyRate(nominalRate: number, cpiYoY: number): number {
+  if (!Number.isFinite(nominalRate) || !Number.isFinite(cpiYoY)) return 0;
   return parseFloat((nominalRate - cpiYoY).toFixed(2));
 }
 
@@ -25,7 +27,7 @@ export function evaluateSupplyOverhang(crypto: CryptoFundamentals): {
   riskScore: 'low' | 'moderate' | 'elevated' | 'severe';
   explanation: string;
 } {
-  const ratio = crypto.fdvToMarketCapRatio;
+  const ratio = Number.isFinite(crypto.fdvToMarketCapRatio) ? crypto.fdvToMarketCapRatio : 1;
 
   if (ratio <= 1.15) {
     return {
@@ -54,10 +56,10 @@ export function evaluateSupplyOverhang(crypto: CryptoFundamentals): {
  * Evaluates equity valuation multiple relative to growth (PEG interpretation)
  */
 export function evaluateEquityValuation(equity: EquityFundamentals): {
-  valuationBias: 'attractive' | 'fair' | 'premium' | 'extended';
+  valuationBias: 'attractive' | 'fair' | 'premium' | 'extended' | 'unavailable';
   summary: string;
 } {
-  if (equity.pegRatio) {
+  if (equity.pegRatio != null && Number.isFinite(equity.pegRatio) && equity.pegRatio > 0) {
     if (equity.pegRatio < 1.0) {
       return {
         valuationBias: 'attractive',
@@ -76,7 +78,7 @@ export function evaluateEquityValuation(equity: EquityFundamentals): {
     }
   }
 
-  if (equity.peRatioTtm) {
+  if (equity.peRatioTtm != null && Number.isFinite(equity.peRatioTtm) && equity.peRatioTtm > 0) {
     if (equity.peRatioTtm > 35) {
       return {
         valuationBias: 'premium',
@@ -87,11 +89,16 @@ export function evaluateEquityValuation(equity: EquityFundamentals): {
         valuationBias: 'attractive',
         summary: `TTM P/E of ${equity.peRatioTtm.toFixed(1)} reflects value / cyclical discount.`
       };
+    } else {
+      return {
+        valuationBias: 'fair',
+        summary: `TTM P/E of ${equity.peRatioTtm.toFixed(1)} trades within moderate historical multiple bounds (PEG unavailable).`
+      };
     }
   }
 
   return {
-    valuationBias: 'fair',
-    summary: 'Valuation metrics inline with historical sector averages.'
+    valuationBias: 'unavailable',
+    summary: 'Insufficient valuation inputs: TTM P/E and PEG ratio are unavailable for this instrument.'
   };
 }

@@ -5,6 +5,7 @@ import type {
   Bar,
   ChartAppearancePrefs,
   ChartType,
+  ContinuousContractType,
   DrawingObject,
   IndicatorConfig,
   LayoutCount,
@@ -88,7 +89,7 @@ export interface ReplayDataSourceIdentity {
   symbol: string;
   timeframe: Timeframe;
   seriesType?: SeriesType;
-  contractType?: string;
+  contractType?: ContinuousContractType;
   sourceKind: string;
   datasetFingerprint: string;
   coverageStartMs: number | null;
@@ -119,7 +120,7 @@ export interface ReplaySessionRecord {
   exchange: string;
   marketType: MarketType;
   seriesType?: SeriesType;
-  contractType?: string;
+  contractType?: ContinuousContractType;
   pair?: string;
   timeframe: Timeframe;
   startTimestampMs: number;

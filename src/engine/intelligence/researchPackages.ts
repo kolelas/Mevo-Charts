@@ -70,15 +70,34 @@ export function exportResearchPackageJson(packages: ResearchPackageRecord[]): st
   );
 }
 
+function sanitizeImportedValue(val: unknown): unknown {
+  if (Array.isArray(val)) return val.map(sanitizeImportedValue);
+  if (val && typeof val === 'object') {
+    const clean: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(val as Record<string, unknown>)) {
+      if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
+      clean[k] = sanitizeImportedValue(v);
+    }
+    return clean;
+  }
+  return val;
+}
+
 export function importResearchPackagesJson(
   existing: ResearchPackageRecord[],
   rawJson: string
 ): { packages: ResearchPackageRecord[]; imported: number; skipped: number; error?: string } {
+  if (typeof rawJson !== 'string' || !rawJson.trim()) {
+    return { packages: existing, imported: 0, skipped: 0, error: 'Empty research packages input.' };
+  }
+  if (rawJson.length > 5 * 1024 * 1024) {
+    return { packages: existing, imported: 0, skipped: 0, error: 'Research package bundle exceeds the 5MB limit.' };
+  }
   try {
-    const parsed = JSON.parse(rawJson) as Record<string, unknown>;
+    const parsed = sanitizeImportedValue(JSON.parse(rawJson)) as Record<string, unknown>;
     const rawList = Array.isArray(parsed)
       ? parsed
-      : Array.isArray(parsed.packages)
+      : parsed && typeof parsed === 'object' && Array.isArray(parsed.packages)
         ? parsed.packages
         : [];
     if (!rawList.length) return { packages: existing, imported: 0, skipped: 0, error: 'No packages array found.' };
@@ -86,14 +105,38 @@ export function importResearchPackagesJson(
     const added: ResearchPackageRecord[] = [];
     let skipped = 0;
     for (const item of rawList) {
-      if (!item || typeof item !== 'object' || typeof (item as Record<string, unknown>).id !== 'string') continue;
-      const rec = item as ResearchPackageRecord;
+      if (!item || typeof item !== 'object' || Array.isArray(item)) {
+        skipped++;
+        continue;
+      }
+      const obj = item as Record<string, unknown>;
+      if (
+        typeof obj.id !== 'string' ||
+        !obj.id.trim() ||
+        typeof obj.title !== 'string' ||
+        !obj.title.trim() ||
+        typeof obj.symbol !== 'string' ||
+        !obj.symbol.trim()
+      ) {
+        skipped++;
+        continue;
+      }
+      const rec = obj as unknown as ResearchPackageRecord;
       if (ids.has(rec.id)) {
         skipped++;
         continue;
       }
       ids.add(rec.id);
-      added.push({ ...rec, schemaVersion: INTELLIGENCE_SCHEMA_VERSION });
+      added.push({
+        ...rec,
+        timeframes: Array.isArray(rec.timeframes) ? rec.timeframes : ['1h'],
+        indicators: Array.isArray(rec.indicators) ? rec.indicators : [],
+        replaySessionIds: Array.isArray(rec.replaySessionIds) ? rec.replaySessionIds : [],
+        journalTradeIds: Array.isArray(rec.journalTradeIds) ? rec.journalTradeIds : [],
+        evidenceIds: Array.isArray(rec.evidenceIds) ? rec.evidenceIds : [],
+        limitations: Array.isArray(rec.limitations) ? rec.limitations : [],
+        schemaVersion: INTELLIGENCE_SCHEMA_VERSION,
+      });
     }
     return { packages: [...added, ...existing], imported: added.length, skipped };
   } catch (err) {

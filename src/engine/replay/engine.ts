@@ -8,7 +8,7 @@ import { computeDatasetFingerprint } from '../quant/lab/storage';
 import { formatTimestampInTimezone, resolveEffectiveTimezone } from '../sessions';
 import { estimateBarStepMs, findNearestBarIndexByTimestamp } from '../sync';
 import { TF_MS } from '../timeframes';
-import type { Bar, ChartConfig, DataMeta, IndicatorConfig, MarketType } from '../../types/mevo';
+import type { AdapterMeta, Bar, ChartConfig, IndicatorConfig, MarketType } from '../../types/mevo';
 import type {
   HistoricalGapInterval,
   IndicatorWarmupStatus,
@@ -270,11 +270,15 @@ export function computeIndicatorWarmupReport(
   const active = indicators.filter((ind) => ind.visible);
   return active.map((ind) => {
     const p = Math.max(1, ind.period || 14);
+    const slowPeriod = Number(ind.params?.slowPeriod ?? 26) || 26;
+    const signalPeriod = Number(ind.params?.signalPeriod ?? 9) || 9;
+    const smoothK = Number(ind.params?.smoothK ?? 3) || 3;
+    const smoothD = Number(ind.params?.smoothD ?? 3) || 3;
     let requiredBars = p;
-    if (ind.id === 'macd') requiredBars = Math.max(35, (ind.slowPeriod || 26) + (ind.signalPeriod || 9));
+    if (ind.id === 'macd') requiredBars = Math.max(35, slowPeriod + signalPeriod);
     else if (ind.id === 'adx' || ind.id === 'atr' || ind.id === 'rsi' || ind.id === 'mfi') requiredBars = p + 1;
-    else if (ind.id === 'stoch') requiredBars = p + (ind.smoothK || 3) + (ind.smoothD || 3);
-    else if (ind.id === 'bb' || ind.id === 'donchian' || ind.id === 'cci') requiredBars = p;
+    else if (ind.id === 'stoch') requiredBars = p + smoothK + smoothD;
+    else if (ind.id === 'bb' || ind.id === 'dc' || ind.id === 'donchian' || ind.id === 'cci') requiredBars = p;
     else if (ind.id === 'supertrend') requiredBars = (ind.period || 10) + 2;
     else if (ind.id === 'vwap' || ind.id === 'obv' || ind.id === 'vp') requiredBars = 2;
 
@@ -293,18 +297,26 @@ export function computeIndicatorWarmupReport(
  */
 export function buildReplayDataSourceIdentity(
   chart: ChartConfig,
-  meta: DataMeta,
+  meta: AdapterMeta & { providerId?: string; source?: string },
   fullBars: Bar[],
   missingIntervals: HistoricalGapInterval[]
 ): ReplayDataSourceIdentity {
   const effMarket: MarketType = chart.marketType || meta.marketType || 'spot';
+  const sourceKindForFingerprint =
+    effMarket === 'synthetic'
+      ? 'synthetic'
+      : effMarket === 'csv'
+        ? 'imported'
+        : meta.wsConnected
+          ? 'live'
+          : 'historical';
   const fingerprint = computeDatasetFingerprint(fullBars, {
     providerId: meta.providerId || meta.provider,
     provider: meta.provider,
     marketType: effMarket,
     symbol: chart.symbol,
     timeframe: chart.tf,
-    sourceKind: meta.source || meta.status,
+    sourceKind: sourceKindForFingerprint,
   });
 
   return {

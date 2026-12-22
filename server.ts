@@ -146,6 +146,7 @@ async function startServer() {
       dateIso: string;
       timestampMs: number;
       impact: string;
+      actual?: string;
       forecast: string;
       previous: string;
     }>;
@@ -201,6 +202,7 @@ async function startServer() {
             country?: string;
             date?: string;
             impact?: string;
+            actual?: string;
             forecast?: string;
             previous?: string;
           }>;
@@ -215,8 +217,9 @@ async function startServer() {
                   dateIso: new Date(ts).toISOString(),
                   timestampMs: ts,
                   impact: e.impact || 'Low',
-                  forecast: e.forecast || '—',
-                  previous: e.previous || '—',
+                  actual: e.actual?.trim() || '',
+                  forecast: e.forecast?.trim() || '',
+                  previous: e.previous?.trim() || '',
                 };
               })
               .filter((x): x is NonNullable<typeof x> => x !== null)

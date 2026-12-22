@@ -2,25 +2,25 @@
 
 :root,
 :root[data-theme="modern"] {
-  /* Modern Theme (Default): Obsidian & Deep Charcoal, Restrained Ambient Purple, Borderless Hairlines, Gold Accent */
-  --bg-canvas: #050508;
-  --bg-panel: rgba(11, 11, 16, 0.88);
-  --bg-elevated: rgba(18, 18, 25, 0.78);
-  --bg-hover: rgba(167, 139, 250, 0.08);
-  --border: rgba(255, 255, 255, 0.06);
-  --border-strong: rgba(167, 139, 250, 0.18);
-  --brass: #FBBF24;
-  --brass-bright: #FDE68A;
-  --brass-soft: rgba(251, 191, 36, 0.14);
-  --accent-purple: #A78BFA;
-  --accent-purple-soft: rgba(124, 58, 237, 0.14);
-  --bull: #34D399;
-  --bull-soft: rgba(52, 211, 153, 0.14);
-  --bear: #FB7185;
-  --bear-soft: rgba(251, 113, 133, 0.14);
-  --text-primary: #F1F1F4;
-  --text-secondary: #A1A1AA;
-  --text-muted: #6B6B76;
+  /* Modern Theme (Default): Smoked Obsidian-Indigo, Soft Cool Violet Top Glow, 1px Hairlines, Gold/Teal Accents */
+  --bg-canvas: #0A0B12;
+  --bg-panel: rgba(14, 15, 24, 0.94);
+  --bg-elevated: rgba(21, 22, 34, 0.88);
+  --bg-hover: rgba(255, 255, 255, 0.055);
+  --border: rgba(255, 255, 255, 0.07);
+  --border-strong: rgba(255, 255, 255, 0.14);
+  --brass: #F59E0B;
+  --brass-bright: #FBBF24;
+  --brass-soft: rgba(245, 158, 11, 0.14);
+  --accent-purple: #818CF8;
+  --accent-purple-soft: rgba(99, 102, 241, 0.14);
+  --bull: #2EC4B6;
+  --bull-soft: rgba(46, 196, 182, 0.14);
+  --bear: #E05A5A;
+  --bear-soft: rgba(224, 90, 90, 0.14);
+  --text-primary: #E6EAF2;
+  --text-secondary: #9CA3B4;
+  --text-muted: #646B7A;
   --warn: #FBBF24;
   --font-sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --font-mono: "JetBrains Mono", "SF Mono", "Cascadia Code", Consolas, monospace;
@@ -30,29 +30,29 @@
   --right-w: 330px;
   --bottom-h: 195px;
 
-  /* Modern Ambient Surface Tokens */
-  --surface-topbar: linear-gradient(180deg, rgba(16, 15, 23, 0.92) 0%, rgba(9, 9, 13, 0.94) 100%);
-  --surface-chart: rgba(9, 9, 13, 0.82);
-  --surface-chart-hdr: rgba(12, 12, 18, 0.9);
-  --surface-card: linear-gradient(180deg, rgba(20, 19, 28, 0.72) 0%, rgba(11, 11, 16, 0.78) 100%);
-  --surface-modal: linear-gradient(165deg, rgba(15, 14, 22, 0.96) 0%, rgba(8, 8, 12, 0.98) 100%);
-  --surface-dock-tab: rgba(9, 9, 13, 0.94);
+  /* Modern Reference Surface Tokens */
+  --surface-topbar: linear-gradient(180deg, rgba(22, 23, 36, 0.96) 0%, rgba(14, 15, 24, 0.96) 100%);
+  --surface-chart: #0B0C14;
+  --surface-chart-hdr: rgba(13, 14, 22, 0.94);
+  --surface-card: rgba(20, 21, 32, 0.72);
+  --surface-modal: linear-gradient(165deg, rgba(16, 17, 27, 0.97) 0%, rgba(10, 11, 18, 0.99) 100%);
+  --surface-dock-tab: #0E0F18;
 
-  /* Institutional Gold Active Controls */
-  --btn-active-bg: linear-gradient(180deg, rgba(251, 191, 36, 0.16) 0%, rgba(124, 58, 237, 0.12) 100%);
-  --btn-active-border: rgba(251, 191, 36, 0.42);
-  --btn-active-color: #FEF3C7;
-  --btn-active-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 0 12px rgba(124, 58, 237, 0.14);
+  /* Restrained Frosted Slate Active Controls */
+  --btn-active-bg: rgba(255, 255, 255, 0.085);
+  --btn-active-border: rgba(255, 255, 255, 0.15);
+  --btn-active-color: #F3F4F6;
+  --btn-active-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.07);
 
-  --btn-pressed-bg: linear-gradient(180deg, rgba(217, 119, 6, 0.3) 0%, rgba(124, 58, 237, 0.24) 100%);
-  --btn-pressed-border: rgba(253, 230, 138, 0.62);
+  --btn-pressed-bg: rgba(255, 255, 255, 0.14);
+  --btn-pressed-border: rgba(255, 255, 255, 0.24);
   --btn-pressed-color: #FFFFFF;
 
-  --btn-primary-bg: linear-gradient(180deg, #D97706 0%, #92400E 100%);
-  --btn-primary-border: rgba(253, 230, 138, 0.46);
-  --btn-primary-hover: linear-gradient(180deg, #F59E0B 0%, #B45309 100%);
-  --btn-primary-active: linear-gradient(180deg, #B45309 0%, #78350F 100%);
-  --btn-primary-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18), 0 3px 14px rgba(180, 83, 9, 0.32);
+  --btn-primary-bg: linear-gradient(180deg, #4F46E5 0%, #3730A3 100%);
+  --btn-primary-border: rgba(165, 180, 252, 0.35);
+  --btn-primary-hover: linear-gradient(180deg, #6366F1 0%, #4338CA 100%);
+  --btn-primary-active: linear-gradient(180deg, #4338CA 0%, #312E81 100%);
+  --btn-primary-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16), 0 3px 12px rgba(55, 48, 163, 0.35);
 }
 
 :root[data-theme="legacy"] {
@@ -104,9 +104,9 @@
 html, body, #root {
   width: 100%; height: 100%; overflow: hidden; margin: 0; padding: 0;
   background:
-    radial-gradient(ellipse 68% 36% at 50% -10%, rgba(124, 58, 237, 0.11), transparent 70%),
-    radial-gradient(ellipse 42% 28% at 88% 94%, rgba(139, 92, 246, 0.05), transparent 65%),
-    #050508;
+    radial-gradient(ellipse 75% 42% at 32% -8%, rgba(99, 102, 241, 0.14), transparent 68%),
+    radial-gradient(ellipse 48% 34% at 88% 92%, rgba(79, 70, 229, 0.06), transparent 65%),
+    #0A0B12;
   color: var(--text-primary);
   font-family: var(--font-sans); font-size: 12px;
   -webkit-font-smoothing: antialiased;
@@ -181,9 +181,9 @@ button:focus-visible { outline: 1px solid rgba(251, 191, 36, 0.72); outline-offs
 .mevo-app {
   display: flex; flex-direction: column; width: 100vw; height: 100vh; overflow: hidden;
   background:
-    radial-gradient(ellipse 68% 36% at 50% -10%, rgba(124, 58, 237, 0.11), transparent 70%),
-    radial-gradient(ellipse 40% 30% at 88% 92%, rgba(139, 92, 246, 0.05), transparent 65%),
-    #050508;
+    radial-gradient(ellipse 75% 42% at 32% -8%, rgba(99, 102, 241, 0.14), transparent 68%),
+    radial-gradient(ellipse 48% 34% at 88% 92%, rgba(79, 70, 229, 0.06), transparent 65%),
+    #0A0B12;
 }
 :root[data-theme="legacy"] .mevo-app {
   background: radial-gradient(circle at 14% 6%, rgba(30, 64, 175, 0.28), transparent 45%), radial-gradient(circle at 88% 92%, rgba(8, 12, 22, 0.94), transparent 55%), #04060A;
@@ -1460,23 +1460,205 @@ table.dt tr.sel td { background: var(--brass-soft); }
   .ind-nav { display: none; }
 }
 
-/* Modern Theme Ambient Refinements (borderless hairlines + obsidian/purple lighting) */
+/* Modern Theme: Smoked Obsidian-Indigo Reference Match — Borderless Modules Separated Only by Thin 1px Lines */
+:root[data-theme="modern"] .mevo-topbar {
+  background: linear-gradient(90deg, rgba(25, 27, 46, 0.96) 0%, rgba(15, 16, 26, 0.98) 45%, rgba(13, 14, 22, 0.98) 100%);
+  box-shadow: none;
+  border-bottom: 1px solid var(--border);
+}
+:root[data-theme="modern"] .mevo-topbar .brand-word {
+  color: #E5E7EB;
+}
+:root[data-theme="modern"] .mevo-topbar .brand svg {
+  stroke: #818CF8;
+}
+:root[data-theme="modern"] .mevo-topbar button:not(.btn-insert) {
+  color: #CBD5E1;
+}
+:root[data-theme="modern"] .mevo-topbar button:not(.btn-insert):hover {
+  color: #FFFFFF;
+}
+:root[data-theme="modern"] .mevo-topbar button.active {
+  background: rgba(255, 255, 255, 0.09);
+  border-color: rgba(255, 255, 255, 0.14);
+  color: #F8FAFC;
+  box-shadow: none;
+}
+:root[data-theme="modern"] .btn-insert {
+  background: rgba(255, 255, 255, 0.065);
+  border-color: rgba(255, 255, 255, 0.11);
+  color: #E5E7EB;
+  box-shadow: none;
+}
+:root[data-theme="modern"] .btn-insert:hover {
+  background: rgba(255, 255, 255, 0.11);
+  border-color: rgba(255, 255, 255, 0.18);
+  color: #FFFFFF;
+}
+:root[data-theme="modern"] .btn-insert.active {
+  background: rgba(255, 255, 255, 0.12);
+  border-color: rgba(255, 255, 255, 0.22);
+  color: #FFFFFF;
+  box-shadow: none;
+}
+:root[data-theme="modern"] .feed-pill {
+  background: rgba(18, 19, 30, 0.9);
+  border-color: rgba(255, 255, 255, 0.08);
+}
+:root[data-theme="modern"] .mevo-subbar {
+  background: #10111B;
+  box-shadow: none;
+  border-bottom: 1px solid var(--border);
+}
+:root[data-theme="modern"] .mevo-subbar .sync-pill {
+  border-color: transparent;
+  color: var(--text-secondary);
+}
+:root[data-theme="modern"] .mevo-subbar .sync-pill.on {
+  background: rgba(255, 255, 255, 0.085);
+  border-color: rgba(255, 255, 255, 0.14);
+  color: #F3F4F6;
+  box-shadow: none;
+}
+:root[data-theme="modern"] .mevo-left-rail {
+  background: #0F1019;
+  box-shadow: none;
+  border-right: 1px solid var(--border);
+}
+:root[data-theme="modern"] .mevo-left-rail .rail-btn.active {
+  background: linear-gradient(180deg, rgba(217, 119, 6, 0.22) 0%, rgba(180, 83, 9, 0.16) 100%);
+  border-color: rgba(245, 158, 11, 0.55);
+  color: #FEF3C7;
+  box-shadow: 0 0 10px rgba(217, 119, 6, 0.18);
+}
+:root[data-theme="modern"] .mevo-chart-grid {
+  gap: 1px;
+  padding: 0;
+  background: var(--border);
+}
+:root[data-theme="modern"] .chart-cell {
+  background: var(--surface-chart);
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+}
+:root[data-theme="modern"] .chart-cell.focused {
+  border: none;
+  box-shadow: none;
+}
+:root[data-theme="modern"] .chart-cell.focused .chart-hdr {
+  background: #10111C;
+  box-shadow: none;
+}
+:root[data-theme="modern"] .chart-hdr {
+  background: #0D0E17;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+}
+:root[data-theme="modern"] .resizer-h {
+  height: 1px;
+  background: var(--border);
+  border: none;
+  position: relative;
+  overflow: visible;
+}
+:root[data-theme="modern"] .resizer-h::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: -3px;
+  bottom: -3px;
+  cursor: row-resize;
+  z-index: 12;
+}
+:root[data-theme="modern"] .resizer-v {
+  width: 1px;
+  background: var(--border);
+  border: none;
+  position: relative;
+  overflow: visible;
+}
+:root[data-theme="modern"] .resizer-v::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -3px;
+  right: -3px;
+  cursor: col-resize;
+  z-index: 12;
+}
+:root[data-theme="modern"] .resizer-h:hover,
+:root[data-theme="modern"] .resizer-v:hover {
+  background: var(--accent-purple);
+  border: none;
+}
+:root[data-theme="modern"] .mevo-bottom-dock,
+:root[data-theme="modern"] .mevo-right-dock {
+  background: #0D0E17;
+  box-shadow: none;
+}
+:root[data-theme="modern"] .dock-tabs,
+:root[data-theme="modern"] .right-tabs {
+  background: #0E0F18;
+  border-bottom: 1px solid var(--border);
+}
+:root[data-theme="modern"] .dock-tab.active,
+:root[data-theme="modern"] .r-tab.active {
+  background: transparent;
+  color: #F3F4F6;
+  border-bottom-color: rgba(243, 244, 246, 0.65);
+}
+:root[data-theme="modern"] .dock-body:has(> div[style*="grid-template-columns"]) {
+  padding: 0;
+}
+:root[data-theme="modern"] .dock-body > div[style*="grid-template-columns"] {
+  gap: 0 !important;
+}
+:root[data-theme="modern"] .dock-body .p-card {
+  background: transparent;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  padding: 8px 12px;
+}
+:root[data-theme="modern"] .dock-body .p-card:not(:last-child) {
+  border-right: 1px solid var(--border);
+}
+:root[data-theme="modern"] .right-body .p-card {
+  background: transparent;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--border);
+}
+:root[data-theme="modern"] .right-body .p-card:last-child {
+  border-bottom: none;
+}
+:root[data-theme="modern"] .mevo-replay-bar {
+  background: #10111B;
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+}
 :root[data-theme="modern"] .mevo-ai-drawer {
-  background: linear-gradient(175deg, rgba(14, 13, 21, 0.94) 0%, rgba(8, 8, 12, 0.96) 100%);
-  border-left: 1px solid rgba(167, 139, 250, 0.14);
+  background: linear-gradient(175deg, rgba(16, 17, 27, 0.96) 0%, rgba(10, 11, 18, 0.98) 100%);
+  border-left: 1px solid var(--border);
+  box-shadow: none;
 }
 :root[data-theme="modern"] .ind-tray {
   background: var(--surface-modal);
-  border-color: rgba(167, 139, 250, 0.18);
+  border-color: rgba(255, 255, 255, 0.14);
 }
 :root[data-theme="modern"] .popover {
-  background: rgba(12, 12, 18, 0.96);
-  border-color: rgba(167, 139, 250, 0.18);
+  background: rgba(14, 15, 24, 0.98);
+  border-color: rgba(255, 255, 255, 0.14);
 }
-:root[data-theme="modern"] .mevo-subbar,
-:root[data-theme="modern"] .mevo-left-rail {
-  background: rgba(10, 10, 15, 0.9);
-  border-color: rgba(255, 255, 255, 0.055);
+:root[data-theme="modern"] input,
+:root[data-theme="modern"] select,
+:root[data-theme="modern"] textarea {
+  background: #141522;
+  border-color: rgba(255, 255, 255, 0.09);
 }
 
 /* Batch 10: Institutional Intelligence Hub */

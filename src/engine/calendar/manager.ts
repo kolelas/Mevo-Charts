@@ -23,24 +23,28 @@ export class CalendarEngineManager {
   private listeners: Set<CalendarChangeListener> = new Set();
   private isLoading: boolean = false;
   private lastUpdated: number = 0;
-  private autoRefreshTimer: any = null;
+  private lastError: string | null = null;
+  private autoRefreshTimer: ReturnType<typeof setInterval> | null = null;
 
   constructor() {
     this.providers = [
       new FairEconomyProvider(),
       new VerifiedMacroHistoricalProvider(),
       new FmpCalendarProvider(),
+      new FinnhubCalendarProvider(),
       new TradingEconomicsProvider(),
       new FredCalendarProvider()
     ];
 
-    // Initial load
-    this.refresh();
+    if (typeof window !== 'undefined') {
+      // Initial load in browser
+      this.refresh();
 
-    // Auto-refresh every 5 minutes
-    this.autoRefreshTimer = setInterval(() => {
-      this.refresh(false);
-    }, 5 * 60 * 1000);
+      // Auto-refresh every 5 minutes
+      this.autoRefreshTimer = setInterval(() => {
+        this.refresh(false);
+      }, 5 * 60 * 1000);
+    }
   }
 
   public getProviders(): CalendarDataProvider[] {
@@ -53,6 +57,10 @@ export class CalendarEngineManager {
 
   public getLastUpdated(): number {
     return this.lastUpdated;
+  }
+
+  public getLastError(): string | null {
+    return this.lastError;
   }
 
   public getAllEvents(): CalendarEvent[] {
@@ -75,14 +83,22 @@ export class CalendarEngineManager {
       const aggregated: CalendarEvent[] = [];
       const seenIds = new Set<string>();
 
-      for (const res of results) {
+      const providerErrors: string[] = [];
+      for (let i = 0; i < results.length; i++) {
+        const res = results[i];
+        const provider = activeProviders[i] as CalendarDataProvider & { lastError?: string | null };
         if (res.status === 'fulfilled') {
+          if (provider.lastError) {
+            providerErrors.push(`${provider.name}: ${provider.lastError}`);
+          }
           for (const ev of res.value) {
             if (!seenIds.has(ev.id)) {
               seenIds.add(ev.id);
               aggregated.push(ev);
             }
           }
+        } else {
+          providerErrors.push(`${provider.name}: fetch rejected`);
         }
       }
 
@@ -91,6 +107,7 @@ export class CalendarEngineManager {
 
       this.events = aggregated;
       this.lastUpdated = Date.now();
+      this.lastError = providerErrors.length > 0 ? providerErrors.join(' | ') : null;
 
       // Check alerts with newly updated data
       calendarAlertEngine.evaluateAlerts(this.events);
@@ -98,6 +115,7 @@ export class CalendarEngineManager {
       // Notify listeners
       this.notifyListeners();
     } catch (e) {
+      this.lastError = e instanceof Error ? e.message : 'Calendar refresh failed.';
       console.warn('[CalendarEngineManager] Error refreshing calendar events:', e);
     } finally {
       this.isLoading = false;
@@ -140,8 +158,22 @@ export class CalendarEngineManager {
       rangeStartMs = startOfYesterday;
       rangeEndMs = startOfYesterday + 86400000;
     } else if (timeRange === 'custom') {
-      if (startDate) rangeStartMs = new Date(startDate).getTime();
-      if (endDate) rangeEndMs = new Date(endDate).getTime() + 86400000;
+      const parseBoundary = (val: string): number | null => {
+        const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(val.trim());
+        if (m) {
+          return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])).getTime();
+        }
+        const parsed = Date.parse(val);
+        return Number.isFinite(parsed) ? parsed : null;
+      };
+      if (startDate) {
+        const startMs = parseBoundary(startDate);
+        if (startMs != null) rangeStartMs = startMs;
+      }
+      if (endDate) {
+        const endMs = parseBoundary(endDate);
+        if (endMs != null) rangeEndMs = endMs + 86400000;
+      }
     }
 
     return this.events.filter(event => {

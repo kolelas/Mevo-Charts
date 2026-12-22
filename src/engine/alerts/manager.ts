@@ -280,15 +280,20 @@ export class AlertEngineManager {
     priority?: 'low' | 'medium' | 'high' | 'critical';
     symbol?: string;
   }): void {
+    const nowMs = Date.now();
+    const rand = Math.random().toString(36).slice(2, 7);
     const notif: AlertNotification = {
-      id: `notif_cal_${Date.now()}_${Math.random().toString(36).substr(2, 5)}`,
+      id: `notif_cal_${nowMs}_${rand}`,
+      eventId: `cal_${nowMs}_${rand}`,
       alertId: 'calendar_alert',
-      eventId: `cal_${Date.now()}`,
-      alertName: params.title,
+      title: params.title,
+      body: params.summary,
       symbol: params.symbol || 'MACRO',
+      marketType: 'spot',
+      timeframe: '1h',
+      triggerPrice: null,
       priority: params.priority || 'high',
-      summary: params.summary,
-      timestampMs: Date.now(),
+      createdAtMs: nowMs,
       channelsAttempted: ['in_app'],
       channelsDelivered: ['in_app'],
       read: false,

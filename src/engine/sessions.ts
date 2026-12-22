@@ -135,7 +135,7 @@ function getFormatter(key: string, tz: string, options: Intl.DateTimeFormatOptio
 export function formatTimestampInTimezone(
   ts: number,
   timezone = 'UTC',
-  mode: 'time' | 'date' | 'date-time' = 'date-time'
+  mode: 'time' | 'date' | 'date-time' | 'full' = 'date-time'
 ): string {
   if (!Number.isFinite(ts)) return '—';
   const tz = resolveEffectiveTimezone(timezone);
@@ -145,6 +145,17 @@ export function formatTimestampInTimezone(
   }
   if (mode === 'date') {
     return getFormatter('date', tz, { day: '2-digit', month: 'short' }).format(d);
+  }
+  if (mode === 'full') {
+    return getFormatter('full', tz, {
+      year: 'numeric',
+      month: 'short',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hour12: false,
+    }).format(d);
   }
   return getFormatter('datetime', tz, {
     month: 'short',

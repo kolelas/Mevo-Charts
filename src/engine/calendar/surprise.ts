@@ -10,7 +10,10 @@ import { EventCategory, EventSurprise, SurpriseDirection } from './types';
 export function parseEconomicNumber(val?: string | null): { value: number; unit: string } | null {
   if (!val || typeof val !== 'string') return null;
   const cleaned = val.trim();
-  if (cleaned === '' || cleaned === '-' || cleaned === 'N/A' || cleaned === 'TBD') return null;
+  const lower = cleaned.toLowerCase();
+  if (cleaned === '' || cleaned === '-' || cleaned === '—' || cleaned === '–' || cleaned === '--' || lower === 'n/a' || lower === 'tbd') {
+    return null;
+  }
 
   // Extract multiplier suffixes
   let multiplier = 1;

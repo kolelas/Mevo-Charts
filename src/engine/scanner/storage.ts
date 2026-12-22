@@ -445,8 +445,11 @@ export function compareScanSnapshots(prev: ScanHistorySnapshot, next: ScanHistor
 
 export function escapeCsvCell(value: unknown): string {
   if (value === null || value === undefined) return '';
-  const str = String(value);
-  if (/[",\r\n]/.test(str)) {
+  let str = String(value);
+  if (/^[\t\r ]*[=+@\t\r]|^[\t\r ]*-(?![0-9]+(?:\.[0-9]+)?$)/.test(str)) {
+    str = `'${str}`;
+  }
+  if (/[",\r\n]/.test(str) || str.startsWith("'")) {
     return `"${str.replace(/"/g, '""')}"`;
   }
   return str;

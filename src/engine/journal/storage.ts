@@ -239,7 +239,13 @@ export function exportJournalTradesCsv(trades: JournalTradeRecord[]): string {
     'tags',
     'notes',
   ];
-  const esc = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+  const esc = (v: unknown) => {
+    let s = String(v ?? '');
+    if (/^[\t\r ]*[=+@\t\r]|^[\t\r ]*-(?![0-9]+(?:\.[0-9]+)?$)/.test(s)) {
+      s = `'${s}`;
+    }
+    return `"${s.replace(/"/g, '""')}"`;
+  };
   const rows = trades.map((t) =>
     [
       t.id,

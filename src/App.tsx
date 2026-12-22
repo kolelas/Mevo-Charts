@@ -1130,10 +1130,10 @@ export default function App() {
       timeframe: activeChart.tf,
       bars: activeBars,
       mtfBars: {
-        'Short-Term': { timeframe: '15m', bars: adapter.getBars(activeChart.symbol, '15m', activeMarket) },
-        'Intraday': { timeframe: '1h', bars: adapter.getBars(activeChart.symbol, '1h', activeMarket) },
-        'Medium-Term': { timeframe: '4h', bars: adapter.getBars(activeChart.symbol, '4h', activeMarket) },
-        'Higher-TF': { timeframe: '1d', bars: adapter.getBars(activeChart.symbol, '1d', activeMarket) },
+        'Short-Term': { timeframe: '15m', bars: adapter.getBars(activeChart.symbol, '15m', 500, activeMarket, activeChart.seriesType, activeChart.contractType, activeChart.pair) },
+        'Intraday': { timeframe: '1h', bars: adapter.getBars(activeChart.symbol, '1h', 500, activeMarket, activeChart.seriesType, activeChart.contractType, activeChart.pair) },
+        'Medium-Term': { timeframe: '4h', bars: adapter.getBars(activeChart.symbol, '4h', 500, activeMarket, activeChart.seriesType, activeChart.contractType, activeChart.pair) },
+        'Higher-TF': { timeframe: '1d', bars: adapter.getBars(activeChart.symbol, '1d', 500, activeMarket, activeChart.seriesType, activeChart.contractType, activeChart.pair) },
       },
     });
   }, [adapter, activeChart.symbol, activeChart.tf, activeMarket, activeBars, dataRevision]);

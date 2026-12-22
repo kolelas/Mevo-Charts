@@ -21,11 +21,20 @@ export interface CalendarDataProvider {
 interface RawFairEconomyEvent {
   title: string;
   country: string;
-  date: string;
+  date?: string;
+  dateIso?: string;
+  timestampMs?: number;
   impact: string;
   forecast?: string;
   previous?: string;
   actual?: string;
+}
+
+function cleanOptionalMetric(val?: string): string | undefined {
+  if (typeof val !== 'string') return undefined;
+  const trimmed = val.trim();
+  if (!trimmed || trimmed === '—' || trimmed === '–' || trimmed === '-') return undefined;
+  return trimmed;
 }
 
 /**
@@ -37,6 +46,7 @@ export class FairEconomyProvider implements CalendarDataProvider {
   name = 'FairEconomy Macro Feed';
   description = 'Live weekly macroeconomic release calendar via server proxy (ForexFactory)';
   status: 'active' = 'active';
+  lastError: string | null = null;
 
   async fetchEvents(): Promise<CalendarEvent[]> {
     try {
@@ -45,74 +55,96 @@ export class FairEconomyProvider implements CalendarDataProvider {
         throw new Error(`Calendar proxy responded with status ${response.status}`);
       }
       const data = await response.json();
-      const rawEvents: RawFairEconomyEvent[] = data.events || [];
+      const rawEvents: RawFairEconomyEvent[] = Array.isArray(data?.events) ? data.events : [];
+      this.lastError = null;
 
       const now = Date.now();
 
-      return rawEvents.map((raw, index) => {
-        // Date parsing: raw.date is ISO format e.g. "2026-12-21T08:30:00-05:00"
-        const dateObj = new Date(raw.date);
-        const timestampMs = isNaN(dateObj.getTime()) ? now : dateObj.getTime();
+      return rawEvents
+        .map((raw, index): CalendarEvent | null => {
+          const parsedIsoTs = raw.dateIso
+            ? Date.parse(raw.dateIso)
+            : raw.date
+            ? Date.parse(raw.date)
+            : NaN;
+          const timestampMs =
+            typeof raw.timestampMs === 'number' && Number.isFinite(raw.timestampMs)
+              ? raw.timestampMs
+              : Number.isFinite(parsedIsoTs)
+              ? parsedIsoTs
+              : NaN;
 
-        // Impact normalization
-        let impact: EventImpact = 'low';
-        const rawImpact = (raw.impact || '').toLowerCase();
-        if (rawImpact.includes('high') || rawImpact.includes('red')) impact = 'high';
-        else if (rawImpact.includes('med') || rawImpact.includes('orange')) impact = 'medium';
-        else if (rawImpact.includes('low') || rawImpact.includes('yellow')) impact = 'low';
-        else impact = 'none';
+          if (!raw.title || !Number.isFinite(timestampMs)) {
+            return null;
+          }
 
-        // Category classification
-        const category = categorizeEvent(raw.title);
+          const isoDatetime = raw.dateIso || raw.date || new Date(timestampMs).toISOString();
 
-        // Status
-        let status: EventStatus = 'upcoming';
-        if (raw.actual && raw.actual.trim() !== '') {
-          status = 'released';
-        } else if (timestampMs < now - 15 * 60 * 1000) {
-          status = 'delayed';
-        }
+          // Impact normalization
+          let impact: EventImpact = 'low';
+          const rawImpact = (raw.impact || '').toLowerCase();
+          if (rawImpact.includes('high') || rawImpact.includes('red')) impact = 'high';
+          else if (rawImpact.includes('med') || rawImpact.includes('orange')) impact = 'medium';
+          else if (rawImpact.includes('low') || rawImpact.includes('yellow')) impact = 'low';
+          else impact = 'none';
 
-        // Numeric parsing
-        const actParsed = parseEconomicNumber(raw.actual);
-        const fcastParsed = parseEconomicNumber(raw.forecast);
-        const prevParsed = parseEconomicNumber(raw.previous);
+          // Category classification
+          const category = categorizeEvent(raw.title);
 
-        // Surprise calculation if actual and forecast exist
-        const surprise = calculateSurprise(
-          raw.title,
-          category,
-          raw.actual,
-          raw.forecast,
-          raw.previous
-        );
+          const actual = cleanOptionalMetric(raw.actual);
+          const forecast = cleanOptionalMetric(raw.forecast);
+          const previous = cleanOptionalMetric(raw.previous);
 
-        const countryCode = (raw.country || 'USD').toUpperCase();
+          // Status
+          let status: EventStatus = 'upcoming';
+          if (actual) {
+            status = 'released';
+          } else if (timestampMs < now - 15 * 60 * 1000) {
+            status = 'delayed';
+          }
 
-        return {
-          id: `fe_${countryCode}_${timestampMs}_${index}`,
-          title: raw.title,
-          country: countryCode,
-          currency: countryCode,
-          datetime: raw.date,
-          timestampMs,
-          impact,
-          category,
-          status,
-          actual: raw.actual || undefined,
-          forecast: raw.forecast || undefined,
-          previous: raw.previous || undefined,
-          actualNum: actParsed?.value,
-          forecastNum: fcastParsed?.value,
-          previousNum: prevParsed?.value,
-          unit: fcastParsed?.unit || actParsed?.unit || prevParsed?.unit,
-          surprise,
-          provider: 'FairEconomy',
-          provenance: 'live_verified',
-          sourceUrl: 'https://www.forexfactory.com/calendar'
-        };
-      });
+          // Numeric parsing
+          const actParsed = parseEconomicNumber(actual);
+          const fcastParsed = parseEconomicNumber(forecast);
+          const prevParsed = parseEconomicNumber(previous);
+
+          // Surprise calculation if actual and forecast exist
+          const surprise = calculateSurprise(
+            raw.title,
+            category,
+            actual,
+            forecast,
+            previous
+          );
+
+          const countryCode = (raw.country || 'USD').toUpperCase();
+
+          return {
+            id: `fe_${countryCode}_${timestampMs}_${index}`,
+            title: raw.title,
+            country: countryCode,
+            currency: countryCode,
+            datetime: isoDatetime,
+            timestampMs,
+            impact,
+            category,
+            status,
+            actual,
+            forecast,
+            previous,
+            actualNum: actParsed?.value,
+            forecastNum: fcastParsed?.value,
+            previousNum: prevParsed?.value,
+            unit: fcastParsed?.unit || actParsed?.unit || prevParsed?.unit,
+            surprise,
+            provider: 'FairEconomy',
+            provenance: 'live_verified',
+            sourceUrl: 'https://www.forexfactory.com/calendar'
+          };
+        })
+        .filter((ev): ev is CalendarEvent => ev !== null);
     } catch (err) {
+      this.lastError = err instanceof Error ? err.message : 'Unable to reach live economic calendar feed.';
       console.warn('[FairEconomyProvider] Live fetch error:', err);
       return [];
     }
@@ -147,6 +179,20 @@ export class FmpCalendarProvider implements CalendarDataProvider {
 
   async fetchEvents(): Promise<CalendarEvent[]> {
     // Unconfigured provider: returns empty array with metadata warning
+    return [];
+  }
+}
+
+/**
+ * External Provider Contract: Finnhub
+ */
+export class FinnhubCalendarProvider implements CalendarDataProvider {
+  id = 'finnhub';
+  name = 'Finnhub Economic & Earnings';
+  description = 'Macroeconomic & corporate earnings calendar (requires Finnhub API key)';
+  status: 'requires_api_key' = 'requires_api_key';
+
+  async fetchEvents(): Promise<CalendarEvent[]> {
     return [];
   }
 }

@@ -108,12 +108,12 @@ function fingerprintOrderBook(ob: LiveOrderBookState | null): string {
   const topBids = ob.bids.slice(0, 3);
   const topAsks = ob.asks.slice(0, 3);
   for (const l of topBids) {
-    mixFnvFloat(acc, l.price);
-    mixFnvFloat(acc, l.qty);
+    mixFnvFloat(acc, l.px);
+    mixFnvFloat(acc, l.sz);
   }
   for (const l of topAsks) {
-    mixFnvFloat(acc, l.price);
-    mixFnvFloat(acc, l.qty);
+    mixFnvFloat(acc, l.px);
+    mixFnvFloat(acc, l.sz);
   }
   return `${acc.h1.toString(36)}_${acc.h2.toString(36)}`;
 }

@@ -99,12 +99,13 @@ export function recalculateTradeMetrics(
   const avgEntry = totalEntryQty > 0 ? totalEntryNotional / totalEntryQty : Number(trade.entryPrice) || 0;
   const avgExit = totalExitQty > 0 ? totalExitNotional / totalExitQty : trade.exitPrice;
   const remainingSize = Math.max(0, totalEntryQty - totalExitQty);
+  const closedExitQty = totalEntryQty > 0 ? Math.min(totalEntryQty, totalExitQty) : totalExitQty;
 
   const grossPnl =
-    totalExitQty > 0 && avgExit != null
-      ? (avgExit - avgEntry) * dirMult * totalExitQty
+    closedExitQty > 0 && avgExit != null
+      ? (avgExit - avgEntry) * dirMult * closedExitQty
       : 0;
-  const realizedPnl = totalExitQty > 0 ? grossPnl - totalFees - totalFunding : 0;
+  const realizedPnl = closedExitQty > 0 ? grossPnl - totalFees - totalFunding : 0;
 
   let unrealizedPnl: number | undefined;
   if (remainingSize > 0 && markPrice != null && Number.isFinite(markPrice) && markPrice > 0) {
@@ -285,9 +286,11 @@ export function computeJournalAnalytics(trades: JournalTradeRecord[]): JournalAn
   const winRatePct = closed.length ? (winning.length / closed.length) * 100 : null;
   const profitFactor = grossLoss > 0 ? grossProfit / grossLoss : null;
 
+  const winProb = closed.length ? winning.length / closed.length : 0;
+  const lossProb = closed.length ? losing.length / closed.length : 0;
   const expectancy =
     closed.length >= 2 && winRatePct != null
-      ? (winRatePct / 100) * (avgWin || 0) - (1 - winRatePct / 100) * (avgLoss || 0)
+      ? winProb * (avgWin || 0) - lossProb * (avgLoss || 0)
       : null;
 
   const plannedRRs = executable

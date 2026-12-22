@@ -83,6 +83,16 @@ export function parseTradesCsv(
   } = {}
 ): CsvImportPreview {
   const batchId = `imp_${Date.now().toString(36)}`;
+  if (typeof rawCsv !== 'string' || rawCsv.length > 5 * 1024 * 1024) {
+    return {
+      batchId,
+      detectedFormat: 'unknown',
+      validTrades: [],
+      duplicateRows: [],
+      errorRows: [{ row: 1, reason: 'CSV payload is invalid or exceeds the 5MB import safety limit.' }],
+    };
+  }
+
   const lines = rawCsv
     .replace(/^\uFEFF/, '')
     .split(/\r?\n/)
@@ -99,9 +109,34 @@ export function parseTradesCsv(
     };
   }
 
+  if (lines.length > 10_001) {
+    return {
+      batchId,
+      detectedFormat: 'unknown',
+      validTrades: [],
+      duplicateRows: [],
+      errorRows: [{ row: 1, reason: 'CSV exceeds 10,000 rows per import batch.' }],
+    };
+  }
+
   const headers = parseCsvLine(lines[0]).map((h) => h.toLowerCase().trim());
-  const colIdx = (...candidates: string[]) =>
-    headers.findIndex((h) => candidates.some((c) => h === c || h.includes(c)));
+  const colIdx = (...candidates: string[]) => {
+    for (const c of candidates) {
+      const exactIdx = headers.findIndex((h) => h === c);
+      if (exactIdx >= 0) return exactIdx;
+    }
+    for (const c of candidates) {
+      const idx = headers.findIndex((h) => {
+        if (c.length <= 2) {
+          const escaped = c.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+          return new RegExp(`(^|[^a-z0-9])${escaped}([^a-z0-9]|$)`).test(h);
+        }
+        return h.includes(c);
+      });
+      if (idx >= 0) return idx;
+    }
+    return -1;
+  };
 
   const hasMevo = colIdx('classification') >= 0 && colIdx('entryprice', 'entry price') >= 0;
   const hasBinance = colIdx('date(utc)') >= 0 && (colIdx('pair') >= 0 || colIdx('symbol') >= 0) && colIdx('side') >= 0;
@@ -190,11 +225,14 @@ export function parseTradesCsv(
     }
 
     const exitTimestampMs = idxExitTime >= 0 ? parseTimestampMs(cols[idxExitTime]) : undefined;
-    const exitPrice = idxExitPrice >= 0 ? parseNumericClean(cols[idxExitPrice]) : undefined;
+    const parsedExitPrice = idxExitPrice >= 0 ? parseNumericClean(cols[idxExitPrice]) : undefined;
+    const exitPrice = parsedExitPrice != null && parsedExitPrice > 0 ? parsedExitPrice : undefined;
     const fees = (idxFee >= 0 ? parseNumericClean(cols[idxFee]) : 0) || 0;
     const fundingCost = (idxFunding >= 0 ? parseNumericClean(cols[idxFunding]) : 0) || 0;
-    const stopLoss = idxSl >= 0 ? parseNumericClean(cols[idxSl]) : undefined;
-    const takeProfit = idxTp >= 0 ? parseNumericClean(cols[idxTp]) : undefined;
+    const parsedSl = idxSl >= 0 ? parseNumericClean(cols[idxSl]) : undefined;
+    const stopLoss = parsedSl != null && parsedSl > 0 ? parsedSl : undefined;
+    const parsedTp = idxTp >= 0 ? parseNumericClean(cols[idxTp]) : undefined;
+    const takeProfit = parsedTp != null && parsedTp > 0 ? parsedTp : undefined;
     const externalTradeId = idxExtId >= 0 ? cols[idxExtId] || undefined : undefined;
 
     const fp = fingerprintTrade({ symbol, direction, entryTimestampMs, entryPrice, positionSize });

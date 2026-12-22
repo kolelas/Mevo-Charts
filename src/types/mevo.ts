@@ -258,11 +258,11 @@ export interface SymbolMetadata {
   symbol: string;
   pair: string;
   name: string;
-  marketType: 'spot' | 'usdm' | 'coinm' | 'synthetic';
+  marketType: MarketType;
   baseAsset: string;
   quoteAsset: string;
   marginAsset?: string;
-  contractType: ContinuousContractType | 'SPOT' | 'DELIVERY' | 'SYNTHETIC';
+  contractType: ContinuousContractType | 'SPOT' | 'DELIVERY' | 'SYNTHETIC' | 'IMPORTED' | 'UNRESOLVED';
   status: string;
   pricePrecision: number;
   quantityPrecision: number;

@@ -931,18 +931,34 @@ export function evaluateAllAlerts(params: {
       const primarySnap = snapshots[0];
       const evalBarTs = primarySnap?.barTimestampMs ?? 0;
 
-      // Deduplicate repeated firing on same bar timestamp for bar-close / recurring rules
+      // Deduplicate repeated firing on same bar timestamp for bar-close rules
       if (evalBarTs > 0 && rt.lastFiredBarTs === evalBarTs && nextAlert.frequency === 'every_bar_close') {
         continue;
       }
 
-      // Edge-rearm check for recurring_rearm: require prior false state after firing if non-edge level rules
-      if (nextAlert.frequency === 'recurring_rearm' && rt.lastFiredBarTs === evalBarTs) {
+      if (!matched) {
+        if (
+          nextAlert.frequency === 'recurring_rearm' &&
+          rt.lastFiredAtMs != null &&
+          rt.lastConditionBooleans?.root !== false
+        ) {
+          ensureMutableAlert();
+          changed = true;
+          nextAlert.runtimeState![tKey] = {
+            ...rt,
+            lastEvaluatedBarTs: evalBarTs,
+            lastConditionBooleans: { ...(rt.lastConditionBooleans || {}), root: false },
+          };
+        }
         continue;
       }
 
-      if (!matched) {
-        // Record last evaluated bar state without triggering noisy React churn unless needed
+      // Edge-rearm check for recurring_rearm: require prior false evaluation after previous trigger
+      if (
+        nextAlert.frequency === 'recurring_rearm' &&
+        rt.lastFiredAtMs != null &&
+        (rt.lastConditionBooleans?.root !== false || (evalBarTs > 0 && rt.lastFiredBarTs === evalBarTs))
+      ) {
         continue;
       }
 
@@ -986,6 +1002,7 @@ export function evaluateAllAlerts(params: {
         lastEvaluatedBarTs: evalBarTs,
         lastFiredBarTs: evalBarTs,
         lastFiredAtMs: nowMs,
+        lastConditionBooleans: { ...(rt.lastConditionBooleans || {}), root: true },
       };
 
       newEvents.push({

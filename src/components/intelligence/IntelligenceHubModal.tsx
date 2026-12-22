@@ -210,13 +210,13 @@ export const IntelligenceHubModal: React.FC<IntelligenceHubModalProps> = ({
     for (const entry of catalog) {
       if (candidates.length >= 6) break;
       if (entry.symbol === activeChart.symbol) continue;
-      const b = adapter.getBars(entry.symbol, activeChart.tf, activeMarket);
+      const b = adapter.getBars(entry.symbol, activeChart.tf, 500, activeMarket);
       if (b.length >= 15) {
         candidates.push(entry.symbol);
       }
     }
     const seriesList = candidates.map((sym) => {
-      const bars = sym === activeChart.symbol ? activeBars : adapter.getBars(sym, activeChart.tf, activeMarket);
+      const bars = sym === activeChart.symbol ? activeBars : adapter.getBars(sym, activeChart.tf, 500, activeMarket);
       const meta = adapter.getMeta(sym, activeChart.tf, activeMarket);
       const dq = evaluateSymbolDataQuality({
         symbol: sym,
@@ -244,7 +244,7 @@ export const IntelligenceHubModal: React.FC<IntelligenceHubModalProps> = ({
     const seen = new Set([activeChart.symbol]);
     for (const item of catalog.slice(0, 24)) {
       if (seen.has(item.symbol)) continue;
-      const bars = adapter.getBars(item.symbol, activeChart.tf, activeMarket);
+      const bars = adapter.getBars(item.symbol, activeChart.tf, 500, activeMarket);
       if (bars.length > 0 || list.length < 8) {
         seen.add(item.symbol);
         const meta = adapter.getMeta(item.symbol, activeChart.tf, activeMarket);

@@ -553,8 +553,11 @@ export function evaluateComparisonCompatibility(
 }
 
 function escapeCsvCell(value: unknown): string {
-  const s = value == null ? '' : String(value);
-  if (s.includes('"') || s.includes(',') || s.includes('\n') || s.includes('\r')) {
+  let s = value == null ? '' : String(value);
+  if (/^[\t\r ]*[=+@\t\r]|^[\t\r ]*-(?![0-9]+(?:\.[0-9]+)?$)/.test(s)) {
+    s = `'${s}`;
+  }
+  if (s.includes('"') || s.includes(',') || s.includes('\n') || s.includes('\r') || s.startsWith("'")) {
     return `"${s.replace(/"/g, '""')}"`;
   }
   return s;

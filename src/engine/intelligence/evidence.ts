@@ -79,13 +79,24 @@ export function loadEvidenceRecords(): { records: EvidenceRecord[]; warning: str
   }
 }
 
-export function saveEvidenceRecords(records: EvidenceRecord[]): { ok: boolean; error?: string } {
+export function saveEvidenceRecords(
+  records: EvidenceRecord[]
+): { ok: boolean; error?: string; warning?: string; trimmedCount?: number } {
   const store = safeStorage();
   if (!store) return { ok: false, error: 'localStorage is unavailable.' };
   try {
+    const trimmedCount = Math.max(0, records.length - MAX_EVIDENCE_RECORDS);
     const trimmed = records.slice(0, MAX_EVIDENCE_RECORDS);
     store.setItem(EVIDENCE_STORAGE_KEY, JSON.stringify(trimmed));
-    return { ok: true };
+    return {
+      ok: true,
+      ...(trimmedCount > 0
+        ? {
+            trimmedCount,
+            warning: `Evidence archive stores the latest ${MAX_EVIDENCE_RECORDS} records (${trimmedCount} older record(s) omitted from browser storage).`,
+          }
+        : {}),
+    };
   } catch (err) {
     return {
       ok: false,
@@ -138,12 +149,18 @@ export function buildDatasetEvidenceRecord(params: {
   const lastTs = bars.length ? bars[bars.length - 1].t : nowMs;
   const fp = bars.length
     ? computeDatasetFingerprint(bars, {
-        providerId: meta.providerId || meta.provider,
         provider: meta.provider,
         marketType,
         symbol,
         timeframe,
-        sourceKind: meta.status,
+        sourceKind:
+          marketType === 'synthetic'
+            ? 'synthetic'
+            : marketType === 'csv'
+              ? 'imported'
+              : meta.wsConnected
+                ? 'live'
+                : 'historical',
       })
     : undefined;
 
@@ -246,7 +263,13 @@ export function exportEvidenceCsv(records: EvidenceRecord[]): string {
     'datasetFingerprint',
     'limitations',
   ];
-  const esc = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+  const esc = (v: unknown) => {
+    let s = String(v ?? '');
+    if (/^[\t\r ]*[=+@\t\r]|^[\t\r ]*-(?![0-9]+(?:\.[0-9]+)?$)/.test(s)) {
+      s = `'${s}`;
+    }
+    return `"${s.replace(/"/g, '""')}"`;
+  };
   const rows = records.map((r) =>
     [
       r.id,

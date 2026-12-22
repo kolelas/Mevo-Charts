@@ -180,7 +180,7 @@ plot(basis - band, "Lower Breakout", color = color.red, linewidth = 2)
         { name: 'len', type: 'int', defaultValue: len, rationale: 'Rolling swing channel window' },
       ],
       calculations: [`ta.highest(high, ${len})`, `ta.lowest(low, ${len})`, `ta.ema(close, ${len})`],
-      supportedNativeIndicator: { id: 'donchian', period: len, color: '#FBBF24', width: 1.3, visible: true },
+      supportedNativeIndicator: { id: 'dc', period: len, color: '#FBBF24', width: 1.3, visible: true },
     };
 
     scriptSource = `//@version=1

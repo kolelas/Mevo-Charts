@@ -6,6 +6,7 @@ export type AssetClass = 'crypto' | 'forex' | 'equity' | 'commodity' | 'syntheti
 export type FundamentalProvenance =
   | 'live_verified'      // Real feed data (e.g. live funding rates, Binance premiumIndex)
   | 'verified_macro'     // Verified baseline database from central banks and official statistical offices
+  | 'baseline_snapshot'  // Historical snapshot baseline (not live real-time feed)
   | 'sample_seed'        // Standard reference benchmark values
   | 'unconfigured_api'   // External API provider awaiting API credentials
   | 'synthetic';         // Algorithmic / simulated assets
@@ -92,7 +93,12 @@ export interface FundamentalRecord {
   symbol: string;
   assetClass: AssetClass;
   lastUpdatedMs: number;
+  observationDate?: string;
+  retrievalDateMs?: number | null;
   provenance: FundamentalProvenance;
+  liveFundingProvenance?: 'live_verified' | 'baseline_snapshot' | 'unavailable';
+  liveFundingUpdatedMs?: number | null;
+  liveFundingError?: string | null;
   crypto?: CryptoFundamentals;
   forexMacro?: ForexMacroFundamentals;
   equity?: EquityFundamentals;

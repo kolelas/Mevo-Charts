@@ -3,67 +3,134 @@
 
 import { FundamentalRecord, CryptoFundamentals, ForexMacroFundamentals, EquityFundamentals, CommoditiesFuturesFundamentals, SyntheticFundamentals } from './types';
 
+export interface FxPairFundamentalContext {
+  baseCurrency: string;
+  quoteCurrency: string;
+  baseRecord?: FundamentalRecord;
+  quoteRecord?: FundamentalRecord;
+  rateDifferentialBps?: number;
+  note: string;
+}
+
 export class FundamentalDataProvider {
   private cache: Map<string, FundamentalRecord> = new Map();
   private lastLiveFundingFetch: number = 0;
+  private lastLiveFundingError: string | null = null;
 
   constructor() {
     this.seedVerifiedBaselines();
-    this.fetchLiveFundingRates();
+    if (typeof fetch === 'function' && typeof window !== 'undefined') {
+      void this.fetchLiveFundingRates();
+    }
+  }
+
+  public getLiveFundingStatus(): { lastFetchedMs: number; error: string | null } {
+    return { lastFetchedMs: this.lastLiveFundingFetch, error: this.lastLiveFundingError };
   }
 
   /**
    * Fetches real live USD-M funding rates from server proxy `/api/calendar`
-   * which aggregates Binance Futures premium index data.
+   * which returns `fundingList` from Binance Futures premiumIndex.
    */
   public async fetchLiveFundingRates(): Promise<void> {
     try {
       const res = await fetch('/api/calendar');
-      if (!res.ok) return;
-      const data = await res.json();
-      const fundingRates: Array<{ symbol: string; lastFundingRate: string }> = data.fundingRates || [];
+      if (!res.ok) {
+        this.lastLiveFundingError = `Funding feed HTTP ${res.status}`;
+        return;
+      }
+      const data = (await res.json()) as {
+        fundingList?: Array<{ symbol: string; lastFundingRate: number | string }>;
+        fundingRates?: Array<{ symbol: string; lastFundingRate: number | string }>;
+      };
+      const fundingItems = Array.isArray(data.fundingList)
+        ? data.fundingList
+        : Array.isArray(data.fundingRates)
+          ? data.fundingRates
+          : [];
 
-      if (Array.isArray(fundingRates)) {
-        for (const item of fundingRates) {
-          const sym = item.symbol;
-          const existing = this.cache.get(sym);
-          const rate8h = parseFloat(item.lastFundingRate);
-
-          if (!isNaN(rate8h)) {
-            const annualized = rate8h * 3 * 365 * 100;
-
-            if (existing && existing.crypto) {
-              existing.crypto.fundingRate8h = rate8h;
-              existing.crypto.fundingRateAnnualizedPct = annualized;
-              existing.lastUpdatedMs = Date.now();
-              existing.provenance = 'live_verified';
-            }
-          }
+      const fetchedAt = Date.now();
+      let updatedCount = 0;
+      for (const item of fundingItems) {
+        const sym = item.symbol?.toUpperCase();
+        if (!sym) continue;
+        const existing = this.cache.get(sym);
+        const rate8h = Number(item.lastFundingRate);
+        if (Number.isFinite(rate8h) && existing && existing.crypto) {
+          existing.crypto.fundingRate8h = rate8h;
+          existing.crypto.fundingRateAnnualizedPct = rate8h * 3 * 365 * 100;
+          existing.liveFundingProvenance = 'live_verified';
+          existing.liveFundingUpdatedMs = fetchedAt;
+          existing.liveFundingError = null;
+          existing.retrievalDateMs = fetchedAt;
+          updatedCount++;
         }
       }
-      this.lastLiveFundingFetch = Date.now();
+
+      if (updatedCount > 0) {
+        this.lastLiveFundingFetch = fetchedAt;
+        this.lastLiveFundingError = null;
+      } else {
+        this.lastLiveFundingError = 'No matching funding rate symbols returned by live feed.';
+      }
     } catch (e) {
-      console.warn('[FundamentalDataProvider] Failed to fetch live funding rates:', e);
+      const msg = e instanceof Error ? e.message : 'Unable to reach live funding feed.';
+      this.lastLiveFundingError = msg;
+      this.cache.forEach((rec) => {
+        if (rec.crypto && rec.liveFundingProvenance !== 'live_verified') {
+          rec.liveFundingError = msg;
+        }
+      });
     }
+  }
+
+  public getFxPairContext(symbol: string): FxPairFundamentalContext | undefined {
+    const clean = symbol.toUpperCase().trim().replace(/[^A-Z]/g, '');
+    if (clean.length !== 6) return undefined;
+    const base = clean.slice(0, 3);
+    const quote = clean.slice(3, 6);
+    const baseRecord = this.cache.get(base);
+    const quoteRecord = this.cache.get(quote);
+    if (!baseRecord && !quoteRecord) return undefined;
+
+    const rateDifferentialBps =
+      baseRecord?.forexMacro && quoteRecord?.forexMacro
+        ? Math.round((baseRecord.forexMacro.policyRatePct - quoteRecord.forexMacro.policyRatePct) * 100)
+        : undefined;
+
+    let note = '';
+    if (baseRecord && quoteRecord) {
+      note = `Comparing ${base} (${baseRecord.forexMacro?.centralBankName}) vs ${quote} (${quoteRecord.forexMacro?.centralBankName}).`;
+    } else if (baseRecord) {
+      note = `Displaying ${base} base currency macro baseline; ${quote} sovereign profile is not seeded locally.`;
+    } else {
+      note = `Displaying ${quote} quote currency macro baseline; ${base} sovereign profile is not seeded locally.`;
+    }
+
+    return {
+      baseCurrency: base,
+      quoteCurrency: quote,
+      baseRecord,
+      quoteRecord,
+      rateDifferentialBps,
+      note,
+    };
   }
 
   public getRecord(symbol: string): FundamentalRecord | undefined {
     const s = symbol.toUpperCase().trim();
-    // Direct match
     if (this.cache.has(s)) {
       return this.cache.get(s);
     }
 
-    // Pair matching for Forex (e.g. EURUSD -> USD or EUR macro profile)
-    if (s === 'EURUSD' || s === 'USDJPY' || s === 'GBPUSD' || s === 'USDZAR') {
-      const baseCurr = s.slice(0, 3);
-      if (this.cache.has(baseCurr)) {
-        return this.cache.get(baseCurr);
-      }
+    // FX pairs: resolve explicitly via base or quote currency if available
+    const fx = this.getFxPairContext(s);
+    if (fx) {
+      return fx.baseRecord || fx.quoteRecord;
     }
 
-    // Fallback for synthetic / demo pairs
-    if (s.startsWith('SIM_') || s.startsWith('SYN_')) {
+    // Explicit synthetic demo pairs only
+    if (s.startsWith('SIM_') || s.startsWith('SYN_') || s.startsWith('SYNTH-')) {
       return this.cache.get('SYNTHETIC_DEFAULT');
     }
 
@@ -75,15 +142,20 @@ export class FundamentalDataProvider {
   }
 
   private seedVerifiedBaselines(): void {
-    const now = Date.now();
+    const snapshotIso = '2024-12-20';
+    const snapshotMs = Date.parse('2024-12-20T00:00:00Z');
 
     // 1. Bitcoin (BTCUSDT)
     this.cache.set('BTCUSDT', {
       symbol: 'BTCUSDT',
       assetClass: 'crypto',
-      lastUpdatedMs: now,
-      provenance: 'verified_macro',
-      dataSource: 'Bitcoin Core Protocol & Public Ledgers',
+      lastUpdatedMs: snapshotMs,
+      observationDate: snapshotIso,
+      retrievalDateMs: null,
+      provenance: 'baseline_snapshot',
+      liveFundingProvenance: 'baseline_snapshot',
+      liveFundingUpdatedMs: null,
+      dataSource: 'Bitcoin Core Protocol Snapshot (2024-12-20) + Live Binance USD-M Funding',
       crypto: {
         circulatingSupply: 19800000,
         maxSupply: 21000000,
@@ -107,9 +179,13 @@ export class FundamentalDataProvider {
     this.cache.set('ETHUSDT', {
       symbol: 'ETHUSDT',
       assetClass: 'crypto',
-      lastUpdatedMs: now,
-      provenance: 'verified_macro',
-      dataSource: 'Ethereum Execution & Consensus Specs',
+      lastUpdatedMs: snapshotMs,
+      observationDate: snapshotIso,
+      retrievalDateMs: null,
+      provenance: 'baseline_snapshot',
+      liveFundingProvenance: 'baseline_snapshot',
+      liveFundingUpdatedMs: null,
+      dataSource: 'Ethereum Execution Specs Snapshot (2024-12-20) + Live Binance USD-M Funding',
       crypto: {
         circulatingSupply: 120400000,
         totalSupply: 120400000,
@@ -133,9 +209,13 @@ export class FundamentalDataProvider {
     this.cache.set('SOLUSDT', {
       symbol: 'SOLUSDT',
       assetClass: 'crypto',
-      lastUpdatedMs: now,
-      provenance: 'verified_macro',
-      dataSource: 'Solana Foundation Ledger Metrics',
+      lastUpdatedMs: snapshotMs,
+      observationDate: snapshotIso,
+      retrievalDateMs: null,
+      provenance: 'baseline_snapshot',
+      liveFundingProvenance: 'baseline_snapshot',
+      liveFundingUpdatedMs: null,
+      dataSource: 'Solana Ledger Metrics Snapshot (2024-12-20) + Live Binance USD-M Funding',
       crypto: {
         circulatingSupply: 472000000,
         totalSupply: 588000000,
@@ -158,9 +238,11 @@ export class FundamentalDataProvider {
     this.cache.set('USD', {
       symbol: 'USD',
       assetClass: 'forex',
-      lastUpdatedMs: now,
-      provenance: 'verified_macro',
-      dataSource: 'Federal Reserve & US Bureau of Labor Statistics',
+      lastUpdatedMs: Date.parse('2024-12-18T19:00:00Z'),
+      observationDate: '2024-12-18',
+      retrievalDateMs: null,
+      provenance: 'baseline_snapshot',
+      dataSource: 'Federal Reserve & US Bureau of Labor Statistics (Dec 2024 Snapshot)',
       forexMacro: {
         currency: 'USD',
         centralBankName: 'Federal Reserve (FOMC)',
@@ -172,7 +254,7 @@ export class FundamentalDataProvider {
         tradeBalancePctGdp: -3.2,
         sovereignYield10yPct: 4.42,
         sovereignYield2yPct: 4.18,
-        yieldSpread10y2yBps: 24, // un-inverted curve
+        yieldSpread10y2yBps: 24,
         debtToGdpPct: 122.5,
         creditRating: 'AA+ (S&P) / Aaa (Moody\'s)',
         lastRateDecisionDate: '2024-12-18',
@@ -185,9 +267,11 @@ export class FundamentalDataProvider {
     this.cache.set('EUR', {
       symbol: 'EUR',
       assetClass: 'forex',
-      lastUpdatedMs: now,
-      provenance: 'verified_macro',
-      dataSource: 'European Central Bank & Eurostat',
+      lastUpdatedMs: Date.parse('2024-12-12T13:15:00Z'),
+      observationDate: '2024-12-12',
+      retrievalDateMs: null,
+      provenance: 'baseline_snapshot',
+      dataSource: 'European Central Bank & Eurostat (Dec 2024 Snapshot)',
       forexMacro: {
         currency: 'EUR',
         centralBankName: 'European Central Bank (ECB)',
@@ -197,7 +281,7 @@ export class FundamentalDataProvider {
         gdpGrowthYoYPct: 0.90,
         unemploymentRatePct: 6.30,
         tradeBalancePctGdp: 2.4,
-        sovereignYield10yPct: 2.28, // German Bund 10Y benchmark
+        sovereignYield10yPct: 2.28,
         sovereignYield2yPct: 2.05,
         yieldSpread10y2yBps: 23,
         debtToGdpPct: 88.6,
@@ -212,19 +296,21 @@ export class FundamentalDataProvider {
     this.cache.set('ZAR', {
       symbol: 'ZAR',
       assetClass: 'forex',
-      lastUpdatedMs: now,
-      provenance: 'verified_macro',
-      dataSource: 'South African Reserve Bank (SARB) & Stats SA',
+      lastUpdatedMs: Date.parse('2024-11-21T13:00:00Z'),
+      observationDate: '2024-11-21',
+      retrievalDateMs: null,
+      provenance: 'baseline_snapshot',
+      dataSource: 'South African Reserve Bank (SARB) & Stats SA (Nov 2024 Snapshot)',
       forexMacro: {
         currency: 'ZAR',
         centralBankName: 'South African Reserve Bank (SARB MPC)',
         policyRatePct: 7.75,
-        realInterestRatePct: 4.95, // High real yield
+        realInterestRatePct: 4.95,
         cpiYoYPct: 2.80,
         gdpGrowthYoYPct: 0.60,
         unemploymentRatePct: 32.10,
         tradeBalancePctGdp: 1.1,
-        sovereignYield10yPct: 10.45, // R2035 sovereign benchmark
+        sovereignYield10yPct: 10.45,
         sovereignYield2yPct: 8.15,
         yieldSpread10y2yBps: 230,
         debtToGdpPct: 74.2,
@@ -232,16 +318,18 @@ export class FundamentalDataProvider {
         lastRateDecisionDate: '2024-11-21',
         nextRateDecisionDate: '2025-01-30'
       },
-      notes: 'High real carrying yield supported by Government of National Unity (GNU) structural reform agenda and disinflation.'
+      notes: 'High real carrying yield supported by structural reform agenda and disinflation.'
     });
 
     // 7. Equities: S&P 500 Benchmark (SPX500)
     this.cache.set('SPX500', {
       symbol: 'SPX500',
       assetClass: 'equity',
-      lastUpdatedMs: now,
-      provenance: 'verified_macro',
-      dataSource: 'S&P Dow Jones Indices & Standard & Poor\'s',
+      lastUpdatedMs: snapshotMs,
+      observationDate: snapshotIso,
+      retrievalDateMs: null,
+      provenance: 'baseline_snapshot',
+      dataSource: 'S&P Dow Jones Indices (Q4 2024 Snapshot)',
       equity: {
         peRatioTtm: 27.4,
         forwardPe: 22.1,
@@ -260,9 +348,11 @@ export class FundamentalDataProvider {
     this.cache.set('USOIL', {
       symbol: 'USOIL',
       assetClass: 'commodity',
-      lastUpdatedMs: now,
-      provenance: 'verified_macro',
-      dataSource: 'U.S. Energy Information Administration (EIA) & NYMEX',
+      lastUpdatedMs: snapshotMs,
+      observationDate: snapshotIso,
+      retrievalDateMs: null,
+      provenance: 'baseline_snapshot',
+      dataSource: 'U.S. Energy Information Administration (EIA) & NYMEX (Dec 2024 Snapshot)',
       commodity: {
         promptContractCode: 'CL1!',
         promptFuturesPrice: 71.45,
@@ -280,9 +370,11 @@ export class FundamentalDataProvider {
     this.cache.set('XAUUSD', {
       symbol: 'XAUUSD',
       assetClass: 'commodity',
-      lastUpdatedMs: now,
-      provenance: 'verified_macro',
-      dataSource: 'World Gold Council & LBMA',
+      lastUpdatedMs: snapshotMs,
+      observationDate: snapshotIso,
+      retrievalDateMs: null,
+      provenance: 'baseline_snapshot',
+      dataSource: 'World Gold Council & LBMA (Dec 2024 Snapshot)',
       commodity: {
         promptContractCode: 'GC1!',
         promptFuturesPrice: 2650.00,
@@ -298,7 +390,9 @@ export class FundamentalDataProvider {
     this.cache.set('SYNTHETIC_DEFAULT', {
       symbol: 'SIMULATED',
       assetClass: 'synthetic',
-      lastUpdatedMs: now,
+      lastUpdatedMs: snapshotMs,
+      observationDate: 'N/A (Simulated)',
+      retrievalDateMs: null,
       provenance: 'synthetic',
       dataSource: 'MEVO Quantitative Simulation Core',
       synthetic: {
