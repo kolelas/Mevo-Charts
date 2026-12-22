@@ -5,11 +5,17 @@ import {
   evaluateEquityValuation,
 } from '../src/engine/fundamentals/calculator';
 import { FundamentalDataProvider } from '../src/engine/fundamentals/providers';
+import { CalendarAlertEngine } from '../src/engine/calendar/eventAlerts';
 import { CalendarEngineManager } from '../src/engine/calendar/manager';
 import {
   FairEconomyProvider,
   FinnhubCalendarProvider,
 } from '../src/engine/calendar/providers';
+import type {
+  CalendarEvent,
+  CalendarEventAlertConfig,
+  CalendarFeedHealth,
+} from '../src/engine/calendar/types';
 import { parseEconomicNumber } from '../src/engine/calendar/surprise';
 import {
   computeIndicatorWarmupReport,
@@ -993,3 +999,455 @@ describe('Final Correction Pass: Quant Lab Cancellation, Portfolio FX & Compacti
   });
 });
 
+describe('Final Remaining Corrections: Alert Provenance, Deep Package Schema & Live Funding Health', () => {
+  const baseEventTime = Date.UTC(2025, 4, 15, 12, 30, 0);
+  const withinLeadNow = baseEventTime - 5 * 60_000;
+
+  function makeCalendarEvent(overrides: Partial<CalendarEvent> = {}): CalendarEvent {
+    return {
+      id: 'ev_cpi_1',
+      title: 'US Core CPI m/m',
+      country: 'USD',
+      currency: 'USD',
+      category: 'inflation',
+      impact: 'high',
+      timestampMs: baseEventTime,
+      datetime: new Date(baseEventTime).toISOString(),
+      status: 'upcoming',
+      provider: 'FairEconomy',
+      provenance: 'live_verified',
+      ...overrides,
+    };
+  }
+
+  function makeAlertConfig(overrides: Partial<CalendarEventAlertConfig> = {}): CalendarEventAlertConfig {
+    return {
+      id: 'cal_alert_1',
+      eventId: 'ev_cpi_1',
+      eventTitle: 'US Core CPI m/m',
+      eventTimestampMs: baseEventTime,
+      country: 'USD',
+      currency: 'USD',
+      impact: 'high',
+      leadTimeMinutes: 15,
+      alertOnRelease: true,
+      soundEnabled: false,
+      desktopEnabled: false,
+      isTriggered: false,
+      createdAt: baseEventTime - 3_600_000,
+      ...overrides,
+    };
+  }
+
+  function makeFeedHealth(overrides: Partial<CalendarFeedHealth> = {}): CalendarFeedHealth {
+    return {
+      status: 'live',
+      eventsStatus: 200,
+      eventsTs: withinLeadNow,
+      eventsCached: false,
+      eventsCount: 1,
+      historicalCount: 0,
+      error: null,
+      ...overrides,
+    };
+  }
+
+  it('suppresses calendar alerts on unavailable, historical_only, missing, historical_verified, or cancelled events and never emits fake live_verified', () => {
+    const scenarios: Array<{
+      name: string;
+      events: CalendarEvent[];
+      health: CalendarFeedHealth;
+      expectedReasonFragment: string;
+    }> = [
+      {
+        name: 'unavailable feed',
+        events: [makeCalendarEvent()],
+        health: makeFeedHealth({ status: 'unavailable', eventsStatus: 503, error: 'Upstream down' }),
+        expectedReasonFragment: 'unavailable',
+      },
+      {
+        name: 'historical_only feed',
+        events: [makeCalendarEvent()],
+        health: makeFeedHealth({ status: 'historical_only', eventsStatus: 502, historicalCount: 5 }),
+        expectedReasonFragment: 'offline historical',
+      },
+      {
+        name: 'missing event record from live feed',
+        events: [],
+        health: makeFeedHealth({ status: 'live', eventsCount: 0 }),
+        expectedReasonFragment: 'missing from the latest calendar feed',
+      },
+      {
+        name: 'historical_verified event record',
+        events: [makeCalendarEvent({ provenance: 'historical_verified' })],
+        health: makeFeedHealth({ status: 'live' }),
+        expectedReasonFragment: 'static historical database',
+      },
+      {
+        name: 'cancelled event record',
+        events: [makeCalendarEvent({ status: 'cancelled' })],
+        health: makeFeedHealth({ status: 'live' }),
+        expectedReasonFragment: 'cancelled',
+      },
+    ];
+
+    for (const s of scenarios) {
+      const notifications: Array<{ event: CalendarEvent; message: string }> = [];
+      const engine = new CalendarAlertEngine({
+        autoStart: false,
+        persist: false,
+        initialAlerts: [makeAlertConfig()],
+      });
+      engine.subscribe((_a, ev, msg) => notifications.push({ event: ev, message: msg }));
+      const res = engine.evaluateAlerts(s.events, s.health, withinLeadNow);
+      assert.equal(res.triggered.length, 0, `${s.name} should not trigger`);
+      assert.equal(res.suppressed.length, 1, `${s.name} should record suppression`);
+      assert.equal(notifications.length, 0, `${s.name} should not notify listeners`);
+      const stored = engine.getAlerts()[0];
+      assert.equal(stored.isTriggered, false, `${s.name} must remain untriggered`);
+      assert.ok(
+        stored.suppressedReason?.toLowerCase().includes(s.expectedReasonFragment),
+        `${s.name} reason "${stored.suppressedReason}" should include "${s.expectedReasonFragment}"`
+      );
+    }
+  });
+
+  it('downgrades stale/fresh cache alert provenance accurately, emits live_verified only on live feeds, and wires CalendarEngineManager contextProvider', async () => {
+    // Stale cache downgrades even if event claimed live_verified
+    const staleNotes: Array<{ ev: CalendarEvent; msg: string }> = [];
+    const staleEngine = new CalendarAlertEngine({
+      autoStart: false,
+      persist: false,
+      initialAlerts: [makeAlertConfig()],
+    });
+    staleEngine.subscribe((_a, ev, msg) => staleNotes.push({ ev, msg }));
+    staleEngine.evaluateAlerts(
+      [makeCalendarEvent({ provenance: 'live_verified' })],
+      makeFeedHealth({ status: 'cached_stale', eventsCached: true, eventsStatus: 503 }),
+      withinLeadNow
+    );
+    assert.equal(staleNotes.length, 1);
+    assert.equal(staleNotes[0].ev.provenance, 'cached_stale');
+    assert.ok(staleNotes[0].msg.includes('[STALE CACHE — UNVERIFIED]'));
+    assert.equal(staleEngine.getAlerts()[0].lastTriggerProvenance, 'cached_stale');
+    assert.equal(staleEngine.getAlerts()[0].lastTriggerFeedStatus, 'cached_stale');
+
+    // Fresh cache tags CACHED and downgrades live_verified -> cached_fresh
+    const freshNotes: Array<{ ev: CalendarEvent; msg: string }> = [];
+    const freshEngine = new CalendarAlertEngine({
+      autoStart: false,
+      persist: false,
+      initialAlerts: [makeAlertConfig()],
+    });
+    freshEngine.subscribe((_a, ev, msg) => freshNotes.push({ ev, msg }));
+    freshEngine.evaluateAlerts(
+      [makeCalendarEvent({ provenance: 'live_verified' })],
+      makeFeedHealth({ status: 'cached_fresh', eventsCached: true, eventsStatus: 200 }),
+      withinLeadNow
+    );
+    assert.equal(freshNotes.length, 1);
+    assert.equal(freshNotes[0].ev.provenance, 'cached_fresh');
+    assert.ok(freshNotes[0].msg.includes('[CACHED]'));
+
+    // Live feed + live_verified fires normally without cache warning prefix
+    const liveNotes: Array<{ ev: CalendarEvent; msg: string }> = [];
+    const liveEngine = new CalendarAlertEngine({
+      autoStart: false,
+      persist: false,
+      initialAlerts: [makeAlertConfig()],
+    });
+    liveEngine.subscribe((_a, ev, msg) => liveNotes.push({ ev, msg }));
+    liveEngine.evaluateAlerts(
+      [makeCalendarEvent({ provenance: 'live_verified' })],
+      makeFeedHealth({ status: 'live', eventsCached: false, eventsStatus: 200 }),
+      withinLeadNow
+    );
+    assert.equal(liveNotes.length, 1);
+    assert.equal(liveNotes[0].ev.provenance, 'live_verified');
+    assert.ok(!liveNotes[0].msg.includes('[CACHED]') && !liveNotes[0].msg.includes('[STALE CACHE'));
+
+    // Manager wires contextProvider so evaluateAlerts() without args respects latest feed health
+    const origFetch = globalThis.fetch;
+    try {
+      const isolatedAlerts = new CalendarAlertEngine({
+        autoStart: false,
+        persist: false,
+        initialAlerts: [makeAlertConfig()],
+      });
+      const managerNotifications: string[] = [];
+      isolatedAlerts.subscribe((_a, _ev, msg) => managerNotifications.push(msg));
+      globalThis.fetch = (async () =>
+        new Response(
+          JSON.stringify({
+            events: [],
+            eventsStatus: 502,
+            eventsError: 'Feed down',
+            eventsCached: false,
+            eventsTs: null,
+            eventsHealth: 'unavailable',
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        )) as typeof fetch;
+
+      const manager = new CalendarEngineManager({ alertEngine: isolatedAlerts, autoStart: false });
+      await manager.refresh(true);
+      const res = isolatedAlerts.evaluateAlerts(undefined, undefined, withinLeadNow);
+      assert.equal(res.triggered.length, 0);
+      assert.equal(res.suppressed.length, 1);
+      assert.equal(managerNotifications.length, 0);
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+  });
+
+  it('deeply validates nested ResearchPackageRecord configs and preserves raw malformed localStorage without overwriting', () => {
+    const valid = makeValidResearchPackage({
+      id: 'pkg_deep_ok',
+      indicators: [
+        { uid: 'ind_1', id: 'ema', period: 20, width: 1.5, color: '#38bdf8', visible: true, params: { source: 'close' } },
+        {
+          uid: 'ind_2',
+          id: 'script',
+          kind: 'mevo-script',
+          period: 0,
+          width: 2,
+          color: '#a78bfa',
+          visible: true,
+          scriptId: 'scr_1',
+          scriptName: 'Custom EMA',
+          scriptSource: 'plot(close)',
+        },
+      ],
+      strategyConfig: {
+        ...PRESET_STRATEGIES[0],
+        presetId: PRESET_STRATEGIES[0].id,
+      },
+      backtestConfig: {
+        startingCapital: 25_000,
+        intrabarPolicy: 'conservative_sl_first',
+        costModel: getDefaultCostModelForMarket('spot', 'BTCUSDT'),
+        startIdx: 0,
+        endIdx: 100,
+        paramOverrides: { fastLen: 10 },
+      },
+      optimizationConfig: {
+        method: 'grid',
+        objective: 'sharpe_ratio',
+        paramSpecs: [{ paramId: 'fastLen', label: 'Fast EMA', enabled: true, min: 5, max: 20, step: 5 }],
+        maxEvaluations: 50,
+        maxDurationMs: 10_000,
+        holdoutRatio: 0.25,
+        seed: 7,
+      },
+      monteCarloConfig: {
+        method: 'resample',
+        iterations: 200,
+        blockSize: 5,
+        seed: 42,
+        costPerturbPct: 10,
+        slippagePerturbPct: 10,
+        paramPerturbPct: 5,
+        ruinDrawdownPct: 40,
+      },
+      walkForwardConfig: {
+        windowMode: 'rolling',
+        folds: 4,
+        trainRatio: 0.6,
+        validationRatio: 0.2,
+        optimizeInSample: true,
+        optimizerMethod: 'grid',
+        objective: 'sharpe_ratio',
+        paramSpecs: [{ paramId: 'fastLen', label: 'Fast EMA', enabled: true, min: 5, max: 20, step: 5 }],
+        maxEvalsPerFold: 25,
+        seed: 7,
+      },
+      portfolioSettings: {
+        startingCapital: 50_000,
+        baseCurrency: 'USDT',
+        allocations: [
+          { id: 'al_1', strategyId: 's1', symbol: 'BTCUSDT', marketType: 'spot', timeframe: '1h', capitalWeightPct: 100, enabled: true },
+        ],
+      },
+    });
+    const validChecked = validateResearchPackageRecord(valid);
+    assert.equal(validChecked.ok, true, `fully populated valid package should pass: ${validChecked.ok ? '' : validChecked.error}`);
+
+    const badCases: Array<[string, Record<string, unknown>]> = [
+      ['strategyConfig bad directionMode', { strategyConfig: { ...PRESET_STRATEGIES[0], directionMode: 'invalid' } }],
+      ['strategyConfig bad risk.leverage', { strategyConfig: { ...PRESET_STRATEGIES[0], risk: { ...PRESET_STRATEGIES[0].risk, leverage: 0 } } }],
+      ['strategyConfig bad partialExits closePct', {
+        strategyConfig: {
+          ...PRESET_STRATEGIES[0],
+          exits: { ...PRESET_STRATEGIES[0].exits, partialExits: [{ id: 'p1', enabled: true, rMultiple: 1, closePct: 150 }] },
+        },
+      }],
+      ['strategyConfig bad parameter step', {
+        strategyConfig: {
+          ...PRESET_STRATEGIES[0],
+          parameters: [{ id: 'x', label: 'X', type: 'number', value: 10, min: 1, max: 20, step: -1 }],
+        },
+      }],
+      ['strategyConfig bad ConditionGroup operand', {
+        strategyConfig: {
+          ...PRESET_STRATEGIES[0],
+          entryLong: { combinator: 'AND', nodes: [{ id: 'n1', left: { kind: 'bogus_kind' }, op: '>', right: { kind: 'number', value: 1 } }] },
+        },
+      }],
+      ['strategyConfig unknown key', { strategyConfig: { presetId: 'p1', surpriseKey: 123 } }],
+      ['backtestConfig negative startingCapital', { backtestConfig: { startingCapital: -100 } }],
+      ['backtestConfig bad intrabarPolicy', { backtestConfig: { intrabarPolicy: 'always_win' } }],
+      ['backtestConfig bad costModel.spreadBps', { backtestConfig: { costModel: { spreadBps: -5 } } }],
+      ['backtestConfig endIdx < startIdx', { backtestConfig: { startIdx: 50, endIdx: 10 } }],
+      ['backtestConfig bad paramOverrides', { backtestConfig: { paramOverrides: { fastLen: { nested: true } } } }],
+      ['optimizationConfig bad method', { optimizationConfig: { method: 'quantum' } }],
+      ['optimizationConfig maxEvaluations 0', { optimizationConfig: { maxEvaluations: 0 } }],
+      ['optimizationConfig min > max', {
+        optimizationConfig: { paramSpecs: [{ paramId: 'a', label: 'A', enabled: true, min: 20, max: 5, step: 1 }] },
+      }],
+      ['optimizationConfig holdoutRatio > 0.9', { optimizationConfig: { holdoutRatio: 0.95 } }],
+      ['monteCarloConfig bad method', { monteCarloConfig: { method: 'magic' } }],
+      ['monteCarloConfig ruinDrawdownPct 0', { monteCarloConfig: { ruinDrawdownPct: 0 } }],
+      ['walkForwardConfig ratios >= 1', { walkForwardConfig: { trainRatio: 0.7, validationRatio: 0.3 } }],
+      ['portfolioSettings bad capitalWeightPct', {
+        portfolioSettings: { allocations: [{ id: 'a1', strategyId: 's1', symbol: 'BTCUSDT', marketType: 'spot', timeframe: '1h', capitalWeightPct: 120, enabled: true }] },
+      }],
+      ['portfolioSettings bad timeframe', {
+        portfolioSettings: { allocations: [{ id: 'a1', strategyId: 's1', symbol: 'BTCUSDT', marketType: 'spot', timeframe: '99m', capitalWeightPct: 50, enabled: true }] },
+      }],
+      ['indicator mevo-script missing scriptId and scriptSource', {
+        indicators: [{ uid: 'i1', id: 'script', kind: 'mevo-script', period: 0, width: 1.5, color: '#fff', visible: true }],
+      }],
+      ['indicator width 99', {
+        indicators: [{ uid: 'i1', id: 'ema', period: 20, width: 99, color: '#fff', visible: true }],
+      }],
+      ['indicator period -1', {
+        indicators: [{ uid: 'i1', id: 'ema', period: -1, width: 1.5, color: '#fff', visible: true }],
+      }],
+    ];
+
+    for (const [label, patch] of badCases) {
+      assert.equal(validateResearchPackageRecord({ ...valid, ...patch }).ok, false, `Expected reject for: ${label}`);
+    }
+
+    withMockLocalStorage((store) => {
+      const rawMalformed = JSON.stringify([valid, { id: 'bad_1', title: 'Corrupt', symbol: 'ETHUSDT' }]);
+      store.set(RESEARCH_PACKAGES_KEY, rawMalformed);
+      const loaded = loadResearchPackages();
+      assert.equal(loaded.packages.length, 1);
+      assert.equal(loaded.droppedCount, 1);
+      assert.equal(loaded.rawStorageJson, rawMalformed);
+      assert.equal(loaded.validationErrors.length, 1);
+      assert.equal(store.get(RESEARCH_PACKAGES_KEY), rawMalformed, 'raw localStorage must NOT be overwritten on load');
+    });
+  });
+
+  it('tracks FundamentalDataProvider live funding status across initial error, live sync, HTTP 502 stale downgrade, partial/empty response, server fundingError, and recovery', async () => {
+    const origFetch = globalThis.fetch;
+    try {
+      const provider = new FundamentalDataProvider();
+
+      // 1) Initial network failure preserves baseline snapshot and records error status
+      globalThis.fetch = (async () => {
+        throw new Error('Network unreachable');
+      }) as typeof fetch;
+      await provider.fetchLiveFundingRates();
+      const btcInitialFail = provider.getRecord('BTCUSDT')!;
+      assert.equal(provider.getLiveFundingStatus().status, 'error');
+      assert.equal(provider.getLiveFundingStatus().error, 'Network unreachable');
+      assert.equal(btcInitialFail.liveFundingProvenance, 'baseline_snapshot');
+      assert.equal(btcInitialFail.liveFundingError, 'Network unreachable');
+      assert.equal(btcInitialFail.observationDate, '2024-12-20');
+      assert.equal(btcInitialFail.retrievalDateMs, null);
+
+      // 2) Successful full live refresh promotes all crypto symbols to live_verified
+      globalThis.fetch = (async () =>
+        new Response(
+          JSON.stringify({
+            fundingStatus: 200,
+            fundingHealth: 'live',
+            fundingList: [
+              { symbol: 'BTCUSDT', lastFundingRate: '0.0002' },
+              { symbol: 'ETHUSDT', lastFundingRate: '0.00015' },
+              { symbol: 'SOLUSDT', lastFundingRate: '0.0003' },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        )) as typeof fetch;
+      await provider.fetchLiveFundingRates();
+      const btcLive = provider.getRecord('BTCUSDT')!;
+      const liveTs = btcLive.liveFundingUpdatedMs;
+      assert.equal(provider.getLiveFundingStatus().status, 'live');
+      assert.equal(provider.getLiveFundingStatus().error, null);
+      assert.equal(provider.getLiveFundingStatus().updatedCount, 3);
+      assert.equal(btcLive.liveFundingProvenance, 'live_verified');
+      assert.equal(btcLive.crypto?.fundingRate8h, 0.0002);
+      assert.equal(btcLive.liveFundingError, null);
+      assert.ok(typeof liveTs === 'number' && liveTs > 0);
+
+      // 3) HTTP 502 after live sync downgrades to stale_live while preserving last live rate & timestamp
+      globalThis.fetch = (async () => new Response('Bad Gateway', { status: 502 })) as typeof fetch;
+      await provider.fetchLiveFundingRates();
+      const btcStale = provider.getRecord('BTCUSDT')!;
+      assert.equal(provider.getLiveFundingStatus().status, 'stale');
+      assert.ok(provider.getLiveFundingStatus().error?.includes('502'));
+      assert.equal(btcStale.liveFundingProvenance, 'stale_live');
+      assert.equal(btcStale.crypto?.fundingRate8h, 0.0002);
+      assert.equal(btcStale.liveFundingUpdatedMs, liveTs);
+      assert.ok(btcStale.liveFundingError?.includes('502'));
+
+      // 4) Recovery to live
+      globalThis.fetch = (async () =>
+        new Response(
+          JSON.stringify({
+            fundingStatus: 200,
+            fundingHealth: 'live',
+            fundingList: [
+              { symbol: 'BTCUSDT', lastFundingRate: '0.00025' },
+              { symbol: 'ETHUSDT', lastFundingRate: '0.00018' },
+              { symbol: 'SOLUSDT', lastFundingRate: '0.00031' },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        )) as typeof fetch;
+      await provider.fetchLiveFundingRates();
+      assert.equal(provider.getLiveFundingStatus().status, 'live');
+      assert.equal(provider.getRecord('BTCUSDT')!.liveFundingProvenance, 'live_verified');
+
+      // 5) HTTP 200 with unmatched/partial symbols downgrades missing previously-live symbols to stale_live
+      globalThis.fetch = (async () =>
+        new Response(
+          JSON.stringify({
+            fundingList: [{ symbol: 'BTCUSDT', lastFundingRate: '0.00027' }],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        )) as typeof fetch;
+      await provider.fetchLiveFundingRates();
+      assert.equal(provider.getRecord('BTCUSDT')!.liveFundingProvenance, 'live_verified');
+      assert.equal(provider.getRecord('ETHUSDT')!.liveFundingProvenance, 'stale_live');
+      assert.equal(provider.getRecord('SOLUSDT')!.liveFundingProvenance, 'stale_live');
+      assert.equal(provider.getLiveFundingStatus().status, 'stale');
+      assert.ok(provider.getLiveFundingStatus().error?.includes('Partial funding update'));
+
+      // 6) HTTP 200 with server-side fundingStatus: 502 / fundingError degrades all symbols cleanly
+      globalThis.fetch = (async () =>
+        new Response(
+          JSON.stringify({
+            events: [],
+            fundingStatus: 502,
+            fundingHealth: 'unavailable',
+            fundingError: 'Binance Futures HTTP 502',
+            fundingList: [],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        )) as typeof fetch;
+      await provider.fetchLiveFundingRates();
+      assert.equal(provider.getLiveFundingStatus().status, 'stale');
+      assert.equal(provider.getLiveFundingStatus().error, 'Binance Futures HTTP 502');
+      assert.equal(provider.getRecord('BTCUSDT')!.liveFundingProvenance, 'stale_live');
+      assert.equal(provider.getRecord('BTCUSDT')!.observationDate, '2024-12-20');
+      assert.equal(provider.getRecord('BTCUSDT')!.retrievalDateMs, null);
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+  });
+});

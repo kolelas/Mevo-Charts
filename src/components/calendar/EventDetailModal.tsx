@@ -87,7 +87,8 @@ export const EventDetailModal: React.FC<EventDetailModalProps> = ({
         alertOnRelease: true,
         soundEnabled,
         desktopEnabled,
-        affectedSymbols: event.affectedSymbols
+        affectedSymbols: event.affectedSymbols,
+        lastKnownProvenance: event.provenance
       });
       setHasAlert(true);
       setExistingAlert(created);
@@ -347,6 +348,18 @@ export const EventDetailModal: React.FC<EventDetailModalProps> = ({
                 </label>
               </div>
             </div>
+
+            {existingAlert?.suppressedReason && (
+              <div className="text-[11px] text-amber-300 bg-amber-500/10 border border-amber-500/25 rounded px-2.5 py-1.5">
+                {existingAlert.suppressedReason}
+              </div>
+            )}
+            {existingAlert?.isTriggered && existingAlert.lastTriggerProvenance && (
+              <div className="text-[11px] text-white/60 bg-white/[0.03] border border-white/10 rounded px-2.5 py-1.5">
+                Last triggered using provenance: <strong className="font-mono text-white/80">{existingAlert.lastTriggerProvenance}</strong>
+                {existingAlert.lastTriggerFeedStatus ? ` (feed: ${existingAlert.lastTriggerFeedStatus})` : ''}
+              </div>
+            )}
 
             <div className="flex items-center gap-1.5 text-[11px] text-white/40 pt-1 border-t border-white/5">
               <ShieldCheck className="w-3.5 h-3.5 text-blue-400/80" />

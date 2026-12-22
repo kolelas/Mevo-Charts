@@ -12,10 +12,23 @@ export interface FxPairFundamentalContext {
   note: string;
 }
 
+export type LiveFundingStatus = 'idle' | 'live' | 'stale' | 'error';
+
+export interface LiveFundingHealth {
+  lastFetchedMs: number;
+  lastAttemptMs: number | null;
+  error: string | null;
+  status: LiveFundingStatus;
+  updatedCount: number;
+}
+
 export class FundamentalDataProvider {
   private cache: Map<string, FundamentalRecord> = new Map();
   private lastLiveFundingFetch: number = 0;
+  private lastLiveFundingAttemptMs: number | null = null;
   private lastLiveFundingError: string | null = null;
+  private lastLiveFundingStatus: LiveFundingStatus = 'idle';
+  private lastLiveFundingUpdatedCount: number = 0;
 
   constructor() {
     this.seedVerifiedBaselines();
@@ -24,8 +37,36 @@ export class FundamentalDataProvider {
     }
   }
 
-  public getLiveFundingStatus(): { lastFetchedMs: number; error: string | null } {
-    return { lastFetchedMs: this.lastLiveFundingFetch, error: this.lastLiveFundingError };
+  public getLiveFundingStatus(): LiveFundingHealth {
+    return {
+      lastFetchedMs: this.lastLiveFundingFetch,
+      lastAttemptMs: this.lastLiveFundingAttemptMs,
+      error: this.lastLiveFundingError,
+      status: this.lastLiveFundingStatus,
+      updatedCount: this.lastLiveFundingUpdatedCount,
+    };
+  }
+
+  private markRecordFundingDegraded(rec: FundamentalRecord, errorMsg: string): boolean {
+    if (!rec.crypto) return false;
+    const hadPriorLive = rec.liveFundingProvenance === 'live_verified' || rec.liveFundingProvenance === 'stale_live' || rec.liveFundingUpdatedMs != null;
+    if (hadPriorLive) {
+      rec.liveFundingProvenance = 'stale_live';
+    } else if (!rec.liveFundingProvenance) {
+      rec.liveFundingProvenance = 'baseline_snapshot';
+    }
+    rec.liveFundingError = errorMsg;
+    return hadPriorLive;
+  }
+
+  private markAllCryptoFundingDegraded(errorMsg: string): boolean {
+    let hadPriorLive = false;
+    this.cache.forEach((rec) => {
+      if (this.markRecordFundingDegraded(rec, errorMsg)) {
+        hadPriorLive = true;
+      }
+    });
+    return hadPriorLive;
   }
 
   /**
@@ -33,16 +74,35 @@ export class FundamentalDataProvider {
    * which returns `fundingList` from Binance Futures premiumIndex.
    */
   public async fetchLiveFundingRates(): Promise<void> {
+    const attemptAt = Date.now();
+    this.lastLiveFundingAttemptMs = attemptAt;
     try {
       const res = await fetch('/api/calendar');
       if (!res.ok) {
-        this.lastLiveFundingError = `Funding feed HTTP ${res.status}`;
+        const msg = `Funding feed HTTP ${res.status}`;
+        const hadPriorLive = this.markAllCryptoFundingDegraded(msg);
+        this.lastLiveFundingError = msg;
+        this.lastLiveFundingUpdatedCount = 0;
+        this.lastLiveFundingStatus = hadPriorLive ? 'stale' : 'error';
         return;
       }
       const data = (await res.json()) as {
         fundingList?: Array<{ symbol: string; lastFundingRate: number | string }>;
         fundingRates?: Array<{ symbol: string; lastFundingRate: number | string }>;
+        fundingStatus?: number | null;
+        fundingError?: string | null;
+        fundingHealth?: string | null;
       };
+      const serverFundingError =
+        typeof data.fundingError === 'string' && data.fundingError.trim().length > 0
+          ? data.fundingError.trim()
+          : null;
+      const serverFundingFailed =
+        serverFundingError !== null ||
+        (typeof data.fundingStatus === 'number' && data.fundingStatus >= 400) ||
+        data.fundingHealth === 'unavailable' ||
+        data.fundingHealth === 'error';
+
       const fundingItems = Array.isArray(data.fundingList)
         ? data.fundingList
         : Array.isArray(data.fundingRates)
@@ -50,9 +110,9 @@ export class FundamentalDataProvider {
           : [];
 
       const fetchedAt = Date.now();
-      let updatedCount = 0;
+      const updatedSymbols = new Set<string>();
       for (const item of fundingItems) {
-        const sym = item.symbol?.toUpperCase();
+        const sym = item?.symbol?.toUpperCase();
         if (!sym) continue;
         const existing = this.cache.get(sym);
         const rate8h = Number(item.lastFundingRate);
@@ -62,24 +122,58 @@ export class FundamentalDataProvider {
           existing.liveFundingProvenance = 'live_verified';
           existing.liveFundingUpdatedMs = fetchedAt;
           existing.liveFundingError = null;
-          updatedCount++;
+          updatedSymbols.add(sym);
         }
       }
 
-      if (updatedCount > 0) {
-        this.lastLiveFundingFetch = fetchedAt;
-        this.lastLiveFundingError = null;
+      if (updatedSymbols.size === 0) {
+        const msg =
+          serverFundingError ||
+          (typeof data.fundingStatus === 'number' && data.fundingStatus >= 400
+            ? `Funding feed HTTP ${data.fundingStatus}`
+            : serverFundingFailed
+              ? 'Live funding feed unavailable.'
+              : 'No matching funding rate symbols returned by live feed.');
+        const hadPriorLive = this.markAllCryptoFundingDegraded(msg);
+        this.lastLiveFundingError = msg;
+        this.lastLiveFundingUpdatedCount = 0;
+        this.lastLiveFundingStatus = hadPriorLive ? 'stale' : 'error';
+        return;
+      }
+
+      let missingPriorLive = false;
+      const missingSymbols: string[] = [];
+      this.cache.forEach((rec, sym) => {
+        if (rec.crypto && !updatedSymbols.has(sym)) {
+          missingSymbols.push(sym);
+          const reason =
+            serverFundingError || `Live funding missing for ${sym} in latest feed response.`;
+          if (this.markRecordFundingDegraded(rec, reason)) {
+            missingPriorLive = true;
+          }
+        }
+      });
+
+      this.lastLiveFundingFetch = fetchedAt;
+      this.lastLiveFundingUpdatedCount = updatedSymbols.size;
+
+      if (serverFundingFailed) {
+        this.lastLiveFundingError =
+          serverFundingError || `Funding feed reported degraded status (${data.fundingHealth || data.fundingStatus}).`;
+        this.lastLiveFundingStatus = 'stale';
+      } else if (missingSymbols.length > 0) {
+        this.lastLiveFundingError = `Partial funding update: missing ${missingSymbols.join(', ')}.`;
+        this.lastLiveFundingStatus = missingPriorLive ? 'stale' : 'live';
       } else {
-        this.lastLiveFundingError = 'No matching funding rate symbols returned by live feed.';
+        this.lastLiveFundingError = null;
+        this.lastLiveFundingStatus = 'live';
       }
     } catch (e) {
       const msg = e instanceof Error ? e.message : 'Unable to reach live funding feed.';
+      const hadPriorLive = this.markAllCryptoFundingDegraded(msg);
       this.lastLiveFundingError = msg;
-      this.cache.forEach((rec) => {
-        if (rec.crypto && rec.liveFundingProvenance !== 'live_verified') {
-          rec.liveFundingError = msg;
-        }
-      });
+      this.lastLiveFundingUpdatedCount = 0;
+      this.lastLiveFundingStatus = hadPriorLive ? 'stale' : 'error';
     }
   }
 

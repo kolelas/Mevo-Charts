@@ -54,6 +54,13 @@ interface IntelligenceHubModalProps {
   evidenceRecords: EvidenceRecord[];
   evidenceNotice?: { kind: 'warning' | 'error'; message: string; omittedCount: number } | null;
   researchPackages: ResearchPackageRecord[];
+  packageNotice?: {
+    kind: 'warning' | 'error';
+    message: string;
+    details: string[];
+    rawStorageJson: string | null;
+    droppedCount: number;
+  } | null;
   activeRegimeReport: MarketRegimeReport;
   activeDataQuality: SymbolDataQualityReport;
   replaySessionIds: string[];
@@ -62,7 +69,11 @@ interface IntelligenceHubModalProps {
   onAddEvidence: (record: EvidenceRecord) => void;
   onDeleteEvidence: (id: string) => void;
   onReplaceEvidenceRecords?: (records: EvidenceRecord[]) => void;
-  onReplacePackages: (packages: ResearchPackageRecord[], message?: string) => void;
+  onReplacePackages: (
+    packages: ResearchPackageRecord[],
+    message?: string,
+    options?: { cleanMalformedStorage?: boolean }
+  ) => void;
   onAddApprovedIndicator: (indicator: IndicatorConfig, title: string) => void;
   onOpenScriptStudio: (scriptSource: string) => void;
   onJumpToChart: (symbol: string, timeframe: Timeframe) => void;
@@ -141,6 +152,7 @@ export const IntelligenceHubModal: React.FC<IntelligenceHubModalProps> = ({
   evidenceRecords,
   evidenceNotice = null,
   researchPackages,
+  packageNotice = null,
   activeRegimeReport,
   activeDataQuality,
   replaySessionIds,
@@ -1491,6 +1503,84 @@ export const IntelligenceHubModal: React.FC<IntelligenceHubModalProps> = ({
                   />
                 </div>
               </div>
+
+              {packageNotice && (
+                <div
+                  className="intel-card"
+                  style={{
+                    borderColor:
+                      packageNotice.kind === 'error'
+                        ? 'rgba(251,113,133,0.5)'
+                        : 'rgba(251,191,36,0.45)',
+                    background:
+                      packageNotice.kind === 'error'
+                        ? 'rgba(251,113,133,0.09)'
+                        : 'rgba(251,191,36,0.08)',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 6,
+                    fontSize: 11,
+                  }}
+                >
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                    <strong style={{ color: packageNotice.kind === 'error' ? '#FDA4AF' : '#FDE68A' }}>
+                      {packageNotice.message}
+                    </strong>
+                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                      {packageNotice.rawStorageJson && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            downloadTextFile(
+                              'mevo_research_packages_raw_backup.json',
+                              packageNotice.rawStorageJson!,
+                              'application/json'
+                            );
+                            onToast('Downloaded raw stored research packages backup');
+                          }}
+                          style={{ fontSize: 10 }}
+                        >
+                          Export Raw Stored JSON
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (packageNotice.rawStorageJson) {
+                            downloadTextFile(
+                              'mevo_research_packages_raw_backup.json',
+                              packageNotice.rawStorageJson,
+                              'application/json'
+                            );
+                          }
+                          onReplacePackages(
+                            researchPackages,
+                            'Cleaned malformed research package entries from browser storage',
+                            { cleanMalformedStorage: true }
+                          );
+                        }}
+                        style={{
+                          fontSize: 10,
+                          borderColor: 'rgba(251,191,36,0.5)',
+                          color: '#FDE68A',
+                        }}
+                      >
+                        Export Backup &amp; Clean Storage
+                      </button>
+                    </div>
+                  </div>
+                  {packageNotice.details.length > 0 && (
+                    <ul style={{ margin: 0, paddingLeft: 16, fontSize: 10, color: 'var(--text-secondary)' }}>
+                      {packageNotice.details.slice(0, 6).map((d, idx) => (
+                        <li key={idx}>{d}</li>
+                      ))}
+                      {packageNotice.details.length > 6 && (
+                        <li>…and {packageNotice.details.length - 6} more validation issue(s)</li>
+                      )}
+                    </ul>
+                  )}
+                </div>
+              )}
 
               {pkgImportFeedback && (
                 <div

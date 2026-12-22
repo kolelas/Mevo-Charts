@@ -13,7 +13,7 @@ import {
 } from './providers';
 import { DEFAULT_CALENDAR_FILTERS } from './storage';
 import { isEventRelevantToSymbol } from './relevance';
-import { calendarAlertEngine } from './eventAlerts';
+import { CalendarAlertEngine, calendarAlertEngine } from './eventAlerts';
 
 export type CalendarChangeListener = (events: CalendarEvent[]) => void;
 
@@ -25,8 +25,10 @@ export class CalendarEngineManager {
   private lastUpdated: number = 0;
   private lastError: string | null = null;
   private autoRefreshTimer: ReturnType<typeof setInterval> | null = null;
+  private readonly alertEngine: CalendarAlertEngine;
 
-  constructor() {
+  constructor(options?: { alertEngine?: CalendarAlertEngine; autoStart?: boolean }) {
+    this.alertEngine = options?.alertEngine ?? calendarAlertEngine;
     this.providers = [
       new FairEconomyProvider(),
       new VerifiedMacroHistoricalProvider(),
@@ -36,7 +38,12 @@ export class CalendarEngineManager {
       new FredCalendarProvider()
     ];
 
-    if (typeof window !== 'undefined') {
+    this.alertEngine.setContextProvider(() => ({
+      events: this.events,
+      feedHealth: this.getFeedHealth()
+    }));
+
+    if ((options?.autoStart ?? (typeof window !== 'undefined')) && typeof window !== 'undefined') {
       // Initial load in browser uses cached proxy state if fresh
       this.refresh(false);
 
@@ -145,8 +152,8 @@ export class CalendarEngineManager {
       this.lastUpdated = Date.now();
       this.lastError = providerErrors.length > 0 ? providerErrors.join(' | ') : null;
 
-      // Check alerts with newly updated data
-      calendarAlertEngine.evaluateAlerts(this.events);
+      // Check alerts with newly updated data and actual feed health
+      this.alertEngine.evaluateAlerts(this.events, this.getFeedHealth());
 
       // Notify listeners
       this.notifyListeners();

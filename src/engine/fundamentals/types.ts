@@ -96,7 +96,7 @@ export interface FundamentalRecord {
   observationDate?: string;
   retrievalDateMs?: number | null;
   provenance: FundamentalProvenance;
-  liveFundingProvenance?: 'live_verified' | 'baseline_snapshot' | 'unavailable';
+  liveFundingProvenance?: 'live_verified' | 'stale_live' | 'baseline_snapshot' | 'unavailable';
   liveFundingUpdatedMs?: number | null;
   liveFundingError?: string | null;
   crypto?: CryptoFundamentals;

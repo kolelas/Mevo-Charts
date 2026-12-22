@@ -553,7 +553,8 @@ export const CalendarWorkspace: React.FC<CalendarWorkspaceProps> = ({
                                 leadTimeMinutes: 15,
                                 alertOnRelease: true,
                                 soundEnabled: true,
-                                desktopEnabled: true
+                                desktopEnabled: true,
+                                lastKnownProvenance: event.provenance
                               });
                               setActiveAlerts(prev => [...prev, event.id]);
                             }

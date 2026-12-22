@@ -142,6 +142,10 @@ export interface CalendarEventAlertConfig {
   desktopEnabled: boolean;
   createdAt: number;
   affectedSymbols?: string[];
+  lastKnownProvenance?: DataProvenance;
+  lastTriggerProvenance?: DataProvenance;
+  lastTriggerFeedStatus?: CalendarFeedStatus;
+  suppressedReason?: string | null;
 }
 
 export interface CalendarSavedPreset {

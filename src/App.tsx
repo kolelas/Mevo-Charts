@@ -386,7 +386,26 @@ export default function App() {
         }
       : null
   );
-  const [researchPackages, setResearchPackages] = useState<ResearchPackageRecord[]>(() => loadResearchPackages().packages);
+  const [packagesBoot] = useState(() => loadResearchPackages());
+  const [researchPackages, setResearchPackages] = useState<ResearchPackageRecord[]>(() => packagesBoot.packages);
+  const [packageNotice, setPackageNotice] = useState<{
+    kind: 'warning' | 'error';
+    message: string;
+    details: string[];
+    rawStorageJson: string | null;
+    droppedCount: number;
+  } | null>(() =>
+    packagesBoot.warning
+      ? {
+          kind: packagesBoot.packages.length === 0 && packagesBoot.rawStorageJson ? 'error' : 'warning',
+          message: packagesBoot.warning,
+          details: packagesBoot.validationErrors,
+          rawStorageJson: packagesBoot.rawStorageJson,
+          droppedCount: packagesBoot.droppedCount,
+        }
+      : null
+  );
+  const packageBootToastRef = useRef(false);
   const [uiTheme, setUiTheme] = useState<UiThemeId>(() => {
     try {
       const stored = window.localStorage.getItem('mevo_ui_theme_v1');
@@ -435,8 +454,14 @@ export default function App() {
 
   useEffect(() => {
     const unsub = calendarAlertEngine.subscribe((alert, event, message) => {
+      const provTag =
+        event.provenance === 'cached_stale'
+          ? ' (Stale Cache)'
+          : event.provenance === 'cached_fresh'
+            ? ' (Cached)'
+            : '';
       alertEngineRef.current?.recordExternalNotification({
-        title: `Macro: [${alert.country}] ${alert.eventTitle}`,
+        title: `Macro${provTag}: [${alert.country}] ${event.title || alert.eventTitle}`,
         summary: message,
         priority: alert.impact === 'high' ? 'critical' : 'medium',
         symbol: alert.currency || alert.country,
@@ -521,6 +546,13 @@ export default function App() {
     toastTimerRef.current = window.setTimeout(() => setToastMsg(null), 2600);
   }, []);
 
+  useEffect(() => {
+    if (!packageBootToastRef.current && packagesBoot.warning) {
+      packageBootToastRef.current = true;
+      showToast(packagesBoot.warning);
+    }
+  }, [packagesBoot.warning, showToast]);
+
   const registerCanvas = useCallback((chartId: string, canvas: HTMLCanvasElement | null) => {
     if (canvas) canvasRegistryRef.current.set(chartId, canvas);
     else canvasRegistryRef.current.delete(chartId);
@@ -586,16 +618,31 @@ export default function App() {
   );
 
   const persistResearchPackages = useCallback(
-    (next: ResearchPackageRecord[], message?: string) => {
+    (
+      next: ResearchPackageRecord[],
+      message?: string,
+      options?: { cleanMalformedStorage?: boolean }
+    ) => {
       setResearchPackages(next);
+      if (packageNotice?.rawStorageJson && !options?.cleanMalformedStorage) {
+        const msg =
+          'Malformed stored research packages are preserved in browser storage. Export a raw backup & clean storage in Intelligence Hub -> Packages before overwriting.';
+        showToast(message ? `${message} (raw storage preserved — export backup to persist)` : msg);
+        return;
+      }
       const res = saveResearchPackages(next);
       if (!res.ok && res.error) {
         showToast(res.error);
-      } else if (message) {
-        showToast(message);
+      } else {
+        if (options?.cleanMalformedStorage) {
+          setPackageNotice(null);
+        }
+        if (message) {
+          showToast(message);
+        }
       }
     },
-    [showToast]
+    [packageNotice, showToast]
   );
 
   // Helper to persist workspace store safely
@@ -3626,6 +3673,7 @@ export default function App() {
         evidenceRecords={evidenceRecords}
         evidenceNotice={evidenceNotice}
         researchPackages={researchPackages}
+        packageNotice={packageNotice}
         activeRegimeReport={activeRegimeReport}
         activeDataQuality={activeDataQuality}
         replaySessionIds={replaySessions.map((s) => s.id)}
