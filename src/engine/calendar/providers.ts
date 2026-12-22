@@ -2,7 +2,14 @@
 // MEVO CHARTS — Economic Calendar Data Providers
 // Integrates live feed, verified macro historical database, and provider contracts
 
-import { CalendarEvent, EventImpact, EventStatus } from './types';
+import {
+  CalendarEvent,
+  CalendarFeedHealth,
+  CalendarFeedStatus,
+  DataProvenance,
+  EventImpact,
+  EventStatus
+} from './types';
 import { categorizeEvent } from './relevance';
 import { calculateSurprise, parseEconomicNumber } from './surprise';
 
@@ -11,7 +18,7 @@ export interface CalendarDataProvider {
   name: string;
   description: string;
   status: 'active' | 'requires_api_key' | 'offline_available';
-  fetchEvents: () => Promise<CalendarEvent[]>;
+  fetchEvents: (force?: boolean) => Promise<CalendarEvent[]>;
 }
 
 /**
@@ -30,6 +37,8 @@ interface RawFairEconomyEvent {
   actual?: string;
 }
 
+const EVENT_CACHE_FRESH_MS = 1_800_000;
+
 function cleanOptionalMetric(val?: string): string | undefined {
   if (typeof val !== 'string') return undefined;
   const trimmed = val.trim();
@@ -47,20 +56,74 @@ export class FairEconomyProvider implements CalendarDataProvider {
   description = 'Live weekly macroeconomic release calendar via server proxy (ForexFactory)';
   status: 'active' = 'active';
   lastError: string | null = null;
+  lastFeedHealth: CalendarFeedHealth = {
+    status: 'unavailable',
+    eventsStatus: null,
+    eventsTs: null,
+    eventsCached: false,
+    eventsCount: 0,
+    historicalCount: 0,
+    error: null
+  };
 
-  async fetchEvents(): Promise<CalendarEvent[]> {
+  async fetchEvents(force: boolean = false): Promise<CalendarEvent[]> {
     try {
-      const response = await fetch('/api/calendar');
+      const response = await fetch(force ? '/api/calendar?refresh=1' : '/api/calendar');
       if (!response.ok) {
-        throw new Error(`Calendar proxy responded with status ${response.status}`);
+        let serverErr: string | null = null;
+        try {
+          const errBody = await response.json();
+          if (typeof errBody?.eventsError === 'string' && errBody.eventsError.trim()) {
+            serverErr = errBody.eventsError.trim();
+          } else if (typeof errBody?.error === 'string' && errBody.error.trim()) {
+            serverErr = errBody.error.trim();
+          }
+        } catch {
+          // ignore non-JSON error body
+        }
+        throw new Error(serverErr || `Calendar proxy responded with status ${response.status}`);
       }
       const data = await response.json();
       const rawEvents: RawFairEconomyEvent[] = Array.isArray(data?.events) ? data.events : [];
-      this.lastError = null;
 
       const now = Date.now();
+      const eventsStatus =
+        typeof data?.eventsStatus === 'number' ? data.eventsStatus : response.status;
+      const eventsError =
+        typeof data?.eventsError === 'string' && data.eventsError.trim()
+          ? data.eventsError.trim()
+          : null;
+      const eventsTs =
+        typeof data?.eventsTs === 'number' && Number.isFinite(data.eventsTs)
+          ? data.eventsTs
+          : typeof data?.updatedAt === 'number' && Number.isFinite(data.updatedAt)
+          ? data.updatedAt
+          : null;
+      const eventsCached = Boolean(data?.eventsCached ?? data?.cached);
+      const rawHealth = typeof data?.eventsHealth === 'string' ? data.eventsHealth : null;
+      const ageExceeded = eventsTs !== null && now - eventsTs > EVENT_CACHE_FRESH_MS;
 
-      return rawEvents
+      let feedError: string | null = null;
+      if (eventsError) {
+        feedError = eventsError;
+      } else if (eventsStatus !== 200) {
+        feedError = `Economic calendar upstream responded with status ${eventsStatus}`;
+      } else if (rawHealth === 'unavailable') {
+        feedError = 'Live economic calendar feed is unavailable.';
+      } else if (rawHealth === 'cached_stale') {
+        feedError = 'Live economic calendar feed is degraded; serving stale cached events.';
+      }
+
+      this.lastError = feedError;
+
+      let eventProvenance: DataProvenance = 'live_verified';
+      if (rawHealth === 'cached_stale' || feedError !== null || (eventsCached && ageExceeded)) {
+        eventProvenance = 'cached_stale';
+      } else if (rawHealth === 'cached_fresh' || eventsCached) {
+        eventProvenance = 'cached_fresh';
+      }
+
+      const parsedEvents = rawEvents
         .map((raw, index): CalendarEvent | null => {
           const parsedIsoTs = raw.dateIso
             ? Date.parse(raw.dateIso)
@@ -138,13 +201,49 @@ export class FairEconomyProvider implements CalendarDataProvider {
             unit: fcastParsed?.unit || actParsed?.unit || prevParsed?.unit,
             surprise,
             provider: 'FairEconomy',
-            provenance: 'live_verified',
+            provenance: eventProvenance,
             sourceUrl: 'https://www.forexfactory.com/calendar'
           };
         })
         .filter((ev): ev is CalendarEvent => ev !== null);
+
+      let feedStatus: CalendarFeedStatus = 'unavailable';
+      if (parsedEvents.length === 0) {
+        feedStatus = 'unavailable';
+        if (!this.lastError) {
+          this.lastError = 'Economic calendar returned no active weekly events.';
+        }
+      } else if (eventProvenance === 'cached_stale') {
+        feedStatus = 'cached_stale';
+      } else if (eventProvenance === 'cached_fresh') {
+        feedStatus = 'cached_fresh';
+      } else {
+        feedStatus = 'live';
+      }
+
+      this.lastFeedHealth = {
+        status: feedStatus,
+        eventsStatus,
+        eventsTs,
+        eventsCached,
+        eventsCount: parsedEvents.length,
+        historicalCount: 0,
+        error: this.lastError
+      };
+
+      return parsedEvents;
     } catch (err) {
-      this.lastError = err instanceof Error ? err.message : 'Unable to reach live economic calendar feed.';
+      const msg = err instanceof Error ? err.message : 'Unable to reach live economic calendar feed.';
+      this.lastError = msg;
+      this.lastFeedHealth = {
+        status: 'unavailable',
+        eventsStatus: null,
+        eventsTs: null,
+        eventsCached: false,
+        eventsCount: 0,
+        historicalCount: 0,
+        error: msg
+      };
       console.warn('[FairEconomyProvider] Live fetch error:', err);
       return [];
     }

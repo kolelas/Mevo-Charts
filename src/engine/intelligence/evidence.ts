@@ -13,7 +13,7 @@ import {
 } from './types';
 
 export const EVIDENCE_STORAGE_KEY = 'mevo_evidence_records_v1';
-const MAX_EVIDENCE_RECORDS = 400;
+export const MAX_EVIDENCE_RECORDS = 400;
 
 export const PROVENANCE_LABELS: Record<EvidenceProvenance, string> = {
   raw_market_data: 'Raw Market Data',
@@ -103,6 +103,21 @@ export function saveEvidenceRecords(
       error: err instanceof Error ? `Evidence storage quota error: ${err.message}` : 'Evidence storage quota error.',
     };
   }
+}
+
+export function archiveAndPruneEvidenceRecords(
+  records: EvidenceRecord[],
+  keepCount: number = MAX_EVIDENCE_RECORDS
+): {
+  kept: EvidenceRecord[];
+  omittedCount: number;
+  archiveJson: string;
+} {
+  const safeKeep = Math.max(0, Math.floor(keepCount));
+  const archiveJson = exportEvidenceJson(records);
+  const kept = records.slice(0, safeKeep);
+  const omittedCount = Math.max(0, records.length - kept.length);
+  return { kept, omittedCount, archiveJson };
 }
 
 export function buildDatasetEvidenceRecord(params: {

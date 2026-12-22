@@ -1,7 +1,7 @@
 // src/engine/calendar/manager.ts
 // MEVO CHARTS — Institutional Economic Calendar Engine Manager
 
-import { CalendarEvent, CalendarFilterOptions, TimeRangeOption } from './types';
+import { CalendarEvent, CalendarFeedHealth, CalendarFilterOptions, TimeRangeOption } from './types';
 import {
   CalendarDataProvider,
   FairEconomyProvider,
@@ -37,8 +37,8 @@ export class CalendarEngineManager {
     ];
 
     if (typeof window !== 'undefined') {
-      // Initial load in browser
-      this.refresh();
+      // Initial load in browser uses cached proxy state if fresh
+      this.refresh(false);
 
       // Auto-refresh every 5 minutes
       this.autoRefreshTimer = setInterval(() => {
@@ -63,6 +63,40 @@ export class CalendarEngineManager {
     return this.lastError;
   }
 
+  public getFeedHealth(): CalendarFeedHealth {
+    const liveProvider = this.providers.find(
+      (p): p is FairEconomyProvider => p instanceof FairEconomyProvider
+    );
+    const historicalCount = this.events.filter(
+      (e) => e.provenance === 'historical_verified'
+    ).length;
+
+    if (!liveProvider) {
+      return {
+        status: historicalCount > 0 ? 'historical_only' : 'unavailable',
+        eventsStatus: null,
+        eventsTs: null,
+        eventsCached: false,
+        eventsCount: 0,
+        historicalCount,
+        error: this.lastError
+      };
+    }
+
+    const base = liveProvider.lastFeedHealth;
+    const status =
+      base.status === 'unavailable' && historicalCount > 0
+        ? 'historical_only'
+        : base.status;
+
+    return {
+      ...base,
+      status,
+      historicalCount,
+      error: base.error ?? this.lastError
+    };
+  }
+
   public getAllEvents(): CalendarEvent[] {
     return [...this.events];
   }
@@ -78,7 +112,9 @@ export class CalendarEngineManager {
 
     try {
       const activeProviders = this.providers.filter(p => p.status === 'active' || p.status === 'offline_available');
-      const results = await Promise.allSettled(activeProviders.map(p => p.fetchEvents()));
+      const results = await Promise.allSettled(
+        activeProviders.map(p => p.fetchEvents(force))
+      );
 
       const aggregated: CalendarEvent[] = [];
       const seenIds = new Set<string>();
@@ -123,10 +159,20 @@ export class CalendarEngineManager {
   }
 
   public filterEvents(filters: CalendarFilterOptions = DEFAULT_CALENDAR_FILTERS): CalendarEvent[] {
-    const { timeRange, startDate, endDate, impacts, currencies, categories, search, symbolFilter, onlyWithSurprise } = filters;
+    const {
+      timeRange,
+      startDate,
+      endDate,
+      impacts,
+      currencies,
+      categories,
+      search,
+      symbolFilter,
+      onlyWithSurprise,
+      provenanceFilter
+    } = filters;
 
     const now = new Date();
-    const nowMs = now.getTime();
 
     // Compute range boundaries
     let rangeStartMs = 0;
@@ -210,7 +256,12 @@ export class CalendarEngineManager {
         return false;
       }
 
-      // 7. Search text
+      // 7. Provenance filter
+      if (provenanceFilter && provenanceFilter.length > 0 && !provenanceFilter.includes(event.provenance)) {
+        return false;
+      }
+
+      // 8. Search text
       if (search && search.trim() !== '') {
         const q = search.toLowerCase().trim();
         const matchesTitle = event.title.toLowerCase().includes(q);

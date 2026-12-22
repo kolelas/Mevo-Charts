@@ -209,6 +209,7 @@ export function saveResearchRun(
   const current = loadResearchRuns();
   const rep = fullClone.report;
   const wf = fullClone.walkForwardReport;
+  const opt = fullClone.optimizerReport;
   const mc = fullClone.monteCarloReport;
   const pfCompact = fullClone.portfolioReport
     ? compactPortfolioForStorage(fullClone.portfolioReport)
@@ -222,12 +223,22 @@ export function saveResearchRun(
     (wf!.combinedOosReport.equityCurve.length > 220 ||
       wf!.combinedOosReport.trades.length > 250 ||
       wf!.combinedOosReport.riskDecisions.length > 150);
+  const optMaxCandidates = 100;
+  const optTruncated = Boolean(opt) && opt!.candidates.length > optMaxCandidates;
   const mcTruncated =
     Boolean(mc) &&
     (mc!.samplePaths.length > 15 || mc!.samplePaths.some((p) => p.length > 80));
   const pfTruncated = Boolean(pfCompact?.wasCompacted);
 
-  const isTruncated = importedCompacted || repTruncated || wfTruncated || mcTruncated || pfTruncated;
+  const isTruncated = importedCompacted || repTruncated || wfTruncated || optTruncated || mcTruncated || pfTruncated;
+
+  const mcCompactPaths = mc
+    ? mc.samplePaths.slice(0, 15).map((p) => {
+        if (p.length <= 80) return p;
+        const st = Math.ceil(p.length / 80);
+        return p.filter((_, idx) => idx % st === 0);
+      })
+    : null;
 
   const computedArchivedCounts = rep
     ? {
@@ -249,7 +260,7 @@ export function saveResearchRun(
           folds: wf.folds.length,
           storedFolds: wf.folds.length,
         }
-      : mc
+      : opt
         ? {
             trades: 0,
             storedTrades: 0,
@@ -257,19 +268,36 @@ export function saveResearchRun(
             storedEquityPoints: 0,
             riskDecisions: 0,
             storedRiskDecisions: 0,
-            samplePaths: mc.samplePaths.length,
-            storedSamplePaths: Math.min(mc.samplePaths.length, 15),
+            candidates: opt.candidates.length,
+            storedCandidates: Math.min(opt.candidates.length, optMaxCandidates),
           }
-        : pfCompact
+        : mc
           ? {
-              trades: fullClone.portfolioReport!.members.reduce((s, m) => s + m.report.trades.length, 0),
-              storedTrades: pfCompact.compacted.members.reduce((s, m) => s + m.report.trades.length, 0),
-              equityPoints: fullClone.portfolioReport!.combinedCurve.length,
-              storedEquityPoints: pfCompact.compacted.combinedCurve.length,
-              riskDecisions: (fullClone.portfolioReport!.portfolioRiskDecisions ?? []).length,
-              storedRiskDecisions: (pfCompact.compacted.portfolioRiskDecisions ?? []).length,
+              trades: 0,
+              storedTrades: 0,
+              equityPoints: 0,
+              storedEquityPoints: 0,
+              riskDecisions: 0,
+              storedRiskDecisions: 0,
+              samplePaths: mc.samplePaths.length,
+              storedSamplePaths: mcCompactPaths!.length,
+              samplePathPoints: mc.samplePaths.reduce((s, p) => s + p.length, 0),
+              storedSamplePathPoints: mcCompactPaths!.reduce((s, p) => s + p.length, 0),
             }
-          : undefined;
+          : pfCompact
+            ? {
+                trades: fullClone.portfolioReport!.members.reduce((s, m) => s + m.report.trades.length, 0),
+                storedTrades: pfCompact.compacted.members.reduce((s, m) => s + m.report.trades.length, 0),
+                equityPoints: fullClone.portfolioReport!.combinedCurve.length,
+                storedEquityPoints: pfCompact.compacted.combinedCurve.length,
+                riskDecisions: (fullClone.portfolioReport!.portfolioRiskDecisions ?? []).length,
+                storedRiskDecisions: (pfCompact.compacted.portfolioRiskDecisions ?? []).length,
+                memberEquityPoints: fullClone.portfolioReport!.members.reduce((s, m) => s + m.report.equityCurve.length, 0),
+                storedMemberEquityPoints: pfCompact.compacted.members.reduce((s, m) => s + m.report.equityCurve.length, 0),
+                memberRiskDecisions: fullClone.portfolioReport!.members.reduce((s, m) => s + m.report.riskDecisions.length, 0),
+                storedMemberRiskDecisions: pfCompact.compacted.members.reduce((s, m) => s + m.report.riskDecisions.length, 0),
+              }
+            : undefined;
 
   const compact: ResearchRunRecord = {
     ...fullClone,
@@ -283,15 +311,19 @@ export function saveResearchRun(
           },
         }
       : {}),
+    ...(opt
+      ? {
+          optimizerReport: {
+            ...deepClone(opt),
+            candidates: opt.candidates.slice(0, optMaxCandidates),
+          },
+        }
+      : {}),
     ...(mc
       ? {
           monteCarloReport: {
             ...deepClone(mc),
-            samplePaths: mc.samplePaths.slice(0, 15).map((p) => {
-              if (p.length <= 80) return p;
-              const st = Math.ceil(p.length / 80);
-              return p.filter((_, idx) => idx % st === 0);
-            }),
+            samplePaths: mcCompactPaths!,
           },
         }
       : {}),

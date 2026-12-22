@@ -134,6 +134,23 @@ export const FundamentalModal: React.FC<FundamentalModalProps> = ({
                     {provenanceLabel}
                   </span>
                 )}
+                {record?.crypto && (
+                  <span
+                    className={`px-2 py-0.5 text-[10px] font-mono rounded border ${
+                      record.liveFundingProvenance === 'live_verified'
+                        ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-300'
+                        : record.liveFundingError
+                        ? 'bg-amber-500/10 border-amber-500/25 text-amber-300'
+                        : 'bg-white/5 border-white/10 text-white/60'
+                    }`}
+                  >
+                    {record.liveFundingProvenance === 'live_verified' && record.liveFundingUpdatedMs
+                      ? `Live Funding (${new Date(record.liveFundingUpdatedMs).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })})`
+                      : record.liveFundingError
+                      ? 'Funding Feed Offline'
+                      : 'Funding: Baseline Snapshot'}
+                  </span>
+                )}
               </div>
               <p className="text-xs text-white/50">
                 Institutional balance sheet, supply dynamics, monetary rates, and valuation metrics
@@ -244,6 +261,18 @@ export const FundamentalModal: React.FC<FundamentalModalProps> = ({
                             : ' · Snapshot'}
                       </div>
                     </div>
+                  </div>
+
+                  <div className="text-[11px] text-white/50 flex flex-wrap items-center justify-between gap-2 px-1">
+                    <span>
+                      Static protocol &amp; supply metrics reflect snapshot date{' '}
+                      <strong className="text-white/75">{record.observationDate || '2024-12-20'}</strong>; only perpetual funding updates live.
+                    </span>
+                    {record.liveFundingProvenance === 'live_verified' && record.liveFundingUpdatedMs && (
+                      <span className="font-mono text-emerald-300/90">
+                        Funding synced {new Date(record.liveFundingUpdatedMs).toLocaleString()}
+                      </span>
+                    )}
                   </div>
 
                   {/* Supply & Protocol Mechanics */}
@@ -495,8 +524,23 @@ export const FundamentalModal: React.FC<FundamentalModalProps> = ({
 
         {/* Modal Footer */}
         <div className="p-3 border-t border-white/10 bg-white/[0.02] flex items-center justify-between text-xs text-white/40">
-          <div>
-            Data Source: <span className="text-white/60">{record?.dataSource || 'MEVO Quantitative Core'}</span>
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <span>
+              Data Source: <span className="text-white/60">{record?.dataSource || 'MEVO Quantitative Core'}</span>
+            </span>
+            {record?.observationDate && (
+              <span>
+                Baseline Date: <span className="text-white/60 font-mono">{record.observationDate}</span>
+              </span>
+            )}
+            {record?.liveFundingUpdatedMs && (
+              <span>
+                Live Funding Updated:{' '}
+                <span className="text-emerald-300/80 font-mono">
+                  {new Date(record.liveFundingUpdatedMs).toLocaleTimeString()}
+                </span>
+              </span>
+            )}
           </div>
           <button
             onClick={onClose}

@@ -13,8 +13,10 @@ class CalendarAlertEngine {
   private checkIntervalId: any = null;
 
   constructor() {
-    this.alerts = loadCalendarEventAlerts();
-    this.startEvaluator();
+    if (typeof window !== 'undefined') {
+      this.alerts = loadCalendarEventAlerts();
+      this.startEvaluator();
+    }
   }
 
   public getAlerts(): CalendarEventAlertConfig[] {
@@ -56,6 +58,7 @@ class CalendarAlertEngine {
   }
 
   private startEvaluator(): void {
+    if (typeof window === 'undefined') return;
     if (this.checkIntervalId) clearInterval(this.checkIntervalId);
 
     // Check every 10 seconds for timely notification

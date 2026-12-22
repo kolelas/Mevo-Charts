@@ -910,6 +910,14 @@ export interface ResearchRunRecord {
     storedFolds?: number;
     samplePaths?: number;
     storedSamplePaths?: number;
+    samplePathPoints?: number;
+    storedSamplePathPoints?: number;
+    memberEquityPoints?: number;
+    storedMemberEquityPoints?: number;
+    memberRiskDecisions?: number;
+    storedMemberRiskDecisions?: number;
+    candidates?: number;
+    storedCandidates?: number;
   };
   limitations: string[];
 }

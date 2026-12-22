@@ -416,22 +416,32 @@ export function runStrategyOptimizer(
 
     // Evaluate top 15 candidates strictly on untouched OOS holdout AFTER IS optimization
     if (hasHoldout && idx < 15 && !cancelled) {
-      const oosRep = runUniversalBacktest(
-        closedBars,
-        strategy,
-        {
-          ...baseConfig,
-          startIdx: isEnd,
-          endIdx: endBound,
-          paramOverrides: entry.params,
-          suppressDiagnostics: true,
-        },
-        sharedCache
-      );
-      oosReturnPct = oosRep.netReturnPct;
-      oosTrades = oosRep.totalTrades;
-      oosSharpe = oosRep.sharpeRatio;
-      oosMaxDdPct = oosRep.maxDrawdownPct;
+      if (hooks?.shouldCancel?.()) {
+        cancelled = true;
+        if (!interruptedReason) interruptedReason = 'Cancelled by user';
+      } else {
+        const oosRep = runUniversalBacktest(
+          closedBars,
+          strategy,
+          {
+            ...baseConfig,
+            startIdx: isEnd,
+            endIdx: endBound,
+            paramOverrides: entry.params,
+            suppressDiagnostics: true,
+          },
+          sharedCache
+        );
+        if (hooks?.shouldCancel?.()) {
+          cancelled = true;
+          if (!interruptedReason) interruptedReason = 'Cancelled by user';
+        } else {
+          oosReturnPct = oosRep.netReturnPct;
+          oosTrades = oosRep.totalTrades;
+          oosSharpe = oosRep.sharpeRatio;
+          oosMaxDdPct = oosRep.maxDrawdownPct;
+        }
+      }
     }
 
     // Parameter stability: compare against closest evaluated neighbors
@@ -825,6 +835,7 @@ export async function runStrategyOptimizerAsync(
         );
         if (oosRep.cancelled || hooks?.shouldCancel?.()) {
           cancelled = true;
+          if (!interruptedReason) interruptedReason = 'Cancelled by user';
         } else {
           oosReturnPct = oosRep.netReturnPct;
           oosTrades = oosRep.totalTrades;
@@ -833,6 +844,7 @@ export async function runStrategyOptimizerAsync(
         }
       } else {
         cancelled = true;
+        if (!interruptedReason) interruptedReason = 'Cancelled by user';
       }
     }
     let stabilityScore: number | null = null;

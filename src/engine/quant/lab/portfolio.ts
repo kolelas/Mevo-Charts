@@ -509,6 +509,7 @@ function createPortfolioEngine(params: {
         0
       ),
       stepTimestamp: (_i: number) => {},
+      isBlocked: () => true,
       finalize: (_processedTs: number, _cancelled: boolean) =>
         helper.buildBlockedReport(blockedReasons, Array.from(fxAffectedSet), sortedTs, 0, 0),
     };
@@ -1478,8 +1479,16 @@ function createPortfolioEngine(params: {
       }
     }
 
+    const finalProcessedTs = processedTs > 0 ? sortedTs[processedTs - 1] : null;
     const members: PortfolioMemberResult[] = sleeves.map((s, m) => {
       const constrainedTrades = acceptedTradesByMember[m];
+      const memberBarsTotal = s.bars.length;
+      const memberBarsProcessed =
+        finalProcessedTs == null
+          ? 0
+          : processedTs >= sortedTs.length
+            ? memberBarsTotal
+            : s.bars.filter((b) => b.t <= finalProcessedTs).length;
       const constrainedReport = buildPerformanceReport({
         startingCapital: s.allocatedCapital,
         trades: constrainedTrades,
@@ -1488,13 +1497,22 @@ function createPortfolioEngine(params: {
         intrabarPolicy,
         costModelSnapshot: s.costModel,
         riskConfigSnapshot: s.strategy.risk,
-        datasetInfo: s.standaloneReport.datasetInfo,
+        datasetInfo:
+          processedTs < sortedTs.length && finalProcessedTs != null
+            ? {
+                ...s.standaloneReport.datasetInfo,
+                closedBarCount: memberBarsProcessed,
+                endTs: finalProcessedTs,
+              }
+            : s.standaloneReport.datasetInfo,
         limitations: [
           ...s.standaloneReport.limitations,
           `Portfolio-constrained sleeve: ${rejectedCountByMember[m]} candidate trade(s) blocked by shared-account or live sizing limits.`,
         ],
         cancelled,
       });
+      constrainedReport.barsProcessed = memberBarsProcessed;
+      constrainedReport.barsTotal = memberBarsTotal;
       const contribPnl = realizedPnlByMember[m];
       return {
         allocationId: s.alloc.id,
@@ -1551,7 +1569,9 @@ function createPortfolioEngine(params: {
 
     if (cancelled) {
       limitations.push(
-        `Portfolio simulation cancelled after ${processedTs}/${sortedTs.length} observed timestamps; open positions closed at last processed timestamp.`
+        processedTs > 0
+          ? `Portfolio simulation cancelled after ${processedTs}/${sortedTs.length} observed timestamps; open positions closed at last processed timestamp.`
+          : 'Portfolio simulation cancelled before processing any timestamp.'
       );
     }
 
@@ -1597,6 +1617,7 @@ function createPortfolioEngine(params: {
     sortedTs,
     immediateBlockedReport: null as PortfolioReport | null,
     stepTimestamp,
+    isBlocked: () => Boolean(runtimeBlockedReason),
     finalize,
   };
 }
@@ -1746,10 +1767,13 @@ export function runPortfolioBacktest(params: {
   });
 
   if (engine.immediateBlockedReport) return engine.immediateBlockedReport;
+  let processedTs = 0;
   for (let i = 0; i < engine.sortedTs.length; i++) {
     engine.stepTimestamp(i);
+    processedTs++;
+    if (engine.isBlocked()) break;
   }
-  return engine.finalize(engine.sortedTs.length, false);
+  return engine.finalize(processedTs, false);
 }
 
 /**
@@ -1915,6 +1939,7 @@ export async function runPortfolioBacktestAsync(
     }
     engine.stepTimestamp(i);
     processedTs++;
+    if (engine.isBlocked()) break;
   }
 
   return engine.finalize(processedTs, cancelled);

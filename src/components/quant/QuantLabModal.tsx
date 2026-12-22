@@ -962,7 +962,11 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
       };
       persistRun(rec);
       if (rep.cancelled) {
-        onToast('Portfolio run cancelled — partial simulation closed at last processed timestamp.');
+        onToast(
+          rep.alignmentSummary.totalTimestamps > 0 && rep.combinedTotalsValid !== false
+            ? 'Portfolio run cancelled — partial simulation closed at last processed timestamp.'
+            : 'Portfolio run cancelled before completing shared-account simulation.'
+        );
       } else if (rep.combinedTotalsValid === false) {
         onToast(`Portfolio combined totals blocked (${rep.fxAffectedSymbols?.join(', ') || 'FX missing'})`);
       } else {
@@ -2233,7 +2237,7 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
                   <div>
                     <h3 className="text-xs font-semibold text-slate-100">Portfolio & Multi-Instrument Research</h3>
                     <p className="text-[10px] text-slate-400">
-                      Aggregates sleeve curves strictly on union of observed timestamps without fabricating OHLC bars.
+                      Shared-account chronological simulation across observed closed-bar timestamps with live-equity sizing, risk limits, and strict causal FX (no fabricated OHLC or stale FX fallbacks).
                     </p>
                   </div>
                   <div className="flex items-center gap-2">
@@ -2486,7 +2490,11 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
                   {portfolioReport.cancelled && (
                     <div className="rounded border border-amber-500/50 bg-amber-950/30 px-3 py-2 text-[11px] font-mono text-amber-200 flex items-center gap-2">
                       <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-                      <span>Portfolio simulation cancelled — partial results closed at last processed timestamp.</span>
+                      <span>
+                        {portfolioReport.alignmentSummary.totalTimestamps > 0 && portfolioReport.combinedTotalsValid !== false
+                          ? 'Portfolio simulation cancelled — partial results closed at last processed timestamp.'
+                          : 'Portfolio simulation cancelled before completing shared-account simulation.'}
+                      </span>
                     </div>
                   )}
                   {portfolioReport.combinedTotalsValid === false && (
@@ -2814,7 +2822,7 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
                           <div className="mt-0.5 text-[9px] font-mono text-amber-300">
                             Compacted localStorage summary
                             {r.archivedCounts
-                              ? ` (trades ${r.archivedCounts.storedTrades}/${r.archivedCounts.trades}, equity ${r.archivedCounts.storedEquityPoints}/${r.archivedCounts.equityPoints}, risk ${r.archivedCounts.storedRiskDecisions}/${r.archivedCounts.riskDecisions}${r.archivedCounts.samplePaths != null ? `, paths ${r.archivedCounts.storedSamplePaths ?? r.archivedCounts.samplePaths}/${r.archivedCounts.samplePaths}` : ''})`
+                              ? ` (trades ${r.archivedCounts.storedTrades}/${r.archivedCounts.trades}, equity ${r.archivedCounts.storedEquityPoints}/${r.archivedCounts.equityPoints}, risk ${r.archivedCounts.storedRiskDecisions}/${r.archivedCounts.riskDecisions}${r.archivedCounts.folds != null ? `, folds ${r.archivedCounts.storedFolds ?? r.archivedCounts.folds}/${r.archivedCounts.folds}` : ''}${r.archivedCounts.candidates != null ? `, candidates ${r.archivedCounts.storedCandidates ?? r.archivedCounts.candidates}/${r.archivedCounts.candidates}` : ''}${r.archivedCounts.samplePaths != null ? `, paths ${r.archivedCounts.storedSamplePaths ?? r.archivedCounts.samplePaths}/${r.archivedCounts.samplePaths}` : ''}${r.archivedCounts.samplePathPoints != null ? `, path pts ${r.archivedCounts.storedSamplePathPoints ?? r.archivedCounts.samplePathPoints}/${r.archivedCounts.samplePathPoints}` : ''}${r.archivedCounts.memberEquityPoints != null ? `, member eq ${r.archivedCounts.storedMemberEquityPoints ?? r.archivedCounts.memberEquityPoints}/${r.archivedCounts.memberEquityPoints}` : ''})`
                               : ''}
                             {r.storageNotice ? ` — ${r.storageNotice}` : ' · Full archive exported via JSON during this session.'}
                           </div>

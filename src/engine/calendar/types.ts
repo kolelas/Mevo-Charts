@@ -26,10 +26,29 @@ export type EventStatus =
   | 'unverified';
 
 export type DataProvenance =
-  | 'live_verified'      // Real feed from active data source (e.g. FairEconomy proxy)
+  | 'live_verified'      // Fresh live feed from active data source (e.g. FairEconomy proxy)
+  | 'cached_fresh'       // Cached from active proxy within fresh TTL window
+  | 'cached_stale'       // Stale cached events retained while upstream live feed is degraded/failing
   | 'historical_verified'// Curated historical macroeconomic release database
   | 'unconfigured_api'   // External provider awaiting API key (FMP, Finnhub, FRED, TradingEconomics)
   | 'sample_seed';       // Explicit sample fallback
+
+export type CalendarFeedStatus =
+  | 'live'
+  | 'cached_fresh'
+  | 'cached_stale'
+  | 'historical_only'
+  | 'unavailable';
+
+export interface CalendarFeedHealth {
+  status: CalendarFeedStatus;
+  eventsStatus: number | null;
+  eventsTs: number | null;
+  eventsCached: boolean;
+  eventsCount: number;
+  historicalCount: number;
+  error: string | null;
+}
 
 export type SurpriseDirection = 'positive' | 'negative' | 'neutral' | 'in_line';
 

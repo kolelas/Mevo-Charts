@@ -139,7 +139,9 @@ async function startServer() {
   let calendarCache: {
     ts: number;
     eventsTs: number;
+    eventsLastAttemptTs: number;
     eventsStatus: number | null;
+    eventsError: string | null;
     events: Array<{
       title: string;
       country: string;
@@ -152,25 +154,74 @@ async function startServer() {
     }>;
     funding: { symbol: string; markPrice: number; lastFundingRate: number; nextFundingTime: number } | null;
     fundingList: Array<{ symbol: string; markPrice: number; indexPrice: number; lastFundingRate: number; nextFundingTime: number }>;
+    fundingTs: number;
+    fundingStatus: number | null;
+    fundingError: string | null;
   } | null = null;
 
   app.get('/api/calendar', calendarLimiter, async (req: Request, res: Response) => {
     const force = req.query.refresh === '1';
     const now = Date.now();
-    const fundingFresh = calendarCache && now - calendarCache.ts < 15_000;
-    const eventsFresh =
+    const EVENT_TTL_MS = 1_800_000;
+    const FAILURE_BACKOFF_MS = 60_000;
+
+    const fundingFresh = Boolean(
       calendarCache &&
-      ((calendarCache.events.length > 0 && now - calendarCache.eventsTs < 1_800_000) ||
-        (calendarCache.events.length === 0 && now - calendarCache.eventsTs < 60_000));
+        calendarCache.fundingList.length > 0 &&
+        now - calendarCache.fundingTs < 15_000
+    );
+    const eventsHealthyFresh = Boolean(
+      calendarCache &&
+        calendarCache.eventsStatus === 200 &&
+        !calendarCache.eventsError &&
+        calendarCache.events.length > 0 &&
+        now - calendarCache.eventsTs < EVENT_TTL_MS
+    );
+    const eventsFailureBackoff = Boolean(
+      calendarCache &&
+        (calendarCache.eventsError != null || calendarCache.eventsStatus !== 200 || calendarCache.events.length === 0) &&
+        now - calendarCache.eventsLastAttemptTs < FAILURE_BACKOFF_MS
+    );
+    const eventsFresh = eventsHealthyFresh || eventsFailureBackoff;
+
+    const computeEventsHealth = (params: {
+      eventsCount: number;
+      eventsStatus: number | null;
+      eventsError: string | null;
+      eventsTs: number;
+      eventsCached: boolean;
+    }): 'live' | 'cached_fresh' | 'cached_stale' | 'unavailable' => {
+      const healthy = params.eventsStatus === 200 && !params.eventsError && params.eventsCount > 0;
+      if (healthy && !params.eventsCached) return 'live';
+      if (healthy && params.eventsCached && params.eventsTs > 0 && now - params.eventsTs < EVENT_TTL_MS) {
+        return 'cached_fresh';
+      }
+      if (params.eventsCount > 0) return 'cached_stale';
+      return 'unavailable';
+    };
 
     if (!force && fundingFresh && eventsFresh && calendarCache) {
+      const eventsHealth = computeEventsHealth({
+        eventsCount: calendarCache.events.length,
+        eventsStatus: calendarCache.eventsStatus,
+        eventsError: calendarCache.eventsError,
+        eventsTs: calendarCache.eventsTs,
+        eventsCached: true,
+      });
       res.json({
         updatedAt: calendarCache.ts,
         source: 'ForexFactory Weekly Feed + Binance USD-M Funding',
         events: calendarCache.events,
         eventsStatus: calendarCache.eventsStatus,
+        eventsError: calendarCache.eventsError,
+        eventsTs: calendarCache.eventsTs || null,
+        eventsCached: calendarCache.events.length > 0,
+        eventsHealth,
         funding: calendarCache.funding,
         fundingList: calendarCache.fundingList,
+        fundingStatus: calendarCache.fundingStatus,
+        fundingError: calendarCache.fundingError,
+        fundingHealth: calendarCache.fundingList.length > 0 ? 'cached' : 'unavailable',
         cached: true,
       });
       return;
@@ -179,6 +230,7 @@ async function startServer() {
     try {
       const MAJOR_PERPS = new Set(['BTCUSDT', 'ETHUSDT', 'SOLUSDT', 'BNBUSDT', 'XRPUSDT', 'DOGEUSDT', 'ADAUSDT', 'AVAXUSDT']);
       const shouldFetchEvents = force || !eventsFresh;
+      const shouldFetchFunding = force || !fundingFresh;
 
       const [ffRes, fundRes] = await Promise.allSettled([
         shouldFetchEvents
@@ -186,104 +238,211 @@ async function startServer() {
               signal: AbortSignal.timeout(10_000),
             })
           : Promise.resolve(null),
-        fetch('https://fapi.binance.com/fapi/v1/premiumIndex', {
-          signal: AbortSignal.timeout(8_000),
-        }),
+        shouldFetchFunding
+          ? fetch('https://fapi.binance.com/fapi/v1/premiumIndex', {
+              signal: AbortSignal.timeout(8_000),
+            })
+          : Promise.resolve(null),
       ]);
 
       let events = calendarCache?.events || [];
       let eventsTs = calendarCache?.eventsTs || 0;
+      let eventsLastAttemptTs = calendarCache?.eventsLastAttemptTs || 0;
       let eventsStatus: number | null = calendarCache?.eventsStatus ?? null;
-      if (shouldFetchEvents && ffRes.status === 'fulfilled' && ffRes.value) {
-        eventsStatus = ffRes.value.status;
-        if (ffRes.value.ok) {
-          const raw = (await ffRes.value.json()) as Array<{
-            title?: string;
-            country?: string;
-            date?: string;
-            impact?: string;
-            actual?: string;
-            forecast?: string;
-            previous?: string;
-          }>;
-          if (Array.isArray(raw)) {
-            events = raw
-              .map((e) => {
-                const ts = e.date ? Date.parse(e.date) : NaN;
-                if (!e.title || !Number.isFinite(ts)) return null;
-                return {
-                  title: e.title,
-                  country: e.country || 'GLB',
-                  dateIso: new Date(ts).toISOString(),
-                  timestampMs: ts,
-                  impact: e.impact || 'Low',
-                  actual: e.actual?.trim() || '',
-                  forecast: e.forecast?.trim() || '',
-                  previous: e.previous?.trim() || '',
-                };
-              })
-              .filter((x): x is NonNullable<typeof x> => x !== null)
-              .sort((a, b) => a.timestampMs - b.timestampMs);
-            eventsTs = now;
+      let eventsError: string | null = calendarCache?.eventsError ?? null;
+      let eventsCached = !shouldFetchEvents && events.length > 0;
+
+      if (shouldFetchEvents) {
+        eventsLastAttemptTs = now;
+        if (ffRes.status === 'fulfilled' && ffRes.value) {
+          eventsStatus = ffRes.value.status;
+          if (ffRes.value.ok) {
+            try {
+              const raw = (await ffRes.value.json()) as Array<{
+                title?: string;
+                country?: string;
+                date?: string;
+                impact?: string;
+                actual?: string;
+                forecast?: string;
+                previous?: string;
+              }>;
+              if (Array.isArray(raw)) {
+                events = raw
+                  .map((e) => {
+                    const ts = e.date ? Date.parse(e.date) : NaN;
+                    if (!e.title || !Number.isFinite(ts)) return null;
+                    return {
+                      title: e.title,
+                      country: e.country || 'GLB',
+                      dateIso: new Date(ts).toISOString(),
+                      timestampMs: ts,
+                      impact: e.impact || 'Low',
+                      actual: e.actual?.trim() || '',
+                      forecast: e.forecast?.trim() || '',
+                      previous: e.previous?.trim() || '',
+                    };
+                  })
+                  .filter((x): x is NonNullable<typeof x> => x !== null)
+                  .sort((a, b) => a.timestampMs - b.timestampMs);
+                eventsTs = now;
+                eventsError = events.length === 0 ? 'Upstream economic calendar returned zero valid events.' : null;
+                eventsCached = false;
+              } else {
+                eventsStatus = 502;
+                eventsError = 'Upstream economic calendar returned an invalid JSON payload.';
+                eventsCached = events.length > 0;
+              }
+            } catch (parseErr) {
+              eventsStatus = 502;
+              eventsError = parseErr instanceof Error ? `Invalid calendar JSON: ${parseErr.message}` : 'Invalid calendar JSON.';
+              eventsCached = events.length > 0;
+            }
+          } else {
+            eventsError = `Economic calendar upstream HTTP ${ffRes.value.status}`;
+            eventsCached = events.length > 0;
           }
-        } else {
-          // Record failed attempt timestamp so we retry after 60s without spamming upstream
-          eventsTs = now;
+        } else if (ffRes.status === 'rejected') {
+          eventsStatus = null;
+          eventsError =
+            ffRes.reason instanceof Error
+              ? `Economic calendar request failed: ${ffRes.reason.message}`
+              : 'Economic calendar upstream unreachable.';
+          eventsCached = events.length > 0;
         }
       }
 
       let funding = calendarCache?.funding || null;
       let fundingList = calendarCache?.fundingList || [];
-      if (fundRes.status === 'fulfilled' && fundRes.value.ok) {
-        const rawList = (await fundRes.value.json()) as Array<{
-          symbol?: string;
-          markPrice?: string;
-          indexPrice?: string;
-          lastFundingRate?: string;
-          nextFundingTime?: number;
-        }>;
-        if (Array.isArray(rawList)) {
-          fundingList = rawList
-            .filter((pm) => pm.symbol && MAJOR_PERPS.has(pm.symbol))
-            .map((pm) => ({
-              symbol: pm.symbol!,
-              markPrice: Number(pm.markPrice),
-              indexPrice: Number(pm.indexPrice),
-              lastFundingRate: Number(pm.lastFundingRate),
-              nextFundingTime: typeof pm.nextFundingTime === 'number' ? pm.nextFundingTime : 0,
-            }))
-            .filter((x) => Number.isFinite(x.markPrice) && Number.isFinite(x.lastFundingRate))
-            .sort((a, b) => a.symbol.localeCompare(b.symbol));
-          const btc = fundingList.find((x) => x.symbol === 'BTCUSDT') || fundingList[0];
-          if (btc) {
-            funding = {
-              symbol: btc.symbol,
-              markPrice: btc.markPrice,
-              lastFundingRate: btc.lastFundingRate,
-              nextFundingTime: btc.nextFundingTime,
-            };
+      let fundingTs = calendarCache?.fundingTs || 0;
+      let fundingStatus: number | null = calendarCache?.fundingStatus ?? null;
+      let fundingError: string | null = calendarCache?.fundingError ?? null;
+      let fundingCached = !shouldFetchFunding && fundingList.length > 0;
+
+      if (shouldFetchFunding) {
+        if (fundRes.status === 'fulfilled' && fundRes.value) {
+          fundingStatus = fundRes.value.status;
+          if (fundRes.value.ok) {
+            try {
+              const rawList = (await fundRes.value.json()) as Array<{
+                symbol?: string;
+                markPrice?: string;
+                indexPrice?: string;
+                lastFundingRate?: string;
+                nextFundingTime?: number;
+              }>;
+              if (Array.isArray(rawList)) {
+                fundingList = rawList
+                  .filter((pm) => pm.symbol && MAJOR_PERPS.has(pm.symbol))
+                  .map((pm) => ({
+                    symbol: pm.symbol!,
+                    markPrice: Number(pm.markPrice),
+                    indexPrice: Number(pm.indexPrice),
+                    lastFundingRate: Number(pm.lastFundingRate),
+                    nextFundingTime: typeof pm.nextFundingTime === 'number' ? pm.nextFundingTime : 0,
+                  }))
+                  .filter((x) => Number.isFinite(x.markPrice) && Number.isFinite(x.lastFundingRate))
+                  .sort((a, b) => a.symbol.localeCompare(b.symbol));
+                const btc = fundingList.find((x) => x.symbol === 'BTCUSDT') || fundingList[0];
+                if (btc) {
+                  funding = {
+                    symbol: btc.symbol,
+                    markPrice: btc.markPrice,
+                    lastFundingRate: btc.lastFundingRate,
+                    nextFundingTime: btc.nextFundingTime,
+                  };
+                }
+                fundingTs = now;
+                fundingError = fundingList.length === 0 ? 'Binance funding endpoint returned no matching symbols.' : null;
+                fundingCached = false;
+              } else {
+                fundingStatus = 502;
+                fundingError = 'Binance funding endpoint returned an invalid payload.';
+                fundingCached = fundingList.length > 0;
+              }
+            } catch (parseErr) {
+              fundingStatus = 502;
+              fundingError = parseErr instanceof Error ? parseErr.message : 'Invalid Binance funding JSON.';
+              fundingCached = fundingList.length > 0;
+            }
+          } else {
+            fundingError = `Binance funding upstream HTTP ${fundRes.value.status}`;
+            fundingCached = fundingList.length > 0;
           }
+        } else if (fundRes.status === 'rejected') {
+          fundingStatus = null;
+          fundingError =
+            fundRes.reason instanceof Error
+              ? `Binance funding request failed: ${fundRes.reason.message}`
+              : 'Binance funding endpoint unreachable.';
+          fundingCached = fundingList.length > 0;
         }
       }
 
       if (!events.length && !fundingList.length) {
-        res.status(502).json({ error: 'Live economic calendar and funding endpoints are temporarily unavailable.' });
+        res.status(502).json({
+          error: eventsError || fundingError || 'Live economic calendar and funding endpoints are temporarily unavailable.',
+          eventsStatus,
+          eventsError,
+          eventsHealth: 'unavailable',
+          fundingStatus,
+          fundingError,
+          fundingHealth: 'unavailable',
+        });
         return;
       }
 
-      calendarCache = { ts: now, eventsTs, eventsStatus, events, funding, fundingList };
+      calendarCache = {
+        ts: now,
+        eventsTs,
+        eventsLastAttemptTs,
+        eventsStatus,
+        eventsError,
+        events,
+        funding,
+        fundingList,
+        fundingTs,
+        fundingStatus,
+        fundingError,
+      };
+
+      const eventsHealth = computeEventsHealth({
+        eventsCount: events.length,
+        eventsStatus,
+        eventsError,
+        eventsTs,
+        eventsCached,
+      });
+      const fundingHealth =
+        fundingStatus === 200 && !fundingError && fundingList.length > 0
+          ? fundingCached
+            ? 'cached'
+            : 'live'
+          : fundingList.length > 0
+            ? 'cached'
+            : 'unavailable';
+
       res.json({
         updatedAt: calendarCache.ts,
         source: 'ForexFactory Weekly Feed + Binance USD-M Funding',
         events,
         eventsStatus,
+        eventsError,
+        eventsTs: eventsTs || null,
+        eventsCached,
+        eventsHealth,
         funding,
         fundingList,
-        cached: false,
+        fundingStatus,
+        fundingError,
+        fundingHealth,
+        cached: eventsCached && fundingCached,
       });
     } catch (err) {
       res.status(502).json({
         error: err instanceof Error ? err.message : 'Unable to reach live calendar feeds.',
+        eventsHealth: 'unavailable',
+        fundingHealth: 'unavailable',
       });
     }
   });

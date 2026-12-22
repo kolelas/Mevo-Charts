@@ -27,6 +27,7 @@ import {
   evaluateSymbolDataQuality,
   loadEvidenceRecords,
   loadResearchPackages,
+  MAX_EVIDENCE_RECORDS,
   QUALITY_STATE_LABELS,
   REGIME_LABELS,
   saveEvidenceRecords,
@@ -370,7 +371,21 @@ export default function App() {
   const [journalNotesList, setJournalNotesList] = useState<JournalStandaloneNote[]>(() => loadJournalNotes());
   const [sessionAnnotations, setSessionAnnotations] = useState<ReplayAnnotation[]>([]);
   const [intelligenceOpen, setIntelligenceOpen] = useState(false);
-  const [evidenceRecords, setEvidenceRecords] = useState<EvidenceRecord[]>(() => loadEvidenceRecords().records);
+  const [evidenceBoot] = useState(() => loadEvidenceRecords());
+  const [evidenceRecords, setEvidenceRecords] = useState<EvidenceRecord[]>(() => evidenceBoot.records);
+  const [evidenceNotice, setEvidenceNotice] = useState<{
+    kind: 'warning' | 'error';
+    message: string;
+    omittedCount: number;
+  } | null>(() =>
+    evidenceBoot.warning
+      ? {
+          kind: 'warning',
+          message: evidenceBoot.warning,
+          omittedCount: Math.max(0, evidenceBoot.records.length - MAX_EVIDENCE_RECORDS),
+        }
+      : null
+  );
   const [researchPackages, setResearchPackages] = useState<ResearchPackageRecord[]>(() => loadResearchPackages().packages);
   const [uiTheme, setUiTheme] = useState<UiThemeId>(() => {
     try {
@@ -543,16 +558,42 @@ export default function App() {
     showToast(`Switched to ${nextTheme === 'modern' ? 'Modern Theme' : 'Legacy Theme'}`);
   }, [uiTheme, settings, handleUpdateSettings, showToast]);
 
-  const persistEvidenceRecords = useCallback((next: EvidenceRecord[]) => {
-    setEvidenceRecords(next);
-    saveEvidenceRecords(next);
-  }, []);
+  const persistEvidenceRecords = useCallback(
+    (next: EvidenceRecord[]) => {
+      setEvidenceRecords(next);
+      const res = saveEvidenceRecords(next);
+      if (!res.ok) {
+        const msg = res.error || 'Failed to save evidence records to browser storage.';
+        setEvidenceNotice({
+          kind: 'error',
+          message: msg,
+          omittedCount: Math.max(0, next.length - MAX_EVIDENCE_RECORDS),
+        });
+        showToast(msg);
+      } else if (res.warning) {
+        const omittedCount = res.trimmedCount ?? Math.max(0, next.length - MAX_EVIDENCE_RECORDS);
+        setEvidenceNotice({
+          kind: 'warning',
+          message: res.warning,
+          omittedCount,
+        });
+        showToast(res.warning);
+      } else {
+        setEvidenceNotice(null);
+      }
+    },
+    [showToast]
+  );
 
   const persistResearchPackages = useCallback(
     (next: ResearchPackageRecord[], message?: string) => {
       setResearchPackages(next);
-      saveResearchPackages(next);
-      if (message) showToast(message);
+      const res = saveResearchPackages(next);
+      if (!res.ok && res.error) {
+        showToast(res.error);
+      } else if (message) {
+        showToast(message);
+      }
     },
     [showToast]
   );
@@ -3583,6 +3624,7 @@ export default function App() {
         activeBars={activeBars}
         adapter={adapter}
         evidenceRecords={evidenceRecords}
+        evidenceNotice={evidenceNotice}
         researchPackages={researchPackages}
         activeRegimeReport={activeRegimeReport}
         activeDataQuality={activeDataQuality}
@@ -3591,6 +3633,7 @@ export default function App() {
         onClose={() => setIntelligenceOpen(false)}
         onAddEvidence={(rec) => persistEvidenceRecords([rec, ...evidenceRecords])}
         onDeleteEvidence={(id) => persistEvidenceRecords(evidenceRecords.filter((e) => e.id !== id))}
+        onReplaceEvidenceRecords={persistEvidenceRecords}
         onReplacePackages={persistResearchPackages}
         onAddApprovedIndicator={(ind, title) => {
           setCharts((prev) =>

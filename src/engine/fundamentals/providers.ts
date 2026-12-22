@@ -62,7 +62,6 @@ export class FundamentalDataProvider {
           existing.liveFundingProvenance = 'live_verified';
           existing.liveFundingUpdatedMs = fetchedAt;
           existing.liveFundingError = null;
-          existing.retrievalDateMs = fetchedAt;
           updatedCount++;
         }
       }

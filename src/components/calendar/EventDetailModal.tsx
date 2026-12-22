@@ -140,8 +140,26 @@ export const EventDetailModal: React.FC<EventDetailModalProps> = ({
               <span className="text-xs text-white/50 uppercase tracking-wider">
                 {event.category.replace('_', ' ')}
               </span>
-              <span className="text-xs px-1.5 py-0.2 bg-white/5 text-white/40 rounded border border-white/5">
-                {event.provenance === 'live_verified' ? 'Live Verified Feed' : event.provenance === 'historical_verified' ? 'Historical DB' : 'Reference'}
+              <span
+                className={`text-xs px-1.5 py-0.5 rounded border ${
+                  event.provenance === 'cached_stale'
+                    ? 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+                    : event.provenance === 'cached_fresh'
+                    ? 'bg-cyan-500/10 text-cyan-300 border-cyan-500/20'
+                    : event.provenance === 'live_verified'
+                    ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/20'
+                    : 'bg-white/5 text-white/50 border-white/10'
+                }`}
+              >
+                {event.provenance === 'live_verified'
+                  ? 'Live Verified Feed'
+                  : event.provenance === 'cached_fresh'
+                  ? 'Cached Feed'
+                  : event.provenance === 'cached_stale'
+                  ? 'Stale Cached Feed'
+                  : event.provenance === 'historical_verified'
+                  ? 'Historical DB'
+                  : 'Reference'}
               </span>
             </div>
             <h2 className="text-lg font-bold text-white tracking-tight">{event.title}</h2>

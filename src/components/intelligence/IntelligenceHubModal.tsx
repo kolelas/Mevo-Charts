@@ -1,5 +1,6 @@
 import React, { useMemo, useRef, useState } from 'react';
 import {
+  archiveAndPruneEvidenceRecords,
   buildApprovedIndicatorConfig,
   buildChartToolDraftFromPrompt,
   buildDatasetEvidenceRecord,
@@ -16,6 +17,7 @@ import {
   generatePackageId,
   importResearchPackagesJson,
   INTELLIGENCE_SCHEMA_VERSION,
+  MAX_EVIDENCE_RECORDS,
   PROVENANCE_LABELS,
   QUALITY_STATE_LABELS,
   REGIME_LABELS,
@@ -50,6 +52,7 @@ interface IntelligenceHubModalProps {
   activeBars: Bar[];
   adapter: MarketDataAdapter;
   evidenceRecords: EvidenceRecord[];
+  evidenceNotice?: { kind: 'warning' | 'error'; message: string; omittedCount: number } | null;
   researchPackages: ResearchPackageRecord[];
   activeRegimeReport: MarketRegimeReport;
   activeDataQuality: SymbolDataQualityReport;
@@ -58,6 +61,7 @@ interface IntelligenceHubModalProps {
   onClose: () => void;
   onAddEvidence: (record: EvidenceRecord) => void;
   onDeleteEvidence: (id: string) => void;
+  onReplaceEvidenceRecords?: (records: EvidenceRecord[]) => void;
   onReplacePackages: (packages: ResearchPackageRecord[], message?: string) => void;
   onAddApprovedIndicator: (indicator: IndicatorConfig, title: string) => void;
   onOpenScriptStudio: (scriptSource: string) => void;
@@ -135,6 +139,7 @@ export const IntelligenceHubModal: React.FC<IntelligenceHubModalProps> = ({
   activeBars,
   adapter,
   evidenceRecords,
+  evidenceNotice = null,
   researchPackages,
   activeRegimeReport,
   activeDataQuality,
@@ -143,6 +148,7 @@ export const IntelligenceHubModal: React.FC<IntelligenceHubModalProps> = ({
   onClose,
   onAddEvidence,
   onDeleteEvidence,
+  onReplaceEvidenceRecords,
   onReplacePackages,
   onAddApprovedIndicator,
   onOpenScriptStudio,
@@ -151,6 +157,11 @@ export const IntelligenceHubModal: React.FC<IntelligenceHubModalProps> = ({
   onToast,
 }) => {
   const [tab, setTab] = useState<IntelligenceTab>(initialTab);
+  const [pkgImportFeedback, setPkgImportFeedback] = useState<{
+    kind: 'info' | 'warning' | 'error';
+    summary: string;
+    details: string[];
+  } | null>(null);
 
   // Evidence Explorer state
   const [evFilter, setEvFilter] = useState<EvidenceFilter>({
@@ -707,6 +718,83 @@ export const IntelligenceHubModal: React.FC<IntelligenceHubModalProps> = ({
           {/* TAB 2: EVIDENCE ENGINE */}
           {tab === 'evidence' && (
             <>
+              {(() => {
+                const memoryOmittedCount = Math.max(0, evidenceRecords.length - MAX_EVIDENCE_RECORDS);
+                const omittedCount = Math.max(evidenceNotice?.omittedCount ?? 0, memoryOmittedCount);
+                const nearCap = evidenceRecords.length >= MAX_EVIDENCE_RECORDS - 20;
+                if (!evidenceNotice && omittedCount === 0 && !nearCap) return null;
+                const isErr = evidenceNotice?.kind === 'error';
+                return (
+                  <div
+                    className="intel-card"
+                    style={{
+                      display: 'flex',
+                      flexWrap: 'wrap',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: 10,
+                      borderColor: isErr ? 'rgba(251,113,133,0.45)' : 'rgba(251,191,36,0.4)',
+                      background: isErr ? 'rgba(251,113,133,0.08)' : 'rgba(251,191,36,0.08)',
+                    }}
+                  >
+                    <div style={{ flex: 1, minWidth: 240, fontSize: 11, color: isErr ? '#FDA4AF' : '#FDE68A' }}>
+                      <div style={{ fontWeight: 700, marginBottom: 2 }}>
+                        {isErr
+                          ? 'Evidence Browser Storage Error'
+                          : omittedCount > 0
+                          ? `Browser Storage Limit Reached (${MAX_EVIDENCE_RECORDS} stored · ${omittedCount} older record(s) omitted)`
+                          : `Evidence Store Approaching Limit (${evidenceRecords.length}/${MAX_EVIDENCE_RECORDS})`}
+                      </div>
+                      <div style={{ color: 'var(--text-secondary)', fontSize: 10.5 }}>
+                        {evidenceNotice?.message
+                          ? evidenceNotice.message
+                          : `Keeping ${evidenceRecords.length} record(s) active in session memory.`}
+                        {omittedCount > 0
+                          ? ` All ${evidenceRecords.length} record(s) remain intact in this session's memory — export a full archive before refreshing or trimming.`
+                          : ' Export an archive regularly so older research evidence is preserved.'}
+                      </div>
+                    </div>
+                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                      <button
+                        onClick={() => {
+                          downloadTextFile(
+                            `mevo_evidence_archive_full_${Date.now()}.json`,
+                            exportEvidenceJson(evidenceRecords),
+                            'application/json'
+                          );
+                          onToast(`Exported full archive (${evidenceRecords.length} evidence records)`);
+                        }}
+                      >
+                        Export Full Archive JSON ({evidenceRecords.length})
+                      </button>
+                      {omittedCount > 0 && onReplaceEvidenceRecords && (
+                        <button
+                          onClick={() => {
+                            const res = archiveAndPruneEvidenceRecords(evidenceRecords, MAX_EVIDENCE_RECORDS);
+                            downloadTextFile(
+                              `mevo_evidence_archive_full_${Date.now()}.json`,
+                              res.archiveJson,
+                              'application/json'
+                            );
+                            onReplaceEvidenceRecords(res.kept);
+                            onToast(
+                              `Downloaded full archive of ${evidenceRecords.length} record(s) and trimmed active store to latest ${res.kept.length}.`
+                            );
+                          }}
+                          style={{
+                            borderColor: 'rgba(251,191,36,0.5)',
+                            color: '#FDE68A',
+                            fontWeight: 600,
+                          }}
+                        >
+                          Export Archive &amp; Trim to {MAX_EVIDENCE_RECORDS}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })()}
+
               <div className="intel-card" style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
                 <input
                   placeholder="Search evidence title, metric, tags..."
@@ -1376,8 +1464,26 @@ export const IntelligenceHubModal: React.FC<IntelligenceHubModalProps> = ({
                       const reader = new FileReader();
                       reader.onload = () => {
                         const res = importResearchPackagesJson(researchPackages, String(reader.result || ''));
-                        if (res.error) onToast(`Import error: ${res.error}`);
-                        else onReplacePackages(res.packages, `Imported ${res.imported} package(s), skipped ${res.skipped}`);
+                        if (res.error) {
+                          setPkgImportFeedback({
+                            kind: 'error',
+                            summary: res.error,
+                            details: res.validationErrors?.slice(0, 5) || [],
+                          });
+                          onToast(`Import error: ${res.error}`);
+                        } else {
+                          const msg = `Imported ${res.imported} package(s), skipped ${res.skipped}`;
+                          setPkgImportFeedback(
+                            res.skipped > 0
+                              ? {
+                                  kind: 'warning',
+                                  summary: msg,
+                                  details: res.validationErrors?.slice(0, 5) || [],
+                                }
+                              : { kind: 'info', summary: msg, details: [] }
+                          );
+                          onReplacePackages(res.packages, msg);
+                        }
                       };
                       reader.readAsText(f);
                       e.target.value = '';
@@ -1385,6 +1491,55 @@ export const IntelligenceHubModal: React.FC<IntelligenceHubModalProps> = ({
                   />
                 </div>
               </div>
+
+              {pkgImportFeedback && (
+                <div
+                  className="intel-card"
+                  style={{
+                    borderColor:
+                      pkgImportFeedback.kind === 'error'
+                        ? 'rgba(251,113,133,0.45)'
+                        : pkgImportFeedback.kind === 'warning'
+                        ? 'rgba(251,191,36,0.4)'
+                        : 'rgba(52,211,153,0.35)',
+                    background:
+                      pkgImportFeedback.kind === 'error'
+                        ? 'rgba(251,113,133,0.08)'
+                        : pkgImportFeedback.kind === 'warning'
+                        ? 'rgba(251,191,36,0.08)'
+                        : 'rgba(52,211,153,0.06)',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 4,
+                    fontSize: 11,
+                  }}
+                >
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                    <strong
+                      style={{
+                        color:
+                          pkgImportFeedback.kind === 'error'
+                            ? '#FDA4AF'
+                            : pkgImportFeedback.kind === 'warning'
+                            ? '#FDE68A'
+                            : '#6EE7B7',
+                      }}
+                    >
+                      {pkgImportFeedback.summary}
+                    </strong>
+                    <button onClick={() => setPkgImportFeedback(null)} style={{ fontSize: 10 }}>
+                      Dismiss
+                    </button>
+                  </div>
+                  {pkgImportFeedback.details.length > 0 && (
+                    <ul style={{ margin: 0, paddingLeft: 16, fontSize: 10, color: 'var(--text-secondary)' }}>
+                      {pkgImportFeedback.details.map((d, idx) => (
+                        <li key={idx}>{d}</li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              )}
 
               <div className="intel-grid-2" style={{ alignItems: 'start' }}>
                 <div className="intel-card" style={{ maxHeight: 420, overflowY: 'auto' }}>

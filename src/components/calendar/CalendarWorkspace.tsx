@@ -4,6 +4,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import {
   CalendarEvent,
+  CalendarFeedHealth,
   CalendarFilterOptions,
   DEFAULT_CALENDAR_FILTERS,
   TimeRangeOption,
@@ -52,16 +53,21 @@ export const CalendarWorkspace: React.FC<CalendarWorkspaceProps> = ({
   const [onlySurprise, setOnlySurprise] = useState<boolean>(false);
   const [activeAlerts, setActiveAlerts] = useState<string[]>([]);
   const [providerError, setProviderError] = useState<string | null>(null);
+  const [feedHealth, setFeedHealth] = useState<CalendarFeedHealth>(() =>
+    calendarEngineManager.getFeedHealth()
+  );
 
   // Load and subscribe to manager
   useEffect(() => {
     setEvents(calendarEngineManager.getAllEvents());
     setIsLoading(calendarEngineManager.getIsLoading());
     setProviderError(calendarEngineManager.getLastError());
+    setFeedHealth(calendarEngineManager.getFeedHealth());
 
     const unsubscribe = calendarEngineManager.subscribe((updated) => {
       setEvents(updated);
       setProviderError(calendarEngineManager.getLastError());
+      setFeedHealth(calendarEngineManager.getFeedHealth());
       setIsLoading(false);
     });
 
@@ -85,6 +91,7 @@ export const CalendarWorkspace: React.FC<CalendarWorkspaceProps> = ({
     setIsLoading(true);
     await calendarEngineManager.refresh(true);
     setProviderError(calendarEngineManager.getLastError());
+    setFeedHealth(calendarEngineManager.getFeedHealth());
   };
 
   const handleTimeRangeChange = (range: TimeRangeOption) => {
@@ -304,8 +311,40 @@ export const CalendarWorkspace: React.FC<CalendarWorkspaceProps> = ({
           );
         })}
 
-        {/* Stats summary badge */}
+        {/* Stats summary & feed health badge */}
         <div className="ml-auto text-[11px] text-white/50 shrink-0 flex items-center gap-2">
+          <span
+            className={`px-1.5 py-0.5 rounded border text-[10px] font-mono uppercase tracking-wider ${
+              feedHealth.status === 'live'
+                ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/30'
+                : feedHealth.status === 'cached_fresh'
+                ? 'bg-cyan-500/10 text-cyan-300 border-cyan-500/30'
+                : feedHealth.status === 'cached_stale'
+                ? 'bg-amber-500/10 text-amber-300 border-amber-500/30'
+                : feedHealth.status === 'historical_only'
+                ? 'bg-amber-500/10 text-amber-200 border-amber-500/30'
+                : 'bg-rose-500/10 text-rose-300 border-rose-500/30'
+            }`}
+            title={
+              `Macro Events Feed: ${feedHealth.status}` +
+              (feedHealth.eventsStatus != null ? ` (HTTP ${feedHealth.eventsStatus})` : '') +
+              (feedHealth.eventsTs ? ` · Last healthy: ${new Date(feedHealth.eventsTs).toLocaleTimeString()}` : '') +
+              (feedHealth.error ? ` · ${feedHealth.error}` : '')
+            }
+          >
+            {feedHealth.status === 'live'
+              ? 'LIVE EVENTS'
+              : feedHealth.status === 'cached_fresh'
+              ? 'CACHED EVENTS'
+              : feedHealth.status === 'cached_stale'
+              ? 'STALE CACHE'
+              : feedHealth.status === 'historical_only'
+              ? 'HISTORICAL DB ONLY'
+              : 'EVENTS UNAVAILABLE'}
+            {feedHealth.eventsStatus != null && feedHealth.eventsStatus !== 200
+              ? ` · HTTP ${feedHealth.eventsStatus}`
+              : ''}
+          </span>
           <span>Total: <strong className="text-white">{stats.total}</strong></span>
           <span>High: <strong className="text-rose-400">{stats.high}</strong></span>
           <span>Released: <strong className="text-white">{stats.released}</strong></span>
@@ -313,11 +352,34 @@ export const CalendarWorkspace: React.FC<CalendarWorkspaceProps> = ({
         </div>
       </div>
 
-      {/* Provider warning banner if live feed is degraded */}
-      {providerError && (
-        <div className="px-3 py-1.5 border-b border-amber-400/20 bg-amber-500/10 text-[11px] text-amber-200 flex items-center gap-2">
-          <AlertCircle className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-          <span className="truncate">Live macro feed unavailable ({providerError}). Showing verified historical calendar records only.</span>
+      {/* Explicit Macro Feed Health / Degradation Warning Banner */}
+      {(feedHealth.status === 'cached_stale' ||
+        feedHealth.status === 'historical_only' ||
+        feedHealth.status === 'unavailable' ||
+        providerError) && (
+        <div
+          className={`px-3 py-1.5 border-b text-[11px] flex items-center gap-2 ${
+            feedHealth.status === 'unavailable'
+              ? 'border-rose-400/20 bg-rose-500/10 text-rose-200'
+              : 'border-amber-400/20 bg-amber-500/10 text-amber-200'
+          }`}
+        >
+          <AlertCircle
+            className={`w-3.5 h-3.5 shrink-0 ${
+              feedHealth.status === 'unavailable' ? 'text-rose-400' : 'text-amber-400'
+            }`}
+          />
+          <span className="truncate">
+            {feedHealth.status === 'cached_stale'
+              ? `Live economic calendar feed degraded (${feedHealth.error || providerError || `HTTP ${feedHealth.eventsStatus ?? 'error'}`}). Showing stale cached events${
+                  feedHealth.eventsTs ? ` from ${new Date(feedHealth.eventsTs).toLocaleTimeString()}` : ''
+                }${feedHealth.historicalCount > 0 ? ` plus ${feedHealth.historicalCount} offline historical records` : ''} — not newly verified live data.`
+              : feedHealth.status === 'historical_only'
+              ? `Live economic calendar feed unavailable (${feedHealth.error || providerError || `HTTP ${feedHealth.eventsStatus ?? 'error'}`}). Showing ${feedHealth.historicalCount} verified historical macro records only.`
+              : feedHealth.status === 'unavailable'
+              ? `Live economic calendar feed unavailable (${feedHealth.error || providerError || `HTTP ${feedHealth.eventsStatus ?? 'error'}`}).`
+              : `Economic calendar notice: ${feedHealth.error || providerError}`}
+          </span>
         </div>
       )}
 
@@ -406,6 +468,21 @@ export const CalendarWorkspace: React.FC<CalendarWorkspaceProps> = ({
                         <span>{event.category.replace('_', ' ')}</span>
                         <span>•</span>
                         <span>{event.provider}</span>
+                        {event.provenance === 'cached_stale' && (
+                          <span className="px-1 py-0 rounded bg-amber-500/15 text-amber-300 border border-amber-500/30">
+                            Stale Cache
+                          </span>
+                        )}
+                        {event.provenance === 'cached_fresh' && (
+                          <span className="px-1 py-0 rounded bg-cyan-500/10 text-cyan-300 border border-cyan-500/20">
+                            Cached
+                          </span>
+                        )}
+                        {event.provenance === 'historical_verified' && (
+                          <span className="px-1 py-0 rounded bg-white/5 text-white/50 border border-white/10">
+                            Historical
+                          </span>
+                        )}
                       </div>
                     </td>
 
