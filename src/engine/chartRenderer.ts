@@ -1692,16 +1692,29 @@ export function renderLayer1Data(
         color: dir[endIdx - 1] === 1 ? bullColor : bearColor,
       });
     } else if (ind.id === 'ichimoku') {
-      const conv = bars.map((_, i) =>
-        i < 8 ? null : (Math.max(...bars.slice(i - 8, i + 1).map((x) => x.h)) + Math.min(...bars.slice(i - 8, i + 1).map((x) => x.l))) / 2
-      );
-      const base = bars.map((_, i) =>
-        i < 25 ? null : (Math.max(...bars.slice(i - 25, i + 1).map((x) => x.h)) + Math.min(...bars.slice(i - 25, i + 1).map((x) => x.l))) / 2
-      );
-      const spanA = conv.map((v, i) => (v != null && base[i] != null ? (v + base[i]!) / 2 : null));
-      const spanB = bars.map((_, i) =>
-        i < 51 ? null : (Math.max(...bars.slice(i - 51, i + 1).map((x) => x.h)) + Math.min(...bars.slice(i - 51, i + 1).map((x) => x.l))) / 2
-      );
+      const { conv, base, spanA, spanB } = cachedCalc('ichimoku:9:26:52', barSig, () => {
+        const len = bars.length;
+        const calcMid = (period: number): (number | null)[] => {
+          const out: (number | null)[] = new Array(len).fill(null);
+          for (let i = period - 1; i < len; i++) {
+            let hi = -Infinity;
+            let lo = Infinity;
+            for (let k = i - period + 1; k <= i; k++) {
+              const bh = bars[k].h;
+              const bl = bars[k].l;
+              if (bh > hi) hi = bh;
+              if (bl < lo) lo = bl;
+            }
+            out[i] = (hi + lo) / 2;
+          }
+          return out;
+        };
+        const c = calcMid(9);
+        const b = calcMid(26);
+        const sA = c.map((v, i) => (v != null && b[i] != null ? (v + b[i]!) / 2 : null));
+        const sB = calcMid(52);
+        return { conv: c, base: b, spanA: sA, spanB: sB };
+      });
       ctx.save();
       for (let i = startIdx + 1; i < endIdx; i++) {
         if (spanA[i] == null || spanB[i] == null || spanA[i - 1] == null || spanB[i - 1] == null) continue;
@@ -2446,9 +2459,51 @@ export function renderLayer2Interactive(
   };
 }
 
+const preparedChartCache = new Map<string, PreparedChartData>();
+const lastChartBadgesCache = new Map<string, IndicatorBadge[]>();
+
+/**
+ * Releases cached PreparedChartData and indicator badge snapshots for a closed chart
+ * (or all charts when chartId is omitted).
+ */
+export function clearChartRenderCache(chartId?: string): void {
+  if (chartId) {
+    preparedChartCache.delete(chartId);
+    lastChartBadgesCache.delete(chartId);
+  } else {
+    preparedChartCache.clear();
+    lastChartBadgesCache.clear();
+  }
+}
+
+/**
+ * Composites all 3 coordinated chart layers (background, market data, interactive overlay)
+ * into a single offscreen canvas suitable for faithful PNG export or snapshots.
+ */
+export function compositeChartLayers(target: ChartLayerCanvases | HTMLCanvasElement | null): HTMLCanvasElement | null {
+  if (!target) return null;
+  if (typeof HTMLCanvasElement !== 'undefined' && target instanceof HTMLCanvasElement) {
+    return target;
+  }
+  const layers = target as ChartLayerCanvases;
+  const w = layers.layer0.width;
+  const h = layers.layer0.height;
+  if (w <= 0 || h <= 0) return layers.layer2;
+  const out = document.createElement('canvas');
+  out.width = w;
+  out.height = h;
+  const ctx = out.getContext('2d');
+  if (!ctx) return layers.layer2;
+  ctx.drawImage(layers.layer0, 0, 0);
+  ctx.drawImage(layers.layer1, 0, 0);
+  ctx.drawImage(layers.layer2, 0, 0);
+  return out;
+}
+
 /**
  * Coordinated 3-Layer Chart Rendering Pipeline (Stage 1A primary path).
  * Only invalidates and redraws canvases marked in dirtyLayers.
+ * Layer 2-only redraws reuse cached PreparedChartData to skip geometry/scale/bar-signature recomputation.
  */
 export function renderLayeredChart(
   canvases: ChartLayerCanvases,
@@ -2491,7 +2546,22 @@ export function renderLayeredChart(
   ctx1.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx2.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-  const prep = prepareChartGeometryAndData(wrap, w, h, chart, rawBars, adapter, options, renderStartMs);
+  const cachedPrep = preparedChartCache.get(chart.id);
+  const canReusePrep =
+    !effectiveDirty.layer0 &&
+    !effectiveDirty.layer1 &&
+    Boolean(cachedPrep) &&
+    cachedPrep!.w === w &&
+    cachedPrep!.h === h &&
+    cachedPrep!.dpr === dpr;
+
+  const prep = canReusePrep
+    ? cachedPrep!
+    : prepareChartGeometryAndData(wrap, w, h, chart, rawBars, adapter, options, renderStartMs);
+
+  if (!canReusePrep) {
+    preparedChartCache.set(chart.id, prep);
+  }
 
   if (effectiveDirty.layer0) {
     renderLayer0Background(ctx0, prep, chart, options);
@@ -2503,7 +2573,12 @@ export function renderLayeredChart(
     replayMarkerHitboxes?: ReplayMarkerHitbox[];
   } = {};
   if (effectiveDirty.layer1) {
+    // Reset badge list if prep was reused across a layer1-only invalidation
+    prep.badgeLines = [];
     hitboxes = renderLayer1Data(ctx1, prep, chart, adapter, options);
+    lastChartBadgesCache.set(chart.id, prep.badgeLines);
+  } else if (canReusePrep && lastChartBadgesCache.has(chart.id)) {
+    prep.badgeLines = lastChartBadgesCache.get(chart.id)!;
   }
 
   let interactiveRes: {

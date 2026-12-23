@@ -12,14 +12,12 @@ import type {
   Bar,
   DataProvenanceKind,
   LiveOrderBookState,
-  MarketDataProviderId,
   MarketType,
   NormalizedTrade,
   SymbolMetadata,
   Timeframe,
 } from '../../types/mevo';
 import type { MarketDataAdapter } from '../marketData';
-import { marketTypeToProviderId } from '../providers';
 import { TF_MS } from '../timeframes';
 import { evaluateFilterGroup } from './filters';
 import { computeDataQualityScore, computeScannerMetrics, resolveDataStatus } from './metrics';
@@ -28,6 +26,7 @@ import type {
   RankingProfile,
   ScanDefinition,
   ScannerExcludedReasons,
+  ScannerProviderId,
   ScannerResultRow,
   ScannerRunResult,
   ScannerRunStatus,
@@ -596,9 +595,9 @@ export class MarketScannerEngine {
         const hasCsvSeries = Boolean(adapter.customSeries[meta.symbol]?.length) || meta.marketType === 'csv';
         const caps = adapter.getProviderCapabilities(hasCsvSeries ? 'csv' : meta.marketType);
         const isLive = Boolean(caps?.isLive && !hasCsvSeries);
-        const providerId: MarketDataProviderId = hasCsvSeries
+        const providerId: ScannerProviderId = hasCsvSeries
           ? 'local-csv'
-          : (caps?.providerId ?? marketTypeToProviderId(meta.marketType));
+          : (caps?.providerId ?? 'unknown');
 
         try {
           let bars = adapter.getBars(

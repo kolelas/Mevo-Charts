@@ -35,9 +35,20 @@ class TransientInteractionStore {
     x?: number | null,
     ts?: number | null
   ): void {
+    const prev = this.hoverMap.get(chartId) || null;
     if (barIdx == null && y == null) {
+      if (!prev) return;
       this.hoverMap.delete(chartId);
     } else {
+      if (
+        prev &&
+        prev.barIdx === barIdx &&
+        prev.y === y &&
+        prev.x === x &&
+        prev.ts === ts
+      ) {
+        return;
+      }
       this.hoverMap.set(chartId, { barIdx, y, x, ts });
     }
     const listeners = this.hoverListeners.get(chartId);
@@ -83,6 +94,18 @@ class TransientInteractionStore {
   }
 
   public setSharedCrosshair(state: SharedCrosshairState | null): void {
+    const prev = this.sharedCrosshair;
+    if (prev === state) return;
+    if (
+      prev &&
+      state &&
+      prev.ts === state.ts &&
+      prev.sourceChartId === state.sourceChartId &&
+      prev.sourceIdx === state.sourceIdx &&
+      prev.ratio === state.ratio
+    ) {
+      return;
+    }
     this.sharedCrosshair = state;
     for (const listener of this.sharedCrosshairListeners) {
       listener(state);

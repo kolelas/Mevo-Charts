@@ -6,10 +6,12 @@ import {
   type InstitutionalAlert,
 } from '../engine/alerts';
 import {
+  clearChartRenderCache,
   renderLayeredChart,
   type AlertOverlayHitbox,
   type ChartAlertLineOverlay,
   type ChartAlertMarkerOverlay,
+  type ChartLayerCanvases,
   type IndicatorBadge,
   type SnapIndicatorState,
   type EconomicEventHitbox,
@@ -79,7 +81,7 @@ interface ChartCellProps {
   sync: SyncState;
   sharedCrosshair: SharedCrosshairState | null;
   renderNonce: number;
-  registerCanvas: (chartId: string, canvas: HTMLCanvasElement | null) => void;
+  registerCanvas: (chartId: string, canvas: ChartLayerCanvases | HTMLCanvasElement | null) => void;
   onFocus: (idx: number) => void;
   onToggleMaximize: (chartId: string) => void;
   onOpenIndicators: (idx: number) => void;
@@ -339,8 +341,18 @@ const ChartCell: React.FC<ChartCellProps> = React.memo(({
   }, [focused, idx, onAddDrawing, stayInDrawMode]);
 
   useEffect(() => {
-    registerCanvas(chart.id, canvasLayer2Ref.current);
-    return () => registerCanvas(chart.id, null);
+    const l0 = canvasLayer0Ref.current;
+    const l1 = canvasLayer1Ref.current;
+    const l2 = canvasLayer2Ref.current;
+    if (l0 && l1 && l2) {
+      registerCanvas(chart.id, { layer0: l0, layer1: l1, layer2: l2 });
+    } else {
+      registerCanvas(chart.id, l2);
+    }
+    return () => {
+      registerCanvas(chart.id, null);
+      clearChartRenderCache(chart.id);
+    };
   }, [chart.id, registerCanvas]);
 
   const effectiveAppearance: Partial<ChartAppearancePrefs> | undefined = useMemo(
@@ -572,13 +584,20 @@ const ChartCell: React.FC<ChartCellProps> = React.memo(({
     effectiveAppearance,
   ]);
 
-  // Market data, indicators, drawings, or alerts change -> Invalidate Layer 1 + 2
+  // Market data changes also affect Layer 0 price/time axes & session shading
+  useEffect(() => {
+    dirtyLayersRef.current.layer0 = true;
+    dirtyLayersRef.current.layer1 = true;
+    dirtyLayersRef.current.layer2 = true;
+    scheduleDraw();
+  }, [bars]);
+
+  // Indicators, drawings, groups, or alerts change -> Invalidate Layer 1 + 2
   useEffect(() => {
     dirtyLayersRef.current.layer1 = true;
     dirtyLayersRef.current.layer2 = true;
     scheduleDraw();
   }, [
-    bars,
     adapter,
     showDrawings,
     showVP,
@@ -589,6 +608,7 @@ const ChartCell: React.FC<ChartCellProps> = React.memo(({
     isReplayActive,
     replayMarkers,
     chart.drawings,
+    chart.drawingGroups,
     chart.indicators,
     chart.showFootprint,
     chart.footprintSettings,
@@ -1571,7 +1591,7 @@ interface ChartGridProps {
   sync: SyncState;
   sharedCrosshair: SharedCrosshairState | null;
   renderNonce: number;
-  registerCanvas: (chartId: string, canvas: HTMLCanvasElement | null) => void;
+  registerCanvas: (chartId: string, canvas: ChartLayerCanvases | HTMLCanvasElement | null) => void;
   onFocus: (idx: number) => void;
   onToggleMaximize: (chartId: string) => void;
   onOpenIndicators: (idx: number) => void;

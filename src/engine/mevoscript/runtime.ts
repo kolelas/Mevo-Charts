@@ -697,9 +697,13 @@ function evaluateExpression(
     }
 
     case 'MemberExpr': {
+      const prop = expr.property;
+      if (prop === '__proto__' || prop === 'constructor' || prop === 'prototype') {
+        return null;
+      }
       const obj = evaluateExpression(expr.object, scope, ctx, fns) as Record<string, unknown> | null;
-      if (obj && typeof obj === 'object') {
-        return obj[expr.property];
+      if (obj && typeof obj === 'object' && Object.prototype.hasOwnProperty.call(obj, prop)) {
+        return obj[prop];
       }
       return null;
     }

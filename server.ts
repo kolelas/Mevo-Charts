@@ -502,7 +502,10 @@ async function startServer() {
         error: err instanceof Error ? err.message : 'Unable to reach live calendar feeds.',
         eventsTs: calendarCache?.eventsTs || null,
         eventsCached: Boolean(calendarCache?.events.length),
-        eventsHealth: 'unavailable',
+        eventsHealth:
+          calendarCache && calendarCache.events.length > 0 && calendarCache.eventsTs > 0
+            ? 'cached_stale'
+            : 'unavailable',
         fundingTs: calendarCache?.fundingTs || null,
         fundingLastAttemptTs: calendarCache?.fundingLastAttemptTs || null,
         fundingCached: Boolean(calendarCache?.fundingList.length),

@@ -78,6 +78,7 @@ import {
   type AlertEngineSnapshot,
   type InstitutionalAlert,
 } from './engine/alerts';
+import { compositeChartLayers, type ChartLayerCanvases } from './engine/chartRenderer';
 import { ChartHistoryManager } from './engine/drawings/history';
 import { IND_CATALOG } from './engine/indicators';
 import {
@@ -538,7 +539,7 @@ export default function App() {
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const toastTimerRef = useRef<number | null>(null);
   const insertBtnRef = useRef<HTMLButtonElement>(null);
-  const canvasRegistryRef = useRef<Map<string, HTMLCanvasElement>>(new Map());
+  const canvasRegistryRef = useRef<Map<string, ChartLayerCanvases | HTMLCanvasElement>>(new Map());
 
   const showToast = useCallback((msg: string) => {
     setToastMsg(msg);
@@ -553,7 +554,7 @@ export default function App() {
     }
   }, [packagesBoot.warning, showToast]);
 
-  const registerCanvas = useCallback((chartId: string, canvas: HTMLCanvasElement | null) => {
+  const registerCanvas = useCallback((chartId: string, canvas: ChartLayerCanvases | HTMLCanvasElement | null) => {
     if (canvas) canvasRegistryRef.current.set(chartId, canvas);
     else canvasRegistryRef.current.delete(chartId);
   }, []);
@@ -1239,7 +1240,8 @@ export default function App() {
   }, [activeRegimeReport, activeDataQuality, evidenceRecords.length, researchPackages.length]);
 
   const handleCaptureActiveChartSnapshot = useCallback((): string | null => {
-    const canvas = canvasRegistryRef.current.get(activeChart.id);
+    const entry = canvasRegistryRef.current.get(activeChart.id) ?? null;
+    const canvas = compositeChartLayers(entry);
     if (!canvas) return null;
     try {
       return canvas.toDataURL('image/png', 0.85);
@@ -2639,7 +2641,8 @@ export default function App() {
   };
 
   const handleSnapshot = () => {
-    const canvas = canvasRegistryRef.current.get(activeChart.id);
+    const entry = canvasRegistryRef.current.get(activeChart.id) ?? null;
+    const canvas = compositeChartLayers(entry);
     if (!canvas) return;
     const link = document.createElement('a');
     link.download = `MEVO_${activeChart.symbol}_${activeChart.tf}.png`;

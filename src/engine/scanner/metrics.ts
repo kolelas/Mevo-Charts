@@ -28,7 +28,7 @@ import {
   calcSMA,
   calcSupertrend,
 } from '../indicators';
-import { marketTypeToProviderId, resolveProvenanceKind } from '../providers';
+import { resolveProvenanceKind } from '../providers';
 import { evaluateCvdWindow } from '../quant/agents';
 import { TF_MS } from '../timeframes';
 import type { DataStatusKind, ScannerMetrics, ScannerProviderId } from './types';
@@ -284,7 +284,7 @@ export function computeScannerMetrics(input: ComputeMetricsInput): ScannerMetric
     : providerId ??
       (meta.marketType === 'csv' || bars.some((b) => b.sourceLayer === 'csv')
         ? 'local-csv'
-        : marketTypeToProviderId(meta.marketType));
+        : 'unknown');
   const resolvedProvenance: DataProvenanceKind = isUnresolved
     ? 'unavailable'
     : provenance ??

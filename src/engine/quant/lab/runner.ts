@@ -242,7 +242,8 @@ class QuantJobRunner {
           this.activeReject = null;
           this.activeCleanup = null;
           this.activeStatusCb = null;
-          this.setStatus(this.mainCancelFlag ? 'cancelled' : 'completed', statusCb);
+          const wasCancelled = this.mainCancelFlag || Boolean((res as { cancelled?: boolean } | null)?.cancelled);
+          this.setStatus(wasCancelled ? 'cancelled' : 'completed', statusCb);
           resolve(res);
         } catch (err) {
           const statusCb = this.activeStatusCb;
