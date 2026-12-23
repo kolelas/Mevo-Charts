@@ -108,7 +108,6 @@ function runScaleBenchmark(scale: (typeof SCALES)[number]): void {
   console.log(`\n=== INDICATOR CACHE BENCHMARK: ${count.toLocaleString()} BARS ===`);
 
   tryGc();
-  const memBeforeBars = process.memoryUsage();
   const bars = makeBenchmarkBars(count, 1);
   const barsAlt = makeBenchmarkBars(count, 2);
   const multiBars = [
@@ -117,8 +116,6 @@ function runScaleBenchmark(scale: (typeof SCALES)[number]): void {
     makeBenchmarkBars(count, 3),
     makeBenchmarkBars(count, 4),
   ];
-  const memAfterBars = process.memoryUsage();
-  const barsHeapMb = (memAfterBars.heapUsed - memBeforeBars.heapUsed) / (1024 * 1024);
 
   // 1. computeBarsSignature() execution time
   let lastSig = '';
@@ -240,21 +237,53 @@ function runScaleBenchmark(scale: (typeof SCALES)[number]): void {
   console.log(`7a. Multi-chart (4x3) cold pass:    ${fmtStats(multiColdStats)}`);
   console.log(`7b. Multi-chart (4x3) warm pass:    ${fmtStats(multiWarmStats)}`);
 
-  // 8. Memory overhead + LRU eviction boundedness check
+  // 8. Memory profiling with explicit separation
   tryGc();
-  const memBeforeCache = process.memoryUsage();
+  const mBase = process.memoryUsage();
+
+  // 1-chart source candles
+  const b1Mem = makeBenchmarkBars(count, 11);
+  tryGc();
+  const m1 = process.memoryUsage();
+  const source1Mb = Math.max(0, (m1.heapUsed - mBase.heapUsed) / (1024 * 1024));
+
+  // 4-chart source candles
+  const b4Mem = [b1Mem, makeBenchmarkBars(count, 12), makeBenchmarkBars(count, 13), makeBenchmarkBars(count, 14)];
+  tryGc();
+  const m4 = process.memoryUsage();
+  const source4Mb = Math.max(0, (m4.heapUsed - mBase.heapUsed) / (1024 * 1024));
+
+  // 1-chart indicator series
+  const ind1Mem = computeIndicators(b1Mem);
+  tryGc();
+  const mInd1 = process.memoryUsage();
+  const ind1Mb = Math.max(0, (mInd1.heapUsed - m4.heapUsed) / (1024 * 1024));
+
+  // 4-chart indicator series
+  const ind4Mem = [
+    ind1Mem,
+    computeIndicators(b4Mem[1]),
+    computeIndicators(b4Mem[2]),
+    computeIndicators(b4Mem[3]),
+  ];
+  tryGc();
+  const mInd4 = process.memoryUsage();
+  const ind4Mb = Math.max(0, (mInd4.heapUsed - m4.heapUsed) / (1024 * 1024));
+
+  // Cache metadata overhead
   const memCache = new IndicatorCache(240);
   for (let ci = 0; ci < 4; ci++) {
     const cid = `mem_${ci}`;
-    const cb = multiBars[ci];
+    const cb = b4Mem[ci];
     const sig = computeBarsSignature(cb);
-    const closes = memCache.getOrCompute(cid, 'closes', sig, () => cb.map((b) => b.c)).value;
-    memCache.getOrCompute(cid, 'ema:20', sig, () => calcEMA(closes, 20));
-    memCache.getOrCompute(cid, 'rsi:14', sig, () => calcRSI(closes, 14));
-    memCache.getOrCompute(cid, 'bb:20:2', sig, () => calcBB(closes, 20, 2));
+    memCache.getOrCompute(cid, 'closes', sig, () => ind4Mem[ci].closes);
+    memCache.getOrCompute(cid, 'ema:20', sig, () => ind4Mem[ci].ema20);
+    memCache.getOrCompute(cid, 'rsi:14', sig, () => ind4Mem[ci].rsi14);
+    memCache.getOrCompute(cid, 'bb:20:2', sig, () => ind4Mem[ci].bb20);
   }
-  const memAfterCache = process.memoryUsage();
-  const cacheHeapDeltaMb = (memAfterCache.heapUsed - memBeforeCache.heapUsed) / (1024 * 1024);
+  tryGc();
+  const mCache = process.memoryUsage();
+  const cacheMetaMb = Math.max(0, (mCache.heapUsed - mInd4.heapUsed) / (1024 * 1024));
 
   // Churn 300 distinct entries against maxEntries=240 to confirm strict bound
   const lruCache = new IndicatorCache(240);
@@ -266,12 +295,13 @@ function runScaleBenchmark(scale: (typeof SCALES)[number]): void {
     throw new Error(`LRU cache exceeded maxEntries: ${lruStats.entries} > 240`);
   }
   console.log(
-    `8. Memory & LRU bound:              4-series bar heap~${barsHeapMb.toFixed(2)}MB, 4x3 cached series delta~${cacheHeapDeltaMb.toFixed(2)}MB, rss=${(memAfterCache.rss / (1024 * 1024)).toFixed(1)}MB, lruEntries=${lruStats.entries}/240`
+    `8. Separated Memory Breakdown:      1-chart source=${source1Mb.toFixed(2)}MB, 4-chart source=${source4Mb.toFixed(2)}MB, 1-chart ind=${ind1Mb.toFixed(2)}MB, 4-chart ind=${ind4Mb.toFixed(2)}MB, cacheMeta=${cacheMetaMb.toFixed(2)}MB, rss=${(mCache.rss / (1024 * 1024)).toFixed(1)}MB, lruEntries=${lruStats.entries}/240`
   );
 }
 
 console.log('MEVO Charts — Indicator Cache Benchmark Suite');
 console.log(`Runtime: Node ${process.version} | Arch: ${process.arch} | Platform: ${process.platform}`);
+console.log(`GC Available: ${typeof (globalThis as { gc?: () => void }).gc === 'function' ? 'YES (--expose-gc)' : 'NO'}`);
 for (const scale of SCALES) {
   runScaleBenchmark(scale);
 }
