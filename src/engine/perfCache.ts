@@ -73,42 +73,128 @@ function mixString(state: { h1: number; h2: number }, str: string, salt: number)
 export function computeBarsSignature(bars: Bar[]): string {
   const len = bars.length;
   if (len === 0) return '0';
-  const state = { h1: 2166136261, h2: 2654435761 };
-  mixFloat64(state, len, 0);
-  for (let i = 0; i < len; i++) {
-    const b = bars[i];
-    // Include index salt so reordered identical candles always produce a distinct signature
-    const idxSalt = (i + 1) * 31;
-    mixFloat64(state, b.t, idxSalt + 1);
-    mixFloat64(state, b.o, idxSalt + 2);
-    mixFloat64(state, b.h, idxSalt + 3);
-    mixFloat64(state, b.l, idxSalt + 4);
-    mixFloat64(state, b.c, idxSalt + 5);
-    mixFloat64(state, b.v, idxSalt + 6);
-    mixFloat64(state, b.buyVol, idxSalt + 7);
-    mixFloat64(state, b.sellVol, idxSalt + 8);
-    mixFloat64(state, b.delta, idxSalt + 9);
-    const flags =
-      (b.isClosed === false ? 0 : 1) |
-      (b.isResampled ? 2 : 0) |
-      (b.isIncomplete ? 4 : 0) |
-      (b.hasMissingBaseBars ? 8 : 0) |
-      (b.hasVerifiedTakerDelta ? 16 : 0);
-    const provCode =
-      flags |
-      ((b.volumeClass ? VOLUME_CLASS_CODE[b.volumeClass] ?? 0 : 0) << 5) |
-      ((b.deltaProvenance ? DELTA_PROVENANCE_CODE[b.deltaProvenance] ?? 0 : 0) << 9) |
-      ((b.sourceLayer ? SOURCE_LAYER_CODE[b.sourceLayer] ?? 0 : 0) << 13);
-    mixFloat64(state, provCode, idxSalt + 10);
-    if (b.missingBaseBarCount) {
-      mixFloat64(state, b.missingBaseBarCount, idxSalt + 11);
+  let h1 = 2166136261;
+  let h2 = 2654435761;
+
+  if (_isLittleEndian) {
+    _sigF64[0] = len;
+    h1 = Math.imul(h1 ^ _sigU32[0], 16777619) >>> 0;
+    h2 = Math.imul(h2 ^ _sigU32[1], 2246822519) >>> 0;
+
+    for (let i = 0; i < len; i++) {
+      const b = bars[i];
+      // Include index salt so reordered identical candles always produce a distinct signature
+      const s = (i + 1) * 31;
+
+      _sigF64[0] = typeof b.t === 'number' && Number.isFinite(b.t) ? b.t : 0;
+      h1 = Math.imul(h1 ^ (_sigU32[0] + s + 1), 16777619) >>> 0;
+      h2 = Math.imul(h2 ^ (_sigU32[1] + s + 1), 2246822519) >>> 0;
+
+      _sigF64[0] = typeof b.o === 'number' && Number.isFinite(b.o) ? b.o : 0;
+      h1 = Math.imul(h1 ^ (_sigU32[0] + s + 2), 16777619) >>> 0;
+      h2 = Math.imul(h2 ^ (_sigU32[1] + s + 2), 2246822519) >>> 0;
+
+      _sigF64[0] = typeof b.h === 'number' && Number.isFinite(b.h) ? b.h : 0;
+      h1 = Math.imul(h1 ^ (_sigU32[0] + s + 3), 16777619) >>> 0;
+      h2 = Math.imul(h2 ^ (_sigU32[1] + s + 3), 2246822519) >>> 0;
+
+      _sigF64[0] = typeof b.l === 'number' && Number.isFinite(b.l) ? b.l : 0;
+      h1 = Math.imul(h1 ^ (_sigU32[0] + s + 4), 16777619) >>> 0;
+      h2 = Math.imul(h2 ^ (_sigU32[1] + s + 4), 2246822519) >>> 0;
+
+      _sigF64[0] = typeof b.c === 'number' && Number.isFinite(b.c) ? b.c : 0;
+      h1 = Math.imul(h1 ^ (_sigU32[0] + s + 5), 16777619) >>> 0;
+      h2 = Math.imul(h2 ^ (_sigU32[1] + s + 5), 2246822519) >>> 0;
+
+      _sigF64[0] = typeof b.v === 'number' && Number.isFinite(b.v) ? b.v : 0;
+      h1 = Math.imul(h1 ^ (_sigU32[0] + s + 6), 16777619) >>> 0;
+      h2 = Math.imul(h2 ^ (_sigU32[1] + s + 6), 2246822519) >>> 0;
+
+      _sigF64[0] = typeof b.buyVol === 'number' && Number.isFinite(b.buyVol) ? b.buyVol : 0;
+      h1 = Math.imul(h1 ^ (_sigU32[0] + s + 7), 16777619) >>> 0;
+      h2 = Math.imul(h2 ^ (_sigU32[1] + s + 7), 2246822519) >>> 0;
+
+      _sigF64[0] = typeof b.sellVol === 'number' && Number.isFinite(b.sellVol) ? b.sellVol : 0;
+      h1 = Math.imul(h1 ^ (_sigU32[0] + s + 8), 16777619) >>> 0;
+      h2 = Math.imul(h2 ^ (_sigU32[1] + s + 8), 2246822519) >>> 0;
+
+      _sigF64[0] = typeof b.delta === 'number' && Number.isFinite(b.delta) ? b.delta : 0;
+      h1 = Math.imul(h1 ^ (_sigU32[0] + s + 9), 16777619) >>> 0;
+      h2 = Math.imul(h2 ^ (_sigU32[1] + s + 9), 2246822519) >>> 0;
+
+      const flags =
+        (b.isClosed === false ? 0 : 1) |
+        (b.isResampled ? 2 : 0) |
+        (b.isIncomplete ? 4 : 0) |
+        (b.hasMissingBaseBars ? 8 : 0) |
+        (b.hasVerifiedTakerDelta ? 16 : 0);
+      const provCode =
+        flags |
+        ((b.volumeClass ? VOLUME_CLASS_CODE[b.volumeClass] ?? 0 : 0) << 5) |
+        ((b.deltaProvenance ? DELTA_PROVENANCE_CODE[b.deltaProvenance] ?? 0 : 0) << 9) |
+        ((b.sourceLayer ? SOURCE_LAYER_CODE[b.sourceLayer] ?? 0 : 0) << 13);
+
+      _sigF64[0] = provCode;
+      h1 = Math.imul(h1 ^ (_sigU32[0] + s + 10), 16777619) >>> 0;
+      h2 = Math.imul(h2 ^ (_sigU32[1] + s + 10), 2246822519) >>> 0;
+
+      if (b.missingBaseBarCount) {
+        _sigF64[0] = typeof b.missingBaseBarCount === 'number' && Number.isFinite(b.missingBaseBarCount) ? b.missingBaseBarCount : 0;
+        h1 = Math.imul(h1 ^ (_sigU32[0] + s + 11), 16777619) >>> 0;
+        h2 = Math.imul(h2 ^ (_sigU32[1] + s + 11), 2246822519) >>> 0;
+      }
+
+      if (b.volumeValidationError) {
+        const str = b.volumeValidationError;
+        const strSalt = s + 12;
+        h1 = Math.imul(h1 ^ (str.length + strSalt), 16777619) >>> 0;
+        for (let j = 0; j < str.length; j++) {
+          const c = str.charCodeAt(j);
+          h1 = Math.imul(h1 ^ (c + strSalt), 16777619) >>> 0;
+          h2 = Math.imul(h2 ^ (c + j + strSalt), 2246822519) >>> 0;
+        }
+      }
     }
-    if (b.volumeValidationError) {
-      mixString(state, b.volumeValidationError, idxSalt + 12);
+  } else {
+    const state = { h1, h2 };
+    mixFloat64(state, len, 0);
+    for (let i = 0; i < len; i++) {
+      const b = bars[i];
+      const idxSalt = (i + 1) * 31;
+      mixFloat64(state, b.t, idxSalt + 1);
+      mixFloat64(state, b.o, idxSalt + 2);
+      mixFloat64(state, b.h, idxSalt + 3);
+      mixFloat64(state, b.l, idxSalt + 4);
+      mixFloat64(state, b.c, idxSalt + 5);
+      mixFloat64(state, b.v, idxSalt + 6);
+      mixFloat64(state, b.buyVol, idxSalt + 7);
+      mixFloat64(state, b.sellVol, idxSalt + 8);
+      mixFloat64(state, b.delta, idxSalt + 9);
+      const flags =
+        (b.isClosed === false ? 0 : 1) |
+        (b.isResampled ? 2 : 0) |
+        (b.isIncomplete ? 4 : 0) |
+        (b.hasMissingBaseBars ? 8 : 0) |
+        (b.hasVerifiedTakerDelta ? 16 : 0);
+      const provCode =
+        flags |
+        ((b.volumeClass ? VOLUME_CLASS_CODE[b.volumeClass] ?? 0 : 0) << 5) |
+        ((b.deltaProvenance ? DELTA_PROVENANCE_CODE[b.deltaProvenance] ?? 0 : 0) << 9) |
+        ((b.sourceLayer ? SOURCE_LAYER_CODE[b.sourceLayer] ?? 0 : 0) << 13);
+      mixFloat64(state, provCode, idxSalt + 10);
+      if (b.missingBaseBarCount) {
+        mixFloat64(state, b.missingBaseBarCount, idxSalt + 11);
+      }
+      if (b.volumeValidationError) {
+        mixString(state, b.volumeValidationError, idxSalt + 12);
+      }
     }
+    h1 = state.h1;
+    h2 = state.h2;
   }
+
   const last = bars[len - 1];
-  return `${len}:${last.t}:${state.h1.toString(36)}_${state.h2.toString(36)}`;
+  return `${len}:${last.t}:${h1.toString(36)}_${h2.toString(36)}`;
 }
 
 export class IndicatorCache {
