@@ -58,6 +58,7 @@ import type {
 
 export const MAX_STEPS = 400_000;
 export const MAX_LOOP_ITERS = 200;
+export const MAX_CALL_DEPTH = 32;
 
 export function hashString(str: string): string {
   let hash = 5381;
@@ -244,6 +245,7 @@ export function executeMevoScript(
   const taCache = new Map<string, unknown>();
 
   let stepCount = 0;
+  let callDepth = 0;
   const diagnostics: MevoDiagnostic[] = [...compiled.diagnostics];
 
   try {
@@ -385,7 +387,21 @@ export function executeMevoScript(
             );
           }
         },
+        enterCall: () => {
+          callDepth++;
+          if (callDepth > MAX_CALL_DEPTH) {
+            throw new ExecutionTimeoutError(
+              `Script exceeded maximum function call depth (${MAX_CALL_DEPTH}). Possible infinite recursion.`
+            );
+          }
+        },
+        exitCall: () => {
+          if (callDepth > 0) callDepth--;
+        },
         getHistory: (target: unknown, offset: number): unknown => {
+          if (!Number.isFinite(offset)) {
+            return null;
+          }
           if (offset < 0) {
             throw new LookaheadViolationError(
               `Negative history offset [${offset}] is prohibited. Lookahead into future candles is strictly rejected.`
@@ -541,6 +557,8 @@ interface RuntimeContext {
   persistentVars: Map<string, unknown>;
   recordHistory: (name: string, val: unknown) => void;
   step: () => void;
+  enterCall: () => void;
+  exitCall: () => void;
   getHistory: (target: unknown, offset: number) => unknown;
   recordPlot: (plotId: string | undefined, val: number | null, color?: string, title?: string) => void;
   recordMarker: (
@@ -815,13 +833,16 @@ function evaluateCall(
 ): unknown {
   const calleeStr = getCalleeString(call.callee);
 
-  // Evaluate positional & named arguments
+  // Evaluate positional & named arguments using null-prototype map to prevent prototype pollution
   const evaluatedArgs: unknown[] = [];
-  const namedArgs: Record<string, unknown> = {};
+  const namedArgs: Record<string, unknown> = Object.create(null);
 
   for (const arg of call.args) {
     if (arg.type === 'NamedArg') {
-      namedArgs[arg.name] = evaluateExpression(arg.value, scope, ctx, fns);
+      const val = evaluateExpression(arg.value, scope, ctx, fns);
+      if (arg.name !== '__proto__' && arg.name !== 'constructor' && arg.name !== 'prototype') {
+        namedArgs[arg.name] = val;
+      }
     } else {
       evaluatedArgs.push(evaluateExpression(arg, scope, ctx, fns));
     }
@@ -904,7 +925,12 @@ function evaluateCall(
       const p = userFn.params[i];
       fnScope.set(p, evaluatedArgs[i] !== undefined ? evaluatedArgs[i] : namedArgs[p]);
     }
-    return executeStatement(userFn.body, fnScope, ctx, fns, false);
+    ctx.enterCall();
+    try {
+      return executeStatement(userFn.body, fnScope, ctx, fns, false);
+    } finally {
+      ctx.exitCall();
+    }
   }
 
   return null;

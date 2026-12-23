@@ -11,7 +11,8 @@ import {
   calculateRealPolicyRate,
   saveFundamentalNote,
   loadFundamentalNotes,
-  describeFundingDisplayState
+  describeFundingDisplayState,
+  isSnapshotDatePast
 } from '../../engine/fundamentals';
 import {
   X,
@@ -403,6 +404,16 @@ export const FundamentalModal: React.FC<FundamentalModalProps> = ({
               {/* Forex / Macro View */}
               {record.forexMacro && (
                 <div className="space-y-4">
+                  {record.provenance === 'baseline_snapshot' && (
+                    <div className="p-2.5 rounded-lg bg-amber-500/10 border border-amber-500/30 text-xs flex items-start gap-2 text-amber-200/95">
+                      <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                      <span>
+                        <strong>Historical macro snapshot ({record.observationDate || 'unverified date'}):</strong>{' '}
+                        No live macro provider credentials are configured. Policy rates, CPI, yields, and GDP below retain their original snapshot values and dates rather than current live readings.
+                      </span>
+                    </div>
+                  )}
+
                   {/* Top Macro Metric Cards */}
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                     <div className="p-3 rounded-lg bg-white/[0.02] border border-white/5">
@@ -471,12 +482,20 @@ export const FundamentalModal: React.FC<FundamentalModalProps> = ({
                         <div className="text-white/40">Sovereign Credit Rating:</div>
                         <div className="text-white font-medium">{record.forexMacro.creditRating}</div>
                       </div>
-                      {record.forexMacro.nextRateDecisionDate && (
-                        <div>
-                          <div className="text-white/40">Next Central Bank MPC:</div>
-                          <div className="text-blue-400 font-medium">{record.forexMacro.nextRateDecisionDate}</div>
-                        </div>
-                      )}
+                      {record.forexMacro.nextRateDecisionDate && (() => {
+                        const isPast = isSnapshotDatePast(record.forexMacro.nextRateDecisionDate);
+                        return (
+                          <div>
+                            <div className="text-white/40">
+                              {isPast ? 'Scheduled MPC (Past Snapshot):' : 'Next Central Bank MPC:'}
+                            </div>
+                            <div className={`font-medium ${isPast ? 'text-amber-300/85' : 'text-blue-400'}`}>
+                              {record.forexMacro.nextRateDecisionDate}
+                              {isPast ? ' (past)' : ''}
+                            </div>
+                          </div>
+                        );
+                      })()}
                     </div>
                   </div>
                 </div>
@@ -485,6 +504,15 @@ export const FundamentalModal: React.FC<FundamentalModalProps> = ({
               {/* Equities View */}
               {record.equity && (
                 <div className="space-y-4">
+                  {record.provenance === 'baseline_snapshot' && (
+                    <div className="p-2.5 rounded-lg bg-amber-500/10 border border-amber-500/30 text-xs flex items-start gap-2 text-amber-200/95">
+                      <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                      <span>
+                        <strong>Historical equity snapshot ({record.observationDate || 'unverified date'}):</strong>{' '}
+                        Live equity fundamentals are not configured; valuation multiples reflect the archived baseline snapshot.
+                      </span>
+                    </div>
+                  )}
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                     <div className="p-3 rounded-lg bg-white/[0.02] border border-white/5">
                       <div className="text-[10px] text-white/40 uppercase font-semibold">P/E Ratio (TTM)</div>
@@ -525,6 +553,15 @@ export const FundamentalModal: React.FC<FundamentalModalProps> = ({
               {/* Commodities View */}
               {record.commodity && (
                 <div className="space-y-4">
+                  {record.provenance === 'baseline_snapshot' && (
+                    <div className="p-2.5 rounded-lg bg-amber-500/10 border border-amber-500/30 text-xs flex items-start gap-2 text-amber-200/95">
+                      <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                      <span>
+                        <strong>Historical commodity snapshot ({record.observationDate || 'unverified date'}):</strong>{' '}
+                        Live futures/inventory feeds are not configured; figures reflect the archived baseline snapshot.
+                      </span>
+                    </div>
+                  )}
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                     <div className="p-3 rounded-lg bg-white/[0.02] border border-white/5">
                       <div className="text-[10px] text-white/40 uppercase font-semibold">Prompt Futures Price</div>

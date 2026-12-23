@@ -18,6 +18,7 @@ import type {
   Timeframe,
 } from '../../types/mevo';
 import type { MarketDataAdapter } from '../marketData';
+import { computeBarsSignature } from '../perfCache';
 import { TF_MS } from '../timeframes';
 import { evaluateFilterGroup } from './filters';
 import { computeDataQualityScore, computeScannerMetrics, resolveDataStatus } from './metrics';
@@ -59,24 +60,9 @@ function mixFnvStr(acc: { h1: number; h2: number }, str: string): void {
   }
 }
 
-function fingerprintBars(bars: Bar[]): string {
-  const acc = { h1: 2166136261, h2: 33554467 };
-  mixFnvFloat(acc, bars.length);
-  for (let i = 0; i < bars.length; i++) {
-    const b = bars[i];
-    mixFnvFloat(acc, b.t);
-    mixFnvFloat(acc, b.o);
-    mixFnvFloat(acc, b.h);
-    mixFnvFloat(acc, b.l);
-    mixFnvFloat(acc, b.c);
-    mixFnvFloat(acc, b.v);
-    mixFnvFloat(acc, b.buyVol);
-    mixFnvFloat(acc, b.isClosed === false ? 0 : 1);
-    mixFnvFloat(acc, b.isResampled ? 1 : 0);
-    if (b.sourceLayer) mixFnvStr(acc, b.sourceLayer);
-  }
-  return `${bars.length}:${acc.h1.toString(36)}_${acc.h2.toString(36)}`;
-}
+// Use shared full-history computeBarsSignature from ../perfCache so scanner cache invalidation
+// covers OHLCV, buyVol, sellVol, delta, flags, completeness, provenance, validation errors, and ordering.
+const fingerprintBars = computeBarsSignature;
 
 function fingerprintTrades(trades: NormalizedTrade[]): string {
   if (!trades.length) return '0';

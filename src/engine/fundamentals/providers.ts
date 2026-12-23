@@ -54,6 +54,23 @@ function parseUpstreamFundingTs(val: unknown): number | null {
   return typeof val === 'number' && Number.isFinite(val) && val > 0 ? val : null;
 }
 
+/**
+ * Returns true when an ISO date string (YYYY-MM-DD or full ISO timestamp) precedes the start of
+ * the current UTC day, preventing historical baseline schedule dates from displaying as upcoming.
+ */
+export function isSnapshotDatePast(dateStr: string | undefined | null, nowMs: number = Date.now()): boolean {
+  if (!dateStr || typeof dateStr !== 'string') return false;
+  const trimmed = dateStr.trim();
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(trimmed);
+  const parsed = match
+    ? Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]))
+    : Date.parse(trimmed);
+  if (!Number.isFinite(parsed)) return false;
+  const nowDate = new Date(nowMs);
+  const todayUtcMs = Date.UTC(nowDate.getUTCFullYear(), nowDate.getUTCMonth(), nowDate.getUTCDate());
+  return parsed < todayUtcMs;
+}
+
 export function describeFundingDisplayState(
   record: FundamentalRecord,
   fundingStatus: LiveFundingHealth
