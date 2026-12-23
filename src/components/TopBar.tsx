@@ -105,12 +105,13 @@ export const TopBar: React.FC<TopBarProps> = ({
       <div className="tb-group">
         <div className="brand">
           <svg viewBox="0 0 24 24" fill="none" stroke="#2563EB" strokeWidth="2">
+            <title>MEVO logo</title>
             <path d="M3 17l5-9 4 6 4-8 5 11" strokeLinecap="round" strokeLinejoin="round" />
             <path d="M3 20h18" strokeOpacity="0.45" />
           </svg>
           <span className="brand-word">MEVO</span>
         </div>
-        <button
+        <button type="button"
           onClick={onOpenSymbolSearch}
           title="Search Binance Spot, USD-M, COIN-M or Synthetic Symbols"
           style={{
@@ -130,7 +131,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           <span className="muted">⌄</span>
         </button>
         <div className="divider-v" />
-        <button
+        <button type="button"
           ref={insertBtnRef}
           className={`btn-insert ${insertOpen ? 'active' : ''}`}
           onClick={onToggleInsert}
@@ -138,11 +139,11 @@ export const TopBar: React.FC<TopBarProps> = ({
         >
           + INSERT CHART
         </button>
-        <button onClick={onOpenIndicators} title="Indicator Engineering Library">
+        <button type="button" onClick={onOpenIndicators} title="Indicator Engineering Library">
           Indicators
         </button>
         {onOpenScriptStudio && (
-          <button
+          <button type="button"
             onClick={onOpenScriptStudio}
             title="MEVO Script Studio — Custom Indicator Development Environment"
             style={{
@@ -157,7 +158,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           </button>
         )}
         {onOpenQuantLab && (
-          <button
+          <button type="button"
             onClick={onOpenQuantLab}
             title="MEVO Quant Research Lab — Backtesting, Optimization, Walk-Forward & Monte Carlo"
             style={{
@@ -172,7 +173,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           </button>
         )}
         {onOpenScanner && (
-          <button
+          <button type="button"
             onClick={onOpenScanner}
             title="MEVO Market Scanner, Multi-Market Screener & Intelligence Engine"
             style={{
@@ -187,7 +188,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           </button>
         )}
         {onOpenCalendar && (
-          <button
+          <button type="button"
             onClick={onOpenCalendar}
             title="Institutional Macroeconomic Calendar & Surprise Engine"
             style={{
@@ -202,7 +203,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           </button>
         )}
         {onOpenFundamentals && (
-          <button
+          <button type="button"
             onClick={onOpenFundamentals}
             title="Multi-Asset Fundamental Intelligence & Valuation Terminal"
             style={{
@@ -217,7 +218,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           </button>
         )}
         {onOpenJournal && (
-          <button
+          <button type="button"
             onClick={onOpenJournal}
             title="Trading Journal, Trade Import, Calendar Heatmap & Performance Analytics"
             style={{
@@ -232,7 +233,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           </button>
         )}
         {onOpenIntelligence && (
-          <button
+          <button type="button"
             onClick={onOpenIntelligence}
             title="Institutional Intelligence Hub — Evidence Engine, Regime, AI Chart Builder, Cross-Market & Research Packages"
             style={{
@@ -246,14 +247,14 @@ export const TopBar: React.FC<TopBarProps> = ({
             <span style={{ fontSize: 11, color: 'var(--brass)' }}>◆</span> Intelligence
           </button>
         )}
-        <button
+        <button type="button"
           className={replayActive ? 'active' : ''}
           onClick={onToggleReplay}
           title="Historical Market Replay Engine (Timestamp-Synced, No Look-Ahead)"
         >
           Replay
         </button>
-        <button
+        <button type="button"
           onClick={() => fileRef.current?.click()}
           title="Import Binance 12-col CSV archive (ms or µs) or OHLCV JSON/CSV"
         >
@@ -295,16 +296,16 @@ export const TopBar: React.FC<TopBarProps> = ({
             <option value="disconnected">FEED DISCONNECTED · N/A</option>
           </select>
         </div>
-        <button onClick={onSaveWorkspace} title="Save Current Workspace State">
+        <button type="button" onClick={onSaveWorkspace} title="Save Current Workspace State">
           Save WS
         </button>
         {onOpenWorkspaces && (
-          <button onClick={onOpenWorkspaces} title="Manage Saved Workspaces">
+          <button type="button" onClick={onOpenWorkspaces} title="Manage Saved Workspaces">
             Workspaces
           </button>
         )}
         {onToggleTheme && (
-          <button
+          <button type="button"
             onClick={onToggleTheme}
             title={`Switch UI Theme (Current: ${uiTheme === 'legacy' ? 'Legacy Theme' : 'Modern Theme'})`}
             className="mono"
@@ -319,15 +320,15 @@ export const TopBar: React.FC<TopBarProps> = ({
           </button>
         )}
         {onOpenSettings && (
-          <button onClick={onOpenSettings} title="MEVO Settings & Preferences">
+          <button type="button" onClick={onOpenSettings} title="MEVO Settings & Preferences">
             ⚙
           </button>
         )}
-        <button onClick={onOpenShortcuts} title="Keyboard Shortcuts">
+        <button type="button" onClick={onOpenShortcuts} title="Keyboard Shortcuts">
           ?
         </button>
         {onOpenNotificationCentre && (
-          <button
+          <button type="button"
             className={notificationCentreOpen ? 'active' : ''}
             onClick={onOpenNotificationCentre}
             title="Notification Centre & Alert Delivery Preferences"
@@ -352,13 +353,13 @@ export const TopBar: React.FC<TopBarProps> = ({
             )}
           </button>
         )}
-        <button className={!bottomCollapsed ? 'active' : ''} onClick={onToggleBottom} title="Toggle Bottom Dock">
+        <button type="button" className={!bottomCollapsed ? 'active' : ''} onClick={onToggleBottom} title="Toggle Bottom Dock">
           Dock
         </button>
-        <button className={`btn-insert ${aiOpen ? 'active' : ''}`} onClick={onToggleAi} title="Open MEVO AI Copilot Drawer">
+        <button type="button" className={`btn-insert ${aiOpen ? 'active' : ''}`} onClick={onToggleAi} title="Open MEVO AI Copilot Drawer">
           ✦ MEVO AI
         </button>
-        <button className={!rightCollapsed ? 'active' : ''} onClick={onToggleRight} title="Toggle Right Sidebar">
+        <button type="button" className={!rightCollapsed ? 'active' : ''} onClick={onToggleRight} title="Toggle Right Sidebar">
           Sidebar
         </button>
       </div>

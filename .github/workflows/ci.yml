@@ -25,7 +25,10 @@ jobs:
       - name: Install dependencies (frozen lockfile)
         run: bun install --frozen-lockfile
 
-      - name: TypeScript typecheck & lint
+      - name: TypeScript typecheck
+        run: bun run typecheck
+
+      - name: Lint (Biome TypeScript & React Hooks)
         run: bun run lint
 
       - name: Automated deterministic test suite

@@ -13,7 +13,7 @@
  *   8. Scan History (immutable snapshots & diff comparator w/ mismatch warnings)
  */
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
@@ -236,17 +236,18 @@ export const MarketScannerModal: React.FC<MarketScannerModalProps> = ({
     setHistory(loadScanHistory());
   }, [isOpen]);
 
+  const executeScanRef = useRef<(scanToRun: ScanDefinition) => Promise<void>>(async () => {});
+
   // Periodic auto-refresh if enabled
   useEffect(() => {
     if (!isOpen || autoRefreshSec <= 0) return;
     const id = window.setInterval(() => {
       if (!marketScannerEngine.isRunning()) {
-        void executeScan(activeScan);
+        void executeScanRef.current(activeScan);
       }
     }, autoRefreshSec * 1000);
     return () => window.clearInterval(id);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isOpen, autoRefreshSec, activeScan, activeMarket]);
+  }, [isOpen, autoRefreshSec, activeScan]);
 
   const applyStorageFeedback = (res: { ok: boolean; warning?: string; error?: string }) => {
     if (res.error) {
@@ -368,6 +369,7 @@ export const MarketScannerModal: React.FC<MarketScannerModalProps> = ({
       onToast(err instanceof Error ? err.message : 'Scan failed');
     }
   };
+  executeScanRef.current = executeScan;
 
   const breadth = useMemo(
     () =>
@@ -1157,8 +1159,9 @@ export const MarketScannerModal: React.FC<MarketScannerModalProps> = ({
 
                 {activeScan.universeMode === 'custom_symbols' && (
                   <div>
-                    <label className="block text-[10px] font-mono uppercase text-slate-400 mb-1">Custom Symbols (comma-separated)</label>
+                    <label htmlFor="scanner-custom-symbols" className="block text-[10px] font-mono uppercase text-slate-400 mb-1">Custom Symbols (comma-separated)</label>
                     <input
+                      id="scanner-custom-symbols"
                       className="w-full rounded border border-[#1E293B] bg-[#060911] px-2 py-1 text-xs font-mono text-slate-200 uppercase"
                       value={activeScan.customSymbols.join(', ')}
                       onChange={(e) =>
@@ -1552,8 +1555,8 @@ export const MarketScannerModal: React.FC<MarketScannerModalProps> = ({
 
               {breadth.warnings.length > 0 && (
                 <div className="rounded border border-amber-500/40 bg-amber-950/25 px-3 py-2 text-[11px] text-amber-200 space-y-0.5">
-                  {breadth.warnings.map((w, i) => (
-                    <div key={i} className="flex items-center gap-1.5">
+                  {breadth.warnings.map((w) => (
+                    <div key={w} className="flex items-center gap-1.5">
                       <AlertTriangle className="h-3.5 w-3.5 shrink-0" /> {w}
                     </div>
                   ))}
@@ -1696,8 +1699,8 @@ export const MarketScannerModal: React.FC<MarketScannerModalProps> = ({
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-[#1E293B]/50">
-                      {correlationReport.pairs.slice(0, 28).map((c, i) => (
-                        <tr key={i}>
+                      {correlationReport.pairs.slice(0, 28).map((c) => (
+                        <tr key={`${c.a}_${c.b}`}>
                           <td className="py-1 pr-2 text-slate-200">{c.a} × {c.b}</td>
                           <td className={`py-1 pr-2 text-right font-semibold ${c.correlation == null ? 'text-slate-500' : Math.abs(c.correlation) >= 0.7 ? 'text-amber-300' : 'text-[#2EC4B6]'}`}>
                             {c.correlation != null ? c.correlation.toFixed(3) : 'N/A'}

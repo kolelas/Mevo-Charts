@@ -1,7 +1,7 @@
 // src/engine/calendar/manager.ts
 // MEVO CHARTS — Institutional Economic Calendar Engine Manager
 
-import { CalendarEvent, CalendarFeedHealth, CalendarFilterOptions, TimeRangeOption } from './types';
+import { CalendarEvent, CalendarFeedHealth, CalendarFilterOptions } from './types';
 import {
   CalendarDataProvider,
   FairEconomyProvider,

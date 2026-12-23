@@ -9,26 +9,19 @@ import {
   DEFAULT_CALENDAR_FILTERS,
   TimeRangeOption,
   EventImpact,
-  EventCategory,
   calendarEngineManager,
   calendarAlertEngine
 } from '../../engine/calendar';
 import { EventDetailModal } from './EventDetailModal';
 import {
   Calendar,
-  Clock,
-  Filter,
   Search,
   Bell,
-  BellOff,
   RefreshCw,
   Download,
   AlertCircle,
   ExternalLink,
-  SlidersHorizontal,
-  ChevronDown,
   Layers,
-  CheckCircle2,
   TrendingUp
 } from 'lucide-react';
 
@@ -120,6 +113,7 @@ export const CalendarWorkspace: React.FC<CalendarWorkspaceProps> = ({
 
   // Filtered dataset
   const filteredEvents = useMemo(() => {
+    void events.length;
     const effectiveFilters: CalendarFilterOptions = {
       ...filters,
       symbolFilter: filterSymbolOnly ? activeSymbol : undefined,
@@ -181,7 +175,7 @@ export const CalendarWorkspace: React.FC<CalendarWorkspaceProps> = ({
           {/* Time range selector */}
           <div className="flex items-center bg-[#10111B] p-0.5 rounded border border-white/[0.07] text-xs">
             {(['today', 'tomorrow', 'this_week', 'next_week'] as TimeRangeOption[]).map(tr => (
-              <button
+              <button type="button"
                 key={tr}
                 onClick={() => handleTimeRangeChange(tr)}
                 className={`px-2.5 py-1 rounded-sm font-medium transition-all ${
@@ -197,7 +191,7 @@ export const CalendarWorkspace: React.FC<CalendarWorkspaceProps> = ({
 
           {/* Impact filters */}
           <div className="flex items-center gap-1">
-            <button
+            <button type="button"
               onClick={() => toggleImpact('high')}
               className={`px-2 py-0.5 rounded text-xs font-semibold uppercase tracking-wider border transition-all ${
                 filters.impacts.includes('high')
@@ -207,7 +201,7 @@ export const CalendarWorkspace: React.FC<CalendarWorkspaceProps> = ({
             >
               High
             </button>
-            <button
+            <button type="button"
               onClick={() => toggleImpact('medium')}
               className={`px-2 py-0.5 rounded text-xs font-semibold uppercase tracking-wider border transition-all ${
                 filters.impacts.includes('medium')
@@ -217,7 +211,7 @@ export const CalendarWorkspace: React.FC<CalendarWorkspaceProps> = ({
             >
               Med
             </button>
-            <button
+            <button type="button"
               onClick={() => toggleImpact('low')}
               className={`px-2 py-0.5 rounded text-xs font-semibold uppercase tracking-wider border transition-all ${
                 filters.impacts.includes('low')
@@ -245,7 +239,7 @@ export const CalendarWorkspace: React.FC<CalendarWorkspaceProps> = ({
         {/* Right: Quick toggles & actions */}
         <div className="flex items-center gap-2">
           {/* Active symbol toggle */}
-          <button
+          <button type="button"
             onClick={() => setFilterSymbolOnly(p => !p)}
             className={`px-2.5 py-1 text-xs rounded border flex items-center gap-1.5 transition-all ${
               filterSymbolOnly
@@ -258,7 +252,7 @@ export const CalendarWorkspace: React.FC<CalendarWorkspaceProps> = ({
           </button>
 
           {/* Surprise toggle */}
-          <button
+          <button type="button"
             onClick={() => setOnlySurprise(p => !p)}
             className={`px-2.5 py-1 text-xs rounded border flex items-center gap-1.5 transition-all ${
               onlySurprise
@@ -271,7 +265,7 @@ export const CalendarWorkspace: React.FC<CalendarWorkspaceProps> = ({
           </button>
 
           {/* Refresh button */}
-          <button
+          <button type="button"
             onClick={handleRefresh}
             disabled={isLoading}
             className="p-1.5 rounded bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] text-white/70 hover:text-white transition-all disabled:opacity-50"
@@ -281,7 +275,7 @@ export const CalendarWorkspace: React.FC<CalendarWorkspaceProps> = ({
           </button>
 
           {/* Export CSV */}
-          <button
+          <button type="button"
             onClick={handleExportCsv}
             className="p-1.5 rounded bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] text-white/70 hover:text-white transition-all"
             title="Export view to CSV"
@@ -297,7 +291,7 @@ export const CalendarWorkspace: React.FC<CalendarWorkspaceProps> = ({
         {CURRENCIES.map(curr => {
           const isSelected = filters.currencies.includes(curr);
           return (
-            <button
+            <button type="button"
               key={curr}
               onClick={() => toggleCurrency(curr)}
               className={`px-2 py-0.5 text-[11px] font-mono rounded shrink-0 transition-all ${
@@ -422,9 +416,6 @@ export const CalendarWorkspace: React.FC<CalendarWorkspaceProps> = ({
                   day: 'numeric'
                 });
 
-                const nowMs = Date.now();
-                const isPast = event.timestampMs < nowMs;
-
                 return (
                   <tr
                     key={event.id}
@@ -536,8 +527,9 @@ export const CalendarWorkspace: React.FC<CalendarWorkspaceProps> = ({
 
                     {/* Actions */}
                     <td className="py-2 px-3 text-right">
-                      <div className="flex items-center justify-end gap-1" onClick={e => e.stopPropagation()}>
-                        <button
+                      {/* biome-ignore lint/a11y/noStaticElementInteractions: isolates action button clicks from table row navigation */}
+                      <div role="presentation" className="flex items-center justify-end gap-1" onClick={e => e.stopPropagation()}>
+                        <button type="button"
                           onClick={() => {
                             if (hasSetAlert) {
                               calendarAlertEngine.removeAlertByEventId(event.id);
@@ -569,7 +561,7 @@ export const CalendarWorkspace: React.FC<CalendarWorkspaceProps> = ({
                           <Bell className="w-3.5 h-3.5" />
                         </button>
 
-                        <button
+                        <button type="button"
                           onClick={() => setSelectedEvent(event)}
                           className="p-1 rounded text-white/30 hover:text-white hover:bg-white/10 transition-colors"
                           title="Inspect release detail"

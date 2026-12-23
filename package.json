@@ -5,11 +5,13 @@
   "type": "module",
   "scripts": {
     "dev": "tsx server.ts",
-    "build": "vite build",
+    "build": "NODE_ENV=production vite build",
     "start": "node server.ts",
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
-    "lint": "tsc --noEmit",
+    "typecheck": "tsc --noEmit",
+    "lint": "biome lint .",
+    "bench:cache": "tsx benchmarks/indicatorCache.bench.ts",
     "test": "tsx --test tests/binancePipeline.test.ts tests/timeframesAndIndicators.test.ts tests/quantAndAntiRepaint.test.ts tests/benchmarksAndModules.test.ts tests/serverSecurityAndAi.test.ts tests/quantCorrectness.test.ts tests/batch1Architecture.test.ts tests/releaseReadiness.test.ts tests/consolidationFixes.test.ts tests/finalAudit.test.ts"
   },
   "dependencies": {
@@ -32,6 +34,8 @@
     "vite": "^8.3.0"
   },
   "devDependencies": {
+    "@biomejs/biome": "^2.6.12",
+    "@types/express": "^4.17.21",
     "@types/node": "^22.14.0",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
@@ -39,7 +43,6 @@
     "esbuild": "^0.25.0",
     "tailwindcss": "^4.3.3",
     "tsx": "^4.21.0",
-    "typescript": "^7.0.2",
-    "@types/express": "^4.17.21"
+    "typescript": "^7.0.2"
   }
 }

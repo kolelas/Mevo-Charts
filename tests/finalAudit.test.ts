@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import { describe, it } from 'node:test';
+import { computeBarsSignature, IndicatorCache } from '../src/engine/perfCache';
 import { MarketScannerEngine } from '../src/engine/scanner/scannerEngine';
 import { DEFAULT_RANKING_WEIGHTS } from '../src/engine/scanner/templates';
 import type { ScanDefinition } from '../src/engine/scanner/types';
@@ -407,5 +410,142 @@ describe('Final engineering audit regression tests', () => {
       stepRes.diagnostics.some((d) => d.message.includes(String(MAX_STEPS))),
       `Expected MAX_STEPS error, got: ${stepRes.diagnostics.map((d) => d.message).join(' | ')}`
     );
+  });
+
+  it('IndicatorCache & computeBarsSignature invalidate on every historical candle/order-flow field and isolate multi-chart LRU state', () => {
+    const baseBars = makeBars(40, 1_700_000_000_000, 60_000);
+    const sig1 = computeBarsSignature(baseBars);
+    const sig2 = computeBarsSignature(baseBars.map((b) => ({ ...b, rawOpenTime: '2026-01-01T00:00:00Z' })));
+    assert.equal(sig1, sig2, 'Presentation-only rawOpenTime must not alter bars signature');
+
+    const cache = new IndicatorCache(4);
+    const hit1 = cache.getOrCompute('chart_a', 'ema:20', sig1, () => [1, 2, 3]);
+    assert.equal(hit1.hit, false);
+    const hit2 = cache.getOrCompute('chart_a', 'ema:20', sig1, () => [9, 9, 9]);
+    assert.equal(hit2.hit, true);
+    assert.deepEqual(hit2.value, [1, 2, 3]);
+
+    // Mutate single arbitrary historical candle across every OHLCV + order-flow + provenance field
+    const fieldMutations: Array<{ label: string; mutate: (b: Bar) => Bar }> = [
+      { label: 't', mutate: (b) => ({ ...b, t: b.t + 1 }) },
+      { label: 'o', mutate: (b) => ({ ...b, o: b.o + 0.01 }) },
+      { label: 'h', mutate: (b) => ({ ...b, h: b.h + 0.01 }) },
+      { label: 'l', mutate: (b) => ({ ...b, l: b.l - 0.01 }) },
+      { label: 'c', mutate: (b) => ({ ...b, c: b.c + 0.01 }) },
+      { label: 'v', mutate: (b) => ({ ...b, v: b.v + 1 }) },
+      { label: 'buyVol', mutate: (b) => ({ ...b, buyVol: b.buyVol + 1 }) },
+      { label: 'sellVol', mutate: (b) => ({ ...b, sellVol: b.sellVol + 1 }) },
+      { label: 'delta', mutate: (b) => ({ ...b, delta: b.delta + 1 }) },
+      { label: 'isClosed', mutate: (b) => ({ ...b, isClosed: false }) },
+      { label: 'isResampled', mutate: (b) => ({ ...b, isResampled: true }) },
+      { label: 'isIncomplete', mutate: (b) => ({ ...b, isIncomplete: true }) },
+      { label: 'hasMissingBaseBars', mutate: (b) => ({ ...b, hasMissingBaseBars: true }) },
+      { label: 'missingBaseBarCount', mutate: (b) => ({ ...b, missingBaseBarCount: 3 }) },
+      { label: 'hasVerifiedTakerDelta', mutate: (b) => ({ ...b, hasVerifiedTakerDelta: true }) },
+      { label: 'volumeClass', mutate: (b) => ({ ...b, volumeClass: 'ACTUAL_EXCHANGE_CONTRACT' }) },
+      { label: 'deltaProvenance', mutate: (b) => ({ ...b, deltaProvenance: 'EXCHANGE_TAKER_BASE' }) },
+      { label: 'sourceLayer', mutate: (b) => ({ ...b, sourceLayer: 'rest' }) },
+      { label: 'volumeValidationError', mutate: (b) => ({ ...b, volumeValidationError: 'taker_mismatch' }) },
+    ];
+
+    for (const { label, mutate } of fieldMutations) {
+      const mutated = baseBars.map((b, idx) => (idx === 17 ? mutate(b) : b));
+      const nextSig = computeBarsSignature(mutated);
+      assert.notEqual(nextSig, sig1, `Mutating historical bar field "${label}" must invalidate signature`);
+      const recomputed = cache.getOrCompute('chart_a', 'ema:20', nextSig, () => [42]);
+      assert.equal(recomputed.hit, false, `Cache must miss when "${label}" changes`);
+    }
+
+    // Multi-chart isolation: clearing chart_a must preserve chart_b
+    const multiCache = new IndicatorCache(6);
+    multiCache.getOrCompute('chart_a', 's1', sig1, () => 'A1');
+    multiCache.getOrCompute('chart_b', 's1', sig1, () => 'B1');
+    multiCache.clearChartCache('chart_a');
+    assert.equal(multiCache.getOrCompute('chart_a', 's1', sig1, () => 'A2').hit, false);
+    const chartB = multiCache.getOrCompute('chart_b', 's1', sig1, () => 'B2');
+    assert.equal(chartB.hit, true);
+    assert.equal(chartB.value, 'B1');
+
+    // LRU cap bounded at maxEntries
+    for (let i = 0; i < 12; i++) {
+      multiCache.getOrCompute(`c_${i % 3}`, `ind_${i}`, sig1, () => i);
+    }
+    assert.ok(multiCache.getStats().entries <= 6);
+  });
+
+  it('Bundle splitting preserves eager core chart workspace and lazy-loads secondary modals & workspaces', () => {
+    const root = process.cwd();
+    const appSrc = fs.readFileSync(path.join(root, 'src/App.tsx'), 'utf8');
+    const bottomDockSrc = fs.readFileSync(path.join(root, 'src/components/BottomDock.tsx'), 'utf8');
+    const viteSrc = fs.readFileSync(path.join(root, 'vite.config.ts'), 'utf8');
+
+    // Core workspace remains eagerly imported
+    for (const eagerImport of [
+      "import { ChartGrid } from './components/ChartGrid';",
+      "import { TopBar } from './components/TopBar';",
+      "import { SubBar } from './components/SubBar';",
+      "import { LeftRail } from './components/LeftRail';",
+      "import { RightDock } from './components/RightDock';",
+      "import { BottomDock } from './components/BottomDock';",
+    ]) {
+      assert.ok(appSrc.includes(eagerImport), `Core workspace import must remain eager: ${eagerImport}`);
+    }
+
+    // Heavy secondary modals & drawers must use React.lazy + LazyModuleBoundary
+    for (const lazyComp of [
+      'QuantLabModal',
+      'MarketScannerModal',
+      'ScriptStudioModal',
+      'IndicatorModal',
+      'JournalWorkspaceModal',
+      'IntelligenceHubModal',
+      'ReplaySessionsModal',
+      'FundamentalModal',
+      'EventDetailModal',
+      'MevoAiDrawer',
+      'SettingsModal',
+      'SymbolSelectorModal',
+      'ReplayControlBar',
+    ]) {
+      assert.match(
+        appSrc,
+        new RegExp(`const\\s+${lazyComp}\\s*=\\s*lazy\\(`),
+        `Expected ${lazyComp} to be lazy-loaded in src/App.tsx`
+      );
+    }
+    assert.ok(appSrc.includes('<LazyModuleBoundary'));
+    assert.ok(appSrc.includes('<FundamentalModal'));
+    assert.ok(appSrc.includes('<EventDetailModal'));
+
+    assert.match(bottomDockSrc, /const\s+AlertWorkspace\s*=\s*lazy\(/);
+    assert.match(bottomDockSrc, /const\s+CalendarWorkspace\s*=\s*lazy\(/);
+    assert.ok(bottomDockSrc.includes('<LazyModuleBoundary'));
+
+    assert.ok(viteSrc.includes("name: 'react-vendor'"));
+    assert.ok(viteSrc.includes('copy-unbundled-src-assets'));
+  });
+
+  it('CI workflow separates typecheck, lint, test, and build cleanly without hardcoded server secrets', () => {
+    const root = process.cwd();
+    const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')) as {
+      scripts: Record<string, string>;
+    };
+    const ci = fs.readFileSync(path.join(root, '.github/workflows/ci.yml'), 'utf8');
+    const serverSrc = fs.readFileSync(path.join(root, 'server.ts'), 'utf8');
+
+    assert.equal(pkg.scripts.typecheck, 'tsc --noEmit');
+    assert.ok(pkg.scripts.lint.includes('biome lint'));
+    assert.notEqual(pkg.scripts.lint, pkg.scripts.typecheck);
+    assert.ok(pkg.scripts.build.includes('NODE_ENV=production vite build'));
+    assert.ok(pkg.scripts['bench:cache']?.includes('benchmarks/indicatorCache.bench.ts'));
+
+    assert.ok(ci.includes('bun run typecheck'));
+    assert.ok(ci.includes('bun run lint'));
+    assert.ok(ci.includes('bun run test'));
+    assert.ok(ci.includes('bun run build'));
+
+    assert.ok(serverSrc.includes('process.env.GEMINI_API_KEY'));
+    assert.doesNotMatch(serverSrc, /AIza[0-9A-Za-z\-_]{20,}/);
+    assert.ok(serverSrc.includes("limit: '512kb'"));
   });
 });

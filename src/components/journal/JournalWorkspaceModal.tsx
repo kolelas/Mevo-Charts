@@ -164,7 +164,7 @@ export const JournalWorkspaceModal: React.FC<JournalWorkspaceModalProps> = ({
 
   const replaySessionNameMap = useMemo(() => {
     const m = new Map<string, string>();
-    replaySessions.forEach((s) => m.set(s.id, `${s.name} (${s.symbol} ${s.timeframe})`));
+    for (const s of replaySessions) m.set(s.id, `${s.name} (${s.symbol} ${s.timeframe})`);
     return m;
   }, [replaySessions]);
 
@@ -173,7 +173,11 @@ export const JournalWorkspaceModal: React.FC<JournalWorkspaceModalProps> = ({
     [compareDim, filteredTrades, replaySessionNameMap]
   );
 
-  const storageInfo = useMemo(() => (open ? estimateJournalStorageBytes() : { totalBytes: 0, tradesBytes: 0, notesBytes: 0 }), [open, trades.length, notes.length]);
+  const storageInfo = useMemo(() => {
+    void trades.length;
+    void notes.length;
+    return open ? estimateJournalStorageBytes() : { totalBytes: 0, tradesBytes: 0, notesBytes: 0 };
+  }, [open, trades.length, notes.length]);
 
   const totalPages = Math.max(1, Math.ceil(filteredTrades.length / PAGE_SIZE));
   const safePage = Math.min(page, totalPages - 1);
@@ -355,7 +359,9 @@ export const JournalWorkspaceModal: React.FC<JournalWorkspaceModalProps> = ({
   if (!open) return null;
 
   return (
+    /* biome-ignore lint/a11y/noStaticElementInteractions: modal backdrop dismisses dialog when clicking outside panel */
     <div
+      role="presentation"
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-3"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
@@ -836,16 +842,17 @@ export const JournalWorkspaceModal: React.FC<JournalWorkspaceModalProps> = ({
                       </div>
                       <div className="divide-y divide-white/[0.05]">
                         {dayTrades.map((t) => (
-                          <div
+                          <button
                             key={t.id}
+                            type="button"
                             onClick={() => setEditingTrade(t)}
-                            className="py-1.5 flex items-center justify-between hover:bg-white/[0.03] cursor-pointer text-[10.5px]"
+                            className="w-full py-1.5 px-0 border-0 flex items-center justify-between hover:bg-white/[0.03] cursor-pointer text-[10.5px]"
                           >
                             <span className="mono">{t.symbol} · {t.direction.toUpperCase()} · {CLASSIFICATION_LABELS[t.classification]}</span>
                             <span className={`mono font-semibold ${t.realizedPnl >= 0 ? 'text-emerald-300' : 'text-rose-300'}`}>
                               {t.realizedPnl >= 0 ? '+' : ''}${t.realizedPnl.toFixed(2)}
                             </span>
-                          </div>
+                          </button>
                         ))}
                       </div>
                     </div>
@@ -897,6 +904,7 @@ export const JournalWorkspaceModal: React.FC<JournalWorkspaceModalProps> = ({
                       </span>
                     </div>
                     <svg viewBox={`0 0 ${equitySvg.width} ${equitySvg.height}`} className="w-full h-36">
+                      <title>Cumulative Realized PnL curve</title>
                       <line x1={12} y1={equitySvg.zeroY} x2={equitySvg.width - 12} y2={equitySvg.zeroY} stroke="rgba(255,255,255,0.12)" strokeDasharray="3 3" />
                       <path
                         d={equitySvg.lineD}
@@ -912,6 +920,7 @@ export const JournalWorkspaceModal: React.FC<JournalWorkspaceModalProps> = ({
                       <span className="mono text-rose-300">Max ${equitySvg.minDd.toFixed(2)}</span>
                     </div>
                     <svg viewBox={`0 0 ${equitySvg.width} 60`} className="w-full h-24">
+                      <title>Journal drawdown curve</title>
                       <line x1={12} y1={6} x2={equitySvg.width - 12} y2={6} stroke="rgba(255,255,255,0.12)" />
                       <path d={equitySvg.ddD} fill="none" stroke="#FB7185" strokeWidth={1.8} />
                     </svg>
@@ -1172,8 +1181,8 @@ export const JournalWorkspaceModal: React.FC<JournalWorkspaceModalProps> = ({
 
               <div className="border-t border-white/[0.08] pt-3 space-y-1 text-[10px] text-slate-400">
                 <div className="font-semibold text-slate-300 uppercase">Limitations &amp; Integrity Notes</div>
-                {comparisonReport.limitations.map((lim, i) => (
-                  <div key={i}>• {lim}</div>
+                {comparisonReport.limitations.map((lim) => (
+                  <div key={lim}>• {lim}</div>
                 ))}
               </div>
             </div>

@@ -107,7 +107,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   };
 
   return (
+    /* biome-ignore lint/a11y/noStaticElementInteractions: modal backdrop dismisses dialog when clicking outside panel */
     <div
+      role="presentation"
       className="modal-bg"
       onClick={(e) => {
         if (e.target === e.currentTarget) {
@@ -124,7 +126,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               Precedence: Global → Workspace → Chart
             </span>
           </div>
-          <button
+          <button type="button"
             onClick={() => {
               setConfirmResetAll(false);
               onClose();
@@ -160,7 +162,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             }}
           >
             {CATEGORIES.map((c) => (
-              <button
+              <button type="button"
                 key={c.id}
                 className={`ind-nav-btn ${cat === c.id ? 'active' : ''}`}
                 style={{ flexDirection: 'column', alignItems: 'flex-start', gap: 2, padding: '7px 9px' }}
@@ -629,7 +631,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         ['drawings', 'Drawings'],
                       ] as const
                     ).map(([k, lbl]) => (
-                      <button
+                      <button type="button"
                         key={k}
                         className={`sync-pill ${settings.behaviour.defaultSync[k] ? 'on' : ''}`}
                         onClick={() => toggleDefaultSync(k)}
@@ -856,14 +858,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           }}
         >
           <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-            <button
+            <button type="button"
               style={{ border: '1px solid var(--border)' }}
               onClick={() => onUpdateSettings(resetSettingsCategory(settings, cat))}
             >
               Reset {CATEGORIES.find((c) => c.id === cat)?.label}
             </button>
             {!confirmResetAll ? (
-              <button
+              <button type="button"
                 style={{ border: '1px solid rgba(224,90,90,0.35)', color: 'var(--bear)' }}
                 onClick={() => setConfirmResetAll(true)}
               >
@@ -872,7 +874,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             ) : (
               <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
                 <span style={{ fontSize: 10, color: 'var(--bear)' }}>Reset all settings?</span>
-                <button
+                <button type="button"
                   style={{ border: '1px solid var(--bear)', color: 'var(--bear)' }}
                   onClick={() => {
                     onUpdateSettings(resetAllSettings());
@@ -881,11 +883,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 >
                   Confirm
                 </button>
-                <button onClick={() => setConfirmResetAll(false)}>Cancel</button>
+                <button type="button" onClick={() => setConfirmResetAll(false)}>Cancel</button>
               </div>
             )}
           </div>
-          <button
+          <button type="button"
             className="btn-insert"
             onClick={() => {
               setConfirmResetAll(false);

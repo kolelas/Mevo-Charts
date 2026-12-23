@@ -121,7 +121,7 @@ export const IndicatorModal: React.FC<IndicatorModalProps> = ({
       drawIndPreview(previewCanvasRef.current, effectiveSelectedId);
     });
     return () => cancelAnimationFrame(raf);
-  }, [open, effectiveSelectedId, nav, search]);
+  }, [open, effectiveSelectedId]);
 
   if (!open) return null;
 
@@ -192,18 +192,27 @@ export const IndicatorModal: React.FC<IndicatorModalProps> = ({
     const d = IND_DESC[m.id];
     const isFav = favs.includes(m.id);
     return (
+      // biome-ignore lint/a11y/useSemanticElements: card contains nested favorite button so outer container cannot be a native button
       <div
         key={m.id}
+        role="button"
+        tabIndex={0}
         className={`ind-vcard ${m.id === effectiveSelectedId ? 'selected' : ''}`}
         onClick={(e) => {
           if ((e.target as HTMLElement).closest('.ind-fav-btn')) return;
           setSelectedId(m.id);
         }}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            setSelectedId(m.id);
+          }
+        }}
         onDoubleClick={() => onAddIndicator(m.id, false)}
       >
         <div className="ind-thumb-wrap">
           <ThumbCanvas id={m.id} />
-          <button
+          <button type="button"
             className={`ind-fav-btn ${isFav ? 'fav' : ''}`}
             onClick={(e) => {
               e.stopPropagation();
@@ -231,8 +240,10 @@ export const IndicatorModal: React.FC<IndicatorModalProps> = ({
   const rotated = rest.slice(shuffleSeed % rest.length).concat(rest.slice(0, shuffleSeed % rest.length));
 
   return (
+    /* biome-ignore lint/a11y/noStaticElementInteractions: modal backdrop dismisses dialog when clicking outside content */
     <div
       className={`modal-bg open ${aiOpen ? 'ind-modal-with-ai' : ''}`}
+      role="presentation"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -243,6 +254,7 @@ export const IndicatorModal: React.FC<IndicatorModalProps> = ({
           <div className="ind-tray-title">Indicators</div>
           <div className="ind-tray-search">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#6E7A8A" strokeWidth="2">
+              <title>Search indicators</title>
               <circle cx="11" cy="11" r="7" />
               <path d="M21 21l-4.3-4.3" />
             </svg>
@@ -254,7 +266,7 @@ export const IndicatorModal: React.FC<IndicatorModalProps> = ({
               autoComplete="off"
             />
           </div>
-          <button onClick={onClose} style={{ fontSize: 16, padding: '4px 8px' }}>
+          <button type="button" onClick={onClose} style={{ fontSize: 16, padding: '4px 8px' }}>
             ✕
           </button>
         </div>
@@ -265,7 +277,7 @@ export const IndicatorModal: React.FC<IndicatorModalProps> = ({
               <React.Fragment key={g.title}>
                 <div className="ind-nav-sec">{g.title}</div>
                 {g.items.map((it) => (
-                  <button
+                  <button type="button"
                     key={it.id}
                     className={`ind-nav-btn ${nav === it.id ? 'active' : ''}`}
                     onClick={() => setNav(it.id)}
@@ -351,7 +363,7 @@ export const IndicatorModal: React.FC<IndicatorModalProps> = ({
                           </div>
                           <div style={{ display: 'flex', gap: 6 }}>
                             {isCustom && onOpenScriptStudio && (
-                              <button
+                              <button type="button"
                                 style={{ color: '#2EC4B6', borderColor: 'rgba(46,196,182,0.4)' }}
                                 onClick={() => {
                                   onClose();
@@ -362,7 +374,7 @@ export const IndicatorModal: React.FC<IndicatorModalProps> = ({
                                 Edit
                               </button>
                             )}
-                            <button
+                            <button type="button"
                               className={ind.visible ? 'active' : ''}
                               onClick={() => {
                                 const next = chart.indicators.map((x, idx) =>
@@ -373,7 +385,7 @@ export const IndicatorModal: React.FC<IndicatorModalProps> = ({
                             >
                               {ind.visible ? 'Shown' : 'Hidden'}
                             </button>
-                            <button
+                            <button type="button"
                               style={{ color: 'var(--bear)', borderColor: 'rgba(224,90,90,.3)' }}
                               onClick={() => onUpdateIndicators(chart.indicators.filter((_, idx) => idx !== i))}
                             >
@@ -396,27 +408,42 @@ export const IndicatorModal: React.FC<IndicatorModalProps> = ({
                   <span>Indicator Templates</span>
                 </div>
                 <div className="ind-cards">
-                  <div className="ind-vcard" onClick={() => onApplyTemplate('trend')}>
+                  <button
+                    type="button"
+                    className="ind-vcard"
+                    style={{ textAlign: 'left', padding: 0, whiteSpace: 'normal', alignItems: 'stretch' }}
+                    onClick={() => onApplyTemplate('trend')}
+                  >
                     <div className="ind-vcard-meta">
                       <div className="ind-vcard-badge">Template</div>
                       <div className="ind-vcard-title">Trend Following Desk</div>
                       <div className="ind-vcard-sub">EMA 20 · SMA 50 · MACD</div>
                     </div>
-                  </div>
-                  <div className="ind-vcard" onClick={() => onApplyTemplate('vol')}>
+                  </button>
+                  <button
+                    type="button"
+                    className="ind-vcard"
+                    style={{ textAlign: 'left', padding: 0, whiteSpace: 'normal', alignItems: 'stretch' }}
+                    onClick={() => onApplyTemplate('vol')}
+                  >
                     <div className="ind-vcard-meta">
                       <div className="ind-vcard-badge">Template</div>
                       <div className="ind-vcard-title">Volatility &amp; VWAP</div>
                       <div className="ind-vcard-sub">BB(20) · VWAP · ATR(14)</div>
                     </div>
-                  </div>
-                  <div className="ind-vcard" onClick={() => onApplyTemplate('flow')}>
+                  </button>
+                  <button
+                    type="button"
+                    className="ind-vcard"
+                    style={{ textAlign: 'left', padding: 0, whiteSpace: 'normal', alignItems: 'stretch' }}
+                    onClick={() => onApplyTemplate('flow')}
+                  >
                     <div className="ind-vcard-meta">
                       <div className="ind-vcard-badge">Template</div>
                       <div className="ind-vcard-title">Order Flow Momentum</div>
                       <div className="ind-vcard-sub">VWAP · OBV · MFI(14)</div>
                     </div>
-                  </div>
+                  </button>
                 </div>
               </>
             ) : nav === 'scripts' || nav === 'bring' ? (
@@ -457,7 +484,7 @@ export const IndicatorModal: React.FC<IndicatorModalProps> = ({
                       Develop, compile, debug, and test custom technical indicators using MEVO Script v1.0 with CodeMirror, live preview, and AI assistant.
                     </p>
                   </div>
-                  <button
+                  <button type="button"
                     onClick={() => {
                       onClose();
                       onOpenScriptStudio?.();
@@ -513,7 +540,7 @@ export const IndicatorModal: React.FC<IndicatorModalProps> = ({
                         </div>
                       </div>
                       <div style={{ display: 'flex', gap: 6 }}>
-                        <button
+                        <button type="button"
                           className="active"
                           onClick={() => {
                             if (onAddCustomIndicatorConfig) {
@@ -540,7 +567,7 @@ export const IndicatorModal: React.FC<IndicatorModalProps> = ({
                         >
                           Add to Chart
                         </button>
-                        <button
+                        <button type="button"
                           onClick={() => {
                             onClose();
                             onOpenScriptStudio?.(s.id);
@@ -591,7 +618,7 @@ export const IndicatorModal: React.FC<IndicatorModalProps> = ({
                     style={{ fontFamily: 'var(--font-mono)', fontSize: 10.5 }}
                   />
                   <div style={{ display: 'flex', gap: 6 }}>
-                    <button
+                    <button type="button"
                       className="ind-add-primary"
                       style={{ width: 'auto', padding: '5px 14px' }}
                       onClick={() => {
@@ -616,7 +643,7 @@ export const IndicatorModal: React.FC<IndicatorModalProps> = ({
                   {customScripts.length ? (
                     customScripts.map((s, i) => (
                       <div
-                        key={i}
+                        key={`${s.name}_${s.base}_${s.period}_${s.color}`}
                         style={{
                           display: 'flex',
                           alignItems: 'center',
@@ -634,10 +661,10 @@ export const IndicatorModal: React.FC<IndicatorModalProps> = ({
                           </span>
                         </div>
                         <div style={{ display: 'flex', gap: 5 }}>
-                          <button className="active" onClick={() => onAddCustomScript(s.base, s.period, s.name)}>
+                          <button type="button" className="active" onClick={() => onAddCustomScript(s.base, s.period, s.name)}>
                             Add
                           </button>
-                          <button
+                          <button type="button"
                             style={{ color: 'var(--bear)' }}
                             onClick={() => {
                               const next = customScripts.filter((_, idx) => idx !== i);
@@ -665,12 +692,12 @@ export const IndicatorModal: React.FC<IndicatorModalProps> = ({
               <>
                 <div className="ind-sec-hdr">
                   <span>New &amp; Featured</span>
-                  <button onClick={() => setNav('all')}>See all</button>
+                  <button type="button" onClick={() => setNav('all')}>See all</button>
                 </div>
                 <div className="ind-cards">{topCards.map(renderCard)}</div>
                 <div className="ind-sec-hdr">
                   <span>More to explore</span>
-                  <button onClick={() => setShuffleSeed((s) => s + 3)}>⇄ Shuffle</button>
+                  <button type="button" onClick={() => setShuffleSeed((s) => s + 3)}>⇄ Shuffle</button>
                 </div>
                 <div className="ind-cards">{rotated.slice(0, 9).map(renderCard)}</div>
               </>
@@ -757,14 +784,14 @@ export const IndicatorModal: React.FC<IndicatorModalProps> = ({
               )}
             </div>
             <div className="ind-preview-actions">
-              <button className="ind-add-primary" onClick={() => onAddIndicator(sel.id, false)}>
+              <button type="button" className="ind-add-primary" onClick={() => onAddIndicator(sel.id, false)}>
                 Add to chart &nbsp;↵
               </button>
               <div className="ind-preview-row">
-                <button className={selFav ? 'active' : ''} onClick={() => toggleFav(sel.id)}>
+                <button type="button" className={selFav ? 'active' : ''} onClick={() => toggleFav(sel.id)}>
                   {selFav ? '★ Favorited' : '☆ Favorite'}
                 </button>
-                <button onClick={() => onAskAi(sel.full)}>Ask AI</button>
+                <button type="button" onClick={() => onAskAi(sel.full)}>Ask AI</button>
               </div>
             </div>
           </aside>

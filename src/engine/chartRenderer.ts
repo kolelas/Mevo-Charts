@@ -48,7 +48,6 @@ import {
   calcWMA,
 } from './indicators';
 import { fmtPx, MarketDataAdapter, seriesKeyOf } from './marketData';
-import { computeOrderFlowAnalytics } from './orderflow/cvdAndSignals';
 import { aggregateFootprintBars, DEFAULT_FOOTPRINT_SETTINGS } from './orderflow/footprint';
 import { computeBarsSignature, perfDiagnostics, sharedIndicatorCache } from './perfCache';
 import { analyzeMarketStructure } from './quant/structure';
@@ -874,7 +873,6 @@ export function renderLayer0Background(
     showGrid,
     scaleVisible,
     axisTextColor,
-    axisR,
     slice,
     isDailyOrHigher,
     effectiveTimezone,

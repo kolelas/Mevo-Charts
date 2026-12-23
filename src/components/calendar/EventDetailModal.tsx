@@ -13,17 +13,12 @@ import {
   X,
   Bell,
   BellOff,
-  AlertTriangle,
   Calendar,
   Clock,
   Globe,
   TrendingUp,
-  TrendingDown,
-  Info,
-  ExternalLink,
   ShieldCheck,
-  CheckCircle2,
-  Volume2
+  CheckCircle2
 } from 'lucide-react';
 
 interface EventDetailModalProps {
@@ -124,7 +119,9 @@ export const EventDetailModal: React.FC<EventDetailModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm animate-in fade-in duration-150">
+      {/* biome-ignore lint/a11y/noStaticElementInteractions: isolates dialog content clicks from backdrop dismissal */}
       <div
+        role="presentation"
         className="bg-[#0B0C14] border border-white/[0.08] rounded-lg max-w-2xl w-full shadow-2xl flex flex-col max-h-[90vh] overflow-hidden"
         onClick={e => e.stopPropagation()}
       >
@@ -179,7 +176,7 @@ export const EventDetailModal: React.FC<EventDetailModalProps> = ({
               </span>
             </div>
           </div>
-          <button
+          <button type="button"
             onClick={onClose}
             className="p-1.5 rounded-lg text-white/40 hover:text-white hover:bg-white/10 transition-colors"
           >
@@ -265,7 +262,7 @@ export const EventDetailModal: React.FC<EventDetailModalProps> = ({
               </div>
               <div className="flex flex-wrap gap-1.5">
                 {event.affectedSymbols.map(sym => (
-                  <button
+                  <button type="button"
                     key={sym}
                     onClick={() => onSelectSymbol && onSelectSymbol(sym)}
                     className={`px-2.5 py-1 rounded text-xs font-mono font-medium transition-all ${
@@ -290,7 +287,7 @@ export const EventDetailModal: React.FC<EventDetailModalProps> = ({
                   Event Notification Alert
                 </span>
               </div>
-              <button
+              <button type="button"
                 onClick={handleToggleAlert}
                 className={`px-3 py-1 text-xs font-semibold rounded flex items-center gap-1.5 transition-all ${
                   hasAlert
@@ -312,8 +309,9 @@ export const EventDetailModal: React.FC<EventDetailModalProps> = ({
 
             <div className="grid grid-cols-2 gap-3 text-xs">
               <div>
-                <label className="text-white/60 block mb-1">Lead Time Notification:</label>
+                <label htmlFor="event-lead-time-select" className="text-white/60 block mb-1">Lead Time Notification:</label>
                 <select
+                  id="event-lead-time-select"
                   disabled={hasAlert}
                   value={leadTimeMinutes}
                   onChange={e => setLeadTimeMinutes(Number(e.target.value))}
@@ -372,7 +370,7 @@ export const EventDetailModal: React.FC<EventDetailModalProps> = ({
           {/* User Notes */}
           <div className="space-y-1.5">
             <div className="flex items-center justify-between">
-              <label className="text-xs font-semibold text-white/50 uppercase tracking-wider">
+              <label htmlFor="event-analyst-notes" className="text-xs font-semibold text-white/50 uppercase tracking-wider">
                 Analyst / Desk Notes
               </label>
               {noteSaved && (
@@ -382,6 +380,7 @@ export const EventDetailModal: React.FC<EventDetailModalProps> = ({
               )}
             </div>
             <textarea
+              id="event-analyst-notes"
               rows={2}
               value={userNote}
               onChange={e => setUserNote(e.target.value)}
@@ -389,7 +388,7 @@ export const EventDetailModal: React.FC<EventDetailModalProps> = ({
               className="w-full bg-[#16181f] border border-white/10 rounded-lg p-2.5 text-xs text-white placeholder-white/30 focus:outline-none focus:border-blue-500 resize-none"
             />
             <div className="flex justify-end">
-              <button
+              <button type="button"
                 onClick={handleSaveNote}
                 className="px-3 py-1 bg-white/10 hover:bg-white/15 text-white/90 text-xs font-medium rounded transition-colors"
               >
@@ -402,7 +401,7 @@ export const EventDetailModal: React.FC<EventDetailModalProps> = ({
         {/* Footer */}
         <div className="p-3.5 border-t border-white/10 bg-white/[0.02] flex items-center justify-between text-xs text-white/40">
           <div>Provider: {event.provider}</div>
-          <button
+          <button type="button"
             onClick={onClose}
             className="px-4 py-1.5 bg-white/10 hover:bg-white/20 text-white rounded-lg transition-colors font-medium"
           >

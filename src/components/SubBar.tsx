@@ -104,7 +104,7 @@ export const SubBar: React.FC<SubBarProps> = ({
           TF
         </span>
         {PRIMARY_UI_TIMEFRAMES.map((tf) => (
-          <button
+          <button type="button"
             key={tf}
             className={`tf-pill ${activeTf === tf ? 'active' : ''}`}
             onClick={() => onTfChange(tf)}
@@ -166,32 +166,32 @@ export const SubBar: React.FC<SubBarProps> = ({
             <option value="indexed100">Idx100</option>
           </select>
         ) : (
-          <button className={logScale ? 'active' : ''} onClick={onToggleLog} title="Toggle Logarithmic Scale">
+          <button type="button" className={logScale ? 'active' : ''} onClick={onToggleLog} title="Toggle Logarithmic Scale">
             Log
           </button>
         )}
         {onToggleInvert && (
-          <button className={scaleInverted ? 'active' : ''} onClick={onToggleInvert} title="Invert Price Scale">
+          <button type="button" className={scaleInverted ? 'active' : ''} onClick={onToggleInvert} title="Invert Price Scale">
             Inv
           </button>
         )}
-        <button className={autoScale ? 'active' : ''} onClick={onResetAutoScale} title="Auto Scale">
+        <button type="button" className={autoScale ? 'active' : ''} onClick={onResetAutoScale} title="Auto Scale">
           Auto
         </button>
-        <button className={showVP ? 'active' : ''} onClick={onToggleVP} title="Toggle Range-Weighted Volume Profile + POC/VAH/VAL">
+        <button type="button" className={showVP ? 'active' : ''} onClick={onToggleVP} title="Toggle Range-Weighted Volume Profile + POC/VAH/VAL">
           VP
         </button>
-        <button className={showSessions ? 'active' : ''} onClick={onToggleSessions} title="Toggle Session Boundaries & Overlays">
+        <button type="button" className={showSessions ? 'active' : ''} onClick={onToggleSessions} title="Toggle Session Boundaries & Overlays">
           Sessions
         </button>
-        <button className={showStructure ? 'active' : ''} onClick={onToggleStructure} title="Toggle Causal Market Structure (BOS / CHoCH / FVG)">
+        <button type="button" className={showStructure ? 'active' : ''} onClick={onToggleStructure} title="Toggle Causal Market Structure (BOS / CHoCH / FVG)">
           SMC
         </button>
-        <button className={showFootprint ? 'active' : ''} onClick={onToggleFootprint} title="Toggle Trade-Derived Footprint Overlay (Real aggTrades)">
+        <button type="button" className={showFootprint ? 'active' : ''} onClick={onToggleFootprint} title="Toggle Trade-Derived Footprint Overlay (Real aggTrades)">
           FP
         </button>
         {onToggleEconomicEvents && (
-          <button
+          <button type="button"
             className={showEconomicEvents ? 'active' : ''}
             onClick={onToggleEconomicEvents}
             title="Toggle On-Chart Macroeconomic Release Flags & Pins"
@@ -219,7 +219,7 @@ export const SubBar: React.FC<SubBarProps> = ({
             ['drawings', 'Drawings'],
           ] as const
         ).map(([k, lbl]) => (
-          <button
+          <button type="button"
             key={k}
             className={`sync-pill ${sync[k] ? 'on' : ''}`}
             onClick={() => onToggleSync(k)}
@@ -228,7 +228,7 @@ export const SubBar: React.FC<SubBarProps> = ({
           </button>
         ))}
         {onOpenChartConfig && (
-          <button
+          <button type="button"
             onClick={onOpenChartConfig}
             title="Per-Chart Scale, Time Axis, Style, Sessions & Templates"
             style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}
@@ -237,7 +237,7 @@ export const SubBar: React.FC<SubBarProps> = ({
           </button>
         )}
         {onToggleMaximize && (
-          <button
+          <button type="button"
             onClick={onToggleMaximize}
             title={isMaximized ? 'Restore Grid Layout (Alt+Enter)' : 'Maximize Active Chart (Alt+Enter)'}
             style={{ display: 'inline-flex', alignItems: 'center' }}

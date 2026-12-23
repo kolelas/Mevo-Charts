@@ -6,7 +6,6 @@ import {
   buildDatasetEvidenceRecord,
   CATEGORY_LABELS,
   computeCrossMarketReport,
-  computeMarketRegimeReport,
   duplicateResearchPackage,
   evaluateSymbolDataQuality,
   exportEvidenceCsv,
@@ -455,7 +454,9 @@ export const IntelligenceHubModal: React.FC<IntelligenceHubModalProps> = ({
   };
 
   return (
+    /* biome-ignore lint/a11y/noStaticElementInteractions: modal backdrop dismisses dialog when clicking outside panel */
     <div
+      role="presentation"
       className="modal-bg"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
@@ -484,7 +485,7 @@ export const IntelligenceHubModal: React.FC<IntelligenceHubModalProps> = ({
             {renderQualityBadge(activeDataQuality.qualityState)}
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-            <button
+            <button type="button"
               onClick={() => {
                 onAskAi(
                   `Audit current ${activeChart.symbol} (${activeChart.tf}) regime (${REGIME_LABELS[activeRegimeReport.current.primaryRegime]}), data quality (${QUALITY_STATE_LABELS[activeDataQuality.qualityState]}), and evidence coverage. Strictly distinguish facts, derived metrics, interpretation, and missing data.`
@@ -495,7 +496,7 @@ export const IntelligenceHubModal: React.FC<IntelligenceHubModalProps> = ({
             >
               ✦ Brief AI Agent
             </button>
-            <button onClick={onClose} style={{ fontSize: 14, padding: '2px 8px' }}>
+            <button type="button" onClick={onClose} style={{ fontSize: 14, padding: '2px 8px' }}>
               ✕
             </button>
           </div>
@@ -511,7 +512,7 @@ export const IntelligenceHubModal: React.FC<IntelligenceHubModalProps> = ({
             ['packages', `Research Packages (${researchPackages.length})`],
             ['data_quality', 'Data Quality Monitor'],
           ] as Array<[IntelligenceTab, string]>).map(([id, label]) => (
-            <button
+            <button type="button"
               key={id}
               className={`intel-tab ${tab === id ? 'active' : ''}`}
               onClick={() => setTab(id)}
@@ -569,7 +570,7 @@ export const IntelligenceHubModal: React.FC<IntelligenceHubModalProps> = ({
                     {activeRegimeReport.alignmentSummary}
                   </div>
                 </div>
-                <button
+                <button type="button"
                   onClick={handleSaveRegimeEvidence}
                   style={{
                     background: 'var(--btn-primary-bg)',
@@ -719,8 +720,8 @@ export const IntelligenceHubModal: React.FC<IntelligenceHubModalProps> = ({
               <div className="intel-card" style={{ borderColor: 'rgba(251,191,36,0.22)' }}>
                 <div className="p-title"><span>Evidence & Methodology Limitations</span></div>
                 <ul style={{ margin: 0, paddingLeft: 18, color: 'var(--text-secondary)', fontSize: 11, lineHeight: 1.55 }}>
-                  {activeRegimeReport.evidenceLimitations.map((lim, i) => (
-                    <li key={i}>{lim}</li>
+                  {activeRegimeReport.evidenceLimitations.map((lim) => (
+                    <li key={lim}>{lim}</li>
                   ))}
                 </ul>
               </div>
@@ -767,7 +768,7 @@ export const IntelligenceHubModal: React.FC<IntelligenceHubModalProps> = ({
                       </div>
                     </div>
                     <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                      <button
+                      <button type="button"
                         onClick={() => {
                           downloadTextFile(
                             `mevo_evidence_archive_full_${Date.now()}.json`,
@@ -780,7 +781,7 @@ export const IntelligenceHubModal: React.FC<IntelligenceHubModalProps> = ({
                         Export Full Archive JSON ({evidenceRecords.length})
                       </button>
                       {omittedCount > 0 && onReplaceEvidenceRecords && (
-                        <button
+                        <button type="button"
                           onClick={() => {
                             const res = archiveAndPruneEvidenceRecords(evidenceRecords, MAX_EVIDENCE_RECORDS);
                             downloadTextFile(
@@ -838,7 +839,7 @@ export const IntelligenceHubModal: React.FC<IntelligenceHubModalProps> = ({
                     <option key={k} value={k}>{v}</option>
                   ))}
                 </select>
-                <button
+                <button type="button"
                   onClick={() => {
                     downloadTextFile(`mevo_evidence_${Date.now()}.json`, exportEvidenceJson(filteredEvidence), 'application/json');
                     onToast(`Exported ${filteredEvidence.length} evidence record(s) as JSON`);
@@ -846,7 +847,7 @@ export const IntelligenceHubModal: React.FC<IntelligenceHubModalProps> = ({
                 >
                   Export JSON
                 </button>
-                <button
+                <button type="button"
                   onClick={() => {
                     downloadTextFile(`mevo_evidence_${Date.now()}.csv`, exportEvidenceCsv(filteredEvidence), 'text/csv');
                     onToast(`Exported ${filteredEvidence.length} evidence record(s) as CSV`);
@@ -861,7 +862,7 @@ export const IntelligenceHubModal: React.FC<IntelligenceHubModalProps> = ({
                   <div className="p-title">
                     <span>Records ({filteredEvidence.length})</span>
                     {compareEvIds.length >= 2 && (
-                      <button onClick={() => setCompareEvIds([])} style={{ fontSize: 10 }}>
+                      <button type="button" onClick={() => setCompareEvIds([])} style={{ fontSize: 10 }}>
                         Clear Compare ({compareEvIds.length})
                       </button>
                     )}
@@ -891,7 +892,7 @@ export const IntelligenceHubModal: React.FC<IntelligenceHubModalProps> = ({
                               onClick={() => setSelectedEvId(rec.id)}
                               style={{ cursor: 'pointer' }}
                             >
-                              <td onClick={(e) => e.stopPropagation()}>
+                              <td onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
                                 <input
                                   type="checkbox"
                                   checked={checked}
@@ -925,10 +926,10 @@ export const IntelligenceHubModal: React.FC<IntelligenceHubModalProps> = ({
                           </div>
                         </div>
                         <div style={{ display: 'flex', gap: 5 }}>
-                          <button onClick={() => onJumpToChart(selectedEvidence.symbol, selectedEvidence.timeframe)}>
+                          <button type="button" onClick={() => onJumpToChart(selectedEvidence.symbol, selectedEvidence.timeframe)}>
                             Jump to Chart ↗
                           </button>
-                          <button
+                          <button type="button"
                             style={{ color: 'var(--bear)' }}
                             onClick={() => {
                               onDeleteEvidence(selectedEvidence.id);
@@ -952,7 +953,7 @@ export const IntelligenceHubModal: React.FC<IntelligenceHubModalProps> = ({
                       <div>
                         <div className="muted" style={{ fontSize: 9.5, textTransform: 'uppercase' }}>Raw Observations</div>
                         <ul style={{ margin: '4px 0 0', paddingLeft: 16, fontSize: 11, color: 'var(--text-secondary)' }}>
-                          {selectedEvidence.rawObservations.map((o, i) => <li key={i}>{o}</li>)}
+                          {selectedEvidence.rawObservations.map((o) => <li key={o}>{o}</li>)}
                         </ul>
                       </div>
                       <div>
@@ -962,7 +963,7 @@ export const IntelligenceHubModal: React.FC<IntelligenceHubModalProps> = ({
                       <div>
                         <div className="muted" style={{ fontSize: 9.5, textTransform: 'uppercase' }}>Confidence & Limitations</div>
                         <ul style={{ margin: '4px 0 0', paddingLeft: 16, fontSize: 10.5, color: 'var(--text-muted)' }}>
-                          {selectedEvidence.confidenceLimitations.map((l, i) => <li key={i}>{l}</li>)}
+                          {selectedEvidence.confidenceLimitations.map((l) => <li key={l}>{l}</li>)}
                         </ul>
                       </div>
                     </div>
@@ -1009,7 +1010,7 @@ export const IntelligenceHubModal: React.FC<IntelligenceHubModalProps> = ({
                       if (e.key === 'Enter') handleGenerateDraft();
                     }}
                   />
-                  <button
+                  <button type="button"
                     onClick={() => handleGenerateDraft()}
                     style={{
                       background: 'var(--btn-primary-bg)',
@@ -1024,7 +1025,7 @@ export const IntelligenceHubModal: React.FC<IntelligenceHubModalProps> = ({
                 </div>
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
                   {BUILDER_EXAMPLES.map((ex) => (
-                    <button
+                    <button type="button"
                       key={ex}
                       onClick={() => {
                         setBuilderPrompt(ex);
@@ -1122,8 +1123,8 @@ export const IntelligenceHubModal: React.FC<IntelligenceHubModalProps> = ({
                       {activeDraft.diagnostics.length > 0 && (
                         <div style={{ marginTop: 8 }}>
                           <div className="muted" style={{ fontSize: 9.5, textTransform: 'uppercase' }}>Diagnostics</div>
-                          {activeDraft.diagnostics.map((d, i) => (
-                            <div key={i} className="mono" style={{ fontSize: 10, color: d.severity === 'error' ? 'var(--bear)' : 'var(--warn)' }}>
+                          {activeDraft.diagnostics.map((d) => (
+                            <div key={`${d.severity}_${d.line}_${d.message}`} className="mono" style={{ fontSize: 10, color: d.severity === 'error' ? 'var(--bear)' : 'var(--warn)' }}>
                               L{d.line}: [{d.severity}] {d.message}
                             </div>
                           ))}
@@ -1136,7 +1137,7 @@ export const IntelligenceHubModal: React.FC<IntelligenceHubModalProps> = ({
                   <div className="intel-card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                     <div className="p-title">
                       <span>Generated MEVO Script (Human Approval Required)</span>
-                      <button onClick={handleRecompileDraft} style={{ borderColor: 'var(--border-strong)', color: 'var(--brass-bright)' }}>
+                      <button type="button" onClick={handleRecompileDraft} style={{ borderColor: 'var(--border-strong)', color: 'var(--brass-bright)' }}>
                         Re-Compile & Audit
                       </button>
                     </div>
@@ -1151,7 +1152,7 @@ export const IntelligenceHubModal: React.FC<IntelligenceHubModalProps> = ({
                       Scripts never activate silently and never execute live trades. Explicit human approval is required below.
                     </div>
                     <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-                      <button
+                      <button type="button"
                         disabled={!activeDraft.isValid || !activeDraft.spec.supportedNativeIndicator}
                         onClick={() => {
                           const cfg = buildApprovedIndicatorConfig(activeDraft);
@@ -1168,7 +1169,7 @@ export const IntelligenceHubModal: React.FC<IntelligenceHubModalProps> = ({
                       >
                         Approve & Add Indicator to Chart
                       </button>
-                      <button
+                      <button type="button"
                         onClick={() => {
                           onOpenScriptStudio(editableScript);
                           onClose();
@@ -1177,7 +1178,7 @@ export const IntelligenceHubModal: React.FC<IntelligenceHubModalProps> = ({
                       >
                         Open in Script Studio ↗
                       </button>
-                      <button
+                      <button type="button"
                         onClick={() => {
                           navigator.clipboard?.writeText(editableScript);
                           onToast('Copied MEVO Script to clipboard');
@@ -1194,8 +1195,8 @@ export const IntelligenceHubModal: React.FC<IntelligenceHubModalProps> = ({
                         </div>
                         <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
                           {builderDrafts.map((d, idx) => (
-                            <button
-                              key={`${d.id}_${d.revision}_${idx}`}
+                            <button type="button"
+                              key={`${d.id}_rev_${d.revision}`}
                               className={idx === activeDraftIdx ? 'active' : ''}
                               onClick={() => {
                                 setActiveDraftIdx(idx);
@@ -1241,7 +1242,7 @@ export const IntelligenceHubModal: React.FC<IntelligenceHubModalProps> = ({
                     </select>
                   </label>
                 </div>
-                <button
+                <button type="button"
                   onClick={handleSaveCrossMarketEvidence}
                   style={{
                     background: 'var(--btn-primary-bg)',
@@ -1320,6 +1321,7 @@ export const IntelligenceHubModal: React.FC<IntelligenceHubModalProps> = ({
                   </div>
                   {crossMarketReport.rollingSeries.length >= 2 ? (
                     <svg viewBox="0 0 400 130" style={{ width: '100%', height: 130, display: 'block' }}>
+                      <title>Rolling correlation curve</title>
                       <line x1="0" y1="65" x2="400" y2="65" stroke="rgba(255,255,255,0.12)" strokeDasharray="3 3" />
                       <polyline
                         fill="none"
@@ -1385,8 +1387,8 @@ export const IntelligenceHubModal: React.FC<IntelligenceHubModalProps> = ({
                       {crossMarketReport.leadLag.length === 0 ? (
                         <tr><td colSpan={5} className="muted">Not enough aligned peer series.</td></tr>
                       ) : (
-                        crossMarketReport.leadLag.map((ll, i) => (
-                          <tr key={i}>
+                        crossMarketReport.leadLag.map((ll) => (
+                          <tr key={`${ll.leaderSymbol}_${ll.followerSymbol}`}>
                             <td>{ll.leaderSymbol}</td>
                             <td>{ll.followerSymbol}</td>
                             <td className="r">{ll.bestLagBars >= 0 ? `+${ll.bestLagBars}` : ll.bestLagBars}</td>
@@ -1403,7 +1405,7 @@ export const IntelligenceHubModal: React.FC<IntelligenceHubModalProps> = ({
               <div className="intel-card">
                 <div className="p-title"><span>Alignment & Sample-Size Disclosures</span></div>
                 <ul style={{ margin: 0, paddingLeft: 18, fontSize: 10.5, color: 'var(--text-secondary)', lineHeight: 1.55 }}>
-                  {crossMarketReport.disclosures.map((d, i) => <li key={i}>{d}</li>)}
+                  {crossMarketReport.disclosures.map((d) => <li key={d}>{d}</li>)}
                 </ul>
               </div>
             </>
@@ -1428,7 +1430,7 @@ export const IntelligenceHubModal: React.FC<IntelligenceHubModalProps> = ({
                   value={pkgConclusions}
                   onChange={(e) => setPkgConclusions(e.target.value)}
                 />
-                <button
+                <button type="button"
                   onClick={handleCreatePackage}
                   style={{
                     background: 'var(--btn-primary-bg)',
@@ -1456,7 +1458,7 @@ export const IntelligenceHubModal: React.FC<IntelligenceHubModalProps> = ({
                   </label>
                 </div>
                 <div style={{ display: 'flex', gap: 6 }}>
-                  <button
+                  <button type="button"
                     onClick={() => {
                       downloadTextFile(`mevo_research_packages_${Date.now()}.json`, exportResearchPackageJson(researchPackages), 'application/json');
                       onToast(`Exported ${researchPackages.length} package(s)`);
@@ -1464,7 +1466,7 @@ export const IntelligenceHubModal: React.FC<IntelligenceHubModalProps> = ({
                   >
                     Export JSON
                   </button>
-                  <button onClick={() => importInputRef.current?.click()}>Import JSON</button>
+                  <button type="button" onClick={() => importInputRef.current?.click()}>Import JSON</button>
                   <input
                     ref={importInputRef}
                     type="file"
@@ -1571,8 +1573,8 @@ export const IntelligenceHubModal: React.FC<IntelligenceHubModalProps> = ({
                   </div>
                   {packageNotice.details.length > 0 && (
                     <ul style={{ margin: 0, paddingLeft: 16, fontSize: 10, color: 'var(--text-secondary)' }}>
-                      {packageNotice.details.slice(0, 6).map((d, idx) => (
-                        <li key={idx}>{d}</li>
+                      {packageNotice.details.slice(0, 6).map((d) => (
+                        <li key={d}>{d}</li>
                       ))}
                       {packageNotice.details.length > 6 && (
                         <li>…and {packageNotice.details.length - 6} more validation issue(s)</li>
@@ -1617,14 +1619,14 @@ export const IntelligenceHubModal: React.FC<IntelligenceHubModalProps> = ({
                     >
                       {pkgImportFeedback.summary}
                     </strong>
-                    <button onClick={() => setPkgImportFeedback(null)} style={{ fontSize: 10 }}>
+                    <button type="button" onClick={() => setPkgImportFeedback(null)} style={{ fontSize: 10 }}>
                       Dismiss
                     </button>
                   </div>
                   {pkgImportFeedback.details.length > 0 && (
                     <ul style={{ margin: 0, paddingLeft: 16, fontSize: 10, color: 'var(--text-secondary)' }}>
-                      {pkgImportFeedback.details.map((d, idx) => (
-                        <li key={idx}>{d}</li>
+                      {pkgImportFeedback.details.map((d) => (
+                        <li key={d}>{d}</li>
                       ))}
                     </ul>
                   )}
@@ -1644,9 +1646,18 @@ export const IntelligenceHubModal: React.FC<IntelligenceHubModalProps> = ({
                         const isSel = selectedPackage?.id === pkg.id;
                         const isCmp = comparePkgIds.includes(pkg.id);
                         return (
+                          /* biome-ignore lint/a11y/useSemanticElements: package card contains nested compare checkbox and inline rename input */
                           <div
                             key={pkg.id}
+                            role="button"
+                            tabIndex={0}
                             onClick={() => setSelectedPkgId(pkg.id)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter' || e.key === ' ') {
+                                e.preventDefault();
+                                setSelectedPkgId(pkg.id);
+                              }
+                            }}
                             style={{
                               padding: '8px 10px',
                               borderRadius: 6,
@@ -1673,7 +1684,9 @@ export const IntelligenceHubModal: React.FC<IntelligenceHubModalProps> = ({
                                 {editingPkgId === pkg.id ? (
                                   <input
                                     value={editPkgTitle}
-                                    autoFocus
+                                    ref={(el) => {
+                                      if (el && document.activeElement !== el) el.focus();
+                                    }}
                                     onClick={(e) => e.stopPropagation()}
                                     onChange={(e) => setEditPkgTitle(e.target.value)}
                                     onKeyDown={(e) => {
@@ -1726,7 +1739,7 @@ export const IntelligenceHubModal: React.FC<IntelligenceHubModalProps> = ({
                         <div className="kv"><span>Journal Links</span><span>{selectedPackage.journalTradeIds.length}</span></div>
                       </div>
                       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-                        <button
+                        <button type="button"
                           onClick={() => {
                             setEditingPkgId(selectedPackage.id);
                             setEditPkgTitle(selectedPackage.title);
@@ -1734,7 +1747,7 @@ export const IntelligenceHubModal: React.FC<IntelligenceHubModalProps> = ({
                         >
                           Rename
                         </button>
-                        <button
+                        <button type="button"
                           onClick={() => {
                             const dup = duplicateResearchPackage(selectedPackage);
                             onReplacePackages([dup, ...researchPackages], 'Duplicated research package');
@@ -1742,7 +1755,7 @@ export const IntelligenceHubModal: React.FC<IntelligenceHubModalProps> = ({
                         >
                           Duplicate
                         </button>
-                        <button
+                        <button type="button"
                           onClick={() => {
                             const nextStatus = selectedPackage.status === 'active' ? 'archived' : 'active';
                             onReplacePackages(
@@ -1753,14 +1766,14 @@ export const IntelligenceHubModal: React.FC<IntelligenceHubModalProps> = ({
                         >
                           {selectedPackage.status === 'active' ? 'Archive' : 'Unarchive'}
                         </button>
-                        <button
+                        <button type="button"
                           onClick={() =>
                             setMarkdownPreviewId((prev) => (prev === selectedPackage.id ? null : selectedPackage.id))
                           }
                         >
                           {markdownPreviewId === selectedPackage.id ? 'Hide Markdown' : 'Markdown Report'}
                         </button>
-                        <button
+                        <button type="button"
                           onClick={() => {
                             const md = formatResearchPackageMarkdown(selectedPackage);
                             downloadTextFile(`${selectedPackage.id}.md`, md, 'text/markdown');
@@ -1770,7 +1783,7 @@ export const IntelligenceHubModal: React.FC<IntelligenceHubModalProps> = ({
                           Download .md
                         </button>
                         {confirmDeletePkgId === selectedPackage.id ? (
-                          <button
+                          <button type="button"
                             style={{ background: 'rgba(251,113,133,0.2)', color: '#FDA4AF', borderColor: 'rgba(251,113,133,0.5)' }}
                             onClick={() => {
                               onReplacePackages(
@@ -1783,7 +1796,7 @@ export const IntelligenceHubModal: React.FC<IntelligenceHubModalProps> = ({
                             Confirm Delete
                           </button>
                         ) : (
-                          <button style={{ color: 'var(--bear)' }} onClick={() => setConfirmDeletePkgId(selectedPackage.id)}>
+                          <button type="button" style={{ color: 'var(--bear)' }} onClick={() => setConfirmDeletePkgId(selectedPackage.id)}>
                             Delete
                           </button>
                         )}
@@ -1885,14 +1898,14 @@ export const IntelligenceHubModal: React.FC<IntelligenceHubModalProps> = ({
                     <div style={{ color: 'var(--bull)', fontSize: 11 }}>No data integrity issues flagged on {activeChart.symbol}.</div>
                   ) : (
                     <ul style={{ margin: 0, paddingLeft: 18, fontSize: 11, color: 'var(--warn)', lineHeight: 1.55 }}>
-                      {activeDataQuality.issues.map((iss, i) => <li key={i}>{iss}</li>)}
+                      {activeDataQuality.issues.map((iss) => <li key={iss}>{iss}</li>)}
                     </ul>
                   )}
                 </div>
                 <div className="intel-card">
                   <div className="p-title"><span>Passed Integrity Checks ({activeDataQuality.verifiedChecksPassed.length})</span></div>
                   <ul style={{ margin: 0, paddingLeft: 18, fontSize: 11, color: 'var(--bull)', lineHeight: 1.55 }}>
-                    {activeDataQuality.verifiedChecksPassed.map((chk, i) => <li key={i}>{chk}</li>)}
+                    {activeDataQuality.verifiedChecksPassed.map((chk) => <li key={chk}>{chk}</li>)}
                   </ul>
                 </div>
               </div>

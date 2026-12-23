@@ -195,37 +195,37 @@ export const DrawingPropertiesPanel: React.FC<DrawingPropertiesPanelProps> = ({
           )}
         </div>
         <div className="flex items-center gap-0.5 shrink-0">
-          <button
+          <button type="button"
             className="p-1 rounded hover:bg-white/10"
             title={drawing.visible === false ? 'Show' : 'Hide'}
             onClick={() => onUpdate({ visible: drawing.visible === false })}
           >
             {drawing.visible === false ? <EyeOff size={12} /> : <Eye size={12} />}
           </button>
-          <button
+          <button type="button"
             className="p-1 rounded hover:bg-white/10"
             title={drawing.locked ? 'Unlock' : 'Lock'}
             onClick={() => onUpdate({ locked: !drawing.locked })}
           >
             {drawing.locked ? <Lock size={12} className="text-[var(--warn)]" /> : <Unlock size={12} />}
           </button>
-          <button className="p-1 rounded hover:bg-white/10" title="Bring Forward" onClick={() => onZOrder('up')}>
+          <button type="button" className="p-1 rounded hover:bg-white/10" title="Bring Forward" onClick={() => onZOrder('up')}>
             <ArrowUp size={12} />
           </button>
-          <button className="p-1 rounded hover:bg-white/10" title="Send Backward" onClick={() => onZOrder('down')}>
+          <button type="button" className="p-1 rounded hover:bg-white/10" title="Send Backward" onClick={() => onZOrder('down')}>
             <ArrowDown size={12} />
           </button>
-          <button className="p-1 rounded hover:bg-white/10" title="Duplicate" onClick={onDuplicate}>
+          <button type="button" className="p-1 rounded hover:bg-white/10" title="Duplicate" onClick={onDuplicate}>
             <Copy size={12} />
           </button>
-          <button
+          <button type="button"
             className="p-1 rounded hover:bg-[var(--bear)]/20 text-[var(--bear)]"
             title="Delete"
             onClick={onDelete}
           >
             <Trash2 size={12} />
           </button>
-          <button className="p-1 rounded hover:bg-white/10" title="Close" onClick={onClose}>
+          <button type="button" className="p-1 rounded hover:bg-white/10" title="Close" onClick={onClose}>
             <X size={12} />
           </button>
         </div>
@@ -233,20 +233,20 @@ export const DrawingPropertiesPanel: React.FC<DrawingPropertiesPanelProps> = ({
 
       {/* Tabs */}
       <div className="flex border-b text-[10px] font-semibold" style={{ borderColor: 'var(--border)' }}>
-        <button
+        <button type="button"
           className={`flex-1 py-1.5 ${tab === 'style' ? 'text-[var(--brass-bright)] border-b-2 border-[var(--brass)]' : 'text-[var(--text-muted)]'}`}
           onClick={() => setTab('style')}
         >
           Style
         </button>
-        <button
+        <button type="button"
           className={`flex-1 py-1.5 ${tab === 'coords' ? 'text-[var(--brass-bright)] border-b-2 border-[var(--brass)]' : 'text-[var(--text-muted)]'}`}
           onClick={() => setTab('coords')}
         >
           Coords
         </button>
         {isFib && (
-          <button
+          <button type="button"
             className={`flex-1 py-1.5 ${tab === 'fib' ? 'text-[var(--brass-bright)] border-b-2 border-[var(--brass)]' : 'text-[var(--text-muted)]'}`}
             onClick={() => setTab('fib')}
           >
@@ -288,7 +288,7 @@ export const DrawingPropertiesPanel: React.FC<DrawingPropertiesPanelProps> = ({
               <div className="text-[9.5px] text-[var(--text-muted)] mb-1">Line Color</div>
               <div className="flex items-center gap-1 flex-wrap">
                 {COLOR_SWATCHES.map((c) => (
-                  <button
+                  <button type="button"
                     key={c}
                     className={`w-4 h-4 rounded-sm border ${(drawing.color || meta?.defaultColor) === c ? 'border-white scale-110' : 'border-transparent'}`}
                     style={{ backgroundColor: c }}
@@ -459,7 +459,7 @@ export const DrawingPropertiesPanel: React.FC<DrawingPropertiesPanelProps> = ({
               </select>
             </label>
 
-            <button
+            <button type="button"
               className="w-full py-1.5 rounded border text-[10px] font-semibold flex items-center justify-center gap-1.5 hover:bg-white/5"
               style={{ borderColor: 'var(--border-strong)' }}
               onClick={saveAsToolDefault}
@@ -559,7 +559,7 @@ export const DrawingPropertiesPanel: React.FC<DrawingPropertiesPanelProps> = ({
               <div className="space-y-1">
                 {fibTemplates.map((tpl) => (
                   <div key={tpl.id} className="flex items-center gap-1">
-                    <button
+                    <button type="button"
                       className="flex-1 text-left px-2 py-1 rounded border text-[10px] hover:bg-white/5 truncate"
                       style={{ borderColor: drawing.fibTemplateId === tpl.id ? 'var(--brass)' : 'var(--border)' }}
                       onClick={() => applyFibTemplate(tpl)}
@@ -567,7 +567,7 @@ export const DrawingPropertiesPanel: React.FC<DrawingPropertiesPanelProps> = ({
                       {tpl.name}
                     </button>
                     {!tpl.isDefault && (
-                      <button
+                      <button type="button"
                         className="p-1 rounded hover:bg-[var(--bear)]/20 text-[var(--bear)]"
                         title="Delete template"
                         onClick={() => deleteFibTemplate(tpl.id)}
@@ -587,7 +587,7 @@ export const DrawingPropertiesPanel: React.FC<DrawingPropertiesPanelProps> = ({
                   className="flex-1 px-1.5 py-1 rounded border bg-black/25 text-[10px]"
                   style={{ borderColor: 'var(--border)' }}
                 />
-                <button
+                <button type="button"
                   className="px-2 py-1 rounded border text-[10px] font-semibold hover:bg-white/10"
                   style={{ borderColor: 'var(--border-strong)' }}
                   onClick={saveCurrentFibTemplate}
@@ -600,7 +600,7 @@ export const DrawingPropertiesPanel: React.FC<DrawingPropertiesPanelProps> = ({
             <div className="pt-1 border-t space-y-1" style={{ borderColor: 'var(--border)' }}>
               <div className="flex items-center justify-between text-[9.5px] text-[var(--text-muted)]">
                 <span>Levels</span>
-                <button
+                <button type="button"
                   className="flex items-center gap-0.5 text-[var(--brass-bright)] hover:underline"
                   onClick={addFibLevel}
                 >
@@ -636,7 +636,7 @@ export const DrawingPropertiesPanel: React.FC<DrawingPropertiesPanelProps> = ({
                     onChange={(e) => updateFibLevel(idx, { color: e.target.value })}
                     className="w-4 h-4 p-0 border-0 bg-transparent cursor-pointer"
                   />
-                  <button
+                  <button type="button"
                     className="p-0.5 text-[var(--text-muted)] hover:text-[var(--bear)]"
                     onClick={() => removeFibLevel(idx)}
                   >

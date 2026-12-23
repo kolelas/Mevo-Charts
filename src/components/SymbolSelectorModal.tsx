@@ -99,7 +99,9 @@ export const SymbolSelectorModal: React.FC<SymbolSelectorModalProps> = ({
   };
 
   return (
+    /* biome-ignore lint/a11y/noStaticElementInteractions: modal backdrop dismisses dialog when clicking outside panel */
     <div
+      role="presentation"
       className="modal-bg open"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
@@ -108,7 +110,7 @@ export const SymbolSelectorModal: React.FC<SymbolSelectorModalProps> = ({
       <div className="modal" style={{ maxWidth: 740, maxHeight: '82vh' }}>
         <div className="modal-hdr">
           <h3>Instrument &amp; Exchange Metadata Search</h3>
-          <button onClick={onClose}>✕</button>
+          <button type="button" onClick={onClose}>✕</button>
         </div>
 
         <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
@@ -121,7 +123,7 @@ export const SymbolSelectorModal: React.FC<SymbolSelectorModalProps> = ({
                 ['synthetic', 'Synthetic Demo'],
               ] as const
             ).map(([m, lbl]) => (
-              <button
+              <button type="button"
                 key={m}
                 className={marketTab === m ? 'active' : ''}
                 onClick={() => {
@@ -134,7 +136,7 @@ export const SymbolSelectorModal: React.FC<SymbolSelectorModalProps> = ({
             ))}
 
             {marketTab !== 'synthetic' && (
-              <button onClick={() => void handleRefresh()} style={{ marginLeft: 'auto' }}>
+              <button type="button" onClick={() => void handleRefresh()} style={{ marginLeft: 'auto' }}>
                 {refreshing ? 'Refreshing…' : '↻ Sync ExchangeInfo'}
               </button>
             )}

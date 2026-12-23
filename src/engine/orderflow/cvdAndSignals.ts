@@ -468,7 +468,7 @@ export function analyzeOrderFlowSignals(params: {
 
   const signals: OrderFlowSignalItem[] = [];
   const barIdxByOpen = new Map<number, number>();
-  bars.forEach((b, idx) => barIdxByOpen.set(b.openTime ?? b.t, idx));
+  bars.forEach((b, idx) => { barIdxByOpen.set(b.openTime ?? b.t, idx); });
 
   // 1. Imbalances, Stacked Imbalances, Absorption, Exhaustion, Acceptance / Rejection on trailing Footprint bars
   const recentFp = footprintBars.slice(-12);

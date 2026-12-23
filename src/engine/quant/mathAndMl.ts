@@ -46,12 +46,10 @@ export function computeQuantStats(bars: Bar[]): QuantStatsReport {
   }
 
   const returns: number[] = [];
-  let upCount = 0;
   for (let i = 1; i < bars.length; i++) {
     const prev = bars[i - 1].c;
     const r = prev > 0 ? (bars[i].c - prev) / prev : 0;
     returns.push(r);
-    if (bars[i].c > bars[i].o) upCount++;
   }
 
   const n = returns.length;

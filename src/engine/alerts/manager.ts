@@ -56,7 +56,7 @@ export class AlertEngineManager {
   }
 
   private emit(): void {
-    this.listeners.forEach((fn) => fn(this.state));
+    this.listeners.forEach((fn) => { fn(this.state); });
   }
 
   private updateState(partial: Partial<AlertEngineSnapshot>): void {

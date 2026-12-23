@@ -43,7 +43,7 @@ export function filterAndEnrichTape(params: {
   largeThresholdValue: number;
   totalBeforeFilter: number;
 } {
-  const { trades, legacyTape, marketType, symbol, nowMs = Date.now() } = params;
+  const { trades, legacyTape, marketType, nowMs = Date.now() } = params;
   const cfg: TapeFilterConfig = {
     ...DEFAULT_TAPE_FILTERS,
     ...(params.filters || {}),

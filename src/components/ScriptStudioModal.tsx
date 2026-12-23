@@ -75,6 +75,8 @@ export const ScriptStudioModal: React.FC<ScriptStudioModalProps> = ({
 
   const liveCanvasRef = useRef<HTMLCanvasElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const activeScriptIdRef = useRef(activeScriptId);
+  activeScriptIdRef.current = activeScriptId;
 
   // Load active script into editor
   useEffect(() => {
@@ -92,7 +94,7 @@ export const ScriptStudioModal: React.FC<ScriptStudioModalProps> = ({
     }
 
     setIsAiDraft(false);
-    const targetId = initialScriptId || activeScriptId;
+    const targetId = initialScriptId || activeScriptIdRef.current;
     const target = all.find((s) => s.id === targetId) || all[0];
     if (target) {
       setActiveScriptId(target.id);
@@ -741,7 +743,7 @@ ${trimmedUserPrompt}`,
 
           {/* Action Buttons */}
           <div className="flex items-center gap-1.5">
-            <button
+            <button type="button"
               onClick={handleFormat}
               className="rounded bg-slate-800 hover:bg-slate-700 px-2.5 py-1 text-slate-200 transition-colors"
               title="Format source code (indentation, spacing)"
@@ -749,7 +751,7 @@ ${trimmedUserPrompt}`,
               Format
             </button>
 
-            <button
+            <button type="button"
               onClick={handleSave}
               className={`rounded px-3 py-1 font-medium transition-colors ${
                 isDirty
@@ -761,7 +763,7 @@ ${trimmedUserPrompt}`,
               Save
             </button>
 
-            <button
+            <button type="button"
               onClick={handleRevert}
               disabled={!isDirty}
               className="rounded bg-slate-800 hover:bg-slate-700 disabled:opacity-40 px-2.5 py-1 text-slate-300 transition-colors"
@@ -770,7 +772,7 @@ ${trimmedUserPrompt}`,
               Revert
             </button>
 
-            <button
+            <button type="button"
               onClick={() => setShowHistoryModal(!showHistoryModal)}
               className="rounded bg-slate-800 hover:bg-slate-700 px-2.5 py-1 text-slate-300 transition-colors"
               title="View version history and rollback"
@@ -780,7 +782,7 @@ ${trimmedUserPrompt}`,
 
             <div className="h-4 w-px bg-slate-700 mx-1" />
 
-            <button
+            <button type="button"
               onClick={handleExportJson}
               className="rounded bg-slate-800 hover:bg-slate-700 px-2.5 py-1 text-slate-300 transition-colors"
               title="Export script as JSON"
@@ -801,7 +803,7 @@ ${trimmedUserPrompt}`,
 
             <div className="h-4 w-px bg-slate-700 mx-1" />
 
-            <button
+            <button type="button"
               onClick={handleApplyToChart}
               className="flex items-center gap-1.5 rounded bg-blue-600 hover:bg-blue-500 px-3.5 py-1 text-white font-medium shadow-sm transition-colors"
               title="Compile and attach this custom indicator directly to the active chart"
@@ -810,7 +812,7 @@ ${trimmedUserPrompt}`,
               <span>Apply to Chart</span>
             </button>
 
-            <button
+            <button type="button"
               onClick={onClose}
               className="ml-2 rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-white"
               title="Close Script Studio"
@@ -837,7 +839,7 @@ ${trimmedUserPrompt}`,
                 <span className="font-semibold text-slate-300 tracking-wider text-[11px] uppercase">
                   Script Explorer
                 </span>
-                <button
+                <button type="button"
                   onClick={handleNewScript}
                   className="rounded bg-teal-500/20 text-teal-400 hover:bg-teal-500/30 px-2 py-0.5 text-[11px] font-medium"
                 >
@@ -856,7 +858,7 @@ ${trimmedUserPrompt}`,
               {/* Folder Filter Chips */}
               <div className="flex flex-wrap gap-1">
                 {(['all', 'starters', 'user', 'favorites', 'migrated'] as FolderFilter[]).map((f) => (
-                  <button
+                  <button type="button"
                     key={f}
                     onClick={() => setFolderFilter(f)}
                     className={`rounded px-1.5 py-0.5 text-[10px] uppercase font-semibold transition-colors ${
@@ -876,9 +878,18 @@ ${trimmedUserPrompt}`,
               {filteredScripts.map((s) => {
                 const isActive = s.id === activeScriptId;
                 return (
+                  /* biome-ignore lint/a11y/useSemanticElements: script row wraps nested favorite, duplicate, and delete buttons */
                   <div
                     key={s.id}
+                    role="button"
+                    tabIndex={0}
                     onClick={() => setActiveScriptId(s.id)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        setActiveScriptId(s.id);
+                      }
+                    }}
                     className={`group flex items-center justify-between p-2.5 cursor-pointer transition-colors ${
                       isActive
                         ? 'bg-slate-800/80 border-l-2 border-teal-400 text-white'
@@ -902,14 +913,14 @@ ${trimmedUserPrompt}`,
                     </div>
 
                     <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
-                      <button
+                      <button type="button"
                         onClick={(e) => handleToggleFavorite(s.id, e)}
                         className={`p-1 hover:text-amber-400 ${s.isFavorite ? 'text-amber-400 opacity-100' : 'text-slate-500'}`}
                         title="Favorite"
                       >
                         ★
                       </button>
-                      <button
+                      <button type="button"
                         onClick={(e) => handleDuplicate(s.id, e)}
                         className="p-1 hover:text-teal-400 text-slate-500"
                         title="Duplicate"
@@ -917,7 +928,7 @@ ${trimmedUserPrompt}`,
                         ⎘
                       </button>
                       {!s.isStarter && (
-                        <button
+                        <button type="button"
                           onClick={(e) => handleDelete(s.id, e)}
                           className="p-1 hover:text-rose-400 text-slate-500"
                           title="Delete script"
@@ -954,7 +965,7 @@ ${trimmedUserPrompt}`,
             {/* Bottom Tabs Header */}
             <div className="flex h-9 items-center justify-between border-t border-slate-800 bg-[#070B16] px-3 text-xs select-none">
               <div className="flex items-center gap-1">
-                <button
+                <button type="button"
                   onClick={() => setActiveBottomTab('diagnostics')}
                   className={`flex items-center gap-1.5 rounded-t px-3 py-1 font-medium transition-colors ${
                     activeBottomTab === 'diagnostics'
@@ -970,7 +981,7 @@ ${trimmedUserPrompt}`,
                   ) : null}
                 </button>
 
-                <button
+                <button type="button"
                   onClick={() => setActiveBottomTab('preview')}
                   className={`flex items-center gap-1.5 rounded-t px-3 py-1 font-medium transition-colors ${
                     activeBottomTab === 'preview'
@@ -981,7 +992,7 @@ ${trimmedUserPrompt}`,
                   <span>Interactive Live Preview</span>
                 </button>
 
-                <button
+                <button type="button"
                   onClick={() => setActiveBottomTab('parameters')}
                   className={`flex items-center gap-1.5 rounded-t px-3 py-1 font-medium transition-colors ${
                     activeBottomTab === 'parameters'
@@ -992,7 +1003,7 @@ ${trimmedUserPrompt}`,
                   <span>Inputs ({compiled?.inputs.length || 0})</span>
                 </button>
 
-                <button
+                <button type="button"
                   onClick={() => setActiveBottomTab('docs')}
                   className={`flex items-center gap-1.5 rounded-t px-3 py-1 font-medium transition-colors ${
                     activeBottomTab === 'docs'
@@ -1003,7 +1014,7 @@ ${trimmedUserPrompt}`,
                   <span>Documentation & API</span>
                 </button>
 
-                <button
+                <button type="button"
                   onClick={() => setActiveBottomTab('ai')}
                   className={`flex items-center gap-1.5 rounded-t px-3 py-1 font-medium transition-colors ${
                     activeBottomTab === 'ai'
@@ -1059,8 +1070,8 @@ ${trimmedUserPrompt}`,
                       <div className="space-y-1 pt-1">
                         <span className="text-[11px] font-semibold text-slate-400">Findings & Evidence:</span>
                         <ul className="list-disc list-inside text-slate-400 text-[11px] space-y-0.5">
-                          {compiled.repaintAudit.reasons.map((r, i) => (
-                            <li key={i}>{r}</li>
+                          {compiled.repaintAudit.reasons.map((r) => (
+                            <li key={r}>{r}</li>
                           ))}
                         </ul>
                       </div>
@@ -1074,9 +1085,9 @@ ${trimmedUserPrompt}`,
                     </div>
                     {compiled?.diagnostics && compiled.diagnostics.length > 0 ? (
                       <div className="space-y-1.5 font-mono text-xs">
-                        {compiled.diagnostics.map((d, i) => (
+                        {compiled.diagnostics.map((d) => (
                           <div
-                            key={i}
+                            key={`${d.severity}_${d.line}_${d.col}_${d.message}`}
                             className={`flex items-start gap-2 p-1.5 rounded ${
                               d.severity === 'error'
                                 ? 'bg-rose-950/40 text-rose-300 border border-rose-800/40'
@@ -1133,9 +1144,9 @@ ${trimmedUserPrompt}`,
                     <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
                       {compiled.inputs.map((inp) => (
                         <div key={inp.id} className="rounded border border-slate-800 bg-[#080D1A] p-2 space-y-1">
-                          <label className="block text-[11px] font-medium text-slate-300">
+                          <div className="block text-[11px] font-medium text-slate-300">
                             {inp.name} <span className="text-slate-500 font-mono">({inp.id})</span>
-                          </label>
+                          </div>
                           {inp.type === 'bool' ? (
                             <label className="flex items-center gap-2 cursor-pointer mt-1">
                               <input
@@ -1195,7 +1206,7 @@ ${trimmedUserPrompt}`,
                     />
                     <div className="space-y-0.5">
                       {['all', 'ta', 'math', 'builtins', 'plot', 'input', 'color'].map((cat) => (
-                        <button
+                        <button type="button"
                           key={cat}
                           onClick={() => setDocCategoryFilter(cat)}
                           className={`w-full text-left px-2 py-1 rounded text-xs font-mono capitalize transition-colors ${
@@ -1229,7 +1240,7 @@ ${trimmedUserPrompt}`,
                           <code className="text-[11px] text-slate-400 font-mono bg-slate-900 px-1 py-0.5 rounded">
                             {doc.example}
                           </code>
-                          <button
+                          <button type="button"
                             onClick={() => {
                               setSourceCode(`${sourceCode}\n${doc.example}\n`);
                               setIsDirty(true);
@@ -1251,25 +1262,25 @@ ${trimmedUserPrompt}`,
                 <div className="flex flex-col h-full space-y-2">
                   <div className="flex items-center gap-2 overflow-x-auto pb-1 text-[11px]">
                     <span className="text-slate-400 font-semibold whitespace-nowrap">Quick Prompts:</span>
-                    <button
+                    <button type="button"
                       onClick={() => handleSendAiPrompt('Generate an EMA ribbon with 4 smoothed moving averages and fill bands')}
                       className="rounded bg-slate-800 hover:bg-slate-700 px-2 py-0.5 text-slate-300 whitespace-nowrap"
                     >
                       EMA Ribbon
                     </button>
-                    <button
+                    <button type="button"
                       onClick={() => handleSendAiPrompt('Explain how this script calculates its indicators and whether it repaints')}
                       className="rounded bg-slate-800 hover:bg-slate-700 px-2 py-0.5 text-slate-300 whitespace-nowrap"
                     >
                       Explain Script
                     </button>
-                    <button
+                    <button type="button"
                       onClick={() => handleSendAiPrompt('Audit this script for repainting and explain any lookahead risks')}
                       className="rounded bg-slate-800 hover:bg-slate-700 px-2 py-0.5 text-slate-300 whitespace-nowrap"
                     >
                       Audit Repainting
                     </button>
-                    <button
+                    <button type="button"
                       onClick={() => handleSendAiPrompt('Add a confirmed pivot high/low marker system to this indicator')}
                       className="rounded bg-slate-800 hover:bg-slate-700 px-2 py-0.5 text-slate-300 whitespace-nowrap"
                     >
@@ -1283,14 +1294,14 @@ ${trimmedUserPrompt}`,
                         Ask MEVO AI to generate custom indicators, diagnose compilation errors, or explain technical formulas.
                       </div>
                     ) : (
-                      aiMessages.map((m, idx) => (
-                        <div key={idx} className={`p-2 rounded text-xs ${m.role === 'user' ? 'bg-slate-800 text-white ml-8' : 'bg-slate-900 text-slate-200 mr-8 border border-slate-700/60'}`}>
+                      aiMessages.map((m) => (
+                        <div key={`${m.role}_${m.text.slice(0, 40)}_${m.draftScript?.slice(0, 20) || ''}`} className={`p-2 rounded text-xs ${m.role === 'user' ? 'bg-slate-800 text-white ml-8' : 'bg-slate-900 text-slate-200 mr-8 border border-slate-700/60'}`}>
                           <div className="font-semibold text-[10px] text-teal-400 mb-1">
                             {m.role === 'user' ? 'YOU' : 'MEVO AI SCRIPT ASSISTANT'}
                           </div>
                           <div className="whitespace-pre-wrap">{m.text}</div>
                           {m.draftScript && (
-                            <button
+                            <button type="button"
                               onClick={() => handleLoadAiDraft(m.draftScript!)}
                               className="mt-2 flex items-center gap-1.5 rounded bg-teal-500 text-slate-950 px-2.5 py-1 text-xs font-semibold hover:bg-teal-400"
                             >
@@ -1312,7 +1323,7 @@ ${trimmedUserPrompt}`,
                       onKeyDown={(e) => e.key === 'Enter' && handleSendAiPrompt()}
                       className="flex-1 rounded bg-slate-900 border border-slate-700 px-3 py-1.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-teal-500"
                     />
-                    <button
+                    <button type="button"
                       onClick={() => handleSendAiPrompt()}
                       disabled={aiLoading || !aiPrompt.trim()}
                       className="rounded bg-teal-500 hover:bg-teal-400 disabled:opacity-40 text-slate-950 font-semibold px-4 py-1.5 text-xs"
@@ -1332,7 +1343,7 @@ ${trimmedUserPrompt}`,
             <div className="w-full max-w-lg rounded-lg border border-slate-700 bg-[#090E1B] p-4 text-xs shadow-2xl space-y-3">
               <div className="flex items-center justify-between border-b border-slate-800 pb-2">
                 <span className="font-semibold text-white">Version History — {currentScript.name}</span>
-                <button
+                <button type="button"
                   onClick={() => setShowHistoryModal(false)}
                   className="text-slate-400 hover:text-white"
                 >
@@ -1353,7 +1364,7 @@ ${trimmedUserPrompt}`,
                           {new Date(h.updatedAt).toLocaleString()} {h.note ? `• ${h.note}` : ''}
                         </div>
                       </div>
-                      <button
+                      <button type="button"
                         onClick={() => {
                           const restored = scriptLibrary.restoreScriptVersion(currentScript.id, h.version);
                           if (restored) {

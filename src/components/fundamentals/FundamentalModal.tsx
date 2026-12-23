@@ -7,8 +7,6 @@ import {
   FundamentalRecord,
   evaluateSupplyOverhang,
   evaluateEquityValuation,
-  calculateYieldSpreadBps,
-  calculateRealPolicyRate,
   saveFundamentalNote,
   loadFundamentalNotes,
   describeFundingDisplayState,
@@ -17,13 +15,6 @@ import {
 import {
   X,
   Database,
-  TrendingUp,
-  Activity,
-  Layers,
-  ShieldCheck,
-  Zap,
-  DollarSign,
-  BarChart3,
   FileText,
   CheckCircle2,
   AlertTriangle,
@@ -127,7 +118,9 @@ export const FundamentalModal: React.FC<FundamentalModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in duration-150">
+      {/* biome-ignore lint/a11y/noStaticElementInteractions: isolates dialog content clicks from backdrop dismissal */}
       <div
+        role="presentation"
         className="bg-[#0B0C14] border border-white/10 rounded-xl max-w-3xl w-full shadow-2xl flex flex-col max-h-[90vh] overflow-hidden"
         onClick={e => e.stopPropagation()}
       >
@@ -179,7 +172,7 @@ export const FundamentalModal: React.FC<FundamentalModalProps> = ({
               </p>
             </div>
           </div>
-          <button
+          <button type="button"
             onClick={onClose}
             className="p-1.5 rounded-lg text-white/40 hover:text-white hover:bg-white/10 transition-colors"
           >
@@ -191,7 +184,7 @@ export const FundamentalModal: React.FC<FundamentalModalProps> = ({
         <div className="flex items-center gap-1.5 px-4 py-2 border-b border-white/5 bg-[#10111B] overflow-x-auto custom-scrollbar">
           <span className="text-[11px] font-semibold text-white/40 mr-1 shrink-0">Instrument:</span>
           {QUICK_SYMBOLS.map(item => (
-            <button
+            <button type="button"
               key={item.sym}
               onClick={() => {
                 setCurrentSymbol(item.sym);
@@ -598,7 +591,7 @@ export const FundamentalModal: React.FC<FundamentalModalProps> = ({
               {/* Desk Thesis / Analyst Notes */}
               <div className="space-y-2 pt-2 border-t border-white/5">
                 <div className="flex items-center justify-between">
-                  <label className="text-xs font-semibold text-white/50 uppercase tracking-wider flex items-center gap-1.5">
+                  <label htmlFor="fundamental-analyst-notes" className="text-xs font-semibold text-white/50 uppercase tracking-wider flex items-center gap-1.5">
                     <FileText className="w-3.5 h-3.5" />
                     Analyst Fundamental Thesis & Notes ({currentSymbol})
                   </label>
@@ -609,6 +602,7 @@ export const FundamentalModal: React.FC<FundamentalModalProps> = ({
                   )}
                 </div>
                 <textarea
+                  id="fundamental-analyst-notes"
                   rows={2}
                   value={userNote}
                   onChange={e => setUserNote(e.target.value)}
@@ -616,7 +610,7 @@ export const FundamentalModal: React.FC<FundamentalModalProps> = ({
                   className="w-full bg-[#16181f] border border-white/10 rounded-lg p-2.5 text-xs text-white placeholder-white/30 focus:outline-none focus:border-blue-500 resize-none"
                 />
                 <div className="flex justify-end">
-                  <button
+                  <button type="button"
                     onClick={handleSaveNote}
                     className="px-3 py-1 bg-white/10 hover:bg-white/15 text-white/90 text-xs font-medium rounded transition-colors"
                   >
@@ -660,7 +654,7 @@ export const FundamentalModal: React.FC<FundamentalModalProps> = ({
               </span>
             )}
           </div>
-          <button
+          <button type="button"
             onClick={onClose}
             className="px-4 py-1.5 bg-white/10 hover:bg-white/20 text-white rounded-lg transition-colors font-medium"
           >

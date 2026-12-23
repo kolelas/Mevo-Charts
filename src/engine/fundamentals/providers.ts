@@ -4,11 +4,6 @@
 import {
   FundamentalRecord,
   LiveFundingProvenance,
-  CryptoFundamentals,
-  ForexMacroFundamentals,
-  EquityFundamentals,
-  CommoditiesFuturesFundamentals,
-  SyntheticFundamentals,
 } from './types';
 
 export interface FxPairFundamentalContext {

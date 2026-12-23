@@ -102,7 +102,10 @@ export const INSTRUMENTS: Instrument[] = [
 export function seededRandom(seed: number): () => number {
   let s = seed % 2147483647;
   if (s <= 0) s += 2147483646;
-  return () => (s = (s * 16807) % 2147483647) / 2147483647;
+  return () => {
+    s = (s * 16807) % 2147483647;
+    return s / 2147483647;
+  };
 }
 
 export function hashStr(str: string): number {
@@ -253,7 +256,7 @@ export class MarketDataAdapter {
   constructor(mode: FeedMode = 'binance-spot') {
     this.mode = mode;
     for (const list of Object.values(DEFAULT_BINANCE_SYMBOLS)) {
-      list.forEach((s) => registerSymbolPrecision(s.symbol, s.pricePrecision));
+      list.forEach((s) => { registerSymbolPrecision(s.symbol, s.pricePrecision); });
     }
     this.providerRegistry = createDefaultProviderRegistry({
       spotAdapter: this.spotAdapter,
@@ -285,7 +288,7 @@ export class MarketDataAdapter {
   }
 
   private emitUpdate(): void {
-    this.onUpdateListeners.forEach((fn) => fn());
+    this.onUpdateListeners.forEach((fn) => { fn(); });
   }
 
   private scheduleMicroEmit(): void {
@@ -307,7 +310,7 @@ export class MarketDataAdapter {
       const list = await this.getBinanceAdapter(market).getExchangeInfo(force);
       if (list.length) {
         this.symbolCatalog[market] = list;
-        list.forEach((s) => registerSymbolPrecision(s.symbol, s.pricePrecision));
+        list.forEach((s) => { registerSymbolPrecision(s.symbol, s.pricePrecision); });
         this.emitUpdate();
       }
       return this.symbolCatalog[market];
@@ -936,7 +939,7 @@ export class MarketDataAdapter {
 
   stopAllStreams(): void {
     this.requiredSubscriptionKeys.clear();
-    this.wsClients.forEach((c) => c.stop());
+    this.wsClients.forEach((c) => { c.stop(); });
     this.wsClients.clear();
     this.stopAllOrderFlowStreams();
     if (this.microEmitTimer != null) {
@@ -957,9 +960,9 @@ export class MarketDataAdapter {
   stopAllOrderFlowStreams(): void {
     this.requiredTradeKeys.clear();
     this.requiredDepthKeys.clear();
-    this.aggTradeClients.forEach((c) => c.stop());
+    this.aggTradeClients.forEach((c) => { c.stop(); });
     this.aggTradeClients.clear();
-    this.depthEngines.forEach((e) => e.stop());
+    this.depthEngines.forEach((e) => { e.stop(); });
     this.depthEngines.clear();
   }
 

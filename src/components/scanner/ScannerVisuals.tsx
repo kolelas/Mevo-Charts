@@ -116,6 +116,7 @@ export const MomentumVolatilityScatter: React.FC<{
         <span>n={pts.length}</span>
       </div>
       <svg viewBox={`0 0 ${W} ${H}`} className="w-full h-auto">
+        <title>Momentum vs Volatility scatter plot</title>
         <line x1={padL} x2={W - padR} y1={yOf(0)} y2={yOf(0)} stroke="#334155" strokeDasharray="3 3" strokeWidth="1" />
         <line x1={padL} x2={padL} y1={padT} y2={padT + plotH} stroke="#334155" strokeWidth="1" />
         <line x1={padL} x2={W - padR} y1={padT + plotH} y2={padT + plotH} stroke="#334155" strokeWidth="1" />
@@ -136,7 +137,20 @@ export const MomentumVolatilityScatter: React.FC<{
           const cy = yOf(r.metrics.roc10Pct!);
           const col = REGIME_COLORS[r.metrics.regime] || '#2EC4B6';
           return (
-            <g key={r.key} className="cursor-pointer" onClick={() => onSelect(r)}>
+            /* biome-ignore lint/a11y/useSemanticElements: SVG <g> element is an interactive scatter point inside <svg> */
+            <g
+              key={r.key}
+              className="cursor-pointer"
+              role="button"
+              tabIndex={0}
+              onClick={() => onSelect(r)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  onSelect(r);
+                }
+              }}
+            >
               <circle cx={cx} cy={cy} r={4.5} fill={col} fillOpacity="0.82" stroke="#060911" strokeWidth="1">
                 <title>
                   {r.metrics.symbol}: ROC={r.metrics.roc10Pct!.toFixed(2)}%, ATR={r.metrics.atrPct!.toFixed(2)}%, Regime={r.regimeAssessment.label}

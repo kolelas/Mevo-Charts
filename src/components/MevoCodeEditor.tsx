@@ -307,6 +307,14 @@ export const MevoCodeEditor: React.FC<MevoCodeEditorProps> = ({
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
+  const initialValueRef = useRef(value);
+  const initialReadOnlyRef = useRef(readOnly);
+  const onChangeRef = useRef(onChange);
+  const onCursorChangeRef = useRef(onCursorChange);
+  const onSaveShortcutRef = useRef(onSaveShortcut);
+  onChangeRef.current = onChange;
+  onCursorChangeRef.current = onCursorChange;
+  onSaveShortcutRef.current = onSaveShortcut;
 
   // Initialize CodeMirror instance
   useEffect(() => {
@@ -337,7 +345,7 @@ export const MevoCodeEditor: React.FC<MevoCodeEditorProps> = ({
         {
           key: 'Mod-s',
           run: () => {
-            if (onSaveShortcut) onSaveShortcut();
+            if (onSaveShortcutRef.current) onSaveShortcutRef.current();
             return true;
           },
         },
@@ -345,20 +353,20 @@ export const MevoCodeEditor: React.FC<MevoCodeEditorProps> = ({
       EditorView.updateListener.of((update) => {
         if (update.docChanged) {
           const docStr = update.state.doc.toString();
-          onChange(docStr);
+          onChangeRef.current(docStr);
         }
-        if (update.selectionSet && onCursorChange) {
+        if (update.selectionSet && onCursorChangeRef.current) {
           const pos = update.state.selection.main.head;
           const line = update.state.doc.lineAt(pos);
           const col = pos - line.from + 1;
-          onCursorChange(line.number, col);
+          onCursorChangeRef.current(line.number, col);
         }
       }),
-      EditorState.readOnly.of(readOnly),
+      EditorState.readOnly.of(initialReadOnlyRef.current),
     ];
 
     const state = EditorState.create({
-      doc: value,
+      doc: initialValueRef.current,
       extensions: baseExtensions,
     });
 

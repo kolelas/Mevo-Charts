@@ -9,7 +9,7 @@
  * regime filters, parameter CRUD, live readable preview, and validation.
  */
 
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -469,6 +469,8 @@ export const StrategyBuilderPanel: React.FC<StrategyBuilderPanelProps> = ({
   busy,
 }) => {
   const [section, setSection] = useState<'rules' | 'exits' | 'risk' | 'filters' | 'params'>('rules');
+  const paramRowKeysRef = useRef<string[]>([]);
+  const paramKeySeqRef = useRef<number>(0);
   const scripts = useMemo(
     () => scriptLibrary.loadScripts().map((s) => ({ id: s.id, name: s.name })),
     []
@@ -496,17 +498,17 @@ export const StrategyBuilderPanel: React.FC<StrategyBuilderPanelProps> = ({
       {/* Header & Action Bar */}
       <div className="flex flex-wrap items-end justify-between gap-3 rounded border border-[#1E293B] bg-[#090F1C] p-3">
         <div className="grid flex-1 min-w-[260px] grid-cols-1 md:grid-cols-3 gap-2">
-          <div>
-            <label className={labelCls}>Strategy Name</label>
+          <label className="block">
+            <span className={labelCls}>Strategy Name</span>
             <input
               type="text"
               className={inputCls}
               value={strategy.name}
               onChange={(e) => onChange({ ...strategy, name: e.target.value })}
             />
-          </div>
-          <div>
-            <label className={labelCls}>Category</label>
+          </label>
+          <label className="block">
+            <span className={labelCls}>Category</span>
             <select
               className={inputCls}
               value={strategy.category}
@@ -521,9 +523,9 @@ export const StrategyBuilderPanel: React.FC<StrategyBuilderPanelProps> = ({
               <option value="hybrid">Hybrid</option>
               <option value="custom_script">Custom Script</option>
             </select>
-          </div>
-          <div>
-            <label className={labelCls}>Direction Mode</label>
+          </label>
+          <label className="block">
+            <span className={labelCls}>Direction Mode</span>
             <select
               className={inputCls}
               value={strategy.directionMode}
@@ -535,7 +537,7 @@ export const StrategyBuilderPanel: React.FC<StrategyBuilderPanelProps> = ({
               <option value="long">Long Only</option>
               <option value="short">Short Only</option>
             </select>
-          </div>
+          </label>
           <div className="md:col-span-3">
             <input
               type="text"
@@ -730,8 +732,8 @@ export const StrategyBuilderPanel: React.FC<StrategyBuilderPanelProps> = ({
               <option value="atr_mult">ATR Multiple</option>
             </select>
             <div className="grid grid-cols-2 gap-2">
-              <div>
-                <label className={labelCls}>Value</label>
+              <label className="block">
+                <span className={labelCls}>Value</span>
                 <input
                   type="number"
                   step="0.1"
@@ -741,9 +743,9 @@ export const StrategyBuilderPanel: React.FC<StrategyBuilderPanelProps> = ({
                     onChange({ ...strategy, exits: { ...strategy.exits, stopLossValue: Number(e.target.value) } })
                   }
                 />
-              </div>
-              <div>
-                <label className={labelCls}>ATR Period</label>
+              </label>
+              <label className="block">
+                <span className={labelCls}>ATR Period</span>
                 <input
                   type="number"
                   min={2}
@@ -753,10 +755,10 @@ export const StrategyBuilderPanel: React.FC<StrategyBuilderPanelProps> = ({
                     onChange({ ...strategy, exits: { ...strategy.exits, atrPeriod: Math.max(2, Number(e.target.value) || 14) } })
                   }
                 />
-              </div>
+              </label>
             </div>
-            <div>
-              <label className={labelCls}>Link Stop Param</label>
+            <label className="block">
+              <span className={labelCls}>Link Stop Param</span>
               <select
                 className={inputCls}
                 value={strategy.exits.stopLossParamId || ''}
@@ -771,7 +773,7 @@ export const StrategyBuilderPanel: React.FC<StrategyBuilderPanelProps> = ({
                   </option>
                 ))}
               </select>
-            </div>
+            </label>
           </div>
 
           <div className="rounded border border-[#1E293B] bg-[#090F1C] p-3 space-y-2">
@@ -792,8 +794,8 @@ export const StrategyBuilderPanel: React.FC<StrategyBuilderPanelProps> = ({
               <option value="atr_mult">ATR Multiple</option>
             </select>
             <div className="grid grid-cols-2 gap-2">
-              <div>
-                <label className={labelCls}>TP Value</label>
+              <label className="block">
+                <span className={labelCls}>TP Value</span>
                 <input
                   type="number"
                   step="0.1"
@@ -803,9 +805,9 @@ export const StrategyBuilderPanel: React.FC<StrategyBuilderPanelProps> = ({
                     onChange({ ...strategy, exits: { ...strategy.exits, takeProfitValue: Number(e.target.value) } })
                   }
                 />
-              </div>
-              <div>
-                <label className={labelCls}>Link TP Param</label>
+              </label>
+              <label className="block">
+                <span className={labelCls}>Link TP Param</span>
                 <select
                   className={inputCls}
                   value={strategy.exits.takeProfitParamId || ''}
@@ -820,11 +822,11 @@ export const StrategyBuilderPanel: React.FC<StrategyBuilderPanelProps> = ({
                     </option>
                   ))}
                 </select>
-              </div>
+              </label>
             </div>
             <div className="grid grid-cols-2 gap-2">
-              <div>
-                <label className={labelCls}>Trailing Stop</label>
+              <label className="block">
+                <span className={labelCls}>Trailing Stop</span>
                 <select
                   className={inputCls}
                   value={strategy.exits.trailingStopType}
@@ -839,9 +841,9 @@ export const StrategyBuilderPanel: React.FC<StrategyBuilderPanelProps> = ({
                   <option value="fixed_pct">Fixed %</option>
                   <option value="atr_mult">ATR Mult</option>
                 </select>
-              </div>
-              <div>
-                <label className={labelCls}>Trail Value</label>
+              </label>
+              <label className="block">
+                <span className={labelCls}>Trail Value</span>
                 <input
                   type="number"
                   step="0.1"
@@ -851,15 +853,15 @@ export const StrategyBuilderPanel: React.FC<StrategyBuilderPanelProps> = ({
                     onChange({ ...strategy, exits: { ...strategy.exits, trailingStopValue: Number(e.target.value) } })
                   }
                 />
-              </div>
+              </label>
             </div>
           </div>
 
           <div className="rounded border border-[#1E293B] bg-[#090F1C] p-3 space-y-2">
             <div className="text-[11px] font-mono font-semibold text-blue-300">Order & Behavior</div>
             <div className="grid grid-cols-3 gap-2">
-              <div>
-                <label className={labelCls}>Entry Order</label>
+              <label className="block">
+                <span className={labelCls}>Entry Order</span>
                 <select
                   className={inputCls}
                   value={strategy.orders.entryOrderType}
@@ -871,9 +873,9 @@ export const StrategyBuilderPanel: React.FC<StrategyBuilderPanelProps> = ({
                   <option value="limit">Limit</option>
                   <option value="stop">Stop</option>
                 </select>
-              </div>
-              <div>
-                <label className={labelCls}>Offset bps</label>
+              </label>
+              <label className="block">
+                <span className={labelCls}>Offset bps</span>
                 <input
                   type="number"
                   step="1"
@@ -883,9 +885,9 @@ export const StrategyBuilderPanel: React.FC<StrategyBuilderPanelProps> = ({
                     onChange({ ...strategy, orders: { ...strategy.orders, entryOffsetBps: Number(e.target.value) } })
                   }
                 />
-              </div>
-              <div>
-                <label className={labelCls}>Expiry Bars</label>
+              </label>
+              <label className="block">
+                <span className={labelCls}>Expiry Bars</span>
                 <input
                   type="number"
                   min={1}
@@ -898,11 +900,11 @@ export const StrategyBuilderPanel: React.FC<StrategyBuilderPanelProps> = ({
                     })
                   }
                 />
-              </div>
+              </label>
             </div>
             <div className="grid grid-cols-2 gap-2">
-              <div>
-                <label className={labelCls}>Max Hold Bars</label>
+              <label className="block">
+                <span className={labelCls}>Max Hold Bars</span>
                 <input
                   type="number"
                   min={0}
@@ -919,7 +921,7 @@ export const StrategyBuilderPanel: React.FC<StrategyBuilderPanelProps> = ({
                     })
                   }
                 />
-              </div>
+              </label>
               <div className="flex flex-col justify-end gap-1 text-[11px] text-slate-300">
                 <label className="flex items-center gap-1.5 cursor-pointer">
                   <input
@@ -1057,8 +1059,8 @@ export const StrategyBuilderPanel: React.FC<StrategyBuilderPanelProps> = ({
 
       {section === 'risk' && (
         <div className="grid grid-cols-2 md:grid-cols-4 gap-3 rounded border border-[#1E293B] bg-[#090F1C] p-3">
-          <div className="col-span-2">
-            <label className={labelCls}>Position Sizing Mode</label>
+          <label className="col-span-2 block">
+            <span className={labelCls}>Position Sizing Mode</span>
             <select
               className={inputCls}
               value={strategy.risk.sizingMode}
@@ -1072,9 +1074,9 @@ export const StrategyBuilderPanel: React.FC<StrategyBuilderPanelProps> = ({
               <option value="stop_distance">Stop-Distance Equalized Risk</option>
               <option value="volatility_atr">Volatility Target (ATR)</option>
             </select>
-          </div>
-          <div>
-            <label className={labelCls}>% Equity Risk</label>
+          </label>
+          <label className="block">
+            <span className={labelCls}>% Equity Risk</span>
             <input
               type="number"
               step="0.1"
@@ -1082,18 +1084,18 @@ export const StrategyBuilderPanel: React.FC<StrategyBuilderPanelProps> = ({
               value={strategy.risk.pctEquityRisk}
               onChange={(e) => onChange({ ...strategy, risk: { ...strategy.risk, pctEquityRisk: Number(e.target.value) } })}
             />
-          </div>
-          <div>
-            <label className={labelCls}>Fixed Cash Risk ($)</label>
+          </label>
+          <label className="block">
+            <span className={labelCls}>Fixed Cash Risk ($)</span>
             <input
               type="number"
               className={inputCls}
               value={strategy.risk.fixedCashRisk}
               onChange={(e) => onChange({ ...strategy, risk: { ...strategy.risk, fixedCashRisk: Number(e.target.value) } })}
             />
-          </div>
-          <div>
-            <label className={labelCls}>Fixed Qty</label>
+          </label>
+          <label className="block">
+            <span className={labelCls}>Fixed Qty</span>
             <input
               type="number"
               step="0.01"
@@ -1101,9 +1103,9 @@ export const StrategyBuilderPanel: React.FC<StrategyBuilderPanelProps> = ({
               value={strategy.risk.fixedQty}
               onChange={(e) => onChange({ ...strategy, risk: { ...strategy.risk, fixedQty: Number(e.target.value) } })}
             />
-          </div>
-          <div>
-            <label className={labelCls}>Vol Target %</label>
+          </label>
+          <label className="block">
+            <span className={labelCls}>Vol Target %</span>
             <input
               type="number"
               step="0.1"
@@ -1111,27 +1113,27 @@ export const StrategyBuilderPanel: React.FC<StrategyBuilderPanelProps> = ({
               value={strategy.risk.volatilityTargetPct}
               onChange={(e) => onChange({ ...strategy, risk: { ...strategy.risk, volatilityTargetPct: Number(e.target.value) } })}
             />
-          </div>
-          <div>
-            <label className={labelCls}>Max Pos Exposure %</label>
+          </label>
+          <label className="block">
+            <span className={labelCls}>Max Pos Exposure %</span>
             <input
               type="number"
               className={inputCls}
               value={strategy.risk.maxPositionExposurePct}
               onChange={(e) => onChange({ ...strategy, risk: { ...strategy.risk, maxPositionExposurePct: Number(e.target.value) } })}
             />
-          </div>
-          <div>
-            <label className={labelCls}>Max Portfolio Exp %</label>
+          </label>
+          <label className="block">
+            <span className={labelCls}>Max Portfolio Exp %</span>
             <input
               type="number"
               className={inputCls}
               value={strategy.risk.maxPortfolioExposurePct}
               onChange={(e) => onChange({ ...strategy, risk: { ...strategy.risk, maxPortfolioExposurePct: Number(e.target.value) } })}
             />
-          </div>
-          <div>
-            <label className={labelCls}>Max Concurrent Pos</label>
+          </label>
+          <label className="block">
+            <span className={labelCls}>Max Concurrent Pos</span>
             <input
               type="number"
               min={1}
@@ -1142,9 +1144,9 @@ export const StrategyBuilderPanel: React.FC<StrategyBuilderPanelProps> = ({
                 onChange({ ...strategy, risk: { ...strategy.risk, maxConcurrentPositions: Math.max(1, Number(e.target.value) || 1) } })
               }
             />
-          </div>
-          <div>
-            <label className={labelCls}>Leverage</label>
+          </label>
+          <label className="block">
+            <span className={labelCls}>Leverage</span>
             <input
               type="number"
               min={1}
@@ -1156,9 +1158,9 @@ export const StrategyBuilderPanel: React.FC<StrategyBuilderPanelProps> = ({
                 onChange({ ...strategy, risk: { ...strategy.risk, leverage: Math.max(1, Number(e.target.value) || 1) } })
               }
             />
-          </div>
-          <div>
-            <label className={labelCls}>Max Daily Loss %</label>
+          </label>
+          <label className="block">
+            <span className={labelCls}>Max Daily Loss %</span>
             <input
               type="number"
               placeholder="Off"
@@ -1171,9 +1173,9 @@ export const StrategyBuilderPanel: React.FC<StrategyBuilderPanelProps> = ({
                 })
               }
             />
-          </div>
-          <div>
-            <label className={labelCls}>Circuit Breaker DD %</label>
+          </label>
+          <label className="block">
+            <span className={labelCls}>Circuit Breaker DD %</span>
             <input
               type="number"
               placeholder="Off"
@@ -1186,7 +1188,7 @@ export const StrategyBuilderPanel: React.FC<StrategyBuilderPanelProps> = ({
                 })
               }
             />
-          </div>
+          </label>
           <label className="col-span-2 flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
             <input
               type="checkbox"
@@ -1260,8 +1262,8 @@ export const StrategyBuilderPanel: React.FC<StrategyBuilderPanelProps> = ({
               })}
             </div>
             <div className="grid grid-cols-2 gap-2">
-              <div>
-                <label className={labelCls}>Start Hour UTC</label>
+              <label className="block">
+                <span className={labelCls}>Start Hour UTC</span>
                 <input
                   type="number"
                   min={0}
@@ -1275,9 +1277,9 @@ export const StrategyBuilderPanel: React.FC<StrategyBuilderPanelProps> = ({
                     })
                   }
                 />
-              </div>
-              <div>
-                <label className={labelCls}>End Hour UTC (0=all)</label>
+              </label>
+              <label className="block">
+                <span className={labelCls}>End Hour UTC (0=all)</span>
                 <input
                   type="number"
                   min={0}
@@ -1291,7 +1293,7 @@ export const StrategyBuilderPanel: React.FC<StrategyBuilderPanelProps> = ({
                     })
                   }
                 />
-              </div>
+              </label>
             </div>
           </div>
 
@@ -1375,8 +1377,17 @@ export const StrategyBuilderPanel: React.FC<StrategyBuilderPanelProps> = ({
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#1E293B]/60">
-                {strategy.parameters.map((p, idx) => (
-                  <tr key={idx}>
+                {(() => {
+                  const rowIds = paramRowKeysRef.current;
+                  while (rowIds.length < strategy.parameters.length) {
+                    paramKeySeqRef.current += 1;
+                    rowIds.push(`param_row_${paramKeySeqRef.current}`);
+                  }
+                  if (rowIds.length > strategy.parameters.length) {
+                    rowIds.length = strategy.parameters.length;
+                  }
+                  return strategy.parameters.map((p, idx) => (
+                    <tr key={rowIds[idx]}>
                     <td className="py-1 pr-2">
                       <input
                         className="w-24 rounded border border-[#1E293B] bg-[#0B1120] px-1.5 py-0.5 text-slate-200"
@@ -1449,7 +1460,8 @@ export const StrategyBuilderPanel: React.FC<StrategyBuilderPanelProps> = ({
                       </button>
                     </td>
                   </tr>
-                ))}
+                  ));
+                })()}
               </tbody>
             </table>
           </div>

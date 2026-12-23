@@ -106,6 +106,7 @@ export const EquityDrawdownChart: React.FC<{
         </span>
       </div>
       <svg viewBox={`0 0 ${W} ${height}`} className="w-full h-auto overflow-visible">
+        <title>Equity and drawdown curve</title>
         {[0, 0.5, 1].map((t) => {
           const val = yMin + (yMax - yMin) * (1 - t);
           const y = padT + t * (eqH - padT);
@@ -189,6 +190,7 @@ export const BarHistogramChart: React.FC<{
     <div className="rounded border border-[#1E293B] bg-[#060911] p-2">
       <div className="mb-1 text-[10px] font-mono uppercase tracking-wider text-slate-400">{title}</div>
       <svg viewBox={`0 0 ${W} ${height}`} className="w-full h-auto">
+        <title>{title}</title>
         <line x1={padL} x2={W - padR} y1={padT + plotH} y2={padT + plotH} stroke="#334155" strokeWidth="1" />
         <text x={padL - 4} y={padT + 8} textAnchor="end" fill="#64748B" fontSize="9" fontFamily="monospace">
           {maxC}
@@ -203,7 +205,7 @@ export const BarHistogramChart: React.FC<{
           const mid = (b.min + b.max) / 2;
           const col = mid >= 0 ? colorPositive : colorNegative;
           return (
-            <g key={i}>
+            <g key={`${b.min}_${b.max}_${b.label}`}>
               <rect x={x} y={y} width={Math.max(2, bw - 2)} height={h} fill={col} fillOpacity="0.8">
                 <title>
                   {b.label}: {b.count}
@@ -288,6 +290,7 @@ export const MonteCarloFanChart: React.FC<{
         <span className="text-[#2EC4B6]">Highlighted = Sample Median</span>
       </div>
       <svg viewBox={`0 0 ${W} ${height}`} className="w-full h-auto">
+        <title>Monte Carlo simulated equity fan chart</title>
         {[0, 0.5, 1].map((t) => {
           const val = yMin + (yMax - yMin) * (1 - t);
           const y = padT + t * plotH;
@@ -309,9 +312,9 @@ export const MonteCarloFanChart: React.FC<{
           strokeDasharray="4 4"
           strokeWidth="1"
         />
-        {samplePaths.map((path, pIdx) => {
+        {samplePaths.map((path) => {
           const pts = path.map((v, i) => `${xOf(i, path.length).toFixed(1)},${yOf(v).toFixed(1)}`).join(' ');
-          return <polyline key={pIdx} fill="none" stroke="#3B82F6" strokeOpacity="0.22" strokeWidth="1" points={pts} />;
+          return <polyline key={pts} fill="none" stroke="#3B82F6" strokeOpacity="0.22" strokeWidth="1" points={pts} />;
         })}
         <polyline fill="none" stroke="#2EC4B6" strokeWidth="2.2" points={medianPts.join(' ')} />
       </svg>
@@ -364,8 +367,8 @@ export const Heatmap2DChart: React.FC<{
         <thead>
           <tr>
             <th className="p-1 text-left text-slate-500">{surface.yParamId}\{surface.xParamId}</th>
-            {surface.xValues.map((xv, xi) => (
-              <th key={xi} className="px-2 py-1 text-center text-slate-400 font-normal">
+            {surface.xValues.map((xv) => (
+              <th key={String(xv)} className="px-2 py-1 text-center text-slate-400 font-normal">
                 {xv}
               </th>
             ))}
@@ -373,13 +376,13 @@ export const Heatmap2DChart: React.FC<{
         </thead>
         <tbody>
           {surface.yValues.map((yv, yi) => (
-            <tr key={yi}>
+            <tr key={String(yv)}>
               <td className="pr-2 py-1 text-right text-slate-400">{yv}</td>
               {surface.xValues.map((xv, xi) => {
                 const sc = surface.scores[yi]?.[xi] ?? null;
                 return (
                   <td
-                    key={xi}
+                    key={`${String(xv)}_${String(yv)}`}
                     title={`${surface.xParamId}=${xv}, ${surface.yParamId}=${yv}: ${sc != null ? sc.toFixed(3) : 'N/A'}`}
                     className="h-7 min-w-[44px] border border-[#0B1120] text-center text-[9px] text-white/90"
                     style={{ backgroundColor: colorFor(sc) }}
@@ -437,7 +440,7 @@ export const ComparisonOverlayChart: React.FC<{
     <div className="rounded border border-[#1E293B] bg-[#060911] p-2">
       <div className="mb-1 flex flex-wrap items-center gap-3 text-[10px] font-mono text-slate-300">
         {series.map((s, idx) => (
-          <span key={idx} className="flex items-center gap-1.5">
+          <span key={s.label} className="flex items-center gap-1.5">
             <span
               className="inline-block h-2 w-2 rounded-full"
               style={{ backgroundColor: COMP_COLORS[idx % COMP_COLORS.length] }}
@@ -447,6 +450,7 @@ export const ComparisonOverlayChart: React.FC<{
         ))}
       </div>
       <svg viewBox={`0 0 ${W} ${height}`} className="w-full h-auto">
+        <title>Strategy comparison return curves</title>
         {[0, 0.5, 1].map((t) => {
           const val = yMin + (yMax - yMin) * (1 - t);
           const y = padT + t * plotH;
@@ -469,7 +473,7 @@ export const ComparisonOverlayChart: React.FC<{
             .join(' ');
           return (
             <polyline
-              key={idx}
+              key={s.label}
               fill="none"
               stroke={COMP_COLORS[idx % COMP_COLORS.length]}
               strokeWidth="1.9"
@@ -542,12 +546,12 @@ export const MonthlyMatrix: React.FC<{
             return (
               <tr key={yr}>
                 <td className="p-1 font-semibold text-slate-300">{yr}</td>
-                {MONTHS.map((_, mIdx) => {
+                {MONTHS.map((mName, mIdx) => {
                   const c = byKey.get(`${yr}-${mIdx + 1}`);
                   const partial = Boolean(c?.isIncompletePeriod);
                   return (
                     <td
-                      key={mIdx}
+                      key={`${yr}_${mName}`}
                       title={
                         c
                           ? `${MONTHS[mIdx]} ${yr}: ${c.returnPct.toFixed(2)}% (${c.trades} trades)${partial ? ' — Partial month' : ''}`

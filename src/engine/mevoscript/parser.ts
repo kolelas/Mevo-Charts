@@ -6,32 +6,20 @@
  */
 
 import type {
-  AssignStmtNode,
   BlockStmtNode,
   CallArgument,
   CallExprNode,
   ExprNode,
   FnDeclStmtNode,
   ForStmtNode,
-  IdentifierExprNode,
   IfStmtNode,
-  IndexExprNode,
   IndicatorDeclNode,
-  LiteralExprNode,
-  MemberExprNode,
   MevoDiagnostic,
-  MultiAssignStmtNode,
-  NamedArgNode,
   ProgramNode,
-  ReassignStmtNode,
   ReturnStmtNode,
-  SourceLocation,
-  SourceSpan,
   StmtNode,
   Token,
   TokenType,
-  TupleExprNode,
-  UnaryExprNode,
   VarDeclStmtNode,
 } from './types';
 
@@ -68,7 +56,7 @@ export class Parser {
         if (stmt) {
           statements.push(stmt);
         }
-      } catch (err) {
+      } catch {
         this.synchronize();
       }
       this.skipNewlines();

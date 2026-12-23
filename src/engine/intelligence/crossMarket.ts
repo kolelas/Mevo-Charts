@@ -85,7 +85,7 @@ export function computeCrossMarketReport(params: {
   const symbolsAnalyzed = validSeries.map((s) => s.symbol);
 
   const retMaps = new Map<string, Map<number, number>>();
-  validSeries.forEach((s) => retMaps.set(s.symbol, buildReturnMap(s.bars)));
+  validSeries.forEach((s) => { retMaps.set(s.symbol, buildReturnMap(s.bars)); });
 
   const matrix: Record<string, Record<string, number | null>> = {};
   const pairMetrics: CrossMarketPairMetric[] = [];

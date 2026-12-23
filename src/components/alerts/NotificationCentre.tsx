@@ -72,7 +72,9 @@ export const NotificationCentre: React.FC<NotificationCentreProps> = ({
           : '#9AA5B4';
 
   return (
+    /* biome-ignore lint/a11y/noStaticElementInteractions: modal backdrop dismisses dialog when clicking outside panel */
     <div
+      role="presentation"
       className="modal-bg"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();

@@ -789,7 +789,6 @@ function createPortfolioEngine(params: {
     let accountEquity = cashBalance + preEntryMtm.unrealizedTotal;
     let combinedNotional = preEntryMtm.combinedNotional;
     const memberExposureNotional = preEntryMtm.memberExposureNotional;
-    const memberUnrealized = preEntryMtm.memberUnrealized;
     const memberOpenPos = preEntryMtm.memberOpenPos;
 
     const attemptPortfolioEntry = (entryParams: {

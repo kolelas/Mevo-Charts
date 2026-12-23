@@ -254,7 +254,7 @@ const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
  */
 export function computeJournalAnalytics(trades: JournalTradeRecord[]): JournalAnalyticsReport {
   const classificationsSet = new Set<TradeClassification>();
-  trades.forEach((t) => classificationsSet.add(t.classification));
+  trades.forEach((t) => { classificationsSet.add(t.classification); });
   const classificationsIncluded = Array.from(classificationsSet);
   const isMixedActualAndHypothetical =
     classificationsSet.has('actual_imported') && classificationsSet.has('hypothetical_replay');

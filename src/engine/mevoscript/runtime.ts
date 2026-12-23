@@ -115,11 +115,6 @@ export function compileMevoScript(source: string): CompiledScript {
 // Execution State & Scope
 // ============================================================
 
-interface Scope {
-  vars: Map<string, unknown>;
-  parent?: Scope;
-}
-
 class ExecutionTimeoutError extends Error {
   constructor(message: string) {
     super(message);
@@ -637,7 +632,7 @@ function executeStatement(
       // Registered before execution
       return null;
 
-    case 'IfStmt':
+    case 'IfStmt': {
       const cond = Boolean(evaluateExpression(stmt.condition, scope, ctx, fns));
       if (cond) {
         return executeStatement(stmt.consequent, scope, ctx, fns, isFirstBar);
@@ -645,8 +640,9 @@ function executeStatement(
         return executeStatement(stmt.alternate, scope, ctx, fns, isFirstBar);
       }
       return null;
+    }
 
-    case 'ForStmt':
+    case 'ForStmt': {
       const fromVal = Number(evaluateExpression(stmt.from, scope, ctx, fns));
       const toVal = Number(evaluateExpression(stmt.to, scope, ctx, fns));
       const stepVal = stmt.step ? Number(evaluateExpression(stmt.step, scope, ctx, fns)) : 1;
@@ -670,6 +666,7 @@ function executeStatement(
         }
       }
       return null;
+    }
 
     case 'ReturnStmt':
       return stmt.value ? evaluateExpression(stmt.value, scope, ctx, fns) : null;

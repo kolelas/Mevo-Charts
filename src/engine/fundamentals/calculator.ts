@@ -1,7 +1,7 @@
 // src/engine/fundamentals/calculator.ts
 // MEVO CHARTS — Fundamental Financial Metrics & Valuation Calculators
 
-import { CryptoFundamentals, ForexMacroFundamentals, EquityFundamentals } from './types';
+import { CryptoFundamentals, EquityFundamentals } from './types';
 
 /**
  * Calculates sovereign yield curve spread (10Y minus 2Y) in basis points

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { lazy, useEffect, useMemo, useRef, useState } from 'react';
 import { calcVolumeProfile } from '../engine/indicators';
 import { fmtPx, MarketDataAdapter } from '../engine/marketData';
 import { computeOrderFlowAnalytics, DEFAULT_CVD_CONFIG } from '../engine/orderflow/cvdAndSignals';
@@ -8,26 +8,14 @@ import { runQuantAnalysis } from '../engine/quant/agents';
 import type { AlertStatus, AlertTriggerEvent, InstitutionalAlert } from '../engine/alerts';
 import { TF_MS } from '../engine/timeframes';
 import type { AlertItem, Bar, BottomTab, ChartConfig, CvdConfig, MarketType, Timeframe } from '../types/mevo';
-import { AlertWorkspace } from './alerts/AlertWorkspace';
-import { CalendarWorkspace } from './calendar/CalendarWorkspace';
+import { LazyModuleBoundary } from './LazyModuleBoundary';
 
-interface CalendarEvent {
-  title: string;
-  country: string;
-  dateIso: string;
-  timestampMs: number;
-  impact: string;
-  forecast: string;
-  previous: string;
-}
-
-interface FundingInfo {
-  symbol: string;
-  markPrice: number;
-  indexPrice?: number;
-  lastFundingRate: number;
-  nextFundingTime: number;
-}
+const AlertWorkspace = lazy(() =>
+  import('./alerts/AlertWorkspace').then((m) => ({ default: m.AlertWorkspace }))
+);
+const CalendarWorkspace = lazy(() =>
+  import('./calendar/CalendarWorkspace').then((m) => ({ default: m.CalendarWorkspace }))
+);
 
 interface BottomDockProps {
   collapsed: boolean;
@@ -86,15 +74,6 @@ export const BottomDock: React.FC<BottomDockProps> = ({
   const effMarket = adapter.getEffectiveMarket(chart.marketType);
   const isBinanceLive = effMarket === 'spot' || effMarket === 'usdm' || effMarket === 'coinm';
 
-  const [calEvents, setCalEvents] = useState<CalendarEvent[]>([]);
-  const [calEventsStatus, setCalEventsStatus] = useState<number | null>(null);
-  const [calFunding, setCalFunding] = useState<FundingInfo | null>(null);
-  const [calFundingList, setCalFundingList] = useState<FundingInfo[]>([]);
-  const [calUpdatedAt, setCalUpdatedAt] = useState<number | null>(null);
-  const [calLoading, setCalLoading] = useState(false);
-  const [calError, setCalError] = useState<string | null>(null);
-  const [calImpact, setCalImpact] = useState<'ALL' | 'High' | 'Medium' | 'Low'>('ALL');
-
   const heatmapCanvasRef = useRef<HTMLCanvasElement>(null);
   const [hmTickMult, setHmTickMult] = useState<number>(5);
   const [hmIntensity, setHmIntensity] = useState<number>(80);
@@ -119,47 +98,28 @@ export const BottomDock: React.FC<BottomDockProps> = ({
     };
   }, [adapter, effMarket, chart.symbol, chart.marketType, isBinanceLive, activeTab, collapsed]);
 
-  // Fetch live ForexFactory weekly calendar + Binance USD-M funding schedule when Calendar tab is open
-  const fetchCalendar = async (force = false) => {
-    setCalLoading(true);
-    setCalError(null);
-    try {
-      const res = await fetch(`/api/calendar${force ? '?refresh=1' : ''}`);
-      if (!res.ok) {
-        const err = (await res.json().catch(() => ({}))) as { error?: string };
-        throw new Error(err.error || `Calendar HTTP ${res.status}`);
-      }
-      const data = (await res.json()) as {
-        updatedAt?: number;
-        events?: CalendarEvent[];
-        eventsStatus?: number | null;
-        funding?: FundingInfo | null;
-        fundingList?: FundingInfo[];
-      };
-      setCalEvents(Array.isArray(data.events) ? data.events : []);
-      setCalEventsStatus(data.eventsStatus ?? null);
-      setCalFunding(data.funding || null);
-      setCalFundingList(Array.isArray(data.fundingList) ? data.fundingList : []);
-      setCalUpdatedAt(data.updatedAt || Date.now());
-    } catch (err) {
-      setCalError(err instanceof Error ? err.message : 'Unable to reach live calendar feed.');
-    } finally {
-      setCalLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    if (collapsed || activeTab !== 'calendar') return;
-    if (calEvents.length > 0 && calUpdatedAt && Date.now() - calUpdatedAt < 300_000) return;
-    void fetchCalendar(false);
-  }, [collapsed, activeTab]);
+  const quantInputsRef = useRef({ chart, bars, meta });
+  quantInputsRef.current = { chart, bars, meta };
 
   // Memoize Quant Analytics so hover/crosshair moves never stall UI while every live tick updates
   const analyticsBundle = useMemo(() => {
-    if (!bars.length) return null;
-    const vis = bars.slice(-Math.min(bars.length, chart.viewCount));
+    void chart.symbol;
+    void chart.tf;
+    void chart.viewCount;
+    void chart.marketType;
+    void chart.seriesType;
+    void chart.contractType;
+    void bars.length;
+    void last?.t;
+    void last?.c;
+    void last?.v;
+    void meta.provider;
+    void meta.marketType;
+    const { chart: curChart, bars: curBars, meta: curMeta } = quantInputsRef.current;
+    if (!curBars.length) return null;
+    const vis = curBars.slice(-Math.min(curBars.length, curChart.viewCount));
     const ret = ((vis[vis.length - 1].c - vis[0].c) / (vis[0].c || 1)) * 100;
-    const report = runQuantAnalysis({ chart, bars, meta });
+    const report = runQuantAnalysis({ chart: curChart, bars: curBars, meta: curMeta });
     const vp = calcVolumeProfile(vis, 24, 0.7);
     return { visLen: vis.length, ret, report, vp };
   }, [
@@ -194,6 +154,9 @@ export const BottomDock: React.FC<BottomDockProps> = ({
   });
 
   useEffect(() => {
+    void height;
+    void liveBook?.lastUpdateId;
+    void capturedSlices.length;
     if (collapsed || activeTab !== 'depth') return;
     const canvas = heatmapCanvasRef.current;
     if (!canvas) return;
@@ -322,7 +285,7 @@ export const BottomDock: React.FC<BottomDockProps> = ({
             <span className="na-badge">{isBinanceLive ? 'SYNCING L2 DIFF-DEPTH…' : 'DATA UNAVAILABLE'}</span> ({meta.provider}).
           </span>
           {isBinanceLive && (
-            <button
+            <button type="button"
               onClick={() => void adapter.triggerOrderBookResync(chart.symbol, chart.marketType)}
               style={{ fontSize: 10, padding: '2px 8px' }}
             >
@@ -426,7 +389,7 @@ export const BottomDock: React.FC<BottomDockProps> = ({
               <span style={{ fontSize: 10, fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.05em' }}>
                 Liquidity Heatmap
               </span>
-              <button
+              <button type="button"
                 className={captureCfg.enabled ? 'active' : ''}
                 onClick={() => (captureCfg.enabled ? adapter.stopLiquidityCapture() : adapter.startLiquidityCapture())}
                 style={{ fontSize: 9.5, padding: '1px 6px' }}
@@ -434,7 +397,7 @@ export const BottomDock: React.FC<BottomDockProps> = ({
               >
                 {captureCfg.enabled ? '● Recording' : '○ Record'}
               </button>
-              <button
+              <button type="button"
                 onClick={() => void adapter.clearCapturedLiquidity(chart.symbol, chart.marketType)}
                 style={{ fontSize: 9.5, padding: '1px 5px' }}
                 title="Clear captured liquidity slices for active symbol"
@@ -491,9 +454,9 @@ export const BottomDock: React.FC<BottomDockProps> = ({
           </div>
           {liquidityDeltas.length > 0 ? (
             <div style={{ flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 3 }}>
-              {liquidityDeltas.slice(0, 10).map((ev, i) => (
+              {liquidityDeltas.slice(0, 10).map((ev) => (
                 <div
-                  key={`${ev.timestampMs}_${ev.price}_${i}`}
+                  key={`${ev.timestampMs}_${ev.side}_${ev.price}_${ev.deltaSize}`}
                   className="mono"
                   style={{
                     display: 'grid',
@@ -530,19 +493,21 @@ export const BottomDock: React.FC<BottomDockProps> = ({
   const renderAlerts = () => {
     if (institutionalAlerts && onEditInstitutionalAlert && onDeleteInstitutionalAlerts && onBulkSetAlertStatus) {
       return (
-        <AlertWorkspace
-          alerts={institutionalAlerts}
-          history={alertHistory}
-          storageError={alertStorageError}
-          onCreateAlert={onCreateAlert}
-          onEditAlert={onEditInstitutionalAlert}
-          onDeleteAlerts={onDeleteInstitutionalAlerts}
-          onBulkSetStatus={onBulkSetAlertStatus}
-          onImportAlerts={onImportAlerts || (() => {})}
-          onClearHistory={onClearAlertHistory || (() => {})}
-          onJumpToTarget={onJumpToAlertTarget || (() => {})}
-          onToast={onToast || (() => {})}
-        />
+        <LazyModuleBoundary label="Alert Workspace" fallbackMode="inline">
+          <AlertWorkspace
+            alerts={institutionalAlerts}
+            history={alertHistory}
+            storageError={alertStorageError}
+            onCreateAlert={onCreateAlert}
+            onEditAlert={onEditInstitutionalAlert}
+            onDeleteAlerts={onDeleteInstitutionalAlerts}
+            onBulkSetStatus={onBulkSetAlertStatus}
+            onImportAlerts={onImportAlerts || (() => {})}
+            onClearHistory={onClearAlertHistory || (() => {})}
+            onJumpToTarget={onJumpToAlertTarget || (() => {})}
+            onToast={onToast || (() => {})}
+          />
+        </LazyModuleBoundary>
       );
     }
 
@@ -563,7 +528,7 @@ export const BottomDock: React.FC<BottomDockProps> = ({
           <span className="muted mono">
             Live Evaluation Active · {watchingCount} watching · {triggeredCount} triggered
           </span>
-          <button onClick={onCreateAlert} style={{ fontSize: 10, padding: '1px 8px', color: 'var(--brass-bright)' }}>
+          <button type="button" onClick={onCreateAlert} style={{ fontSize: 10, padding: '1px 8px', color: 'var(--brass-bright)' }}>
             + Create Alert
           </button>
         </div>
@@ -605,7 +570,7 @@ export const BottomDock: React.FC<BottomDockProps> = ({
                     {a.note}
                   </td>
                   <td className="r">
-                    <button onClick={() => onDeleteAlert(i)} style={{ padding: '1px 5px', color: 'var(--bear)' }}>
+                    <button type="button" onClick={() => onDeleteAlert(i)} style={{ padding: '1px 5px', color: 'var(--bear)' }}>
                       ✕
                     </button>
                   </td>
@@ -749,137 +714,6 @@ export const BottomDock: React.FC<BottomDockProps> = ({
     );
   };
 
-  const renderCalendar = () => {
-    const nowMs = Date.now();
-    const filtered = calEvents.filter((e) => calImpact === 'ALL' || e.impact === calImpact);
-    const nextFundIn = calFunding ? Math.max(0, Math.floor((calFunding.nextFundingTime - nowMs) / 60_000)) : null;
-
-    return (
-      <>
-        <div
-          style={{
-            display: 'flex',
-            justifyContent: 'space-between',
-            alignItems: 'center',
-            gap: 8,
-            marginBottom: 6,
-            flexWrap: 'wrap',
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 10 }}>
-            <span className="na-badge" style={{ color: 'var(--bull)', borderColor: 'rgba(46,196,182,.35)' }}>
-              LIVE FEED
-            </span>
-            {calFunding && (
-              <span className="mono muted">
-                BTCUSDT Perp Funding:{' '}
-                <strong className={calFunding.lastFundingRate >= 0 ? 'bull' : 'bear'}>
-                  {(calFunding.lastFundingRate * 100).toFixed(4)}%
-                </strong>{' '}
-                (next in {Math.floor((nextFundIn || 0) / 60)}h {(nextFundIn || 0) % 60}m)
-              </span>
-            )}
-          </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
-            <select
-              value={calImpact}
-              onChange={(e) => setCalImpact(e.target.value as 'ALL' | 'High' | 'Medium' | 'Low')}
-              style={{ fontSize: 9.5, padding: '1px 5px' }}
-            >
-              <option value="ALL">All Impact</option>
-              <option value="High">High</option>
-              <option value="Medium">Medium</option>
-              <option value="Low">Low</option>
-            </select>
-            <button onClick={() => void fetchCalendar(true)} style={{ fontSize: 9.5, padding: '1px 6px' }}>
-              {calLoading ? '…' : '↻'}
-            </button>
-          </div>
-        </div>
-        {calError ? (
-          <div className="muted" style={{ fontSize: 11, padding: 8 }}>
-            <span className="na-badge">DATA UNAVAILABLE</span> {calError}
-          </div>
-        ) : calLoading && !calEvents.length && !calFundingList.length ? (
-          <div className="muted" style={{ fontSize: 11, padding: 8 }}>
-            Loading live economic calendar &amp; Binance funding schedule…
-          </div>
-        ) : filtered.length > 0 ? (
-          <table className="dt">
-            <thead>
-              <tr>
-                <th>UTC Date/Time</th>
-                <th>CCY</th>
-                <th>Event</th>
-                <th>Impact</th>
-                <th className="r">Forecast</th>
-                <th className="r">Previous</th>
-                <th className="r">Status</th>
-              </tr>
-            </thead>
-            <tbody>
-              {filtered.slice(0, 40).map((e, i) => {
-                const isPast = e.timestampMs < nowMs;
-                const impactCls = e.impact === 'High' ? 'bear' : e.impact === 'Medium' ? 'brass' : 'muted';
-                return (
-                  <tr key={`${e.dateIso}:${e.country}:${i}`}>
-                    <td className="muted">{e.dateIso.slice(5, 16).replace('T', ' ')}</td>
-                    <td>
-                      <strong>{e.country}</strong>
-                    </td>
-                    <td style={{ fontFamily: 'var(--font-sans)' }}>{e.title}</td>
-                    <td className={impactCls}>{e.impact.toUpperCase()}</td>
-                    <td className="r muted">{e.forecast}</td>
-                    <td className="r muted">{e.previous}</td>
-                    <td className={`r ${isPast ? 'muted' : 'bull'}`}>{isPast ? 'RELEASED' : 'UPCOMING'}</td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        ) : calFundingList.length > 0 ? (
-          <>
-            <div className="muted" style={{ fontSize: 9.5, marginBottom: 4 }}>
-              {calEvents.length === 0
-                ? `Macro feed ${calEventsStatus === 429 ? 'rate-limited (HTTP 429)' : 'temporarily unavailable'} — showing live Binance USD-M perpetual funding schedule:`
-                : 'No matching macro events for selected filter — showing live Binance USD-M perpetual funding schedule:'}
-            </div>
-            <table className="dt">
-              <thead>
-                <tr>
-                  <th>Contract</th>
-                  <th className="r">Mark Price</th>
-                  <th className="r">Index Price</th>
-                  <th className="r">Funding Rate</th>
-                  <th className="r">Next Settlement (UTC)</th>
-                </tr>
-              </thead>
-              <tbody>
-                {calFundingList.map((f) => (
-                  <tr key={f.symbol}>
-                    <td>
-                      <strong>{f.symbol}</strong>
-                    </td>
-                    <td className="r">{fmtPx(f.markPrice, f.symbol)}</td>
-                    <td className="r muted">{f.indexPrice != null ? fmtPx(f.indexPrice, f.symbol) : '—'}</td>
-                    <td className={`r ${f.lastFundingRate >= 0 ? 'bull' : 'bear'}`}>
-                      {(f.lastFundingRate * 100).toFixed(4)}%
-                    </td>
-                    <td className="r muted">{f.nextFundingTime ? new Date(f.nextFundingTime).toISOString().slice(11, 16) : '—'}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </>
-        ) : (
-          <div className="muted" style={{ textAlign: 'center', padding: 10 }}>
-            No live calendar events or funding entries available.
-          </div>
-        )}
-      </>
-    );
-  };
-
   return (
     <section
       className={`mevo-bottom-dock ${collapsed ? 'collapsed' : ''}`}
@@ -895,7 +729,7 @@ export const BottomDock: React.FC<BottomDockProps> = ({
               ['calendar', 'Economic Calendar'],
             ] as const
           ).map(([id, label]) => (
-            <button
+            <button type="button"
               key={id}
               className={`dock-tab ${activeTab === id ? 'active' : ''}`}
               onClick={() => onTabChange(id)}
@@ -908,7 +742,7 @@ export const BottomDock: React.FC<BottomDockProps> = ({
           <span className="mono muted" style={{ fontSize: 9.5 }}>
             Adapter: {meta.status}
           </span>
-          <button onClick={onCreateAlert} style={{ fontSize: 10, color: 'var(--brass-bright)' }}>
+          <button type="button" onClick={onCreateAlert} style={{ fontSize: 10, color: 'var(--brass-bright)' }}>
             + Alert
           </button>
         </div>
@@ -920,7 +754,9 @@ export const BottomDock: React.FC<BottomDockProps> = ({
           {activeTab === 'analytics' && renderAnalytics()}
           {activeTab === 'calendar' && (
             <div style={{ height: '100%', width: '100%', overflow: 'hidden' }}>
-              <CalendarWorkspace activeSymbol={chart.symbol} />
+              <LazyModuleBoundary label="Economic Calendar" fallbackMode="inline">
+                <CalendarWorkspace activeSymbol={chart.symbol} />
+              </LazyModuleBoundary>
             </div>
           )}
         </div>

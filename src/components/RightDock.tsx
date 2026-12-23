@@ -265,7 +265,7 @@ export const RightDock: React.FC<RightDockProps> = ({
           <span>{effMarket === 'synthetic' ? 'Synthetic Scanner' : `Binance ${effMarket.toUpperCase()} Watchlist`}</span>
           <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
             {onOpenFullScanner && (
-              <button
+              <button type="button"
                 onClick={onOpenFullScanner}
                 title="Open full Multi-Market Screener & Intelligence Engine"
                 style={{ fontSize: 9.5, padding: '0 6px', color: '#F59E0B', fontWeight: 600 }}
@@ -273,7 +273,7 @@ export const RightDock: React.FC<RightDockProps> = ({
                 ⌖ Screener
               </button>
             )}
-            <button
+            <button type="button"
               className={scannerFavOnly ? 'active' : ''}
               onClick={() => setScannerFavOnly((v) => !v)}
               title="Toggle Favorites Only"
@@ -282,7 +282,7 @@ export const RightDock: React.FC<RightDockProps> = ({
               ★
             </button>
             {isBinanceLive && (
-              <button
+              <button type="button"
                 onClick={() => void handleManualRefresh()}
                 title="Refresh all exchange symbols & live 24h prices"
                 style={{ fontSize: 9.5, padding: '0 5px' }}
@@ -362,7 +362,7 @@ export const RightDock: React.FC<RightDockProps> = ({
                 >
                   <td>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-                      <button
+                      <button type="button"
                         onClick={toggleFav}
                         title={isFav ? 'Remove from favorites' : 'Add to favorites'}
                         style={{
@@ -489,7 +489,7 @@ export const RightDock: React.FC<RightDockProps> = ({
             <span>Footprint &amp; Order Flow</span>
             <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
               {onToggleFootprint && (
-                <button
+                <button type="button"
                   className={chart.showFootprint ? 'active' : ''}
                   onClick={onToggleFootprint}
                   style={{ fontSize: 9.5, padding: '1px 6px' }}
@@ -499,7 +499,7 @@ export const RightDock: React.FC<RightDockProps> = ({
                 </button>
               )}
               {isBinanceLive && (
-                <button
+                <button type="button"
                   onClick={() => void handleBackfillTrades()}
                   style={{ fontSize: 9.5, padding: '1px 6px' }}
                   title="Load latest 1,000 aggTrades via REST for historical Footprint & Volume Profile"
@@ -507,7 +507,7 @@ export const RightDock: React.FC<RightDockProps> = ({
                   {fpBackfilling ? '…' : '↻ 1k Trades'}
                 </button>
               )}
-              <button
+              <button type="button"
                 className={fpSettingsOpen ? 'active' : ''}
                 onClick={() => setFpSettingsOpen((v) => !v)}
                 style={{ fontSize: 9.5, padding: '1px 5px' }}
@@ -658,8 +658,8 @@ export const RightDock: React.FC<RightDockProps> = ({
               <div className="muted" style={{ fontSize: 9.5, marginBottom: 5 }}>
                 Simulated L2 cluster demo (non-live synthetic feed).
               </div>
-              {simFp.map((lv, i) => (
-                <div key={i} className="fp-row">
+              {simFp.map((lv) => (
+                <div key={`simfp_${lv.px}`} className="fp-row">
                   <span className="muted">{fmtPx(lv.px, chart.symbol)}</span>
                   <div className="fp-cluster">
                     <span className={`fp-bid ${lv.imbSell ? 'fp-imb-sell' : ''}`}>{lv.bid}</span>
@@ -991,7 +991,7 @@ export const RightDock: React.FC<RightDockProps> = ({
           <div className="p-title">
             <span>Order Book &amp; Time and Sales</span>
             {isBinanceLive && (
-              <button
+              <button type="button"
                 onClick={() => void handleManualResync()}
                 style={{ fontSize: 9.5, padding: '1px 6px' }}
               >
@@ -1038,7 +1038,7 @@ export const RightDock: React.FC<RightDockProps> = ({
                 {liveBook.syncStatus.toUpperCase()}
               </span>
               {isBinanceLive && (
-                <button
+                <button type="button"
                   onClick={() => void handleManualResync()}
                   style={{ fontSize: 9, padding: '0 5px' }}
                   title="Force Snapshot Resync"
@@ -1080,8 +1080,8 @@ export const RightDock: React.FC<RightDockProps> = ({
           {asksVis
             .slice()
             .reverse()
-            .map((a, i) => (
-              <div key={`a_${a.px}_${i}`} className="dom-row">
+            .map((a) => (
+              <div key={`a_${a.px}`} className="dom-row">
                 <div />
                 <div className="dom-px bear">{fmtPx(a.px, chart.symbol)}</div>
                 <div className="dom-bar-wrap">
@@ -1105,8 +1105,8 @@ export const RightDock: React.FC<RightDockProps> = ({
           >
             {fmtPx(liveBook.mid, chart.symbol)} · {liveBook.depthMode}
           </div>
-          {bidsVis.map((b, i) => (
-            <div key={`b_${b.px}_${i}`} className="dom-row">
+          {bidsVis.map((b) => (
+            <div key={`b_${b.px}`} className="dom-row">
               <div className="dom-bar-wrap">
                 <div className="dom-bar-bid" style={{ width: `${(b.sz / maxSz) * 100}%` }} />
                 <div className="dom-val r">{b.sz.toFixed(3)}</div>
@@ -1138,7 +1138,7 @@ export const RightDock: React.FC<RightDockProps> = ({
           <div className="p-title" style={{ marginBottom: 4 }}>
             <span>Time &amp; Sales ({enrichedTape.entries.length})</span>
             <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-              <button
+              <button type="button"
                 className={tapeFilterOpen ? 'active' : ''}
                 onClick={() => setTapeFilterOpen((v) => !v)}
                 style={{ fontSize: 9.5, padding: '0 5px' }}
@@ -1203,7 +1203,7 @@ export const RightDock: React.FC<RightDockProps> = ({
                   setTapeFilters((f) => ({ ...f, minValueUsd: Math.max(0, Number(e.target.value) || 0) }))
                 }
               />
-              <button onClick={() => setTapeFilters(DEFAULT_TAPE_FILTERS)} style={{ fontSize: 9.5 }}>
+              <button type="button" onClick={() => setTapeFilters(DEFAULT_TAPE_FILTERS)} style={{ fontSize: 9.5 }}>
                 Reset
               </button>
             </div>
@@ -1221,9 +1221,9 @@ export const RightDock: React.FC<RightDockProps> = ({
                 </tr>
               </thead>
               <tbody>
-                {enrichedTape.entries.slice(0, 80).map((t, i) => (
+                {enrichedTape.entries.slice(0, 80).map((t) => (
                   <tr
-                    key={`${t.tradeId ?? t.ts}_${i}`}
+                    key={`${t.tradeId ?? `${t.ts}_${t.px}_${t.sz}_${t.side}`}_${t.aggCount}`}
                     style={
                       t.isLargeReportedTrade
                         ? { background: 'rgba(245, 158, 11, 0.09)' }
@@ -1407,9 +1407,11 @@ export const RightDock: React.FC<RightDockProps> = ({
                           }
                         }}
                         style={{ flex: 1, padding: '2px 5px', fontSize: 10 }}
-                        autoFocus
+                        ref={(el) => {
+                          if (el && document.activeElement !== el) el.focus();
+                        }}
                       />
-                      <button
+                      <button type="button"
                         className="active"
                         style={{ padding: '1px 6px', fontSize: 9.5 }}
                         onClick={() => {
@@ -1427,7 +1429,7 @@ export const RightDock: React.FC<RightDockProps> = ({
                       </span>
                       <span style={{ display: 'flex', gap: 3 }}>
                         {d.tool === 'text' && (
-                          <button
+                          <button type="button"
                             onClick={() => {
                               setEditingDrawIdx(i);
                               setEditDrawText(d.text || '');
@@ -1437,7 +1439,7 @@ export const RightDock: React.FC<RightDockProps> = ({
                             ✎
                           </button>
                         )}
-                        <button onClick={() => onDeleteDrawing(i)} style={{ padding: '1px 4px', color: 'var(--bear)' }}>
+                        <button type="button" onClick={() => onDeleteDrawing(i)} style={{ padding: '1px 4px', color: 'var(--bear)' }}>
                           ✕
                         </button>
                       </span>
@@ -1468,7 +1470,7 @@ export const RightDock: React.FC<RightDockProps> = ({
           <input value={simNote} onChange={(e) => setSimNote(e.target.value)} placeholder="Trade thesis" />
         </div>
         <div style={{ display: 'flex', gap: 6 }}>
-          <button
+          <button type="button"
             onClick={() => onAddPaperTrade('LONG', Math.max(0.01, parseFloat(simQty) || 0.5), simNote)}
             style={{
               flex: 1,
@@ -1480,7 +1482,7 @@ export const RightDock: React.FC<RightDockProps> = ({
           >
             Sim Long
           </button>
-          <button
+          <button type="button"
             onClick={() => onAddPaperTrade('SHORT', Math.max(0.01, parseFloat(simQty) || 0.5), simNote)}
             style={{
               flex: 1,
@@ -1496,7 +1498,7 @@ export const RightDock: React.FC<RightDockProps> = ({
         {(onOpenJournal || onLogPaperTradeToJournal) && (
           <div style={{ display: 'flex', gap: 5, marginTop: 6 }}>
             {onOpenJournal && (
-              <button
+              <button type="button"
                 onClick={onOpenJournal}
                 style={{
                   flex: 1,
@@ -1511,7 +1513,7 @@ export const RightDock: React.FC<RightDockProps> = ({
               </button>
             )}
             {onLogPaperTradeToJournal && (
-              <button
+              <button type="button"
                 onClick={() => onLogPaperTradeToJournal('LONG', Math.max(0.01, parseFloat(simQty) || 0.5), simNote)}
                 title="Log current setup into Trading Journal as Hypothetical Replay / Manual"
                 style={{
@@ -1562,7 +1564,7 @@ export const RightDock: React.FC<RightDockProps> = ({
                     {pnl >= 0 ? '+' : ''}
                     {pnl.toFixed(2)}
                   </span>
-                  <button onClick={() => onClosePaperTrade(i)} style={{ padding: '1px 4px', fontSize: 9 }}>
+                  <button type="button" onClick={() => onClosePaperTrade(i)} style={{ padding: '1px 4px', fontSize: 9 }}>
                     Close
                   </button>
                 </div>
@@ -1599,7 +1601,7 @@ export const RightDock: React.FC<RightDockProps> = ({
             ['journal', 'Sim', 'Paper Trading Simulation & Journal'],
           ] as const
         ).map(([id, label, title]) => (
-          <button
+          <button type="button"
             key={id}
             className={`r-tab ${activeTab === id ? 'active' : ''}`}
             onClick={() => onTabChange(id)}

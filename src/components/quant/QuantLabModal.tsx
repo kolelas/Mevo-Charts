@@ -372,6 +372,7 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
 
   // Sync paramSpecs whenever active strategy parameters change
   useEffect(() => {
+    void draftStrategy.id;
     setParamSpecs(
       draftStrategy.parameters.map((p) => ({
         paramId: p.id,
@@ -693,7 +694,7 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
 
   const handleApplyCandidateParams = (params: Record<string, number>) => {
     const nextParams = draftStrategy.parameters.map((p) =>
-      Object.prototype.hasOwnProperty.call(params, p.id) ? { ...p, value: params[p.id] } : p
+      Object.hasOwn(params, p.id) ? { ...p, value: params[p.id] } : p
     );
     setDraftStrategy({ ...draftStrategy, parameters: nextParams });
     onToast('Applied optimized parameters to builder draft (save to persist version).');
@@ -1224,9 +1225,18 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
                 {strategies.map((s) => {
                   const selected = s.id === activeStratId;
                   return (
+                    /* biome-ignore lint/a11y/useSemanticElements: strategy card contains nested Edit, Backtest, and action buttons */
                     <div
                       key={s.id}
+                      role="button"
+                      tabIndex={0}
                       onClick={() => selectStrategy(s)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          selectStrategy(s);
+                        }
+                      }}
                       className={`cursor-pointer rounded border p-3 transition-colors ${
                         selected
                           ? 'border-[#2EC4B6] bg-[#0D1729]'
@@ -1413,17 +1423,17 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
                 </div>
 
                 <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2 pt-2 border-t border-[#1E293B]">
-                  <div>
-                    <label className={lblCls}>Starting Capital ($)</label>
+                  <label className="block">
+                    <span className={lblCls}>Starting Capital ($)</span>
                     <input
                       type="number"
                       className={numInputCls}
                       value={startingCapital}
                       onChange={(e) => setStartingCapital(Math.max(100, Number(e.target.value) || 10_000))}
                     />
-                  </div>
-                  <div className="col-span-2">
-                    <label className={lblCls}>Intrabar OHLC Ambiguity Policy</label>
+                  </label>
+                  <label className="col-span-2 block">
+                    <span className={lblCls}>Intrabar OHLC Ambiguity Policy</span>
                     <select
                       className={numInputCls}
                       value={intrabarPolicy}
@@ -1433,9 +1443,9 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
                       <option value="ohlc_path_heuristic">OHLC Path Heuristic</option>
                       <option value="optimistic_tp_first">Optimistic (TP hit before SL)</option>
                     </select>
-                  </div>
-                  <div>
-                    <label className={lblCls}>Gap Fill Policy</label>
+                  </label>
+                  <label className="block">
+                    <span className={lblCls}>Gap Fill Policy</span>
                     <select
                       className={numInputCls}
                       value={gapFillPolicy}
@@ -1444,11 +1454,11 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
                       <option value="realistic_gap_open">Gap Open Fill</option>
                       <option value="trigger_price_assumed">Trigger Assumed</option>
                     </select>
-                  </div>
-                  <div>
-                    <label className={`${lblCls} flex items-center justify-between`}>
+                  </label>
+                  <label className="block">
+                    <span className={`${lblCls} flex items-center justify-between`}>
                       Spread bps {provenanceBadge(costModel.provenance.spread)}
-                    </label>
+                    </span>
                     <input
                       type="number"
                       step="0.1"
@@ -1462,11 +1472,11 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
                         })
                       }
                     />
-                  </div>
-                  <div>
-                    <label className={`${lblCls} flex items-center justify-between`}>
+                  </label>
+                  <label className="block">
+                    <span className={`${lblCls} flex items-center justify-between`}>
                       Taker Fee bps {provenanceBadge(costModel.provenance.commission)}
-                    </label>
+                    </span>
                     <input
                       type="number"
                       step="0.1"
@@ -1480,11 +1490,11 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
                         })
                       }
                     />
-                  </div>
-                  <div>
-                    <label className={`${lblCls} flex items-center justify-between`}>
+                  </label>
+                  <label className="block">
+                    <span className={`${lblCls} flex items-center justify-between`}>
                       Slippage bps {provenanceBadge(costModel.provenance.slippage)}
-                    </label>
+                    </span>
                     <input
                       type="number"
                       step="0.1"
@@ -1498,11 +1508,11 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
                         })
                       }
                     />
-                  </div>
-                  <div>
-                    <label className={`${lblCls} flex items-center justify-between`}>
+                  </label>
+                  <label className="block">
+                    <span className={`${lblCls} flex items-center justify-between`}>
                       Funding bps/8h {provenanceBadge(costModel.provenance.funding)}
-                    </label>
+                    </span>
                     <input
                       type="number"
                       step="0.1"
@@ -1516,7 +1526,7 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
                         })
                       }
                     />
-                  </div>
+                  </label>
                 </div>
               </div>
 
@@ -1556,8 +1566,8 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
                   )}
                   {(btReport.insufficientSampleFlags.length > 0 || btReport.datasetInfo.missingBarCount > 0) && (
                     <div className="rounded border border-amber-500/40 bg-amber-950/25 px-3 py-2 text-[11px] text-amber-200 space-y-1">
-                      {btReport.insufficientSampleFlags.map((f, i) => (
-                        <div key={i} className="flex items-center gap-1.5">
+                      {btReport.insufficientSampleFlags.map((f) => (
+                        <div key={f} className="flex items-center gap-1.5">
                           <AlertTriangle className="h-3 w-3 shrink-0" /> {f}
                         </div>
                       ))}
@@ -1656,8 +1666,8 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
                       </div>
                       <div className="rounded border border-[#1E293B] bg-[#060911] p-2.5 text-[10px] font-mono text-slate-400 space-y-1">
                         <div className="font-semibold text-slate-300">Disclosed Simulation Limitations</div>
-                        {btReport.limitations.map((l, i) => (
-                          <div key={i}>• {l}</div>
+                        {btReport.limitations.map((l) => (
+                          <div key={l}>• {l}</div>
                         ))}
                       </div>
                     </div>
@@ -1738,8 +1748,8 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-[#1E293B]/50">
-                          {btReport.riskDecisions.map((d, i) => (
-                            <tr key={i}>
+                          {btReport.riskDecisions.map((d) => (
+                            <tr key={`${d.ts}_${d.side}_${d.requestedQty}_${d.reason}`}>
                               <td className="p-1.5 text-slate-400">{fmtDate(d.ts)}</td>
                               <td className="p-1.5 text-slate-200">{d.side}</td>
                               <td className={`p-1.5 font-semibold ${d.approved ? 'text-emerald-400' : 'text-rose-400'}`}>
@@ -1781,8 +1791,8 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
                 </div>
 
                 <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
-                  <div>
-                    <label className={lblCls}>Method</label>
+                  <label className="block">
+                    <span className={lblCls}>Method</span>
                     <select
                       className={numInputCls}
                       value={optMethod}
@@ -1794,9 +1804,9 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
                       <option value="genetic">Genetic (Evolutionary)</option>
                       <option value="bayesian">RBF Surrogate Heuristic (UCB-style, non-GP)</option>
                     </select>
-                  </div>
-                  <div>
-                    <label className={lblCls}>Objective</label>
+                  </label>
+                  <label className="block">
+                    <span className={lblCls}>Objective</span>
                     <select
                       className={numInputCls}
                       value={optObjective}
@@ -1812,9 +1822,9 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
                       <option value="expectancy">Expectancy</option>
                       <option value="custom_weighted">Custom Weighted</option>
                     </select>
-                  </div>
-                  <div>
-                    <label className={lblCls}>Max Evaluations</label>
+                  </label>
+                  <label className="block">
+                    <span className={lblCls}>Max Evaluations</span>
                     <input
                       type="number"
                       min={10}
@@ -1823,9 +1833,9 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
                       value={optMaxEvals}
                       onChange={(e) => setOptMaxEvals(Math.max(10, Number(e.target.value) || 60))}
                     />
-                  </div>
-                  <div>
-                    <label className={lblCls}>Budget (sec)</label>
+                  </label>
+                  <label className="block">
+                    <span className={lblCls}>Budget (sec)</span>
                     <input
                       type="number"
                       min={3}
@@ -1834,9 +1844,9 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
                       value={Math.round(optMaxDurationMs / 1000)}
                       onChange={(e) => setOptMaxDurationMs(Math.max(3, Number(e.target.value) || 15) * 1000)}
                     />
-                  </div>
-                  <div>
-                    <label className={lblCls}>OOS Holdout %</label>
+                  </label>
+                  <label className="block">
+                    <span className={lblCls}>OOS Holdout %</span>
                     <input
                       type="number"
                       min={0}
@@ -1845,16 +1855,16 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
                       value={Math.round(optHoldoutRatio * 100)}
                       onChange={(e) => setOptHoldoutRatio(Math.max(0, Math.min(0.5, Number(e.target.value) / 100)))}
                     />
-                  </div>
-                  <div>
-                    <label className={lblCls}>Seed</label>
+                  </label>
+                  <label className="block">
+                    <span className={lblCls}>Seed</span>
                     <input
                       type="number"
                       className={numInputCls}
                       value={optSeed}
                       onChange={(e) => setOptSeed(Number(e.target.value) || 42)}
                     />
-                  </div>
+                  </label>
                 </div>
 
                 {/* Param Search Space Table */}
@@ -2020,29 +2030,29 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
                 </div>
 
                 <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
-                  <div>
-                    <label className={lblCls}>Window Mode</label>
+                  <label className="block">
+                    <span className={lblCls}>Window Mode</span>
                     <select className={numInputCls} value={wfWindowMode} onChange={(e) => setWfWindowMode(e.target.value as 'rolling' | 'anchored')}>
                       <option value="rolling">Rolling</option>
                       <option value="anchored">Anchored</option>
                     </select>
-                  </div>
-                  <div>
-                    <label className={lblCls}>Folds</label>
+                  </label>
+                  <label className="block">
+                    <span className={lblCls}>Folds</span>
                     <input type="number" min={2} max={10} className={numInputCls} value={wfFolds} onChange={(e) => setWfFolds(Math.max(2, Math.min(10, Number(e.target.value) || 4)))} />
-                  </div>
-                  <div>
-                    <label className={lblCls}>Train Ratio %</label>
+                  </label>
+                  <label className="block">
+                    <span className={lblCls}>Train Ratio %</span>
                     <input type="number" min={30} max={85} className={numInputCls} value={Math.round(wfTrainRatio * 100)} onChange={(e) => setWfTrainRatio(Math.max(0.3, Math.min(0.85, Number(e.target.value) / 100)))} />
-                  </div>
-                  <div>
-                    <label className={lblCls}>Val Ratio %</label>
+                  </label>
+                  <label className="block">
+                    <span className={lblCls}>Val Ratio %</span>
                     <input type="number" min={0} max={25} className={numInputCls} value={Math.round(wfValRatio * 100)} onChange={(e) => setWfValRatio(Math.max(0, Math.min(0.25, Number(e.target.value) / 100)))} />
-                  </div>
-                  <div>
-                    <label className={lblCls}>IS Evals / Fold</label>
+                  </label>
+                  <label className="block">
+                    <span className={lblCls}>IS Evals / Fold</span>
                     <input type="number" min={6} max={120} className={numInputCls} value={wfMaxEvalsFold} onChange={(e) => setWfMaxEvalsFold(Math.max(6, Number(e.target.value) || 24))} />
-                  </div>
+                  </label>
                   <label className="flex items-end pb-1.5 gap-1.5 text-xs text-slate-200 cursor-pointer">
                     <input type="checkbox" checked={wfOptimizeIs} onChange={(e) => setWfOptimizeIs(e.target.checked)} />
                     Optimize IS
@@ -2158,8 +2168,8 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
                   <div className="text-[11px] text-amber-300">Run a Backtest first to populate the baseline trade sequence.</div>
                 )}
                 <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2">
-                  <div className="col-span-2">
-                    <label className={lblCls}>Method</label>
+                  <label className="col-span-2 block">
+                    <span className={lblCls}>Method</span>
                     <select className={numInputCls} value={mcMethod} onChange={(e) => setMcMethod(e.target.value as MonteCarloMethod)}>
                       <option value="block_bootstrap">Block Bootstrap (Autocorr-aware)</option>
                       <option value="resample">Trade Resample (i.i.d.)</option>
@@ -2167,37 +2177,37 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
                       <option value="cost_slippage_perturbation">Cost / Slippage Perturbation</option>
                       <option value="parameter_perturbation">Parameter Perturbation</option>
                     </select>
-                  </div>
-                  <div>
-                    <label className={lblCls}>Iterations</label>
+                  </label>
+                  <label className="block">
+                    <span className={lblCls}>Iterations</span>
                     <input type="number" min={20} max={2000} className={numInputCls} value={mcIterations} onChange={(e) => setMcIterations(Math.max(20, Number(e.target.value) || 250))} />
-                  </div>
-                  <div>
-                    <label className={lblCls}>Seed</label>
+                  </label>
+                  <label className="block">
+                    <span className={lblCls}>Seed</span>
                     <input type="number" className={numInputCls} value={mcSeed} onChange={(e) => setMcSeed(Number(e.target.value) || 1337)} />
-                  </div>
-                  <div>
-                    <label className={lblCls}>Block Size</label>
+                  </label>
+                  <label className="block">
+                    <span className={lblCls}>Block Size</span>
                     <input type="number" min={2} max={30} className={numInputCls} value={mcBlockSize} onChange={(e) => setMcBlockSize(Math.max(2, Number(e.target.value) || 4))} />
-                  </div>
-                  <div>
-                    <label className={lblCls}>Cost ±%</label>
+                  </label>
+                  <label className="block">
+                    <span className={lblCls}>Cost ±%</span>
                     <input type="number" className={numInputCls} value={mcCostPerturb} onChange={(e) => setMcCostPerturb(Number(e.target.value) || 35)} />
-                  </div>
-                  <div>
-                    <label className={lblCls}>Slip ±%</label>
+                  </label>
+                  <label className="block">
+                    <span className={lblCls}>Slip ±%</span>
                     <input type="number" className={numInputCls} value={mcSlipPerturb} onChange={(e) => setMcSlipPerturb(Number(e.target.value) || 50)} />
-                  </div>
-                  <div>
-                    <label className={lblCls}>Ruin DD %</label>
+                  </label>
+                  <label className="block">
+                    <span className={lblCls}>Ruin DD %</span>
                     <input type="number" min={5} max={99} className={numInputCls} value={mcRuinDd} onChange={(e) => setMcRuinDd(Number(e.target.value) || 35)} />
-                  </div>
+                  </label>
                 </div>
                 {mcMethod === 'parameter_perturbation' && (
-                  <div className="max-w-[160px]">
-                    <label className={lblCls}>Param Perturb ±%</label>
+                  <label className="block max-w-[160px]">
+                    <span className={lblCls}>Param Perturb ±%</span>
                     <input type="number" className={numInputCls} value={mcParamPerturb} onChange={(e) => setMcParamPerturb(Number(e.target.value) || 15)} />
-                  </div>
+                  </label>
                 )}
               </div>
 
@@ -2390,8 +2400,8 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
                 </div>
                 {/* Shared-Account Portfolio Risk Limits */}
                 <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 border-t border-[#1E293B] pt-2">
-                  <div>
-                    <label className={lblCls}>Base Currency</label>
+                  <label className="block">
+                    <span className={lblCls}>Base Currency</span>
                     <input
                       type="text"
                       className={`${numInputCls} uppercase`}
@@ -2403,9 +2413,9 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
                         })
                       }
                     />
-                  </div>
-                  <div>
-                    <label className={lblCls}>Max Exp %</label>
+                  </label>
+                  <label className="block">
+                    <span className={lblCls}>Max Exp %</span>
                     <input
                       type="number"
                       min={1}
@@ -2418,9 +2428,9 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
                         })
                       }
                     />
-                  </div>
-                  <div>
-                    <label className={lblCls}>Max Positions</label>
+                  </label>
+                  <label className="block">
+                    <span className={lblCls}>Max Positions</span>
                     <input
                       type="number"
                       min={1}
@@ -2433,9 +2443,9 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
                         })
                       }
                     />
-                  </div>
-                  <div>
-                    <label className={lblCls}>Max Leverage (x)</label>
+                  </label>
+                  <label className="block">
+                    <span className={lblCls}>Max Leverage (x)</span>
                     <input
                       type="number"
                       min={0.1}
@@ -2449,9 +2459,9 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
                         })
                       }
                     />
-                  </div>
-                  <div>
-                    <label className={lblCls}>Max Daily Loss %</label>
+                  </label>
+                  <label className="block">
+                    <span className={lblCls}>Max Daily Loss %</span>
                     <input
                       type="number"
                       min={0}
@@ -2465,9 +2475,9 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
                         })
                       }
                     />
-                  </div>
-                  <div>
-                    <label className={lblCls}>Max DD Breaker %</label>
+                  </label>
+                  <label className="block">
+                    <span className={lblCls}>Max DD Breaker %</span>
                     <input
                       type="number"
                       min={0}
@@ -2481,7 +2491,7 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
                         })
                       }
                     />
-                  </div>
+                  </label>
                 </div>
               </div>
 
@@ -2503,8 +2513,8 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
                         <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
                         Combined Portfolio Totals Blocked ({portfolioReport.fxAffectedSymbols?.join(', ') || 'Cross-currency FX missing'})
                       </div>
-                      {(portfolioReport.blockedReasons ?? []).map((r, i) => (
-                        <div key={i} className="text-[10px] font-mono opacity-90">• {r}</div>
+                      {(portfolioReport.blockedReasons ?? []).map((r) => (
+                        <div key={r} className="text-[10px] font-mono opacity-90">• {r}</div>
                       ))}
                     </div>
                   )}
@@ -2618,8 +2628,8 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
                     <div className="rounded border border-[#1E293B] bg-[#060911] p-2.5 text-[10px] font-mono">
                       <div className="mb-1 uppercase text-slate-400">Pairwise Return Correlations (Overlapping Bars Only)</div>
                       <div className="space-y-1">
-                        {portfolioReport.correlations.map((c, i) => (
-                          <div key={i} className="flex justify-between text-slate-300">
+                        {portfolioReport.correlations.map((c) => (
+                          <div key={`${c.a}_${c.b}`} className="flex justify-between text-slate-300">
                             <span>{c.a} × {c.b}</span>
                             <span>
                               r = <strong className={c.correlation != null && Math.abs(c.correlation) > 0.7 ? 'text-amber-300' : 'text-[#2EC4B6]'}>

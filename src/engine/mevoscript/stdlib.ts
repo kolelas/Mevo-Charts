@@ -7,23 +7,7 @@
  */
 
 import type { Bar } from '../../types/mevo';
-import {
-  calcATR,
-  calcBB,
-  calcCCI,
-  calcDonchian,
-  calcEMA,
-  calcHMA,
-  calcKAMA,
-  calcMACD,
-  calcMFI,
-  calcOBV,
-  calcRSI,
-  calcSessionVWAP,
-  calcSMA,
-  calcStoch,
-  calcWMA,
-} from '../indicators';
+import { calcATR } from '../indicators';
 import type { ScriptDocEntry } from './types';
 
 export const MEVO_COLORS = {
@@ -264,7 +248,6 @@ export function calcSupertrendSeries(
 
   let prevUpper = 0;
   let prevLower = 0;
-  let prevST = 0;
   let prevDir = 1; // 1 = bullish, -1 = bearish
 
   for (let i = 0; i < n; i++) {
@@ -297,7 +280,6 @@ export function calcSupertrendSeries(
 
     prevUpper = finalUpper;
     prevLower = finalLower;
-    prevST = curST;
     prevDir = curDir;
   }
 

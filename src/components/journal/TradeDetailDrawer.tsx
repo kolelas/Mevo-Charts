@@ -152,7 +152,9 @@ export const TradeDetailDrawer: React.FC<TradeDetailDrawerProps> = ({
   };
 
   return (
+    /* biome-ignore lint/a11y/noStaticElementInteractions: drawer backdrop dismisses panel when clicking outside content */
     <div
+      role="presentation"
       className="fixed inset-0 z-[60] flex justify-end bg-black/65 backdrop-blur-[2px]"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
@@ -654,8 +656,8 @@ export const TradeDetailDrawer: React.FC<TradeDetailDrawerProps> = ({
                 {draft.revisionHistory.length === 0 ? (
                   <div className="text-[10px] text-slate-500">No prior revisions recorded.</div>
                 ) : (
-                  draft.revisionHistory.map((rev, i) => (
-                    <div key={`${rev.timestamp}_${i}`} className="px-2.5 py-1.5 rounded bg-white/[0.03] border border-white/[0.06] text-[9.5px] mono">
+                  draft.revisionHistory.map((rev) => (
+                    <div key={`${rev.timestamp}_${rev.summary}`} className="px-2.5 py-1.5 rounded bg-white/[0.03] border border-white/[0.06] text-[9.5px] mono">
                       <div className="text-purple-200">{rev.timestamp.slice(0, 19).replace('T', ' ')} UTC — {rev.summary}</div>
                       <div className="text-slate-500">
                         prev: {rev.previous.status} | entry {rev.previous.entryPrice} | exit {rev.previous.exitPrice ?? '—'} | qty {rev.previous.positionSize} | pnl ${rev.previous.realizedPnl.toFixed(2)}

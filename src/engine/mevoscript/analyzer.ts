@@ -19,7 +19,6 @@ import type {
   MevoDiagnostic,
   MevoRepaintAudit,
   ProgramNode,
-  RepaintRating,
   ScriptHlineDef,
   ScriptInputDef,
   ScriptPlotDef,
@@ -252,7 +251,7 @@ export class SemanticAnalyzer {
         this.analyzeExpr(stmt.value, inConditional);
         break;
 
-      case 'FnDeclStmt':
+      case 'FnDeclStmt': {
         // Scoped parameter checking
         const prevScope = new Set(this.declaredVariables);
         for (const p of stmt.params) {
@@ -263,6 +262,7 @@ export class SemanticAnalyzer {
         }
         this.declaredVariables = prevScope;
         break;
+      }
 
       case 'IfStmt':
         this.analyzeExpr(stmt.condition, inConditional);
@@ -280,7 +280,7 @@ export class SemanticAnalyzer {
         }
         break;
 
-      case 'ForStmt':
+      case 'ForStmt': {
         const prevForScope = new Set(this.declaredVariables);
         this.declaredVariables.add(stmt.iterator);
         this.analyzeExpr(stmt.from, inConditional);
@@ -291,6 +291,7 @@ export class SemanticAnalyzer {
         }
         this.declaredVariables = prevForScope;
         break;
+      }
 
       case 'ReturnStmt':
         if (stmt.value) this.analyzeExpr(stmt.value, inConditional);

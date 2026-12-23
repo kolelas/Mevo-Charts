@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   collectConditionLeafList,
   formatConditionTree,
@@ -15,7 +15,6 @@ import {
   type IndicatorBadge,
   type SnapIndicatorState,
   type EconomicEventHitbox,
-  type ChartEconomicEventOverlay,
   type ChartReplayMarkerOverlay,
   type ReplayMarkerHitbox,
 } from '../engine/chartRenderer';
@@ -305,15 +304,33 @@ const ChartCell: React.FC<ChartCellProps> = React.memo(({
   const [hoveredReplayTip, setHoveredReplayTip] = useState<{ x: number; y: number; text: string; markerId: string } | null>(null);
   const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; price: number } | null>(null);
 
+  const scheduleDraw = useCallback(() => {
+    if (rafIdRef.current != null) return;
+    perfDiagnostics.recordRafScheduled();
+    rafIdRef.current = window.requestAnimationFrame(() => {
+      rafIdRef.current = null;
+      perfDiagnostics.recordRafExecuted();
+      drawNowRef.current();
+    });
+  }, []);
+
+  const invalidateAll = useCallback(() => {
+    dirtyLayersRef.current.layer0 = true;
+    dirtyLayersRef.current.layer1 = true;
+    dirtyLayersRef.current.layer2 = true;
+    scheduleDraw();
+  }, [scheduleDraw]);
+
   // Cancel unfinished multi-click tool if tool changes
   useEffect(() => {
+    void tool;
     tempDrawRef.current = null;
     multiStepClicksRef.current = [];
     brushPointsRef.current = [];
     snapIndicatorRef.current = null;
     dirtyLayersRef.current.layer2 = true;
     scheduleDraw();
-  }, [tool]);
+  }, [tool, scheduleDraw]);
 
   // Finalize multi-vertex tool with Enter
   useEffect(() => {
@@ -338,7 +355,7 @@ const ChartCell: React.FC<ChartCellProps> = React.memo(({
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [focused, idx, onAddDrawing, stayInDrawMode]);
+  }, [focused, idx, onAddDrawing, stayInDrawMode, scheduleDraw]);
 
   useEffect(() => {
     const l0 = canvasLayer0Ref.current;
@@ -543,25 +560,26 @@ const ChartCell: React.FC<ChartCellProps> = React.memo(({
   };
   drawNowRef.current = drawNow;
 
-  const scheduleDraw = () => {
-    if (rafIdRef.current != null) return;
-    perfDiagnostics.recordRafScheduled();
-    rafIdRef.current = window.requestAnimationFrame(() => {
-      rafIdRef.current = null;
-      perfDiagnostics.recordRafExecuted();
-      drawNowRef.current();
-    });
-  };
-
-  const invalidateAll = () => {
-    dirtyLayersRef.current.layer0 = true;
-    dirtyLayersRef.current.layer1 = true;
-    dirtyLayersRef.current.layer2 = true;
-    scheduleDraw();
-  };
-
   // Viewport, layout, symbol, or timeframe changes -> Invalidate All
   useEffect(() => {
+    void chart.symbol;
+    void chart.tf;
+    void chart.marketType;
+    void chart.seriesType;
+    void chart.contractType;
+    void chart.pair;
+    void chart.type;
+    void chart.viewCount;
+    void chart.offset;
+    void chart.futureOffsetBars;
+    void chart.logScale;
+    void chart.autoScale;
+    void chart.scaleMult;
+    void chart.scaleConfig;
+    void chart.timeAxisConfig;
+    void chart.sessionConfig;
+    void appearance;
+    void effectiveAppearance;
     invalidateAll();
   }, [
     chart.symbol,
@@ -582,18 +600,37 @@ const ChartCell: React.FC<ChartCellProps> = React.memo(({
     chart.sessionConfig,
     appearance,
     effectiveAppearance,
+    invalidateAll,
   ]);
 
   // Market data changes also affect Layer 0 price/time axes & session shading
   useEffect(() => {
+    void bars;
     dirtyLayersRef.current.layer0 = true;
     dirtyLayersRef.current.layer1 = true;
     dirtyLayersRef.current.layer2 = true;
     scheduleDraw();
-  }, [bars]);
+  }, [bars, scheduleDraw]);
 
   // Indicators, drawings, groups, or alerts change -> Invalidate Layer 1 + 2
   useEffect(() => {
+    void adapter;
+    void showDrawings;
+    void showVP;
+    void selectedDrawingIds;
+    void renderNonce;
+    void chartAlertLines;
+    void chartAlertMarkers;
+    void isReplayActive;
+    void replayMarkers;
+    void chart.drawings;
+    void chart.drawingGroups;
+    void chart.indicators;
+    void chart.showFootprint;
+    void chart.footprintSettings;
+    void chart.compareSym;
+    void economicEvents;
+    void showEconomicEvents;
     dirtyLayersRef.current.layer1 = true;
     dirtyLayersRef.current.layer2 = true;
     scheduleDraw();
@@ -615,13 +652,15 @@ const ChartCell: React.FC<ChartCellProps> = React.memo(({
     chart.compareSym,
     economicEvents,
     showEconomicEvents,
+    scheduleDraw,
   ]);
 
   // Sessions toggle -> Invalidate Layer 0
   useEffect(() => {
+    void showSessions;
     dirtyLayersRef.current.layer0 = true;
     scheduleDraw();
-  }, [showSessions]);
+  }, [showSessions, scheduleDraw]);
 
   // ResizeObserver -> Invalidate All
   useEffect(() => {
@@ -630,7 +669,7 @@ const ChartCell: React.FC<ChartCellProps> = React.memo(({
     const ro = new ResizeObserver(() => invalidateAll());
     ro.observe(wrap);
     return () => ro.disconnect();
-  }, []);
+  }, [invalidateAll]);
 
   // Re-render canvas layers immediately when UI theme (modern <-> legacy) toggles
   useEffect(() => {
@@ -638,7 +677,7 @@ const ChartCell: React.FC<ChartCellProps> = React.memo(({
     const mo = new MutationObserver(() => invalidateAll());
     mo.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
     return () => mo.disconnect();
-  }, []);
+  }, [invalidateAll]);
 
   // Shared Crosshair Subscription from transient interaction store
   useEffect(() => {
@@ -649,7 +688,7 @@ const ChartCell: React.FC<ChartCellProps> = React.memo(({
       scheduleDraw();
     });
     return unsub;
-  }, [sync.crosshair, chart.id]);
+  }, [sync.crosshair, chart.id, scheduleDraw]);
 
   useEffect(() => {
     return () => {
@@ -1317,9 +1356,11 @@ const ChartCell: React.FC<ChartCellProps> = React.memo(({
   const statusVisible = effectiveAppearance?.showStatusLine !== false;
 
   return (
+    /* biome-ignore lint/a11y/noStaticElementInteractions: chart pane container tracks mouse focus for multi-chart workspace */
     <div
       className={`chart-cell ${focused ? 'focused' : ''}`}
       data-render={renderNonce}
+      role="presentation"
       onMouseDown={() => onFocus(idx)}
     >
       <div className="chart-hdr">
@@ -1381,7 +1422,7 @@ const ChartCell: React.FC<ChartCellProps> = React.memo(({
         </div>
         <div className="chart-hdr-right">
           {scrolledAway && (
-            <button
+            <button type="button"
               onClick={(e) => {
                 e.stopPropagation();
                 onPanZoom(idx, { offset: 0, futureOffsetBars: 0 }, false, null);
@@ -1392,7 +1433,7 @@ const ChartCell: React.FC<ChartCellProps> = React.memo(({
               ⇥ Live
             </button>
           )}
-          <button
+          <button type="button"
             onClick={(e) => {
               e.stopPropagation();
               onRequestMoreHistory(idx);
@@ -1401,7 +1442,7 @@ const ChartCell: React.FC<ChartCellProps> = React.memo(({
           >
             ⇤ Hist
           </button>
-          <button
+          <button type="button"
             onClick={(e) => {
               e.stopPropagation();
               onOpenIndicators(idx);
@@ -1410,7 +1451,7 @@ const ChartCell: React.FC<ChartCellProps> = React.memo(({
           >
             ƒx
           </button>
-          <button
+          <button type="button"
             onClick={(e) => {
               e.stopPropagation();
               onToggleMaximize(chart.id);
@@ -1419,7 +1460,7 @@ const ChartCell: React.FC<ChartCellProps> = React.memo(({
           >
             {isMaximized ? '❐' : '□'}
           </button>
-          <button
+          <button type="button"
             onClick={(e) => {
               e.stopPropagation();
               onDuplicate(idx);
@@ -1429,7 +1470,7 @@ const ChartCell: React.FC<ChartCellProps> = React.memo(({
             ⧉
           </button>
           {totalVisible > 1 && (
-            <button
+            <button type="button"
               onClick={(e) => {
                 e.stopPropagation();
                 onClose(idx);
@@ -1443,20 +1484,21 @@ const ChartCell: React.FC<ChartCellProps> = React.memo(({
       </div>
 
       <div className="ind-badges">
-        {badges.map((b, i) => (
-          <div
-            key={i}
+        {badges.map((b) => (
+          <button
+            key={`${b.name}_${b.color}`}
+            type="button"
             className="ind-badge"
             onClick={(e) => {
               e.stopPropagation();
               onOpenIndicators(idx);
             }}
             title="Click to view or configure indicator"
-            style={{ cursor: 'pointer' }}
+            style={{ cursor: 'pointer', border: 'none' }}
           >
             <span style={{ color: b.color }}>{b.name}</span>
             <span className="mono muted">{b.val}</span>
-          </div>
+          </button>
         ))}
       </div>
 
@@ -1528,6 +1570,7 @@ const ChartCell: React.FC<ChartCellProps> = React.memo(({
         )}
         {ctxMenu && onQuickCreateAlertAtPrice && (
           <div
+            role="menu"
             onMouseDown={(e) => e.stopPropagation()}
             className="absolute z-30 w-56 rounded border border-[var(--border-strong)] bg-[var(--bg-panel)] p-1 shadow-xl text-[11px]"
             style={{ left: ctxMenu.x, top: ctxMenu.y }}
@@ -1538,7 +1581,7 @@ const ChartCell: React.FC<ChartCellProps> = React.memo(({
                 {fmtPx(ctxMenu.price, chart.symbol, priceDecOverride)}
               </span>
             </div>
-            <button
+            <button type="button"
               className="w-full text-left px-2 py-1.5 rounded hover:bg-[var(--bg-hover)] text-[var(--bull)] flex items-center justify-between"
               onClick={() => {
                 const px = ctxMenu.price;
@@ -1549,7 +1592,7 @@ const ChartCell: React.FC<ChartCellProps> = React.memo(({
               <span>🔔 Alert Crossing Above</span>
               <span className="mono text-[10px]">{fmtPx(ctxMenu.price, chart.symbol, priceDecOverride)}</span>
             </button>
-            <button
+            <button type="button"
               className="w-full text-left px-2 py-1.5 rounded hover:bg-[var(--bg-hover)] text-[var(--bear)] flex items-center justify-between"
               onClick={() => {
                 const px = ctxMenu.price;
@@ -1560,7 +1603,7 @@ const ChartCell: React.FC<ChartCellProps> = React.memo(({
               <span>🔔 Alert Crossing Below</span>
               <span className="mono text-[10px]">{fmtPx(ctxMenu.price, chart.symbol, priceDecOverride)}</span>
             </button>
-            <button
+            <button type="button"
               className="w-full text-left px-2 py-1.5 rounded hover:bg-[var(--bg-hover)] text-sky-300 border-t border-[var(--border)] mt-1 pt-1.5"
               onClick={() => {
                 const px = ctxMenu.price;
@@ -1764,12 +1807,12 @@ export const ChartGrid: React.FC<ChartGridProps> = ({
     window.addEventListener('mouseup', onUp);
   };
 
-  const colDividerLeftPcts: number[] = [];
+  const colDividers: Array<{ id: string; idx: number; leftPct: number }> = [];
   if (!maxChart && cols > 1) {
     let acc = 0;
     for (let i = 0; i < cols - 1; i++) {
       acc += activeColWidths[i];
-      colDividerLeftPcts.push(acc);
+      colDividers.push({ id: `col-div-${cols}-${i}`, idx: i, leftPct: acc });
     }
   }
 
@@ -1841,18 +1884,24 @@ export const ChartGrid: React.FC<ChartGridProps> = ({
 
       {/* Drag-to-resize dividers for 2-, 3-, and 4-column layouts & 2-row layouts */}
       {!maxChart &&
-        colDividerLeftPcts.map((leftPct, divIdx) => (
+        colDividers.map((div) => (
+          /* biome-ignore lint/a11y/useSemanticElements: interactive drag-to-resize ARIA splitter cannot use static hr */
           <div
-            key={`col-div-${divIdx}`}
-            onMouseDown={startColDividerDrag(divIdx)}
+            key={div.id}
+            role="separator"
+            aria-orientation="vertical"
+            onMouseDown={startColDividerDrag(div.idx)}
             onDoubleClick={resetColWidths}
             title="Drag to resize columns (double-click to equalize)"
             className="absolute top-0 bottom-0 z-20 w-1.5 -ml-[3px] cursor-col-resize hover:bg-[var(--brass)]/40 transition-colors"
-            style={{ left: `${leftPct}%` }}
+            style={{ left: `${div.leftPct}%` }}
           />
         ))}
       {!maxChart && rows === 2 && (
+        /* biome-ignore lint/a11y/useSemanticElements: interactive drag-to-resize ARIA splitter cannot use static hr */
         <div
+          role="separator"
+          aria-orientation="horizontal"
           onMouseDown={startRowDividerDrag}
           onDoubleClick={() => setRowSplit(50)}
           title="Drag to resize rows (double-click to reset)"

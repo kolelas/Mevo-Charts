@@ -75,12 +75,21 @@ export const ObjectTreePanel: React.FC<ObjectTreePanelProps> = ({
     const meta = TOOL_META_MAP[d.tool];
     const displayName = d.name || meta?.name || d.tool;
     return (
+      // biome-ignore lint/a11y/useSemanticElements: row contains nested visibility, lock, and delete action buttons
       <div
         key={d.id}
+        role="button"
+        tabIndex={0}
         className={`flex items-center gap-1.5 px-2 py-1 rounded cursor-pointer text-[10.5px] group ${
           indented ? 'pl-5' : ''
         } ${isSel ? 'bg-[var(--brass)]/20 border border-[var(--brass)]/60' : 'hover:bg-white/5 border border-transparent'}`}
         onClick={(e) => onSelectDrawing(d.id, e.shiftKey)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            onSelectDrawing(d.id, e.shiftKey);
+          }
+        }}
         onDoubleClick={() => {
           setEditingDrawingId(d.id);
           setEditingName(displayName);
@@ -89,7 +98,9 @@ export const ObjectTreePanel: React.FC<ObjectTreePanelProps> = ({
         <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: d.color || '#2563EB' }} />
         {editingDrawingId === d.id ? (
           <input
-            autoFocus
+            ref={(el) => {
+              if (el && document.activeElement !== el) el.focus();
+            }}
             value={editingName}
             onChange={(e) => setEditingName(e.target.value)}
             onBlur={() => commitRename(d.id)}
@@ -104,22 +115,23 @@ export const ObjectTreePanel: React.FC<ObjectTreePanelProps> = ({
         ) : (
           <span className="flex-1 min-w-0 truncate">{displayName}</span>
         )}
-        <div className="flex items-center gap-0.5 shrink-0" onClick={(e) => e.stopPropagation()}>
-          <button
+        {/* biome-ignore lint/a11y/noStaticElementInteractions: isolates nested button clicks from parent row selection */}
+        <div role="presentation" className="flex items-center gap-0.5 shrink-0" onClick={(e) => e.stopPropagation()}>
+          <button type="button"
             className="p-0.5 rounded hover:bg-white/10 text-[var(--text-muted)]"
             title={d.visible === false ? 'Show' : 'Hide'}
             onClick={() => onUpdateDrawing(d.id, { visible: d.visible === false })}
           >
             {d.visible === false ? <EyeOff size={11} /> : <Eye size={11} />}
           </button>
-          <button
+          <button type="button"
             className={`p-0.5 rounded hover:bg-white/10 ${d.locked ? 'text-[var(--warn)]' : 'text-[var(--text-muted)]'}`}
             title={d.locked ? 'Unlock' : 'Lock'}
             onClick={() => onUpdateDrawing(d.id, { locked: !d.locked })}
           >
             {d.locked ? <Lock size={11} /> : <Unlock size={11} />}
           </button>
-          <button
+          <button type="button"
             className="p-0.5 rounded hover:bg-[var(--bear)]/20 text-[var(--text-muted)] hover:text-[var(--bear)]"
             title="Delete"
             onClick={() => onDeleteDrawing(d.id)}
@@ -155,7 +167,7 @@ export const ObjectTreePanel: React.FC<ObjectTreePanelProps> = ({
               }
             }}
           />
-          <button
+          <button type="button"
             className="px-2 py-1 rounded border text-[10px] hover:bg-white/10 flex items-center gap-1"
             style={{ borderColor: 'var(--border-strong)' }}
             onClick={() => {
@@ -176,7 +188,7 @@ export const ObjectTreePanel: React.FC<ObjectTreePanelProps> = ({
             return (
               <div key={g.id} className="rounded border bg-black/15" style={{ borderColor: 'var(--border)' }}>
                 <div className="flex items-center gap-1 px-1.5 py-1 text-[10.5px] font-semibold">
-                  <button
+                  <button type="button"
                     className="p-0.5 text-[var(--text-muted)]"
                     onClick={() => onUpdateGroup(g.id, { collapsed: !g.collapsed })}
                   >
@@ -184,7 +196,9 @@ export const ObjectTreePanel: React.FC<ObjectTreePanelProps> = ({
                   </button>
                   {editingGroupId === g.id ? (
                     <input
-                      autoFocus
+                      ref={(el) => {
+                        if (el && document.activeElement !== el) el.focus();
+                      }}
                       value={editingGroupName}
                       onChange={(e) => setEditingGroupName(e.target.value)}
                       onBlur={() => commitGroupRename(g.id)}
@@ -196,18 +210,27 @@ export const ObjectTreePanel: React.FC<ObjectTreePanelProps> = ({
                       style={{ borderColor: 'var(--brass)' }}
                     />
                   ) : (
+                    /* biome-ignore lint/a11y/useSemanticElements: inline text label supports double-click and Enter-key rename */
                     <span
+                      role="button"
+                      tabIndex={0}
                       className="flex-1 truncate cursor-text"
                       title="Double-click to rename group"
                       onDoubleClick={() => {
                         setEditingGroupId(g.id);
                         setEditingGroupName(g.name);
                       }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          setEditingGroupId(g.id);
+                          setEditingGroupName(g.name);
+                        }
+                      }}
                     >
                       {g.name} ({members.length})
                     </span>
                   )}
-                  <button
+                  <button type="button"
                     className="px-1 py-0.5 hover:bg-white/10 rounded text-[9px] text-[var(--text-muted)]"
                     title="Rename group"
                     onClick={() => {
@@ -217,21 +240,21 @@ export const ObjectTreePanel: React.FC<ObjectTreePanelProps> = ({
                   >
                     R
                   </button>
-                  <button
+                  <button type="button"
                     className="p-0.5 hover:bg-white/10 rounded text-[var(--text-muted)]"
                     title={g.visible ? 'Hide group' : 'Show group'}
                     onClick={() => onUpdateGroup(g.id, { visible: !g.visible })}
                   >
                     {g.visible ? <Eye size={11} /> : <EyeOff size={11} />}
                   </button>
-                  <button
+                  <button type="button"
                     className={`p-0.5 hover:bg-white/10 rounded ${g.locked ? 'text-[var(--warn)]' : 'text-[var(--text-muted)]'}`}
                     title={g.locked ? 'Unlock group' : 'Lock group'}
                     onClick={() => onUpdateGroup(g.id, { locked: !g.locked })}
                   >
                     {g.locked ? <Lock size={11} /> : <Unlock size={11} />}
                   </button>
-                  <button
+                  <button type="button"
                     className="p-0.5 hover:bg-[var(--bear)]/20 rounded text-[var(--text-muted)] hover:text-[var(--bear)]"
                     title="Delete group"
                     onClick={() => onDeleteGroup(g.id)}
@@ -278,13 +301,13 @@ export const ObjectTreePanel: React.FC<ObjectTreePanelProps> = ({
               <span className="flex-1 truncate font-mono uppercase">
                 {ind.id} {ind.period > 0 ? `(${ind.period})` : ''}
               </span>
-              <button
+              <button type="button"
                 className="p-0.5 rounded hover:bg-white/10 text-[var(--text-muted)]"
                 onClick={() => onToggleIndicator(ind.uid)}
               >
                 {ind.visible ? <Eye size={11} /> : <EyeOff size={11} />}
               </button>
-              <button
+              <button type="button"
                 className="p-0.5 rounded hover:bg-[var(--bear)]/20 text-[var(--text-muted)] hover:text-[var(--bear)]"
                 onClick={() => onRemoveIndicator(ind.uid)}
               >
@@ -314,13 +337,13 @@ export const ObjectTreePanel: React.FC<ObjectTreePanelProps> = ({
                 <span className="text-[8.5px] font-mono text-[var(--text-muted)]">
                   {ind.scriptOverlay !== false ? 'OVL' : 'SUB'}
                 </span>
-                <button
+                <button type="button"
                   className="p-0.5 rounded hover:bg-white/10 text-[var(--text-muted)]"
                   onClick={() => onToggleIndicator(ind.uid)}
                 >
                   {ind.visible ? <Eye size={11} /> : <EyeOff size={11} />}
                 </button>
-                <button
+                <button type="button"
                   className="p-0.5 rounded hover:bg-[var(--bear)]/20 text-[var(--text-muted)] hover:text-[var(--bear)]"
                   onClick={() => onRemoveIndicator(ind.uid)}
                 >

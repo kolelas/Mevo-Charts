@@ -1,40 +1,15 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BottomDock } from './components/BottomDock';
-import { ChartConfigPopover } from './components/ChartConfigPopover';
 import { ChartGrid } from './components/ChartGrid';
-import { DrawingPropertiesPanel } from './components/DrawingPropertiesPanel';
-import { IndicatorModal } from './components/IndicatorModal';
+import { LazyModuleBoundary, OpenedOnceGate } from './components/LazyModuleBoundary';
 import { LeftRail } from './components/LeftRail';
-import { MevoAiDrawer } from './components/MevoAiDrawer';
-import { AlertBuilderModal } from './components/alerts/AlertBuilderModal';
-import { NotificationCentre } from './components/alerts/NotificationCentre';
-import { CompareModal, InsertPopover, ShortcutsModal, WorkspaceManagerModal } from './components/Modals';
 import { RightDock } from './components/RightDock';
-import { SettingsModal } from './components/SettingsModal';
 import { SubBar } from './components/SubBar';
-import { SymbolSelectorModal } from './components/SymbolSelectorModal';
-import { ScriptStudioModal } from './components/ScriptStudioModal';
-import { QuantLabModal } from './components/quant/QuantLabModal';
-import { MarketScannerModal } from './components/scanner/MarketScannerModal';
-import { EventDetailModal } from './components/calendar/EventDetailModal';
-import { FundamentalModal } from './components/fundamentals/FundamentalModal';
-import { JournalWorkspaceModal } from './components/journal/JournalWorkspaceModal';
-import { ReplayControlBar } from './components/replay/ReplayControlBar';
-import { ReplaySessionsModal } from './components/replay/ReplaySessionsModal';
-import { IntelligenceHubModal } from './components/intelligence/IntelligenceHubModal';
-import {
-  computeMarketRegimeReport,
-  evaluateSymbolDataQuality,
-  loadEvidenceRecords,
-  loadResearchPackages,
-  MAX_EVIDENCE_RECORDS,
-  QUALITY_STATE_LABELS,
-  REGIME_LABELS,
-  saveEvidenceRecords,
-  saveResearchPackages,
-  type EvidenceRecord,
-  type ResearchPackageRecord,
-} from './engine/intelligence';
+import { computeMarketRegimeReport, REGIME_LABELS } from './engine/intelligence/regime';
+import { evaluateSymbolDataQuality, QUALITY_STATE_LABELS } from './engine/intelligence/dataQuality';
+import { loadEvidenceRecords, MAX_EVIDENCE_RECORDS, saveEvidenceRecords } from './engine/intelligence/evidence';
+import { loadResearchPackages, saveResearchPackages } from './engine/intelligence/researchPackages';
+import type { EvidenceRecord, ResearchPackageRecord } from './engine/intelligence/types';
 import {
   calendarAlertEngine,
   calendarEngineManager,
@@ -43,16 +18,84 @@ import {
 import {
   computeJournalAnalytics,
   createFillLeg,
+  recalculateTradeMetrics,
+} from './engine/journal/calculations';
+import {
   generateJournalId,
-  JOURNAL_SCHEMA_VERSION,
   loadJournalNotes,
   loadJournalTrades,
-  recalculateTradeMetrics,
   saveJournalNotes,
   saveJournalTrades,
+} from './engine/journal/storage';
+import {
+  JOURNAL_SCHEMA_VERSION,
   type JournalStandaloneNote,
   type JournalTradeRecord,
-} from './engine/journal';
+} from './engine/journal/types';
+
+const ChartConfigPopover = lazy(() =>
+  import('./components/ChartConfigPopover').then((m) => ({ default: m.ChartConfigPopover }))
+);
+const DrawingPropertiesPanel = lazy(() =>
+  import('./components/DrawingPropertiesPanel').then((m) => ({ default: m.DrawingPropertiesPanel }))
+);
+const IndicatorModal = lazy(() =>
+  import('./components/IndicatorModal').then((m) => ({ default: m.IndicatorModal }))
+);
+const MevoAiDrawer = lazy(() =>
+  import('./components/MevoAiDrawer').then((m) => ({ default: m.MevoAiDrawer }))
+);
+const AlertBuilderModal = lazy(() =>
+  import('./components/alerts/AlertBuilderModal').then((m) => ({ default: m.AlertBuilderModal }))
+);
+const NotificationCentre = lazy(() =>
+  import('./components/alerts/NotificationCentre').then((m) => ({ default: m.NotificationCentre }))
+);
+const CompareModal = lazy(() =>
+  import('./components/Modals').then((m) => ({ default: m.CompareModal }))
+);
+const InsertPopover = lazy(() =>
+  import('./components/Modals').then((m) => ({ default: m.InsertPopover }))
+);
+const ShortcutsModal = lazy(() =>
+  import('./components/Modals').then((m) => ({ default: m.ShortcutsModal }))
+);
+const WorkspaceManagerModal = lazy(() =>
+  import('./components/Modals').then((m) => ({ default: m.WorkspaceManagerModal }))
+);
+const SettingsModal = lazy(() =>
+  import('./components/SettingsModal').then((m) => ({ default: m.SettingsModal }))
+);
+const SymbolSelectorModal = lazy(() =>
+  import('./components/SymbolSelectorModal').then((m) => ({ default: m.SymbolSelectorModal }))
+);
+const ScriptStudioModal = lazy(() =>
+  import('./components/ScriptStudioModal').then((m) => ({ default: m.ScriptStudioModal }))
+);
+const QuantLabModal = lazy(() =>
+  import('./components/quant/QuantLabModal').then((m) => ({ default: m.QuantLabModal }))
+);
+const MarketScannerModal = lazy(() =>
+  import('./components/scanner/MarketScannerModal').then((m) => ({ default: m.MarketScannerModal }))
+);
+const EventDetailModal = lazy(() =>
+  import('./components/calendar/EventDetailModal').then((m) => ({ default: m.EventDetailModal }))
+);
+const FundamentalModal = lazy(() =>
+  import('./components/fundamentals/FundamentalModal').then((m) => ({ default: m.FundamentalModal }))
+);
+const JournalWorkspaceModal = lazy(() =>
+  import('./components/journal/JournalWorkspaceModal').then((m) => ({ default: m.JournalWorkspaceModal }))
+);
+const ReplaySessionsModal = lazy(() =>
+  import('./components/replay/ReplaySessionsModal').then((m) => ({ default: m.ReplaySessionsModal }))
+);
+const IntelligenceHubModal = lazy(() =>
+  import('./components/intelligence/IntelligenceHubModal').then((m) => ({ default: m.IntelligenceHubModal }))
+);
+const ReplayControlBar = lazy(() =>
+  import('./components/replay/ReplayControlBar').then((m) => ({ default: m.ReplayControlBar }))
+);
 import {
   buildReplayDataSourceIdentity,
   buildReplayEventMarkers,
@@ -454,25 +497,6 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    const unsub = calendarAlertEngine.subscribe((alert, event, message) => {
-      const provTag =
-        event.provenance === 'cached_stale'
-          ? ' (Stale Cache)'
-          : event.provenance === 'cached_fresh'
-            ? ' (Cached)'
-            : '';
-      alertEngineRef.current?.recordExternalNotification({
-        title: `Macro${provTag}: [${alert.country}] ${event.title || alert.eventTitle}`,
-        summary: message,
-        priority: alert.impact === 'high' ? 'critical' : 'medium',
-        symbol: alert.currency || alert.country,
-      });
-      showToast(message);
-    });
-    return () => unsub();
-  }, []);
-
-  useEffect(() => {
     const mgr = alertEngineRef.current!;
     const unsub = mgr.subscribe((snap) => setAlertSnap(snap));
     return () => {
@@ -553,6 +577,25 @@ export default function App() {
       showToast(packagesBoot.warning);
     }
   }, [packagesBoot.warning, showToast]);
+
+  useEffect(() => {
+    const unsub = calendarAlertEngine.subscribe((alert, event, message) => {
+      const provTag =
+        event.provenance === 'cached_stale'
+          ? ' (Stale Cache)'
+          : event.provenance === 'cached_fresh'
+            ? ' (Cached)'
+            : '';
+      alertEngineRef.current?.recordExternalNotification({
+        title: `Macro${provTag}: [${alert.country}] ${event.title || alert.eventTitle}`,
+        summary: message,
+        priority: alert.impact === 'high' ? 'critical' : 'medium',
+        symbol: alert.currency || alert.country,
+      });
+      showToast(message);
+    });
+    return () => unsub();
+  }, [showToast]);
 
   const registerCanvas = useCallback((chartId: string, canvas: ChartLayerCanvases | HTMLCanvasElement | null) => {
     if (canvas) canvasRegistryRef.current.set(chartId, canvas);
@@ -695,7 +738,7 @@ export default function App() {
       adapter.reconcileSubscriptions([]);
       return;
     }
-    const visibleCharts = charts.slice(0, layout);
+    const entries = visibleSeriesSignature ? visibleSeriesSignature.split('|').filter(Boolean) : [];
     const required: Array<{
       symbol: string;
       tf: Timeframe;
@@ -716,39 +759,46 @@ export default function App() {
       includeArchive?: boolean;
     }> = [];
 
-    visibleCharts.forEach((c) => {
-      if (c.marketType === 'synthetic' || c.marketType === 'csv') return;
+    let visibleCount = 0;
+    for (const rawEntry of entries) {
+      visibleCount += 1;
+      const [mktRaw, seriesTypeRaw, contractTypeRaw, pair, symbol, tfRaw, compareSym] = rawEntry.split(':');
+      const marketType = (mktRaw || 'spot') as MarketType;
+      if (marketType === 'synthetic' || marketType === 'csv') continue;
+      const tf = tfRaw as Timeframe;
+      const seriesType = (seriesTypeRaw || 'kline') as 'kline' | 'continuous';
+      const contractType = (contractTypeRaw || 'PERPETUAL') as 'PERPETUAL' | 'CURRENT_QUARTER' | 'NEXT_QUARTER';
       const includeArchive = settings.data.historyLoadDepth !== 'rest-only';
       const mainSpec = {
-        symbol: c.symbol,
-        tf: c.tf,
-        marketType: c.marketType,
-        seriesType: c.seriesType,
-        contractType: c.contractType,
-        pair: c.pair,
+        symbol,
+        tf,
+        marketType,
+        seriesType,
+        contractType,
+        pair: pair || symbol,
         includeArchive,
       };
       required.push(mainSpec);
       loadSpecs.push(mainSpec);
-      if (c.compareSym) {
+      if (compareSym) {
         const cmpSpec = {
-          symbol: c.compareSym,
-          tf: c.tf,
-          marketType: c.marketType,
+          symbol: compareSym,
+          tf,
+          marketType,
           seriesType: 'kline' as const,
           includeArchive: false,
         };
         required.push(cmpSpec);
         loadSpecs.push(cmpSpec);
       }
-    });
+    }
 
     const subRes = adapter.reconcileSubscriptions(required);
-    perfDiagnostics.setCounts(visibleCharts.length, subRes.activeKeys.length);
+    perfDiagnostics.setCounts(visibleCount, subRes.activeKeys.length);
     loadSpecs.forEach((spec) => {
       void adapter.ensureSeriesLoaded(spec);
     });
-  }, [adapter, feedMode, visibleSeriesSignature, layout, settings.data.historyLoadDepth]);
+  }, [adapter, feedMode, visibleSeriesSignature, settings.data.historyLoadDepth]);
 
   // Shared Order-Flow WebSocket reconciliation (aggTrades & @depth@100ms diff-depth)
   const heatmapCaptureEnabled = adapter.getLiquidityStore().getConfig().enabled;
@@ -781,38 +831,29 @@ export default function App() {
       return;
     }
     const specs: Array<{ symbol: string; marketType?: MarketType; needTrades: boolean; needDepth: boolean }> = [];
-    charts.slice(0, layout).forEach((c, idx) => {
-      if (c.marketType === 'synthetic' || c.marketType === 'csv') return;
-      const isFocused = idx === safeFocusedIdx;
-      const hasCvdOrDelta = c.indicators.some(
-        (ind) => ind.visible && (ind.id === 'cvd' || ind.id === 'bardelta')
-      );
-      const needTrades = Boolean(
-        c.showFootprint ||
-          hasCvdOrDelta ||
-          (isFocused && !rightCollapsed && (rightTab === 'footprint' || rightTab === 'book')) ||
-          (isFocused && !bottomCollapsed && bottomTab === 'depth')
-      );
-      const needDepth = Boolean(
-        isFocused &&
-          ((!rightCollapsed && rightTab === 'book') ||
-            (!bottomCollapsed && bottomTab === 'depth') ||
-            heatmapCaptureEnabled)
-      );
+    const entries = orderFlowDemandSignature ? orderFlowDemandSignature.split('|').filter(Boolean) : [];
+    for (const rawEntry of entries) {
+      const [mktRaw, symbol, tradesFlag, depthFlag] = rawEntry.split(':');
+      const marketType = (mktRaw || 'spot') as MarketType;
+      if (marketType === 'synthetic' || marketType === 'csv') continue;
+      const needTrades = tradesFlag === '1';
+      const needDepth = depthFlag === '1';
       if (needTrades || needDepth) {
         specs.push({
-          symbol: c.symbol,
-          marketType: c.marketType,
+          symbol,
+          marketType,
           needTrades,
           needDepth,
         });
       }
-    });
+    }
     adapter.reconcileOrderFlowSubscriptions(specs);
   }, [adapter, feedMode, orderFlowDemandSignature]);
 
   const getDisplayBars = useCallback(
     (chart: ChartConfig): Bar[] => {
+      void feedMode;
+      void dataRevision;
       const full = adapter.getBars(
         chart.symbol,
         chart.tf,
@@ -831,8 +872,10 @@ export default function App() {
   );
 
   const activeFullBars = useMemo(
-    () =>
-      adapter.getBars(
+    () => {
+      void feedMode;
+      void dataRevision;
+      return adapter.getBars(
         activeChart.symbol,
         activeChart.tf,
         1500,
@@ -840,7 +883,8 @@ export default function App() {
         activeChart.seriesType,
         activeChart.contractType,
         activeChart.pair
-      ),
+      );
+    },
     [
       adapter,
       activeChart.symbol,
@@ -1195,6 +1239,7 @@ export default function App() {
   }, [journalTrades, journalNotesList.length]);
 
   const activeDataQuality = useMemo(() => {
+    void dataRevision;
     const meta = adapter.getMeta(
       activeChart.symbol,
       activeChart.tf,
@@ -1213,6 +1258,7 @@ export default function App() {
   }, [adapter, activeChart.symbol, activeChart.tf, activeChart.seriesType, activeChart.contractType, activeChart.pair, activeMarket, activeBars, dataRevision]);
 
   const activeRegimeReport = useMemo(() => {
+    void dataRevision;
     return computeMarketRegimeReport({
       symbol: activeChart.symbol,
       marketType: activeMarket,
@@ -1225,7 +1271,7 @@ export default function App() {
         'Higher-TF': { timeframe: '1d', bars: adapter.getBars(activeChart.symbol, '1d', 500, activeMarket, activeChart.seriesType, activeChart.contractType, activeChart.pair) },
       },
     });
-  }, [adapter, activeChart.symbol, activeChart.tf, activeMarket, activeBars, dataRevision]);
+  }, [adapter, activeChart.symbol, activeChart.tf, activeChart.seriesType, activeChart.contractType, activeChart.pair, activeMarket, activeBars, dataRevision]);
 
   const intelligenceContextSummary = useMemo(() => {
     const m = activeRegimeReport.current.metrics;
@@ -1252,6 +1298,9 @@ export default function App() {
 
   // Institutional Batch 7 alert evaluator (multi-symbol, multi-timeframe, causal closed-bar/intrabar, watchlist targets)
   useEffect(() => {
+    void dataRevision;
+    void activeBars;
+    void feedMode;
     if (!alertSnap.alerts.some((a) => a.status === 'active')) return;
     const watchlists = loadWatchlists();
     alertEngineRef.current?.scheduleEvaluation({
@@ -2408,7 +2457,7 @@ export default function App() {
         showToast(`Reached earliest available exchange history for ${target.symbol}`);
       }
     },
-    [adapter, charts, feedMode, replay.active, showToast]
+    [adapter, charts, feedMode, showToast]
   );
 
   const handleImportFile = (file: File) => {
@@ -2660,7 +2709,11 @@ export default function App() {
     activeChart.pair
   );
   const catalogSymbols = adapter.getSymbolCatalog(activeMarket).map((s) => s.symbol);
-  const availableWatchlists = useMemo(() => loadWatchlists(), [alertOpen, scannerOpen]);
+  const availableWatchlists = useMemo(() => {
+    void alertOpen;
+    void scannerOpen;
+    return loadWatchlists();
+  }, [alertOpen, scannerOpen]);
 
   return (
     <div className={`mevo-app ${indOpen && aiOpen ? 'ind-with-ai' : ''}`}>
@@ -2935,79 +2988,89 @@ export default function App() {
             }}
           />
 
-          <ReplayControlBar
-            replay={replay}
-            activeChart={activeChart}
-            slice={activeReplaySlice}
-            warmupReport={activeWarmupReport}
-            sessionName={activeReplaySession?.name || null}
-            gapsCount={activeReplayGaps.length}
-            lastClosePrice={activeBars[activeBars.length - 1]?.c ?? null}
-            onPlayPause={() => setReplay((prev) => ({ ...prev, playing: !prev.playing }))}
-            onStep={(delta) => {
-              const st = stepReplayTimestamp(activeFullBars, replay.currentTimestampMs, delta);
-              if (st) setReplay((prev) => ({ ...prev, playing: false, currentTimestampMs: st.timestampMs }));
-            }}
-            onJumpBoundary={(target) => {
-              if (!activeFullBars.length) return;
-              const ts = target === 'start' ? activeFullBars[0].t : activeFullBars[activeFullBars.length - 1].t;
-              setReplay((prev) => ({ ...prev, playing: false, currentTimestampMs: ts }));
-            }}
-            onJumpSession={(direction) => {
-              const jmp = findSessionJumpTimestamp(
-                activeFullBars,
-                replay.currentTimestampMs,
-                direction,
-                replay.timezone,
-                activeChart.marketType
-              );
-              if (jmp) {
-                setReplay((prev) => ({ ...prev, playing: false, currentTimestampMs: jmp.timestampMs }));
-                showToast(`Jumped to ${jmp.dateKey} session`);
-              }
-            }}
-            onScrubToPercent={(pct) => {
-              if (!activeFullBars.length) return;
-              const idx = Math.max(0, Math.min(activeFullBars.length - 1, Math.round((pct / 100) * (activeFullBars.length - 1))));
-              setReplay((prev) => ({ ...prev, playing: false, currentTimestampMs: activeFullBars[idx].t }));
-            }}
-            onSpeedChange={(speedMs) => setReplay((prev) => ({ ...prev, speedMs }))}
-            onToggleMultiSync={() =>
-              setReplay((prev) => {
-                const next = !prev.multiChartSync;
-                showToast(
-                  next
-                    ? 'Multi-chart replay timestamp sync enabled'
-                    : 'Multi-chart replay sync disabled (secondary charts show latest data)'
-                );
-                return { ...prev, multiChartSync: next };
-              })
-            }
-            onToggleMarkers={() => setReplay((prev) => ({ ...prev, showMarkers: !prev.showMarkers }))}
-            onAddAnnotation={(ann) => {
-              const fullAnn: ReplayAnnotation = {
-                ...ann,
-                id: generateReplayId('ann'),
-                createdAt: new Date().toISOString(),
-              };
-              const nextAnns = [fullAnn, ...sessionAnnotations];
-              setSessionAnnotations(nextAnns);
-              if (activeReplaySession) {
-                persistReplaySessions(
-                  upsertReplaySession(replaySessions, { ...activeReplaySession, annotations: nextAnns }),
-                  'Pinned annotation to replay session'
-                );
-              } else {
-                showToast('Pinned annotation (save replay session to persist)');
-              }
-            }}
-            onQuickLogTrade={(dir, note) => handleQuickLogReplayTrade(dir, note)}
-            onOpenSessions={() => setReplaySessionsOpen(true)}
-            onSaveSession={() => handleSaveReplaySession()}
-            onExit={() => setReplay((prev) => ({ ...prev, active: false, playing: false }))}
-          />
+          {replay.active && (
+            <LazyModuleBoundary label="Replay Controls" fallbackMode="none">
+              <ReplayControlBar
+                replay={replay}
+                activeChart={activeChart}
+                slice={activeReplaySlice}
+                warmupReport={activeWarmupReport}
+                sessionName={activeReplaySession?.name || null}
+                gapsCount={activeReplayGaps.length}
+                lastClosePrice={activeBars[activeBars.length - 1]?.c ?? null}
+                onPlayPause={() => setReplay((prev) => ({ ...prev, playing: !prev.playing }))}
+                onStep={(delta) => {
+                  const st = stepReplayTimestamp(activeFullBars, replay.currentTimestampMs, delta);
+                  if (st) setReplay((prev) => ({ ...prev, playing: false, currentTimestampMs: st.timestampMs }));
+                }}
+                onJumpBoundary={(target) => {
+                  if (!activeFullBars.length) return;
+                  const ts = target === 'start' ? activeFullBars[0].t : activeFullBars[activeFullBars.length - 1].t;
+                  setReplay((prev) => ({ ...prev, playing: false, currentTimestampMs: ts }));
+                }}
+                onJumpSession={(direction) => {
+                  const jmp = findSessionJumpTimestamp(
+                    activeFullBars,
+                    replay.currentTimestampMs,
+                    direction,
+                    replay.timezone,
+                    activeChart.marketType
+                  );
+                  if (jmp) {
+                    setReplay((prev) => ({ ...prev, playing: false, currentTimestampMs: jmp.timestampMs }));
+                    showToast(`Jumped to ${jmp.dateKey} session`);
+                  }
+                }}
+                onScrubToPercent={(pct) => {
+                  if (!activeFullBars.length) return;
+                  const idx = Math.max(0, Math.min(activeFullBars.length - 1, Math.round((pct / 100) * (activeFullBars.length - 1))));
+                  setReplay((prev) => ({ ...prev, playing: false, currentTimestampMs: activeFullBars[idx].t }));
+                }}
+                onSpeedChange={(speedMs) => setReplay((prev) => ({ ...prev, speedMs }))}
+                onToggleMultiSync={() =>
+                  setReplay((prev) => {
+                    const next = !prev.multiChartSync;
+                    showToast(
+                      next
+                        ? 'Multi-chart replay timestamp sync enabled'
+                        : 'Multi-chart replay sync disabled (secondary charts show latest data)'
+                    );
+                    return { ...prev, multiChartSync: next };
+                  })
+                }
+                onToggleMarkers={() => setReplay((prev) => ({ ...prev, showMarkers: !prev.showMarkers }))}
+                onAddAnnotation={(ann) => {
+                  const fullAnn: ReplayAnnotation = {
+                    ...ann,
+                    id: generateReplayId('ann'),
+                    createdAt: new Date().toISOString(),
+                  };
+                  const nextAnns = [fullAnn, ...sessionAnnotations];
+                  setSessionAnnotations(nextAnns);
+                  if (activeReplaySession) {
+                    persistReplaySessions(
+                      upsertReplaySession(replaySessions, { ...activeReplaySession, annotations: nextAnns }),
+                      'Pinned annotation to replay session'
+                    );
+                  } else {
+                    showToast('Pinned annotation (save replay session to persist)');
+                  }
+                }}
+                onQuickLogTrade={(dir, note) => handleQuickLogReplayTrade(dir, note)}
+                onOpenSessions={() => setReplaySessionsOpen(true)}
+                onSaveSession={() => handleSaveReplaySession()}
+                onExit={() => setReplay((prev) => ({ ...prev, active: false, playing: false }))}
+              />
+            </LazyModuleBoundary>
+          )}
 
-          <div className="resizer-h" onMouseDown={() => (dragModeRef.current = 'bottom')} />
+          {/* biome-ignore lint/a11y/useSemanticElements: interactive drag-to-resize ARIA splitter cannot use static hr */}
+          <div
+            className="resizer-h"
+            role="separator"
+            aria-orientation="horizontal"
+            onMouseDown={() => (dragModeRef.current = 'bottom')}
+          />
 
           <BottomDock
             collapsed={bottomCollapsed}
@@ -3059,7 +3122,13 @@ export default function App() {
         </div>
 
         {!rightCollapsed && !aiOpen && (
-          <div className="resizer-v" onMouseDown={() => (dragModeRef.current = 'right')} />
+          /* biome-ignore lint/a11y/useSemanticElements: interactive drag-to-resize ARIA splitter cannot use static hr */
+          <div
+            className="resizer-v"
+            role="separator"
+            aria-orientation="vertical"
+            onMouseDown={() => (dragModeRef.current = 'right')}
+          />
         )}
 
         <RightDock
@@ -3170,552 +3239,668 @@ export default function App() {
           }
         />
 
-        <MevoAiDrawer
-          open={aiOpen}
-          minimized={aiMinimized}
-          chart={activeChart}
-          bars={activeBars}
-          adapter={adapter}
-          rightTab={rightTab}
-          externalPrompt={externalAiPrompt}
-          replayContextSummary={replayContextSummary}
-          journalContextSummary={journalContextSummary}
-          intelligenceContextSummary={intelligenceContextSummary}
-          onOpenIntelligence={() => setIntelligenceOpen(true)}
-          onConsumeExternalPrompt={() => setExternalAiPrompt(null)}
-          onClose={() => {
-            setAiOpen(false);
-            setAiMinimized(false);
-          }}
-          onMinimize={() => {
-            setAiOpen(false);
-            setAiMinimized(true);
-          }}
-          onRestore={() => {
-            setAiOpen(true);
-            setAiMinimized(false);
-          }}
-          onJumpSymbol={(sym) => {
-            handleSymbolChange(sym);
-            showToast(`Focused ${sym}`);
-          }}
-          onApproveAlert={(sym, price) => {
-            const quick = createQuickPriceAlert({
-              symbol: sym,
-              marketType: activeMarket,
-              timeframe: activeChart.tf,
-              price,
-              direction: 'above',
-              note: 'Approved via MEVO AI',
-              sourceOrigin: 'ai_draft',
-            });
-            alertEngineRef.current?.upsertAlert(quick);
-            setBottomTab('alerts');
-            setBottomCollapsed(false);
-            showToast(`Activated alert "${quick.name}" (no live broker order)`);
-          }}
-          onApproveStructuredAlert={(draft) => {
-            alertEngineRef.current?.upsertAlert({
-              ...draft,
-              status: 'active',
-              updatedAtMs: Date.now(),
-            });
-            setBottomTab('alerts');
-            setBottomCollapsed(false);
-            showToast(`Activated AI alert "${draft.name}" (no live broker order)`);
-          }}
-          onOpenAlertBuilderDraft={(draft) => {
-            setEditingAlert(draft);
-            setBuilderPresetPrice(null);
-            setAlertOpen(true);
-          }}
-          onToast={showToast}
-          onOpenScriptStudio={handleOpenScriptStudio}
-        />
+        <OpenedOnceGate open={aiOpen || aiMinimized}>
+          <LazyModuleBoundary
+            label="MEVO AI"
+            onDismiss={() => {
+              setAiOpen(false);
+              setAiMinimized(false);
+            }}
+          >
+            <MevoAiDrawer
+              open={aiOpen}
+              minimized={aiMinimized}
+              chart={activeChart}
+              bars={activeBars}
+              adapter={adapter}
+              rightTab={rightTab}
+              externalPrompt={externalAiPrompt}
+              replayContextSummary={replayContextSummary}
+              journalContextSummary={journalContextSummary}
+              intelligenceContextSummary={intelligenceContextSummary}
+              onOpenIntelligence={() => setIntelligenceOpen(true)}
+              onConsumeExternalPrompt={() => setExternalAiPrompt(null)}
+              onClose={() => {
+                setAiOpen(false);
+                setAiMinimized(false);
+              }}
+              onMinimize={() => {
+                setAiOpen(false);
+                setAiMinimized(true);
+              }}
+              onRestore={() => {
+                setAiOpen(true);
+                setAiMinimized(false);
+              }}
+              onJumpSymbol={(sym) => {
+                handleSymbolChange(sym);
+                showToast(`Focused ${sym}`);
+              }}
+              onApproveAlert={(sym, price) => {
+                const quick = createQuickPriceAlert({
+                  symbol: sym,
+                  marketType: activeMarket,
+                  timeframe: activeChart.tf,
+                  price,
+                  direction: 'above',
+                  note: 'Approved via MEVO AI',
+                  sourceOrigin: 'ai_draft',
+                });
+                alertEngineRef.current?.upsertAlert(quick);
+                setBottomTab('alerts');
+                setBottomCollapsed(false);
+                showToast(`Activated alert "${quick.name}" (no live broker order)`);
+              }}
+              onApproveStructuredAlert={(draft) => {
+                alertEngineRef.current?.upsertAlert({
+                  ...draft,
+                  status: 'active',
+                  updatedAtMs: Date.now(),
+                });
+                setBottomTab('alerts');
+                setBottomCollapsed(false);
+                showToast(`Activated AI alert "${draft.name}" (no live broker order)`);
+              }}
+              onOpenAlertBuilderDraft={(draft) => {
+                setEditingAlert(draft);
+                setBuilderPresetPrice(null);
+                setAlertOpen(true);
+              }}
+              onToast={showToast}
+              onOpenScriptStudio={handleOpenScriptStudio}
+            />
+          </LazyModuleBoundary>
+        </OpenedOnceGate>
       </div>
 
-      <InsertPopover
-        open={insertOpen}
-        anchorRect={insertBtnRef.current?.getBoundingClientRect() || null}
-        savedWorkspaces={savedWorkspaces}
-        activeWorkspaceId={activeWorkspaceId}
-        onClose={() => setInsertOpen(false)}
-        onSelectLayout={handleLayoutChange}
-        onAddChart={handleAddChart}
-        onDuplicateChart={() => handleDuplicateChart(safeFocusedIdx)}
-        onOpenCompare={() => setCompareOpen(true)}
-        onSplitWorkspace={() => handleLayoutChange(2)}
-        onLoadWorkspace={handleLoadWorkspace}
-        onManageWorkspaces={() => setWsManagerOpen(true)}
-      />
+      {insertOpen && (
+        <LazyModuleBoundary label="Workspace Menu" fallbackMode="none" onDismiss={() => setInsertOpen(false)}>
+          <InsertPopover
+            open={insertOpen}
+            anchorRect={insertBtnRef.current?.getBoundingClientRect() || null}
+            savedWorkspaces={savedWorkspaces}
+            activeWorkspaceId={activeWorkspaceId}
+            onClose={() => setInsertOpen(false)}
+            onSelectLayout={handleLayoutChange}
+            onAddChart={handleAddChart}
+            onDuplicateChart={() => handleDuplicateChart(safeFocusedIdx)}
+            onOpenCompare={() => setCompareOpen(true)}
+            onSplitWorkspace={() => handleLayoutChange(2)}
+            onLoadWorkspace={handleLoadWorkspace}
+            onManageWorkspaces={() => setWsManagerOpen(true)}
+          />
+        </LazyModuleBoundary>
+      )}
 
-      <SymbolSelectorModal
-        open={symbolModalOpen}
-        currentSymbol={activeChart.symbol}
-        currentMarket={activeMarket}
-        currentSeriesType={activeChart.seriesType || 'kline'}
-        currentContractType={activeChart.contractType || 'PERPETUAL'}
-        adapter={adapter}
-        onClose={() => setSymbolModalOpen(false)}
-        onSelect={handleSymbolSelect}
-      />
+      {symbolModalOpen && (
+        <LazyModuleBoundary label="Symbol Selector" onDismiss={() => setSymbolModalOpen(false)}>
+          <SymbolSelectorModal
+            open={symbolModalOpen}
+            currentSymbol={activeChart.symbol}
+            currentMarket={activeMarket}
+            currentSeriesType={activeChart.seriesType || 'kline'}
+            currentContractType={activeChart.contractType || 'PERPETUAL'}
+            adapter={adapter}
+            onClose={() => setSymbolModalOpen(false)}
+            onSelect={handleSymbolSelect}
+          />
+        </LazyModuleBoundary>
+      )}
 
-      <IndicatorModal
-        open={indOpen}
-        aiOpen={aiOpen}
-        chart={activeChart}
-        onClose={() => setIndOpen(false)}
-        onAddIndicator={(indId, keepOpen) => {
-          const m = IND_CATALOG.find((x) => x.id === indId);
-          if (!m) return;
-          setCharts((prev) =>
-            prev.map((c, i) =>
-              i === safeFocusedIdx
-                ? {
-                    ...c,
-                    indicators: [
-                      ...c.indicators,
-                      {
-                        uid: 'i_' + Date.now() + Math.random().toString(36).slice(2, 5),
-                        id: m.id,
-                        period: m.period,
-                        color: m.color,
-                        width: 1.3,
-                        visible: true,
-                      },
-                    ],
-                  }
-                : c
-            )
-          );
-          showToast(`Added ${m.name} to ${activeChart.symbol}`);
-          if (!keepOpen) setIndOpen(false);
-        }}
-        onUpdateIndicators={(nextInds) =>
-          setCharts((prev) =>
-            prev.map((c, i) => (i === safeFocusedIdx ? { ...c, indicators: nextInds } : c))
-          )
-        }
-        onApplyTemplate={(tpl) => {
-          const next =
-            tpl === 'trend'
-              ? [
-                  { uid: 't1', id: 'ema', period: 20, color: '#2563EB', width: 1.4, visible: true },
-                  { uid: 't2', id: 'kama', period: 10, color: '#2EC4B6', width: 1.3, visible: true },
-                  { uid: 't3', id: 'macd', period: 12, color: '#60A5FA', width: 1.3, visible: true },
-                ]
-              : tpl === 'vol'
-                ? [
-                    { uid: 'v1', id: 'bb', period: 20, color: '#6380A6', width: 1.2, visible: true },
-                    { uid: 'v2', id: 'vwap', period: 0, color: '#60A5FA', width: 1.2, visible: true },
-                    { uid: 'v3', id: 'atr', period: 14, color: '#B48EAD', width: 1.3, visible: true },
-                  ]
-                : [
-                    { uid: 'f1', id: 'vwap', period: 0, color: '#60A5FA', width: 1.3, visible: true },
-                    { uid: 'f2', id: 'obv', period: 0, color: '#2EC4B6', width: 1.3, visible: true },
-                    { uid: 'f3', id: 'mfi', period: 14, color: '#E05A5A', width: 1.3, visible: true },
-                  ];
-          setCharts((prev) =>
-            prev.map((c, i) => (i === safeFocusedIdx ? { ...c, indicators: next } : c))
-          );
-          showToast(`Applied ${tpl.toUpperCase()} template`);
-        }}
-        onAddCustomScript={(base, period, name) => {
-          setCharts((prev) =>
-            prev.map((c, i) =>
-              i === safeFocusedIdx
-                ? {
-                    ...c,
-                    indicators: [
-                      ...c.indicators,
-                      { uid: 'cs_' + Date.now(), id: base, period, color: '#60A5FA', width: 1.5, visible: true },
-                    ],
-                  }
-                : c
-            )
-          );
-          showToast(`Added "${name}"`);
-        }}
-        onAskAi={(indFullName) => {
-          setAiOpen(true);
-          setAiMinimized(false);
-          setExternalAiPrompt(`Explain the mathematical formulation, edge cases, and non-repainting validation of ${indFullName}.`);
-        }}
-        onOpenScriptStudio={(scriptId) => handleOpenScriptStudio(scriptId)}
-        onAddCustomIndicatorConfig={(cfg) => {
-          setCharts((prev) =>
-            prev.map((c, i) =>
-              i === safeFocusedIdx
-                ? {
-                    ...c,
-                    indicators: [...c.indicators, cfg],
-                  }
-                : c
-            )
-          );
-          showToast(`Attached ${cfg.scriptName || 'MEVO Script'} to ${activeChart.symbol}`);
-        }}
-      />
+      {indOpen && (
+        <LazyModuleBoundary label="Indicators" onDismiss={() => setIndOpen(false)}>
+          <IndicatorModal
+            open={indOpen}
+            aiOpen={aiOpen}
+            chart={activeChart}
+            onClose={() => setIndOpen(false)}
+            onAddIndicator={(indId, keepOpen) => {
+              const m = IND_CATALOG.find((x) => x.id === indId);
+              if (!m) return;
+              setCharts((prev) =>
+                prev.map((c, i) =>
+                  i === safeFocusedIdx
+                    ? {
+                        ...c,
+                        indicators: [
+                          ...c.indicators,
+                          {
+                            uid: 'i_' + Date.now() + Math.random().toString(36).slice(2, 5),
+                            id: m.id,
+                            period: m.period,
+                            color: m.color,
+                            width: 1.3,
+                            visible: true,
+                          },
+                        ],
+                      }
+                    : c
+                )
+              );
+              showToast(`Added ${m.name} to ${activeChart.symbol}`);
+              if (!keepOpen) setIndOpen(false);
+            }}
+            onUpdateIndicators={(nextInds) =>
+              setCharts((prev) =>
+                prev.map((c, i) => (i === safeFocusedIdx ? { ...c, indicators: nextInds } : c))
+              )
+            }
+            onApplyTemplate={(tpl) => {
+              const next =
+                tpl === 'trend'
+                  ? [
+                      { uid: 't1', id: 'ema', period: 20, color: '#2563EB', width: 1.4, visible: true },
+                      { uid: 't2', id: 'kama', period: 10, color: '#2EC4B6', width: 1.3, visible: true },
+                      { uid: 't3', id: 'macd', period: 12, color: '#60A5FA', width: 1.3, visible: true },
+                    ]
+                  : tpl === 'vol'
+                    ? [
+                        { uid: 'v1', id: 'bb', period: 20, color: '#6380A6', width: 1.2, visible: true },
+                        { uid: 'v2', id: 'vwap', period: 0, color: '#60A5FA', width: 1.2, visible: true },
+                        { uid: 'v3', id: 'atr', period: 14, color: '#B48EAD', width: 1.3, visible: true },
+                      ]
+                    : [
+                        { uid: 'f1', id: 'vwap', period: 0, color: '#60A5FA', width: 1.3, visible: true },
+                        { uid: 'f2', id: 'obv', period: 0, color: '#2EC4B6', width: 1.3, visible: true },
+                        { uid: 'f3', id: 'mfi', period: 14, color: '#E05A5A', width: 1.3, visible: true },
+                      ];
+              setCharts((prev) =>
+                prev.map((c, i) => (i === safeFocusedIdx ? { ...c, indicators: next } : c))
+              );
+              showToast(`Applied ${tpl.toUpperCase()} template`);
+            }}
+            onAddCustomScript={(base, period, name) => {
+              setCharts((prev) =>
+                prev.map((c, i) =>
+                  i === safeFocusedIdx
+                    ? {
+                        ...c,
+                        indicators: [
+                          ...c.indicators,
+                          { uid: 'cs_' + Date.now(), id: base, period, color: '#60A5FA', width: 1.5, visible: true },
+                        ],
+                      }
+                    : c
+                )
+              );
+              showToast(`Added "${name}"`);
+            }}
+            onAskAi={(indFullName) => {
+              setAiOpen(true);
+              setAiMinimized(false);
+              setExternalAiPrompt(`Explain the mathematical formulation, edge cases, and non-repainting validation of ${indFullName}.`);
+            }}
+            onOpenScriptStudio={(scriptId) => handleOpenScriptStudio(scriptId)}
+            onAddCustomIndicatorConfig={(cfg) => {
+              setCharts((prev) =>
+                prev.map((c, i) =>
+                  i === safeFocusedIdx
+                    ? {
+                        ...c,
+                        indicators: [...c.indicators, cfg],
+                      }
+                    : c
+                )
+              );
+              showToast(`Attached ${cfg.scriptName || 'MEVO Script'} to ${activeChart.symbol}`);
+            }}
+          />
+        </LazyModuleBoundary>
+      )}
 
-      <ScriptStudioModal
-        isOpen={scriptStudioOpen}
-        onClose={() => setScriptStudioOpen(false)}
-        activeChart={activeChart}
-        activeBars={activeBars}
-        initialScriptId={scriptStudioInitialId}
-        initialScriptSource={scriptStudioInitialSource}
-        onApplyScriptToChart={(newInd) => {
-          setCharts((prev) =>
-            prev.map((c, i) =>
-              i === safeFocusedIdx
-                ? {
-                    ...c,
-                    indicators: [...c.indicators, newInd],
-                  }
-                : c
-            )
-          );
-          showToast(`Attached "${newInd.scriptName}" to ${activeChart.symbol}`);
-        }}
-      />
+      <OpenedOnceGate open={scriptStudioOpen}>
+        <LazyModuleBoundary label="MEVO Script Studio" onDismiss={() => setScriptStudioOpen(false)}>
+          <ScriptStudioModal
+            isOpen={scriptStudioOpen}
+            onClose={() => setScriptStudioOpen(false)}
+            activeChart={activeChart}
+            activeBars={activeBars}
+            initialScriptId={scriptStudioInitialId}
+            initialScriptSource={scriptStudioInitialSource}
+            onApplyScriptToChart={(newInd) => {
+              setCharts((prev) =>
+                prev.map((c, i) =>
+                  i === safeFocusedIdx
+                    ? {
+                        ...c,
+                        indicators: [...c.indicators, newInd],
+                      }
+                    : c
+                )
+              );
+              showToast(`Attached "${newInd.scriptName}" to ${activeChart.symbol}`);
+            }}
+          />
+        </LazyModuleBoundary>
+      </OpenedOnceGate>
 
-      <QuantLabModal
-        isOpen={quantLabOpen}
-        onClose={() => setQuantLabOpen(false)}
-        activeChart={activeChart}
-        activeBars={activeBars}
-        adapter={adapter}
-        onAskAi={(prompt) => {
-          setAiOpen(true);
-          setAiMinimized(false);
-          setExternalAiPrompt(prompt);
-        }}
-        onToast={showToast}
-      />
+      <OpenedOnceGate open={quantLabOpen}>
+        <LazyModuleBoundary label="Quant Research Lab" onDismiss={() => setQuantLabOpen(false)}>
+          <QuantLabModal
+            isOpen={quantLabOpen}
+            onClose={() => setQuantLabOpen(false)}
+            activeChart={activeChart}
+            activeBars={activeBars}
+            adapter={adapter}
+            onAskAi={(prompt) => {
+              setAiOpen(true);
+              setAiMinimized(false);
+              setExternalAiPrompt(prompt);
+            }}
+            onToast={showToast}
+          />
+        </LazyModuleBoundary>
+      </OpenedOnceGate>
 
-      <MarketScannerModal
-        isOpen={scannerOpen}
-        onClose={() => setScannerOpen(false)}
-        activeChart={activeChart}
-        adapter={adapter}
-        onSelectInstrument={(sym, mkt, tf) => {
-          handleSymbolChange(sym, mkt);
-          if (tf && tf !== activeChart.tf) {
-            handleTfChange(tf);
-          }
-          setScannerOpen(false);
-        }}
-        onAskAi={(prompt) => {
-          setAiOpen(true);
-          setAiMinimized(false);
-          setExternalAiPrompt(prompt);
-        }}
-        onToast={showToast}
-      />
+      <OpenedOnceGate open={scannerOpen}>
+        <LazyModuleBoundary label="Market Scanner" onDismiss={() => setScannerOpen(false)}>
+          <MarketScannerModal
+            isOpen={scannerOpen}
+            onClose={() => setScannerOpen(false)}
+            activeChart={activeChart}
+            adapter={adapter}
+            onSelectInstrument={(sym, mkt, tf) => {
+              handleSymbolChange(sym, mkt);
+              if (tf && tf !== activeChart.tf) {
+                handleTfChange(tf);
+              }
+              setScannerOpen(false);
+            }}
+            onAskAi={(prompt) => {
+              setAiOpen(true);
+              setAiMinimized(false);
+              setExternalAiPrompt(prompt);
+            }}
+            onToast={showToast}
+          />
+        </LazyModuleBoundary>
+      </OpenedOnceGate>
 
-      <AlertBuilderModal
-        open={alertOpen}
-        initialAlert={editingAlert}
-        defaultSymbol={activeChart.symbol}
-        defaultMarket={activeMarket}
-        defaultTimeframe={activeChart.tf}
-        defaultPrice={builderPresetPrice ?? activeBars[activeBars.length - 1]?.c ?? null}
-        catalogSymbols={catalogSymbols}
-        watchlists={availableWatchlists}
-        onClose={() => {
-          setAlertOpen(false);
-          setEditingAlert(null);
-          setBuilderPresetPrice(null);
-        }}
-        onSave={(savedAlert) => {
-          alertEngineRef.current?.upsertAlert(savedAlert);
-          setAlertOpen(false);
-          setEditingAlert(null);
-          setBuilderPresetPrice(null);
-          setBottomTab('alerts');
-          setBottomCollapsed(false);
-          showToast(editingAlert ? `Updated alert "${savedAlert.name}"` : `Created alert "${savedAlert.name}"`);
-        }}
-      />
+      {alertOpen && (
+        <LazyModuleBoundary
+          label="Alert Builder"
+          onDismiss={() => {
+            setAlertOpen(false);
+            setEditingAlert(null);
+            setBuilderPresetPrice(null);
+          }}
+        >
+          <AlertBuilderModal
+            open={alertOpen}
+            initialAlert={editingAlert}
+            defaultSymbol={activeChart.symbol}
+            defaultMarket={activeMarket}
+            defaultTimeframe={activeChart.tf}
+            defaultPrice={builderPresetPrice ?? activeBars[activeBars.length - 1]?.c ?? null}
+            catalogSymbols={catalogSymbols}
+            watchlists={availableWatchlists}
+            onClose={() => {
+              setAlertOpen(false);
+              setEditingAlert(null);
+              setBuilderPresetPrice(null);
+            }}
+            onSave={(savedAlert) => {
+              alertEngineRef.current?.upsertAlert(savedAlert);
+              setAlertOpen(false);
+              setEditingAlert(null);
+              setBuilderPresetPrice(null);
+              setBottomTab('alerts');
+              setBottomCollapsed(false);
+              showToast(editingAlert ? `Updated alert "${savedAlert.name}"` : `Created alert "${savedAlert.name}"`);
+            }}
+          />
+        </LazyModuleBoundary>
+      )}
 
-      <NotificationCentre
-        open={notifCentreOpen}
-        notifications={alertSnap.notifications}
-        preferences={alertSnap.preferences}
-        onClose={() => setNotifCentreOpen(false)}
-        onMarkRead={(id, read) => alertEngineRef.current?.markNotificationRead(id, read)}
-        onMarkAllRead={() => {
-          alertEngineRef.current?.markAllNotificationsRead();
-          showToast('Marked all notifications as read');
-        }}
-        onDismiss={(id) => alertEngineRef.current?.dismissNotification(id)}
-        onClearAll={() => {
-          alertEngineRef.current?.clearNotifications();
-          showToast('Cleared notification inbox');
-        }}
-        onUpdatePreferences={(prefs) => {
-          alertEngineRef.current?.updatePreferences(prefs);
-          showToast('Updated notification preferences');
-        }}
-        onJumpToAlertTarget={(sym, mkt, tf, alertId) => {
-          handleSymbolChange(sym, mkt);
-          if (tf && isTimeframeSupportedOnMarket(tf, mkt)) {
-            handleTfChange(tf);
-          }
-          setNotifCentreOpen(false);
-          setBottomTab('alerts');
-          setBottomCollapsed(false);
-          const found = alertSnap.alerts.find((a) => a.id === alertId);
-          if (found) {
-            showToast(`Focused ${sym} (${tf}) · Alert: ${found.name}`);
-          } else {
-            showToast(`Focused ${sym} (${tf})`);
-          }
-        }}
-      />
+      {notifCentreOpen && (
+        <LazyModuleBoundary label="Notification Centre" onDismiss={() => setNotifCentreOpen(false)}>
+          <NotificationCentre
+            open={notifCentreOpen}
+            notifications={alertSnap.notifications}
+            preferences={alertSnap.preferences}
+            onClose={() => setNotifCentreOpen(false)}
+            onMarkRead={(id, read) => alertEngineRef.current?.markNotificationRead(id, read)}
+            onMarkAllRead={() => {
+              alertEngineRef.current?.markAllNotificationsRead();
+              showToast('Marked all notifications as read');
+            }}
+            onDismiss={(id) => alertEngineRef.current?.dismissNotification(id)}
+            onClearAll={() => {
+              alertEngineRef.current?.clearNotifications();
+              showToast('Cleared notification inbox');
+            }}
+            onUpdatePreferences={(prefs) => {
+              alertEngineRef.current?.updatePreferences(prefs);
+              showToast('Updated notification preferences');
+            }}
+            onJumpToAlertTarget={(sym, mkt, tf, alertId) => {
+              handleSymbolChange(sym, mkt);
+              if (tf && isTimeframeSupportedOnMarket(tf, mkt)) {
+                handleTfChange(tf);
+              }
+              setNotifCentreOpen(false);
+              setBottomTab('alerts');
+              setBottomCollapsed(false);
+              const found = alertSnap.alerts.find((a) => a.id === alertId);
+              if (found) {
+                showToast(`Focused ${sym} (${tf}) · Alert: ${found.name}`);
+              } else {
+                showToast(`Focused ${sym} (${tf})`);
+              }
+            }}
+          />
+        </LazyModuleBoundary>
+      )}
 
-      <CompareModal
-        open={compareOpen}
-        catalogSymbols={catalogSymbols}
-        onClose={() => setCompareOpen(false)}
-        onApply={(sym) => {
-          setCharts((prev) =>
-            prev.map((c, i) => (i === safeFocusedIdx ? { ...c, compareSym: sym } : c))
-          );
-          showToast(sym ? `Comparing ${sym}` : 'Cleared comparison overlay');
-        }}
-      />
+      {compareOpen && (
+        <LazyModuleBoundary label="Compare Symbols" onDismiss={() => setCompareOpen(false)}>
+          <CompareModal
+            open={compareOpen}
+            catalogSymbols={catalogSymbols}
+            onClose={() => setCompareOpen(false)}
+            onApply={(sym) => {
+              setCharts((prev) =>
+                prev.map((c, i) => (i === safeFocusedIdx ? { ...c, compareSym: sym } : c))
+              );
+              showToast(sym ? `Comparing ${sym}` : 'Cleared comparison overlay');
+            }}
+          />
+        </LazyModuleBoundary>
+      )}
 
-      <ShortcutsModal
-        open={shortcutsOpen}
-        shortcuts={shortcuts}
-        onUpdateShortcut={handleUpdateShortcut}
-        onResetShortcuts={handleResetShortcuts}
-        onClose={() => setShortcutsOpen(false)}
-      />
+      {shortcutsOpen && (
+        <LazyModuleBoundary label="Keyboard Shortcuts" onDismiss={() => setShortcutsOpen(false)}>
+          <ShortcutsModal
+            open={shortcutsOpen}
+            shortcuts={shortcuts}
+            onUpdateShortcut={handleUpdateShortcut}
+            onResetShortcuts={handleResetShortcuts}
+            onClose={() => setShortcutsOpen(false)}
+          />
+        </LazyModuleBoundary>
+      )}
 
-      <WorkspaceManagerModal
-        open={wsManagerOpen}
-        workspaces={savedWorkspaces}
-        activeWorkspaceId={activeWorkspaceId}
-        restoreLastWorkspace={settings.general.restoreLastWorkspace}
-        storageWarning={storageWarning}
-        onClose={() => setWsManagerOpen(false)}
-        onLoad={handleLoadWorkspace}
-        onSaveCurrentToActive={handleSaveWorkspace}
-        onSaveAsNew={handleSaveAsWorkspace}
-        onCreateNew={handleCreateBlankWorkspace}
-        onRename={handleRenameWorkspace}
-        onDuplicate={handleDuplicateWorkspace}
-        onDelete={handleDeleteWorkspace}
-        onToggleRestoreLast={(enabled) =>
-          handleUpdateSettings({
-            ...settings,
-            general: { ...settings.general, restoreLastWorkspace: enabled },
-          })
-        }
-      />
+      {wsManagerOpen && (
+        <LazyModuleBoundary label="Workspace Manager" onDismiss={() => setWsManagerOpen(false)}>
+          <WorkspaceManagerModal
+            open={wsManagerOpen}
+            workspaces={savedWorkspaces}
+            activeWorkspaceId={activeWorkspaceId}
+            restoreLastWorkspace={settings.general.restoreLastWorkspace}
+            storageWarning={storageWarning}
+            onClose={() => setWsManagerOpen(false)}
+            onLoad={handleLoadWorkspace}
+            onSaveCurrentToActive={handleSaveWorkspace}
+            onSaveAsNew={handleSaveAsWorkspace}
+            onCreateNew={handleCreateBlankWorkspace}
+            onRename={handleRenameWorkspace}
+            onDuplicate={handleDuplicateWorkspace}
+            onDelete={handleDeleteWorkspace}
+            onToggleRestoreLast={(enabled) =>
+              handleUpdateSettings({
+                ...settings,
+                general: { ...settings.general, restoreLastWorkspace: enabled },
+              })
+            }
+          />
+        </LazyModuleBoundary>
+      )}
 
-      <SettingsModal
-        open={settingsOpen}
-        settings={settings}
-        workspaces={savedWorkspaces}
-        storageWarning={storageWarning}
-        onClose={() => setSettingsOpen(false)}
-        onUpdateSettings={handleUpdateSettings}
-      />
+      {settingsOpen && (
+        <LazyModuleBoundary label="Settings" onDismiss={() => setSettingsOpen(false)}>
+          <SettingsModal
+            open={settingsOpen}
+            settings={settings}
+            workspaces={savedWorkspaces}
+            storageWarning={storageWarning}
+            onClose={() => setSettingsOpen(false)}
+            onUpdateSettings={handleUpdateSettings}
+          />
+        </LazyModuleBoundary>
+      )}
 
       {activeSelectedDrawing && (
-        <DrawingPropertiesPanel
-          drawing={activeSelectedDrawing}
-          multiCount={activeSelectedIds.length}
-          groups={activeChart.drawingGroups || []}
-          currentTimeframe={activeChart.tf}
-          onUpdate={handleUpdateSelectedDrawings}
-          onDuplicate={handleDuplicateSelectedDrawing}
-          onDelete={handleDeleteSelectedDrawings}
-          onZOrder={handleZOrderDrawing}
-          onClose={() =>
+        <LazyModuleBoundary
+          label="Drawing Properties"
+          fallbackMode="none"
+          onDismiss={() =>
             setSelectedDrawingIdsByChart((prev) => ({ ...prev, [activeChart.id]: [] }))
           }
-          onNotify={showToast}
-        />
+        >
+          <DrawingPropertiesPanel
+            drawing={activeSelectedDrawing}
+            multiCount={activeSelectedIds.length}
+            groups={activeChart.drawingGroups || []}
+            currentTimeframe={activeChart.tf}
+            onUpdate={handleUpdateSelectedDrawings}
+            onDuplicate={handleDuplicateSelectedDrawing}
+            onDelete={handleDeleteSelectedDrawings}
+            onZOrder={handleZOrderDrawing}
+            onClose={() =>
+              setSelectedDrawingIdsByChart((prev) => ({ ...prev, [activeChart.id]: [] }))
+            }
+            onNotify={showToast}
+          />
+        </LazyModuleBoundary>
       )}
 
       {chartConfigOpen && (
-        <ChartConfigPopover
-          chart={activeChart}
-          templates={templates}
-          onPatchChart={handlePatchChart}
-          onPatchAppearance={handlePatchAppearance}
-          onPatchScale={handlePatchScale}
-          onPatchTimeAxis={handlePatchTimeAxis}
-          onPatchSessions={handlePatchSessions}
-          onResetScale={handleResetScale}
-          onGoToDate={handleGoToDate}
-          onReturnToLatest={handleReturnToLatest}
-          onStepRange={handleStepRange}
-          onSaveTemplate={handleSaveTemplate}
-          onApplyTemplate={handleApplyTemplate}
-          onRenameTemplate={handleRenameTemplate}
-          onDuplicateTemplate={handleDuplicateTemplate}
-          onDeleteTemplate={handleDeleteTemplate}
-          onSetDefaultTemplate={handleSetDefaultTemplate}
-          onImportTemplates={handleImportTemplates}
-          onResetTemplates={handleResetTemplates}
-          onClose={() => setChartConfigOpen(false)}
-          onNotify={showToast}
-        />
+        <LazyModuleBoundary label="Chart Config" fallbackMode="none" onDismiss={() => setChartConfigOpen(false)}>
+          <ChartConfigPopover
+            chart={activeChart}
+            templates={templates}
+            onPatchChart={handlePatchChart}
+            onPatchAppearance={handlePatchAppearance}
+            onPatchScale={handlePatchScale}
+            onPatchTimeAxis={handlePatchTimeAxis}
+            onPatchSessions={handlePatchSessions}
+            onResetScale={handleResetScale}
+            onGoToDate={handleGoToDate}
+            onReturnToLatest={handleReturnToLatest}
+            onStepRange={handleStepRange}
+            onSaveTemplate={handleSaveTemplate}
+            onApplyTemplate={handleApplyTemplate}
+            onRenameTemplate={handleRenameTemplate}
+            onDuplicateTemplate={handleDuplicateTemplate}
+            onDeleteTemplate={handleDeleteTemplate}
+            onSetDefaultTemplate={handleSetDefaultTemplate}
+            onImportTemplates={handleImportTemplates}
+            onResetTemplates={handleResetTemplates}
+            onClose={() => setChartConfigOpen(false)}
+            onNotify={showToast}
+          />
+        </LazyModuleBoundary>
       )}
 
-      <ReplaySessionsModal
-        open={replaySessionsOpen}
-        sessions={replaySessions}
-        activeSessionId={replay.sessionId}
-        replayActive={replay.active}
-        onClose={() => setReplaySessionsOpen(false)}
-        onSaveCurrentAsNew={(name, tags, notes) => handleSaveReplaySession(name, tags, notes, true)}
-        onUpdateActive={() => handleSaveReplaySession()}
-        onResumeSession={handleResumeReplaySession}
-        onRenameSession={(id, name) => {
-          const next = replaySessions.map((s) =>
-            s.id === id ? { ...s, name, updatedAt: new Date().toISOString() } : s
-          );
-          persistReplaySessions(next, `Renamed session to "${name}"`);
-        }}
-        onDuplicateSession={(id) => {
-          const src = replaySessions.find((s) => s.id === id);
-          if (!src) return;
-          const dup = duplicateReplaySession(src);
-          persistReplaySessions([dup, ...replaySessions], `Duplicated "${src.name}"`);
-        }}
-        onDeleteSession={(id) => {
-          const next = replaySessions.filter((s) => s.id !== id);
-          persistReplaySessions(next, 'Deleted replay session');
-          if (replay.sessionId === id) setReplay((prev) => ({ ...prev, sessionId: null }));
-        }}
-        onReplaceAllSessions={(sessions, message) => persistReplaySessions(sessions, message)}
-      />
+      {replaySessionsOpen && (
+        <LazyModuleBoundary label="Replay Sessions" onDismiss={() => setReplaySessionsOpen(false)}>
+          <ReplaySessionsModal
+            open={replaySessionsOpen}
+            sessions={replaySessions}
+            activeSessionId={replay.sessionId}
+            replayActive={replay.active}
+            onClose={() => setReplaySessionsOpen(false)}
+            onSaveCurrentAsNew={(name, tags, notes) => handleSaveReplaySession(name, tags, notes, true)}
+            onUpdateActive={() => handleSaveReplaySession()}
+            onResumeSession={handleResumeReplaySession}
+            onRenameSession={(id, name) => {
+              const next = replaySessions.map((s) =>
+                s.id === id ? { ...s, name, updatedAt: new Date().toISOString() } : s
+              );
+              persistReplaySessions(next, `Renamed session to "${name}"`);
+            }}
+            onDuplicateSession={(id) => {
+              const src = replaySessions.find((s) => s.id === id);
+              if (!src) return;
+              const dup = duplicateReplaySession(src);
+              persistReplaySessions([dup, ...replaySessions], `Duplicated "${src.name}"`);
+            }}
+            onDeleteSession={(id) => {
+              const next = replaySessions.filter((s) => s.id !== id);
+              persistReplaySessions(next, 'Deleted replay session');
+              if (replay.sessionId === id) setReplay((prev) => ({ ...prev, sessionId: null }));
+            }}
+            onReplaceAllSessions={(sessions, message) => persistReplaySessions(sessions, message)}
+          />
+        </LazyModuleBoundary>
+      )}
 
-      <JournalWorkspaceModal
-        open={journalOpen}
-        trades={journalTrades}
-        notes={journalNotesList}
-        replaySessions={replaySessions}
-        activeSymbol={activeChart.symbol}
-        activeMarket={activeMarket}
-        activeTimeframe={activeChart.tf}
-        activePrice={activeBars[activeBars.length - 1]?.c ?? null}
-        activeReplaySessionId={replay.sessionId}
-        activeReplayTimestampMs={replay.active ? replay.currentTimestampMs : null}
-        onClose={() => setJournalOpen(false)}
-        onUpsertTrade={(trade) => {
-          const exists = journalTrades.some((t) => t.id === trade.id);
-          const next = exists
-            ? journalTrades.map((t) => (t.id === trade.id ? trade : t))
-            : [trade, ...journalTrades];
-          persistJournalTrades(next, exists ? `Updated ${trade.symbol} trade record` : `Saved ${trade.symbol} trade record`);
-        }}
-        onDeleteTrade={(id) => {
-          persistJournalTrades(
-            journalTrades.filter((t) => t.id !== id),
-            'Deleted journal trade record'
-          );
-        }}
-        onBulkAddTrades={(newTrades, message) => {
-          persistJournalTrades([...newTrades, ...journalTrades], message);
-        }}
-        onReplaceAllJournal={(newTrades, newNotes, message) => {
-          persistJournalTrades(newTrades);
-          persistJournalNotes(newNotes, message);
-        }}
-        onUpsertNote={(note) => {
-          const exists = journalNotesList.some((n) => n.id === note.id);
-          const next = exists
-            ? journalNotesList.map((n) => (n.id === note.id ? note : n))
-            : [note, ...journalNotesList];
-          persistJournalNotes(next, 'Saved journal research note');
-        }}
-        onDeleteNote={(id) => {
-          persistJournalNotes(
-            journalNotesList.filter((n) => n.id !== id),
-            'Deleted research note'
-          );
-        }}
-        onJumpToReplay={(timestampMs, symbol, tf) => {
-          setCharts((prev) =>
-            prev.map((c, i) => (i === safeFocusedIdx ? { ...c, symbol, tf, offset: 0 } : c))
-          );
-          setReplay((prev) => ({
-            ...prev,
-            active: true,
-            playing: false,
-            currentTimestampMs: timestampMs,
-            startTimestampMs: prev.startTimestampMs ?? timestampMs,
-          }));
-          setJournalOpen(false);
-          showToast(`Jumped replay to ${symbol} (${tf}) entry bar`);
-        }}
-        onCaptureSnapshot={handleCaptureActiveChartSnapshot}
-        onAskAiDraft={(prompt) => {
-          setExternalAiPrompt(prompt);
-          setAiOpen(true);
-          setAiMinimized(false);
-          showToast('Draft review prompt sent to MEVO AI');
-        }}
-        onToast={showToast}
-      />
+      <OpenedOnceGate open={journalOpen}>
+        <LazyModuleBoundary label="Trading Journal" onDismiss={() => setJournalOpen(false)}>
+          <JournalWorkspaceModal
+            open={journalOpen}
+            trades={journalTrades}
+            notes={journalNotesList}
+            replaySessions={replaySessions}
+            activeSymbol={activeChart.symbol}
+            activeMarket={activeMarket}
+            activeTimeframe={activeChart.tf}
+            activePrice={activeBars[activeBars.length - 1]?.c ?? null}
+            activeReplaySessionId={replay.sessionId}
+            activeReplayTimestampMs={replay.active ? replay.currentTimestampMs : null}
+            onClose={() => setJournalOpen(false)}
+            onUpsertTrade={(trade) => {
+              const exists = journalTrades.some((t) => t.id === trade.id);
+              const next = exists
+                ? journalTrades.map((t) => (t.id === trade.id ? trade : t))
+                : [trade, ...journalTrades];
+              persistJournalTrades(next, exists ? `Updated ${trade.symbol} trade record` : `Saved ${trade.symbol} trade record`);
+            }}
+            onDeleteTrade={(id) => {
+              persistJournalTrades(
+                journalTrades.filter((t) => t.id !== id),
+                'Deleted journal trade record'
+              );
+            }}
+            onBulkAddTrades={(newTrades, message) => {
+              persistJournalTrades([...newTrades, ...journalTrades], message);
+            }}
+            onReplaceAllJournal={(newTrades, newNotes, message) => {
+              persistJournalTrades(newTrades);
+              persistJournalNotes(newNotes, message);
+            }}
+            onUpsertNote={(note) => {
+              const exists = journalNotesList.some((n) => n.id === note.id);
+              const next = exists
+                ? journalNotesList.map((n) => (n.id === note.id ? note : n))
+                : [note, ...journalNotesList];
+              persistJournalNotes(next, 'Saved journal research note');
+            }}
+            onDeleteNote={(id) => {
+              persistJournalNotes(
+                journalNotesList.filter((n) => n.id !== id),
+                'Deleted research note'
+              );
+            }}
+            onJumpToReplay={(timestampMs, symbol, tf) => {
+              setCharts((prev) =>
+                prev.map((c, i) => (i === safeFocusedIdx ? { ...c, symbol, tf, offset: 0 } : c))
+              );
+              setReplay((prev) => ({
+                ...prev,
+                active: true,
+                playing: false,
+                currentTimestampMs: timestampMs,
+                startTimestampMs: prev.startTimestampMs ?? timestampMs,
+              }));
+              setJournalOpen(false);
+              showToast(`Jumped replay to ${symbol} (${tf}) entry bar`);
+            }}
+            onCaptureSnapshot={handleCaptureActiveChartSnapshot}
+            onAskAiDraft={(prompt) => {
+              setExternalAiPrompt(prompt);
+              setAiOpen(true);
+              setAiMinimized(false);
+              showToast('Draft review prompt sent to MEVO AI');
+            }}
+            onToast={showToast}
+          />
+        </LazyModuleBoundary>
+      </OpenedOnceGate>
 
-      <IntelligenceHubModal
-        open={intelligenceOpen}
-        activeChart={activeChart}
-        activeMarket={activeMarket}
-        activeBars={activeBars}
-        adapter={adapter}
-        evidenceRecords={evidenceRecords}
-        evidenceNotice={evidenceNotice}
-        researchPackages={researchPackages}
-        packageNotice={packageNotice}
-        activeRegimeReport={activeRegimeReport}
-        activeDataQuality={activeDataQuality}
-        replaySessionIds={replaySessions.map((s) => s.id)}
-        journalTradeIds={journalTrades.map((t) => t.id)}
-        onClose={() => setIntelligenceOpen(false)}
-        onAddEvidence={(rec) => persistEvidenceRecords([rec, ...evidenceRecords])}
-        onDeleteEvidence={(id) => persistEvidenceRecords(evidenceRecords.filter((e) => e.id !== id))}
-        onReplaceEvidenceRecords={persistEvidenceRecords}
-        onReplacePackages={persistResearchPackages}
-        onAddApprovedIndicator={(ind, title) => {
-          setCharts((prev) =>
-            prev.map((c, i) =>
-              i === safeFocusedIdx
-                ? {
-                    ...c,
-                    indicators: [
-                      ...c.indicators,
-                      { ...ind, width: ind.width ?? 1.4, visible: true },
-                    ],
-                  }
-                : c
-            )
-          );
-          showToast(`Approved & added ${title} to ${activeChart.symbol}`);
-        }}
-        onOpenScriptStudio={(source) => handleOpenScriptStudio(source)}
-        onJumpToChart={(symbol, tf) => {
-          setCharts((prev) =>
-            prev.map((c, i) => (i === safeFocusedIdx ? { ...c, symbol, tf, offset: 0 } : c))
-          );
-          setIntelligenceOpen(false);
-          showToast(`Focused ${symbol} (${tf})`);
-        }}
-        onAskAi={(prompt) => {
-          setExternalAiPrompt(prompt);
-          setAiOpen(true);
-          setAiMinimized(false);
-        }}
-        onToast={showToast}
-      />
+      <OpenedOnceGate open={intelligenceOpen}>
+        <LazyModuleBoundary label="Intelligence Hub" onDismiss={() => setIntelligenceOpen(false)}>
+          <IntelligenceHubModal
+            open={intelligenceOpen}
+            activeChart={activeChart}
+            activeMarket={activeMarket}
+            activeBars={activeBars}
+            adapter={adapter}
+            evidenceRecords={evidenceRecords}
+            evidenceNotice={evidenceNotice}
+            researchPackages={researchPackages}
+            packageNotice={packageNotice}
+            activeRegimeReport={activeRegimeReport}
+            activeDataQuality={activeDataQuality}
+            replaySessionIds={replaySessions.map((s) => s.id)}
+            journalTradeIds={journalTrades.map((t) => t.id)}
+            onClose={() => setIntelligenceOpen(false)}
+            onAddEvidence={(rec) => persistEvidenceRecords([rec, ...evidenceRecords])}
+            onDeleteEvidence={(id) => persistEvidenceRecords(evidenceRecords.filter((e) => e.id !== id))}
+            onReplaceEvidenceRecords={persistEvidenceRecords}
+            onReplacePackages={persistResearchPackages}
+            onAddApprovedIndicator={(ind, title) => {
+              setCharts((prev) =>
+                prev.map((c, i) =>
+                  i === safeFocusedIdx
+                    ? {
+                        ...c,
+                        indicators: [
+                          ...c.indicators,
+                          { ...ind, width: ind.width ?? 1.4, visible: true },
+                        ],
+                      }
+                    : c
+                )
+              );
+              showToast(`Approved & added ${title} to ${activeChart.symbol}`);
+            }}
+            onOpenScriptStudio={(source) => handleOpenScriptStudio(source)}
+            onJumpToChart={(symbol, tf) => {
+              setCharts((prev) =>
+                prev.map((c, i) => (i === safeFocusedIdx ? { ...c, symbol, tf, offset: 0 } : c))
+              );
+              setIntelligenceOpen(false);
+              showToast(`Focused ${symbol} (${tf})`);
+            }}
+            onAskAi={(prompt) => {
+              setExternalAiPrompt(prompt);
+              setAiOpen(true);
+              setAiMinimized(false);
+            }}
+            onToast={showToast}
+          />
+        </LazyModuleBoundary>
+      </OpenedOnceGate>
+
+      {isFundamentalModalOpen && (
+        <LazyModuleBoundary label="Fundamentals" onDismiss={() => setIsFundamentalModalOpen(false)}>
+          <FundamentalModal
+            isOpen={isFundamentalModalOpen}
+            onClose={() => setIsFundamentalModalOpen(false)}
+            activeSymbol={activeChart.symbol}
+            onSelectSymbol={(sym) => {
+              handleSymbolChange(sym);
+              setIsFundamentalModalOpen(false);
+            }}
+          />
+        </LazyModuleBoundary>
+      )}
+
+      {selectedCalendarEvent && (
+        <LazyModuleBoundary label="Event Detail" onDismiss={() => setSelectedCalendarEvent(null)}>
+          <EventDetailModal
+            event={selectedCalendarEvent}
+            isOpen={Boolean(selectedCalendarEvent)}
+            onClose={() => setSelectedCalendarEvent(null)}
+            onSelectSymbol={(sym) => {
+              handleSymbolChange(sym);
+              setSelectedCalendarEvent(null);
+            }}
+            activeSymbol={activeChart.symbol}
+          />
+        </LazyModuleBoundary>
+      )}
 
       {toastMsg && <div className="mevo-toast">{toastMsg}</div>}
     </div>

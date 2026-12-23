@@ -3,12 +3,23 @@ import type { Bar, ChartPerfEntry, PerfDiagnosticsSnapshot } from '../types/mevo
 // Reusable scratch buffer for zero-allocation deterministic IEEE-754 float64 hashing
 const _sigBuf = new ArrayBuffer(8);
 const _sigView = new DataView(_sigBuf);
+const _sigF64 = new Float64Array(_sigBuf);
+const _sigU32 = new Uint32Array(_sigBuf);
+const _isLittleEndian = new Uint8Array(new Uint16Array([1]).buffer)[0] === 1;
 
 function mixFloat64(state: { h1: number; h2: number }, val: number | undefined, salt: number): void {
   const num = typeof val === 'number' && Number.isFinite(val) ? val : 0;
-  _sigView.setFloat64(0, num, true);
-  const lo = _sigView.getUint32(0, true);
-  const hi = _sigView.getUint32(4, true);
+  let lo: number;
+  let hi: number;
+  if (_isLittleEndian) {
+    _sigF64[0] = num;
+    lo = _sigU32[0];
+    hi = _sigU32[1];
+  } else {
+    _sigView.setFloat64(0, num, true);
+    lo = _sigView.getUint32(0, true);
+    hi = _sigView.getUint32(4, true);
+  }
   state.h1 = Math.imul(state.h1 ^ (lo + salt), 16777619) >>> 0;
   state.h2 = Math.imul(state.h2 ^ (hi + salt), 2246822519) >>> 0;
 }

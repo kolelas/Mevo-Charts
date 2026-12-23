@@ -90,7 +90,7 @@ export const LeftRail: React.FC<LeftRailProps> = ({
   return (
     <aside className="mevo-left-rail relative" title="Drawing Tools">
       {/* Cursor / Select */}
-      <button
+      <button type="button"
         className={`rail-btn ${tool === 'cursor' ? 'active' : ''}`}
         onClick={() => pickTool('cursor')}
         title="Crosshair / Select (Esc)"
@@ -105,7 +105,7 @@ export const LeftRail: React.FC<LeftRailProps> = ({
         const isActive = activeCategory === cat.id;
         return (
           <div key={cat.id} className="relative">
-            <button
+            <button type="button"
               className={`rail-btn ${isActive || isOpen ? 'active' : ''}`}
               onClick={() => {
                 setShowMagnetPop(false);
@@ -131,7 +131,7 @@ export const LeftRail: React.FC<LeftRailProps> = ({
                   {cat.label}
                 </div>
                 {items.map((item) => (
-                  <button
+                  <button type="button"
                     key={item.id}
                     className={`w-full text-left px-2.5 py-1.5 text-[11px] flex items-center justify-between gap-2 hover:bg-white/10 ${
                       tool === item.id ? 'bg-[var(--brass)]/20 text-[var(--brass-bright)] font-semibold' : ''
@@ -155,7 +155,7 @@ export const LeftRail: React.FC<LeftRailProps> = ({
 
       {/* Magnet Mode & Snap Targets */}
       <div className="relative">
-        <button
+        <button type="button"
           className={`rail-btn ${magnetMode !== 'off' ? 'active' : ''}`}
           onClick={() => {
             setOpenCat(null);
@@ -179,7 +179,7 @@ export const LeftRail: React.FC<LeftRailProps> = ({
             </div>
             <div className="grid grid-cols-3 gap-1">
               {(['off', 'weak', 'strong'] as MagnetMode[]).map((m) => (
-                <button
+                <button type="button"
                   key={m}
                   className={`py-1 rounded border text-[9.5px] uppercase font-semibold ${
                     magnetMode === m ? 'border-[var(--brass)] text-[var(--brass-bright)] bg-[var(--brass)]/15' : 'border-white/10 text-[var(--text-muted)]'
@@ -209,7 +209,7 @@ export const LeftRail: React.FC<LeftRailProps> = ({
         )}
       </div>
 
-      <button
+      <button type="button"
         className={`rail-btn ${stayInDrawMode ? 'active' : ''}`}
         onClick={onToggleStayInDraw}
         title={`Stay in Draw Mode: ${stayInDrawMode ? 'ON' : 'OFF'}`}
@@ -217,7 +217,7 @@ export const LeftRail: React.FC<LeftRailProps> = ({
         <Pin size={14} />
       </button>
 
-      <button
+      <button type="button"
         className={`rail-btn ${allLocked ? 'active' : ''}`}
         onClick={onToggleLockAll}
         title={allLocked ? 'Unlock All Drawings' : 'Lock All Drawings'}
@@ -225,7 +225,7 @@ export const LeftRail: React.FC<LeftRailProps> = ({
         <Lock size={14} />
       </button>
 
-      <button
+      <button type="button"
         className={`rail-btn ${showDrawings ? 'active' : ''}`}
         onClick={onToggleDrawVis}
         title="Toggle Drawing Visibility (Alt+D)"
@@ -235,7 +235,7 @@ export const LeftRail: React.FC<LeftRailProps> = ({
 
       <div className="rail-sep" />
 
-      <button
+      <button type="button"
         className="rail-btn"
         disabled={!canUndo}
         style={{ opacity: canUndo ? 1 : 0.35 }}
@@ -244,7 +244,7 @@ export const LeftRail: React.FC<LeftRailProps> = ({
       >
         <Undo2 size={14} />
       </button>
-      <button
+      <button type="button"
         className="rail-btn"
         disabled={!canRedo}
         style={{ opacity: canRedo ? 1 : 0.35 }}
@@ -253,16 +253,16 @@ export const LeftRail: React.FC<LeftRailProps> = ({
       >
         <Redo2 size={14} />
       </button>
-      <button className="rail-btn" onClick={onOpenObjectTree} title="Object Tree & Layers">
+      <button type="button" className="rail-btn" onClick={onOpenObjectTree} title="Object Tree & Layers">
         <Layers size={14} />
       </button>
-      <button className="rail-btn" onClick={onClearDraw} title="Clear Chart Drawings">
+      <button type="button" className="rail-btn" onClick={onClearDraw} title="Clear Chart Drawings">
         <Trash2 size={14} />
       </button>
 
       <div className="rail-sep" />
 
-      <button className="rail-btn" onClick={onSnapshot} title="Export Chart Snapshot (PNG)">
+      <button type="button" className="rail-btn" onClick={onSnapshot} title="Export Chart Snapshot (PNG)">
         <Camera size={14} />
       </button>
     </aside>

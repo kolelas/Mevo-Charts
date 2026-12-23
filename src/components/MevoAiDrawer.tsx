@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { calcEMA, calcRSI } from '../engine/indicators';
 import {
   fmtPx,
@@ -45,17 +45,23 @@ interface MevoAiDrawerProps {
 
 function formatMessageText(text: string): React.ReactNode {
   const lines = text.split('\n');
+  let lineOffset = 0;
   return lines.map((line, li) => {
+    const lineKey = `l_${lineOffset}`;
+    lineOffset += line.length + 1;
     const parts = line.split(/(\*\*[^*]+\*\*)/g);
+    let partOffset = 0;
     return (
-      <React.Fragment key={li}>
-        {parts.map((part, pi) =>
-          part.startsWith('**') && part.endsWith('**') ? (
-            <strong key={pi}>{part.slice(2, -2)}</strong>
+      <React.Fragment key={lineKey}>
+        {parts.map((part) => {
+          const partKey = `p_${lineKey}_${partOffset}`;
+          partOffset += part.length;
+          return part.startsWith('**') && part.endsWith('**') ? (
+            <strong key={partKey}>{part.slice(2, -2)}</strong>
           ) : (
-            <React.Fragment key={pi}>{part}</React.Fragment>
-          )
-        )}
+            <React.Fragment key={partKey}>{part}</React.Fragment>
+          );
+        })}
         {li < lines.length - 1 && <br />}
       </React.Fragment>
     );
@@ -74,9 +80,7 @@ function formatMessageContent(
   const codeBlockRegex = /```([a-zA-Z0-9_-]*)\n([\s\S]*?)```/g;
   let lastIndex = 0;
   const elements: React.ReactNode[] = [];
-  let match: RegExpExecArray | null;
-
-  while ((match = codeBlockRegex.exec(text)) !== null) {
+  for (let match = codeBlockRegex.exec(text); match !== null; match = codeBlockRegex.exec(text)) {
     if (match.index > lastIndex) {
       const regularText = text.substring(lastIndex, match.index);
       elements.push(
@@ -294,7 +298,7 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
 
   const activeConv = conversations.find((c) => c.id === activeConvId) || conversations[0];
 
-  const fetchConnectedModels = async (refresh = false) => {
+  const fetchConnectedModels = useCallback(async (refresh = false) => {
     setModelsLoading(true);
     try {
       const res = await fetch(`/api/ai/models${refresh ? '?refresh=1' : ''}`);
@@ -315,13 +319,13 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
     } finally {
       setModelsLoading(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
     if (open) {
       void fetchConnectedModels(false);
     }
-  }, [open]);
+  }, [open, fetchConnectedModels]);
 
   useEffect(() => {
     try {
@@ -350,61 +354,70 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
     }
   }, [conversations]);
 
+  const ctxSyncRef = useRef({ chart, bars, adapter, activeConv, detailMode });
+  ctxSyncRef.current = { chart, bars, adapter, activeConv, detailMode };
+
   useEffect(() => {
+    void activeConv?.messages.length;
+    void streaming;
     msgEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [activeConv?.messages.length, streaming]);
 
   // Auto-sync context briefing when authenticated & switching symbols/timeframes
   useEffect(() => {
     const key = `${chart.symbol}|${chart.tf}|${chart.marketType || 'spot'}|${rightTab}`;
-    if (open && autoSync && authed && lastCtxKeyRef.current && lastCtxKeyRef.current !== key && activeConv) {
-      const closes = bars.map((b) => b.c);
-      const last = bars[bars.length - 1];
-      const meta = adapter.getMeta(
-        chart.symbol,
-        chart.tf,
-        chart.marketType,
-        chart.seriesType,
-        chart.contractType,
-        chart.pair
+    const snap = ctxSyncRef.current;
+    if (open && autoSync && authed && lastCtxKeyRef.current && lastCtxKeyRef.current !== key && snap.activeConv) {
+      const curBars = snap.bars;
+      const curChart = snap.chart;
+      const closes = curBars.map((b) => b.c);
+      const last = curBars[curBars.length - 1];
+      const meta = snap.adapter.getMeta(
+        curChart.symbol,
+        curChart.tf,
+        curChart.marketType,
+        curChart.seriesType,
+        curChart.contractType,
+        curChart.pair
       );
-      let summary = `No OHLCV data available for ${chart.symbol} (${chart.tf}) — ${meta.status}.`;
+      let summary = `No OHLCV data available for ${curChart.symbol} (${curChart.tf}) — ${meta.status}.`;
       let full = `${summary} Reconnect Binance feed or import CSV/JSON to run deterministic quant analysis.`;
-      if (bars.length && last) {
-        const report = runQuantAnalysis({ chart, bars, meta });
-        const slice = bars.slice(-30);
+      if (curBars.length && last) {
+        const report = runQuantAnalysis({ chart: curChart, bars: curBars, meta });
+        const slice = curBars.slice(-30);
         const hi = Math.max(...slice.map((b) => b.h));
         const lo = Math.min(...slice.map((b) => b.l));
         const ema20 = calcEMA(closes, 20).slice(-1)[0];
         const rsi14 = calcRSI(closes, 14).slice(-1)[0];
         const pos = ((last.c - lo) / (hi - lo || 1)) * 100;
-        summary = `${chart.symbol} (${chart.tf} · ${meta.exchange}): Close ${fmtPx(last.c, chart.symbol)} · EMA20 ${fmtPx(
+        summary = `${curChart.symbol} (${curChart.tf} · ${meta.exchange}): Close ${fmtPx(last.c, curChart.symbol)} · EMA20 ${fmtPx(
           ema20,
-          chart.symbol
+          curChart.symbol
         )} · RSI14 ${rsi14 != null ? rsi14.toFixed(1) : 'N/A'} (${pos.toFixed(0)}% of 30-bar range) · Regime ${report.structure.regime}.`;
-        full = `${summary}\n\n30-bar range spans ${fmtPx(lo, chart.symbol)} to ${fmtPx(hi, chart.symbol)} (${(
+        full = `${summary}\n\n30-bar range spans ${fmtPx(lo, curChart.symbol)} to ${fmtPx(hi, curChart.symbol)} (${(
           ((hi - lo) / (lo || 1)) *
           100
         ).toFixed(2)}%). Stats: p=${report.stats.twoSidedPValue != null ? report.stats.twoSidedPValue.toFixed(4) : 'N/A'}, EWMA σ=${
           report.stats.ewmaVolPct != null ? report.stats.ewmaVolPct.toFixed(2) : 'N/A'
-        }%, POC=${report.volumeProfile ? fmtPx(report.volumeProfile.poc, chart.symbol) : 'N/A'}. Data layers: ${
+        }%, POC=${report.volumeProfile ? fmtPx(report.volumeProfile.poc, curChart.symbol) : 'N/A'}. Data layers: ${
           meta.layersLoaded?.join('+') || 'none'
         }.`;
       }
+      const targetConvId = snap.activeConv.id;
       const ctxMsg: AiMessage = {
         id: 'ctx_' + Date.now(),
         role: 'assistant',
         isContext: true,
         status: 'complete',
-        label: `${chart.symbol} › ${chart.tf}`,
+        label: `${curChart.symbol} › ${curChart.tf}`,
         summaryText: summary,
         fullText: full,
-        displayMode: detailMode,
-        text: detailMode === 'full' ? full : summary,
+        displayMode: snap.detailMode,
+        text: snap.detailMode === 'full' ? full : summary,
         timestamp: new Date().toISOString().slice(11, 16),
       };
       setConversations((prev) =>
-        prev.map((c) => (c.id === activeConv.id ? { ...c, messages: [...c.messages, ctxMsg] } : c))
+        prev.map((c) => (c.id === targetConvId ? { ...c, messages: [...c.messages, ctxMsg] } : c))
       );
     }
     lastCtxKeyRef.current = key;
@@ -736,10 +749,13 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
     }
   };
 
+  const externalHandlersRef = useRef({ onConsumeExternalPrompt, sendPrompt });
+  externalHandlersRef.current = { onConsumeExternalPrompt, sendPrompt };
+
   useEffect(() => {
     if (open && externalPrompt) {
-      onConsumeExternalPrompt();
-      sendPrompt(externalPrompt);
+      externalHandlersRef.current.onConsumeExternalPrompt();
+      void externalHandlersRef.current.sendPrompt(externalPrompt);
     }
   }, [open, externalPrompt]);
 
@@ -1041,7 +1057,7 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
               </div>
               <div style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
                 {onOpenIntelligence && (
-                  <button
+                  <button type="button"
                     onClick={onOpenIntelligence}
                     title="Open Institutional Intelligence Hub"
                     style={{ color: 'var(--accent-purple)', fontSize: 10 }}
@@ -1049,16 +1065,16 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
                     ◆ Intel
                   </button>
                 )}
-                <button onClick={() => setHistoryOpen((v) => !v)} title="Conversation History">
+                <button type="button" onClick={() => setHistoryOpen((v) => !v)} title="Conversation History">
                   Hist
                 </button>
-                <button onClick={createNewConversation} title="New Conversation">
+                <button type="button" onClick={createNewConversation} title="New Conversation">
                   + New
                 </button>
-                <button onClick={onMinimize} title="Minimize to Dock Pill">
+                <button type="button" onClick={onMinimize} title="Minimize to Dock Pill">
                   −
                 </button>
-                <button onClick={onClose} title="Close (Esc)">
+                <button type="button" onClick={onClose} title="Close (Esc)">
                   ✕
                 </button>
               </div>
@@ -1077,16 +1093,16 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
             </div>
 
             <div className="mai-ctrl-row">
-              <button className={`mai-pill ${autoSync ? 'on' : ''}`} onClick={() => setAutoSync((v) => !v)}>
+              <button type="button" className={`mai-pill ${autoSync ? 'on' : ''}`} onClick={() => setAutoSync((v) => !v)}>
                 Auto-Sync: {autoSync ? 'ON' : 'OFF'}
               </button>
-              <button className={`mai-pill ${detailMode === 'summary' ? 'on' : ''}`} onClick={() => setDetailMode('summary')}>
+              <button type="button" className={`mai-pill ${detailMode === 'summary' ? 'on' : ''}`} onClick={() => setDetailMode('summary')}>
                 Summary
               </button>
-              <button className={`mai-pill ${detailMode === 'full' ? 'on' : ''}`} onClick={() => setDetailMode('full')}>
+              <button type="button" className={`mai-pill ${detailMode === 'full' ? 'on' : ''}`} onClick={() => setDetailMode('full')}>
                 Explain in Full
               </button>
-              <button className="mai-pill" onClick={() => setAuthed((v) => !v)} style={{ marginLeft: 'auto' }}>
+              <button type="button" className="mai-pill" onClick={() => setAuthed((v) => !v)} style={{ marginLeft: 'auto' }}>
                 {authed ? 'Sign Out' : 'Sign In (Sim)'}
               </button>
             </div>
@@ -1101,7 +1117,7 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
                   : modelsError || 'Public Mode — connect GEMINI_API_KEY in Settings > Secrets for live AI.'}
             </span>
             {authed && (
-              <button
+              <button type="button"
                 onClick={() => setRole((r) => (r === 'operator' ? 'analyst' : 'operator'))}
                 style={{ fontSize: 9.5, fontWeight: 700, color: '#60A5FA', textDecoration: 'underline' }}
               >
@@ -1146,7 +1162,7 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
                   </div>
                   {m.isContext && (
                     <div style={{ display: 'flex', gap: 4, marginTop: 6 }}>
-                      <button
+                      <button type="button"
                         className={`mai-pill ${m.displayMode === 'summary' ? 'on' : ''}`}
                         onClick={() =>
                           setConversations((prev) =>
@@ -1167,7 +1183,7 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
                       >
                         Summary
                       </button>
-                      <button
+                      <button type="button"
                         className={`mai-pill ${m.displayMode === 'full' ? 'on' : ''}`}
                         onClick={() =>
                           setConversations((prev) =>
@@ -1193,7 +1209,7 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
                   {ents.length > 0 && (
                     <div className="mai-entity-row">
                       {ents.map((sym) => (
-                        <button key={sym} className="mai-entity-pill" onClick={() => onJumpSymbol(sym)}>
+                        <button type="button" key={sym} className="mai-entity-pill" onClick={() => onJumpSymbol(sym)}>
                           {sym} →
                         </button>
                       ))}
@@ -1227,7 +1243,7 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
                       </div>
                       {act.status === 'Pending Approval' ? (
                         <div className="mai-action-btns">
-                          <button
+                          <button type="button"
                             className="approve"
                             disabled={Boolean(act.validationErrors && act.validationErrors.length > 0)}
                             onClick={() => {
@@ -1259,7 +1275,7 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
                             Confirm &amp; Activate
                           </button>
                           {act.alertDraft && onOpenAlertBuilderDraft && (
-                            <button
+                            <button type="button"
                               onClick={() => {
                                 onOpenAlertBuilderDraft(act.alertDraft!);
                               }}
@@ -1267,7 +1283,7 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
                               Inspect in Builder
                             </button>
                           )}
-                          <button
+                          <button type="button"
                             onClick={() =>
                               setConversations((prev) =>
                                 prev.map((c) =>
@@ -1287,7 +1303,7 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
                           >
                             Reject
                           </button>
-                          <button
+                          <button type="button"
                             onClick={() =>
                               setConversations((prev) =>
                                 prev.map((c) =>
@@ -1319,7 +1335,7 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
                   )}
                   {m.role === 'assistant' && !m.streaming && (
                     <div className="mai-msg-actions">
-                      <button
+                      <button type="button"
                         onClick={() => {
                           try {
                             navigator.clipboard?.writeText(m.text);
@@ -1332,7 +1348,7 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
                       >
                         {copiedId === m.id ? '✓ Copied' : 'Copy'}
                       </button>
-                      <button
+                      <button type="button"
                         onClick={() => {
                           const prevUser = activeConv.messages
                             .slice(0, idx)
@@ -1352,7 +1368,7 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
                             : null;
                         if (!detectedCode || !onOpenScriptStudio) return null;
                         return (
-                          <button
+                          <button type="button"
                             style={{
                               color: '#2EC4B6',
                               borderColor: 'rgba(46,196,182,0.4)',
@@ -1381,7 +1397,7 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
               <span>
                 📄 {attachment.name} ({attachment.chars.toLocaleString()} chars extracted)
               </span>
-              <button onClick={() => setAttachment(null)} style={{ color: 'var(--bear)' }}>
+              <button type="button" onClick={() => setAttachment(null)} style={{ color: 'var(--bear)' }}>
                 Discard
               </button>
             </div>
@@ -1390,7 +1406,7 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
           <div className="mai-composer-shell">
             <div className="mai-qchips">
               {primaryChips.map((ch) => (
-                <button
+                <button type="button"
                   key={ch.label}
                   className={`mai-qchip ${ch.featured ? 'featured' : ''}`}
                   onClick={() => sendPrompt(ch.prompt)}
@@ -1402,7 +1418,7 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
               ))}
               {showMoreChips &&
                 extraChips.map((ch) => (
-                  <button
+                  <button type="button"
                     key={ch.label}
                     className="mai-qchip"
                     onClick={() => sendPrompt(ch.prompt)}
@@ -1411,7 +1427,7 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
                     <span>{ch.label}</span>
                   </button>
                 ))}
-              <button
+              <button type="button"
                 className="mai-qchip more"
                 onClick={() => setShowMoreChips((v) => !v)}
               >
@@ -1421,7 +1437,7 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
 
             <div className="mai-card-stack">
               <div className="mai-card-subbar">
-                <button
+                <button type="button"
                   className="mai-subbar-btn"
                   onClick={() => {
                     createNewConversation();
@@ -1430,12 +1446,13 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
                   }}
                 >
                   <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                    <title>New chat</title>
                     <path d="M12 20h9" />
                     <path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z" />
                   </svg>
                   <span>New chat</span>
                 </button>
-                <button
+                <button type="button"
                   className="mai-subbar-btn test-strategy"
                   onClick={() => {
                     setModeOpen(false);
@@ -1446,6 +1463,7 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
                   title={`Run strategy diagnostics on ${chart.symbol} (${chart.tf})`}
                 >
                   <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
+                    <title>Test strategy</title>
                     <polygon points="6 3 20 12 6 21 6 3" />
                   </svg>
                   <span>Test strategy</span>
@@ -1505,7 +1523,7 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
                           <span>
                             CONNECTED MODELS ({connectedModels.length})
                           </span>
-                          <button
+                          <button type="button"
                             onClick={() => void fetchConnectedModels(true)}
                             style={{ padding: '1px 5px', fontSize: 9.5, fontFamily: 'var(--font-mono)' }}
                             title="Refresh connected AI models"
@@ -1514,7 +1532,7 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
                           </button>
                         </div>
 
-                        <button
+                        <button type="button"
                           className={`mai-model-row ${selectedModelId === 'auto' ? 'active' : ''}`}
                           onClick={() => {
                             setSelectedModelId('auto');
@@ -1538,7 +1556,7 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
 
                         {connectedModels.length > 0 ? (
                           connectedModels.map((model) => (
-                            <button
+                            <button type="button"
                               key={model.id}
                               className={`mai-model-row ${selectedModelId === model.id ? 'active' : ''}`}
                               onClick={() => {
@@ -1572,7 +1590,7 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
                         )}
                       </div>
                     )}
-                    <button
+                    <button type="button"
                       className="mai-icon-sq"
                       onClick={() => {
                         if (authed && role === 'analyst') {
@@ -1586,11 +1604,12 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
                       style={{ opacity: authed && role !== 'operator' ? 0.45 : 1 }}
                     >
                       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+                        <title>Attach file</title>
                         <path d="M12 5v14M5 12h14" />
                       </svg>
                     </button>
 
-                    <button
+                    <button type="button"
                       className="mai-auto-btn"
                       onClick={() => setModeOpen((v) => !v)}
                       title={
@@ -1611,6 +1630,7 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
                           : connectedModels.find((m) => m.id === selectedModelId)?.shortLabel || selectedModelId}
                       </span>
                       <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                        <title>Select model</title>
                         <path d="m6 9 6 6 6-6" />
                       </svg>
                     </button>
@@ -1618,40 +1638,44 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
 
                   <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
                     {streaming ? (
-                      <button className="mai-stop-sq" onClick={stopStream} title="Stop generation">
+                      <button type="button" className="mai-stop-sq" onClick={stopStream} title="Stop generation">
                         <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor">
+                          <title>Stop generation</title>
                           <rect x="6" y="6" width="12" height="12" rx="2" />
                         </svg>
                       </button>
                     ) : inputVal.trim().length > 0 ? (
                       <>
-                        <button
+                        <button type="button"
                           className={`mai-mic-btn ${listening ? 'listening' : ''}`}
                           onClick={handleMicToggle}
                           title="Voice Dictation"
                         >
                           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                            <title>Voice dictation</title>
                             <rect x="9" y="3" width="6" height="11" rx="3" />
                             <path d="M5 11a7 7 0 0 0 14 0M12 18v3M8 21h8" />
                           </svg>
                         </button>
-                        <button
+                        <button type="button"
                           className="mai-send-arrow"
                           onClick={() => sendPrompt(inputVal)}
                           title="Send (Enter)"
                         >
                           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round">
+                            <title>Send prompt</title>
                             <path d="M12 19V5M5 12l7-7 7 7" />
                           </svg>
                         </button>
                       </>
                     ) : (
-                      <button
+                      <button type="button"
                         className={`mai-mic-btn ${listening ? 'listening' : ''}`}
                         onClick={handleMicToggle}
                         title="Voice Dictation"
                       >
                         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                          <title>Voice dictation</title>
                           <rect x="9" y="3" width="6" height="11" rx="3" />
                           <path d="M5 11a7 7 0 0 0 14 0M12 18v3M8 21h8" />
                         </svg>
@@ -1667,7 +1691,7 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
             <div className="mai-history">
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
                 <strong style={{ fontSize: 13, color: 'var(--text-primary)' }}>Saved Conversations</strong>
-                <button onClick={() => setHistoryOpen(false)}>✕</button>
+                <button type="button" onClick={() => setHistoryOpen(false)}>✕</button>
               </div>
               <input
                 value={histSearch}
@@ -1677,13 +1701,24 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
               <div style={{ flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 6 }}>
                 {filteredHistory.length ? (
                   filteredHistory.map((x) => (
+                    /* biome-ignore lint/a11y/useSemanticElements: history row wraps nested rename and delete buttons */
                     <div
                       key={x.id}
+                      role="button"
+                      tabIndex={0}
                       className={`mai-hist-item ${x.id === activeConv?.id ? 'active' : ''}`}
                       onClick={() => {
                         if (editingHistId === x.id) return;
                         setActiveConvId(x.id);
                         setHistoryOpen(false);
+                      }}
+                      onKeyDown={(e) => {
+                        if (editingHistId === x.id) return;
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          setActiveConvId(x.id);
+                          setHistoryOpen(false);
+                        }
                       }}
                     >
                       {editingHistId === x.id ? (
@@ -1703,9 +1738,11 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
                               }
                             }}
                             style={{ flex: 1, padding: '3px 6px', fontSize: 11 }}
-                            autoFocus
+                            ref={(el) => {
+                              if (el && document.activeElement !== el) el.focus();
+                            }}
                           />
-                          <button
+                          <button type="button"
                             className="mai-pill on"
                             onClick={(e) => {
                               e.stopPropagation();
@@ -1740,7 +1777,7 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
                             </div>
                           </div>
                           <div style={{ display: 'flex', gap: 3 }}>
-                            <button
+                            <button type="button"
                               onClick={(e) => {
                                 e.stopPropagation();
                                 setEditingHistId(x.id);
@@ -1750,7 +1787,7 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
                             >
                               ✎
                             </button>
-                            <button
+                            <button type="button"
                               onClick={(e) => {
                                 e.stopPropagation();
                                 const next = conversations.filter((c) => c.id !== x.id);
@@ -1777,7 +1814,7 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
       )}
 
       {!open && minimized && (
-        <button className="mai-dock-pill" onClick={onRestore} title="Restore MEVO AI Copilot">
+        <button type="button" className="mai-dock-pill" onClick={onRestore} title="Restore MEVO AI Copilot">
           <span className="mai-dock-dot" />
           <span>MEVO AI</span>
         </button>

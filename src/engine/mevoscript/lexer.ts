@@ -4,7 +4,7 @@
  * Scans MEVO Script source code into a clean token stream with precise 1-indexed source spans.
  */
 
-import type { MevoDiagnostic, SourceLocation, SourceSpan, Token, TokenType } from './types';
+import type { MevoDiagnostic, SourceLocation, Token, TokenType } from './types';
 
 const KEYWORDS: Record<string, TokenType> = {
   indicator: 'KW_INDICATOR',

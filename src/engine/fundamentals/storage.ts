@@ -11,7 +11,7 @@ export function loadFundamentalNotes(): Record<string, string> {
     const raw = localStorage.getItem(STORAGE_KEYS.NOTES);
     if (!raw) return {};
     return JSON.parse(raw);
-  } catch (e) {
+  } catch {
     return {};
   }
 }

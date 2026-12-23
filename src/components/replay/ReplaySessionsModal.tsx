@@ -98,7 +98,9 @@ export const ReplaySessionsModal: React.FC<ReplaySessionsModalProps> = ({
   if (!open) return null;
 
   return (
+    /* biome-ignore lint/a11y/noStaticElementInteractions: modal backdrop dismisses dialog when clicking outside panel */
     <div
+      role="presentation"
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
@@ -329,7 +331,9 @@ export const ReplaySessionsModal: React.FC<ReplaySessionsModalProps> = ({
                             }}
                           >
                             <input
-                              autoFocus
+                              ref={(el) => {
+                                if (el && document.activeElement !== el) el.focus();
+                              }}
                               value={editingName}
                               onChange={(e) => setEditingName(e.target.value)}
                               className="px-2 py-0.5 rounded bg-[#14151C] border border-amber-400/50 text-[11px]"

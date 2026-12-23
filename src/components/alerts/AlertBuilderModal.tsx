@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ALERT_CONDITION_CATALOG,
   ALERT_CONDITION_MAP,
@@ -111,8 +111,12 @@ export const AlertBuilderModal: React.FC<AlertBuilderModalProps> = ({
     return Array.from(all).slice(0, 120);
   }, [defaultSymbol, catalogSymbols]);
 
+  const defaultsRef = useRef({ defaultSymbol, defaultMarket, defaultTimeframe, defaultPrice, watchlists });
+  defaultsRef.current = { defaultSymbol, defaultMarket, defaultTimeframe, defaultPrice, watchlists };
+
   useEffect(() => {
     if (!open) return;
+    const defs = defaultsRef.current;
     if (initialAlert) {
       setName(initialAlert.name);
       setNote(initialAlert.note);
@@ -123,7 +127,7 @@ export const AlertBuilderModal: React.FC<AlertBuilderModalProps> = ({
       setMultiInput(
         (initialAlert.target.symbols || []).map((s) => s.symbol).join(', ')
       );
-      setWatchlistId(initialAlert.target.watchlistId || watchlists[0]?.id || '');
+      setWatchlistId(initialAlert.target.watchlistId || defs.watchlists[0]?.id || '');
       setRootGroup(JSON.parse(JSON.stringify(initialAlert.rootGroup)) as AlertConditionGroup);
       setFrequency(initialAlert.frequency);
       setCooldownSeconds(initialAlert.cooldownSeconds);
@@ -138,18 +142,18 @@ export const AlertBuilderModal: React.FC<AlertBuilderModalProps> = ({
       setSoundChime(initialAlert.delivery.soundChime);
       setBrowserDesktop(initialAlert.delivery.browserDesktop);
     } else {
-      const px = defaultPrice != null && Number.isFinite(defaultPrice) ? Number(defaultPrice.toPrecision(6)) : 0;
-      setName(`${defaultSymbol} Alert`);
+      const px = defs.defaultPrice != null && Number.isFinite(defs.defaultPrice) ? Number(defs.defaultPrice.toPrecision(6)) : 0;
+      setName(`${defs.defaultSymbol} Alert`);
       setNote('');
       setPriority('medium');
       setTargetMode('single');
-      setSymbol(defaultSymbol);
-      setMarketType(defaultMarket);
-      setMultiInput(`${defaultSymbol}, ETHUSDT, SOLUSDT`);
-      setWatchlistId(watchlists[0]?.id || '');
+      setSymbol(defs.defaultSymbol);
+      setMarketType(defs.defaultMarket);
+      setMultiInput(`${defs.defaultSymbol}, ETHUSDT, SOLUSDT`);
+      setWatchlistId(defs.watchlists[0]?.id || '');
       setRootGroup(
         createConditionGroup('AND', [
-          createConditionLeaf('price_cross_above', defaultTimeframe, {
+          createConditionLeaf('price_cross_above', defs.defaultTimeframe, {
             threshold: px,
             evalTiming: 'intrabar',
           }),
@@ -163,8 +167,6 @@ export const AlertBuilderModal: React.FC<AlertBuilderModalProps> = ({
       setSoundChime(true);
       setBrowserDesktop(false);
     }
-    // Only re-initialize form when modal opens or the edited alert changes
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, initialAlert]);
 
   const draftAlert: InstitutionalAlert = useMemo(() => {
@@ -569,7 +571,9 @@ export const AlertBuilderModal: React.FC<AlertBuilderModalProps> = ({
   };
 
   return (
+    /* biome-ignore lint/a11y/noStaticElementInteractions: modal backdrop dismisses dialog when clicking outside panel */
     <div
+      role="presentation"
       className="modal-bg"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
@@ -838,8 +842,8 @@ export const AlertBuilderModal: React.FC<AlertBuilderModalProps> = ({
                 fontSize: 10.5,
               }}
             >
-              {validation.errors.map((err, i) => (
-                <div key={i}>• {err}</div>
+              {validation.errors.map((err) => (
+                <div key={err}>• {err}</div>
               ))}
             </div>
           )}
@@ -855,8 +859,8 @@ export const AlertBuilderModal: React.FC<AlertBuilderModalProps> = ({
                 fontSize: 10.5,
               }}
             >
-              {validation.warnings.map((w, i) => (
-                <div key={i}>⚠ {w}</div>
+              {validation.warnings.map((w) => (
+                <div key={w}>⚠ {w}</div>
               ))}
             </div>
           )}

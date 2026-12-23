@@ -118,7 +118,7 @@ export function collectRequiredSeriesKeysForAlerts(
 
   const collectLeaves = (node: AlertConditionNode, out: AlertConditionLeaf[]) => {
     if (node.kind === 'condition') out.push(node);
-    else node.children.forEach((c) => collectLeaves(c, out));
+    else node.children.forEach((c) => { collectLeaves(c, out); });
   };
 
   for (const alert of alerts) {

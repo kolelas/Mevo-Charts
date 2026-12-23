@@ -37,7 +37,9 @@ export const InsertPopover: React.FC<InsertPopoverProps> = ({
   const top = anchorRect.bottom + 4;
 
   return (
+    /* biome-ignore lint/a11y/noStaticElementInteractions: popover container isolates inside clicks from document close listener */
     <div
+      role="presentation"
       className="popover"
       style={{ left, top }}
       onClick={(e) => e.stopPropagation()}
@@ -45,7 +47,7 @@ export const InsertPopover: React.FC<InsertPopoverProps> = ({
       <div className="pop-hdr">Multi-Chart Layouts</div>
       <div className="layout-grid-btns">
         {([1, 2, 4, 6, 8] as LayoutCount[]).map((n) => (
-          <button
+          <button type="button"
             key={n}
             onClick={() => {
               onSelectLayout(n);
@@ -58,7 +60,7 @@ export const InsertPopover: React.FC<InsertPopoverProps> = ({
       </div>
       <div className="pop-sep" />
       <div className="pop-hdr">Chart Actions</div>
-      <button
+      <button type="button"
         className="pop-item"
         onClick={() => {
           onAddChart();
@@ -68,7 +70,7 @@ export const InsertPopover: React.FC<InsertPopoverProps> = ({
         <span>Add Independent Chart</span>
         <span className="muted">↗</span>
       </button>
-      <button
+      <button type="button"
         className="pop-item"
         onClick={() => {
           onDuplicateChart();
@@ -78,7 +80,7 @@ export const InsertPopover: React.FC<InsertPopoverProps> = ({
         <span>Duplicate Current Chart</span>
         <span className="muted">⧉</span>
       </button>
-      <button
+      <button type="button"
         className="pop-item"
         onClick={() => {
           onOpenCompare();
@@ -88,7 +90,7 @@ export const InsertPopover: React.FC<InsertPopoverProps> = ({
         <span>Compare Instrument Overlay…</span>
         <span className="brass">%</span>
       </button>
-      <button
+      <button type="button"
         className="pop-item"
         onClick={() => {
           onSplitWorkspace();
@@ -102,7 +104,7 @@ export const InsertPopover: React.FC<InsertPopoverProps> = ({
       <div className="pop-hdr" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
         <span>Saved Workspaces</span>
         {onManageWorkspaces && (
-          <button
+          <button type="button"
             style={{ fontSize: 9.5, padding: '1px 5px', color: 'var(--brass-bright)' }}
             onClick={() => {
               onManageWorkspaces();
@@ -116,7 +118,7 @@ export const InsertPopover: React.FC<InsertPopoverProps> = ({
       {savedWorkspaces.map((w, i) => {
         const isActive = Boolean(activeWorkspaceId && w.id && w.id === activeWorkspaceId);
         return (
-          <button
+          <button type="button"
             key={w.id || i}
             className="pop-item"
             onClick={() => {
@@ -173,7 +175,9 @@ export const AlertModal: React.FC<AlertModalProps> = ({
   ).slice(0, 80);
 
   return (
+    /* biome-ignore lint/a11y/noStaticElementInteractions: modal backdrop dismisses dialog when clicking outside panel */
     <div
+      role="presentation"
       className="modal-bg"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
@@ -182,7 +186,7 @@ export const AlertModal: React.FC<AlertModalProps> = ({
       <div className="modal" style={{ maxWidth: 400 }}>
         <div className="modal-hdr">
           <h3>Create Price / Indicator Alert</h3>
-          <button onClick={onClose}>✕</button>
+          <button type="button" onClick={onClose}>✕</button>
         </div>
         <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
           <label>
@@ -224,7 +228,7 @@ export const AlertModal: React.FC<AlertModalProps> = ({
               style={{ width: '100%', marginTop: 3 }}
             />
           </label>
-          <button
+          <button type="button"
             className="btn-insert"
             style={{ justifyContent: 'center', marginTop: 4 }}
             onClick={() => {
@@ -255,7 +259,9 @@ export const CompareModal: React.FC<CompareModalProps> = ({ open, catalogSymbols
   if (!open) return null;
 
   return (
+    /* biome-ignore lint/a11y/noStaticElementInteractions: modal backdrop dismisses dialog when clicking outside panel */
     <div
+      role="presentation"
       className="modal-bg"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
@@ -264,7 +270,7 @@ export const CompareModal: React.FC<CompareModalProps> = ({ open, catalogSymbols
       <div className="modal" style={{ maxWidth: 360 }}>
         <div className="modal-hdr">
           <h3>Compare Instrument (%)</h3>
-          <button onClick={onClose}>✕</button>
+          <button type="button" onClick={onClose}>✕</button>
         </div>
         <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
           <p className="muted" style={{ fontSize: 10.5 }}>
@@ -278,7 +284,7 @@ export const CompareModal: React.FC<CompareModalProps> = ({ open, catalogSymbols
             ))}
           </select>
           <div style={{ display: 'flex', gap: 6 }}>
-            <button
+            <button type="button"
               className="btn-insert"
               style={{ flex: 1, justifyContent: 'center' }}
               onClick={() => {
@@ -288,7 +294,7 @@ export const CompareModal: React.FC<CompareModalProps> = ({ open, catalogSymbols
             >
               Add Overlay
             </button>
-            <button
+            <button type="button"
               style={{ border: '1px solid var(--border)' }}
               onClick={() => {
                 onApply(null);
@@ -350,7 +356,9 @@ export const ShortcutsModal: React.FC<ShortcutsModalProps> = ({
   const categories = Array.from(new Set(shortcuts.map((s) => s.category)));
 
   return (
+    /* biome-ignore lint/a11y/noStaticElementInteractions: modal backdrop dismisses dialog when clicking outside panel */
     <div
+      role="presentation"
       className="modal-bg"
       onClick={(e) => {
         if (e.target === e.currentTarget) {
@@ -369,7 +377,7 @@ export const ShortcutsModal: React.FC<ShortcutsModalProps> = ({
               </span>
             )}
           </div>
-          <button
+          <button type="button"
             onClick={() => {
               setCapturingId(null);
               onClose();
@@ -416,7 +424,7 @@ export const ShortcutsModal: React.FC<ShortcutsModalProps> = ({
                       >
                         <span style={{ fontSize: 11 }}>{s.label}</span>
                         {onUpdateShortcut ? (
-                          <button
+                          <button type="button"
                             onClick={() => setCapturingId(isCapturing ? null : s.id)}
                             title={isCapturing ? 'Press new key combo (Esc to cancel)' : 'Click to rebind'}
                             className="mono"
@@ -462,7 +470,7 @@ export const ShortcutsModal: React.FC<ShortcutsModalProps> = ({
           </div>
           {onResetShortcuts && (
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingTop: 6, borderTop: '1px solid var(--border)' }}>
-              <button
+              <button type="button"
                 style={{ border: '1px solid var(--border)', fontSize: 10.5 }}
                 onClick={() => {
                   setCapturingId(null);
@@ -471,7 +479,7 @@ export const ShortcutsModal: React.FC<ShortcutsModalProps> = ({
               >
                 Reset Defaults
               </button>
-              <button className="btn-insert" onClick={onClose}>
+              <button type="button" className="btn-insert" onClick={onClose}>
                 Done
               </button>
             </div>
@@ -525,7 +533,9 @@ export const WorkspaceManagerModal: React.FC<WorkspaceManagerModalProps> = ({
   const activeWs = workspaces.find((w) => w.id === activeWorkspaceId) || null;
 
   return (
+    /* biome-ignore lint/a11y/noStaticElementInteractions: modal backdrop dismisses dialog when clicking outside panel */
     <div
+      role="presentation"
       className="modal-bg"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
@@ -539,7 +549,7 @@ export const WorkspaceManagerModal: React.FC<WorkspaceManagerModalProps> = ({
               {workspaces.length} saved · v2 schema
             </span>
           </div>
-          <button onClick={onClose}>✕</button>
+          <button type="button" onClick={onClose}>✕</button>
         </div>
 
         {storageWarning && (
@@ -567,7 +577,7 @@ export const WorkspaceManagerModal: React.FC<WorkspaceManagerModalProps> = ({
               </span>
               <div style={{ display: 'flex', gap: 6 }}>
                 {activeWs && (
-                  <button
+                  <button type="button"
                     className="btn-insert"
                     style={{ fontSize: 10.5, padding: '3px 9px' }}
                     onClick={onSaveCurrentToActive}
@@ -593,7 +603,7 @@ export const WorkspaceManagerModal: React.FC<WorkspaceManagerModalProps> = ({
                 placeholder="New workspace name (e.g. BTC Scalping Desk)"
                 style={{ flex: 1 }}
               />
-              <button
+              <button type="button"
                 style={{ border: '1px solid var(--border-strong)' }}
                 onClick={() => {
                   const label = newName.trim() || `Workspace ${workspaces.length + 1}`;
@@ -603,7 +613,7 @@ export const WorkspaceManagerModal: React.FC<WorkspaceManagerModalProps> = ({
               >
                 Save As New
               </button>
-              <button
+              <button type="button"
                 style={{ border: '1px solid var(--border)' }}
                 onClick={() => {
                   const label = newName.trim() || `Fresh Desk ${workspaces.length + 1}`;
@@ -640,9 +650,11 @@ export const WorkspaceManagerModal: React.FC<WorkspaceManagerModalProps> = ({
                           value={renameVal}
                           onChange={(e) => setRenameVal(e.target.value)}
                           style={{ flex: 1 }}
-                          autoFocus
+                          ref={(el) => {
+                            if (el && document.activeElement !== el) el.focus();
+                          }}
                         />
-                        <button
+                        <button type="button"
                           style={{ border: '1px solid var(--border-strong)' }}
                           onClick={() => {
                             if (renameVal.trim()) onRename(ws.id, renameVal.trim());
@@ -651,7 +663,7 @@ export const WorkspaceManagerModal: React.FC<WorkspaceManagerModalProps> = ({
                         >
                           Save
                         </button>
-                        <button onClick={() => setRenamingId(null)}>Cancel</button>
+                        <button type="button" onClick={() => setRenamingId(null)}>Cancel</button>
                       </div>
                     ) : (
                       <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
@@ -674,7 +686,7 @@ export const WorkspaceManagerModal: React.FC<WorkspaceManagerModalProps> = ({
                   <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
                     {!isConfirmDel ? (
                       <>
-                        <button
+                        <button type="button"
                           style={{ border: '1px solid var(--border-strong)' }}
                           onClick={() => {
                             onLoad(ws);
@@ -683,7 +695,7 @@ export const WorkspaceManagerModal: React.FC<WorkspaceManagerModalProps> = ({
                         >
                           Load
                         </button>
-                        <button
+                        <button type="button"
                           onClick={() => {
                             setRenamingId(ws.id);
                             setRenameVal(ws.name);
@@ -691,9 +703,9 @@ export const WorkspaceManagerModal: React.FC<WorkspaceManagerModalProps> = ({
                         >
                           Rename
                         </button>
-                        <button onClick={() => onDuplicate(ws.id)}>Dup</button>
+                        <button type="button" onClick={() => onDuplicate(ws.id)}>Dup</button>
                         {workspaces.length > 1 && (
-                          <button
+                          <button type="button"
                             style={{ color: 'var(--bear)' }}
                             onClick={() => setConfirmDeleteId(ws.id)}
                           >
@@ -704,7 +716,7 @@ export const WorkspaceManagerModal: React.FC<WorkspaceManagerModalProps> = ({
                     ) : (
                       <>
                         <span style={{ fontSize: 9.5, color: 'var(--bear)' }}>Delete?</span>
-                        <button
+                        <button type="button"
                           style={{ border: '1px solid var(--bear)', color: 'var(--bear)' }}
                           onClick={() => {
                             onDelete(ws.id);
@@ -713,7 +725,7 @@ export const WorkspaceManagerModal: React.FC<WorkspaceManagerModalProps> = ({
                         >
                           Confirm
                         </button>
-                        <button onClick={() => setConfirmDeleteId(null)}>Cancel</button>
+                        <button type="button" onClick={() => setConfirmDeleteId(null)}>Cancel</button>
                       </>
                     )}
                   </div>

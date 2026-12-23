@@ -155,14 +155,14 @@ export const ChartConfigPopover: React.FC<ChartConfigPopoverProps> = ({
         style={{ borderColor: 'var(--border)', backgroundColor: 'var(--bg-elevated)' }}
       >
         <span className="font-semibold text-[11px]">Chart Settings · {chart.symbol}</span>
-        <button className="p-1 rounded hover:bg-white/10" onClick={onClose}>
+        <button type="button" className="p-1 rounded hover:bg-white/10" onClick={onClose}>
           <X size={13} />
         </button>
       </div>
 
       <div className="flex border-b text-[9.5px] font-semibold" style={{ borderColor: 'var(--border)' }}>
         {(['scale', 'time', 'style', 'sessions', 'templates'] as PopTab[]).map((t) => (
-          <button
+          <button type="button"
             key={t}
             className={`flex-1 py-1.5 capitalize ${
               tab === t ? 'text-[var(--brass-bright)] border-b-2 border-[var(--brass)]' : 'text-[var(--text-muted)]'
@@ -284,7 +284,7 @@ export const ChartConfigPopover: React.FC<ChartConfigPopoverProps> = ({
               </label>
             </div>
 
-            <button
+            <button type="button"
               className="w-full py-1.5 rounded border text-[10.5px] font-semibold flex items-center justify-center gap-1.5 hover:bg-white/5"
               style={{ borderColor: 'var(--border-strong)' }}
               onClick={onResetScale}
@@ -366,7 +366,7 @@ export const ChartConfigPopover: React.FC<ChartConfigPopoverProps> = ({
                   className="flex-1 px-1.5 py-1 rounded border bg-black/30 font-mono text-[10px]"
                   style={{ borderColor: 'var(--border)' }}
                 />
-                <button
+                <button type="button"
                   className="px-2 py-1 rounded border text-[10px] font-semibold hover:bg-white/10"
                   style={{ borderColor: 'var(--border-strong)' }}
                   onClick={() => {
@@ -379,21 +379,21 @@ export const ChartConfigPopover: React.FC<ChartConfigPopoverProps> = ({
                 </button>
               </div>
               <div className="flex gap-1 pt-1">
-                <button
+                <button type="button"
                   className="flex-1 py-1 rounded border text-[10px] hover:bg-white/5"
                   style={{ borderColor: 'var(--border)' }}
                   onClick={() => onStepRange(-1)}
                 >
                   ← Prev Range
                 </button>
-                <button
+                <button type="button"
                   className="flex-1 py-1 rounded border text-[10px] hover:bg-white/5"
                   style={{ borderColor: 'var(--border)' }}
                   onClick={onReturnToLatest}
                 >
                   Latest
                 </button>
-                <button
+                <button type="button"
                   className="flex-1 py-1 rounded border text-[10px] hover:bg-white/5"
                   style={{ borderColor: 'var(--border)' }}
                   onClick={() => onStepRange(1)}
@@ -635,7 +635,7 @@ export const ChartConfigPopover: React.FC<ChartConfigPopoverProps> = ({
                     {cs.name} ({String(cs.startHour).padStart(2, '0')}:{String(cs.startMinute).padStart(2, '0')}–
                     {String(cs.endHour).padStart(2, '0')}:{String(cs.endMinute).padStart(2, '0')})
                   </span>
-                  <button
+                  <button type="button"
                     className="p-0.5 text-[var(--text-muted)] hover:text-[var(--bear)]"
                     onClick={() =>
                       onPatchSessions({ customSessions: sess.customSessions.filter((x) => x.id !== cs.id) })
@@ -657,7 +657,7 @@ export const ChartConfigPopover: React.FC<ChartConfigPopoverProps> = ({
                 <input type="time" value={csStart} onChange={(e) => setCsStart(e.target.value)} className="w-16 px-1 py-0.5 rounded border bg-black/25" style={{ borderColor: 'var(--border)' }} />
                 <input type="time" value={csEnd} onChange={(e) => setCsEnd(e.target.value)} className="w-16 px-1 py-0.5 rounded border bg-black/25" style={{ borderColor: 'var(--border)' }} />
                 <input type="color" value={csColor} onChange={(e) => setCsColor(e.target.value)} className="w-5 h-5 p-0 border-0 bg-transparent cursor-pointer" />
-                <button
+                <button type="button"
                   className="p-1 rounded border hover:bg-white/10"
                   style={{ borderColor: 'var(--border-strong)' }}
                   onClick={addCustomSession}
@@ -683,7 +683,7 @@ export const ChartConfigPopover: React.FC<ChartConfigPopoverProps> = ({
                 className="flex-1 px-2 py-1 rounded border bg-black/25"
                 style={{ borderColor: 'var(--border)' }}
               />
-              <button
+              <button type="button"
                 className="px-2.5 py-1 rounded border font-semibold hover:bg-white/10"
                 style={{ borderColor: 'var(--brass)', color: 'var(--brass-bright)' }}
                 onClick={() => {
@@ -706,7 +706,9 @@ export const ChartConfigPopover: React.FC<ChartConfigPopoverProps> = ({
                 >
                   {renamingId === tpl.id ? (
                     <input
-                      autoFocus
+                      ref={(el) => {
+                        if (el && document.activeElement !== el) el.focus();
+                      }}
                       type="text"
                       value={renamingText}
                       onChange={(e) => setRenamingText(e.target.value)}
@@ -726,7 +728,7 @@ export const ChartConfigPopover: React.FC<ChartConfigPopoverProps> = ({
                       style={{ borderColor: 'var(--brass)' }}
                     />
                   ) : (
-                    <button
+                    <button type="button"
                       className="flex-1 text-left font-semibold truncate hover:text-[var(--brass-bright)]"
                       onClick={() => onApplyTemplate(tpl)}
                       title="Apply template to active chart"
@@ -734,21 +736,21 @@ export const ChartConfigPopover: React.FC<ChartConfigPopoverProps> = ({
                       {tpl.name}
                     </button>
                   )}
-                  <button
+                  <button type="button"
                     className={`p-0.5 rounded hover:bg-white/10 ${tpl.isDefault ? 'text-[var(--brass-bright)]' : 'text-[var(--text-muted)]'}`}
                     title="Set as default"
                     onClick={() => onSetDefaultTemplate(tpl.id)}
                   >
                     <Star size={11} />
                   </button>
-                  <button
+                  <button type="button"
                     className="p-0.5 rounded hover:bg-white/10 text-[var(--text-muted)]"
                     title="Duplicate"
                     onClick={() => onDuplicateTemplate(tpl.id)}
                   >
                     <Plus size={11} />
                   </button>
-                  <button
+                  <button type="button"
                     className="p-0.5 rounded hover:bg-white/10 text-[var(--text-muted)]"
                     title="Rename"
                     onClick={() => {
@@ -758,7 +760,7 @@ export const ChartConfigPopover: React.FC<ChartConfigPopoverProps> = ({
                   >
                     R
                   </button>
-                  <button
+                  <button type="button"
                     className="p-0.5 rounded hover:bg-[var(--bear)]/20 text-[var(--text-muted)] hover:text-[var(--bear)]"
                     title="Delete"
                     onClick={() => onDeleteTemplate(tpl.id)}
@@ -770,21 +772,21 @@ export const ChartConfigPopover: React.FC<ChartConfigPopoverProps> = ({
             </div>
 
             <div className="flex gap-1 pt-1 border-t" style={{ borderColor: 'var(--border)' }}>
-              <button
+              <button type="button"
                 className="flex-1 py-1 rounded border flex items-center justify-center gap-1 hover:bg-white/5"
                 style={{ borderColor: 'var(--border)' }}
                 onClick={handleExportTemplates}
               >
                 <Download size={10} /> Export
               </button>
-              <button
+              <button type="button"
                 className="flex-1 py-1 rounded border flex items-center justify-center gap-1 hover:bg-white/5"
                 style={{ borderColor: 'var(--border)' }}
                 onClick={() => setShowImport(!showImport)}
               >
                 <Upload size={10} /> Import
               </button>
-              <button
+              <button type="button"
                 className="px-2 py-1 rounded border flex items-center justify-center gap-1 hover:bg-white/5"
                 style={{ borderColor: 'var(--border)' }}
                 onClick={onResetTemplates}
@@ -810,7 +812,7 @@ export const ChartConfigPopover: React.FC<ChartConfigPopoverProps> = ({
                 {importError && (
                   <div className="text-[9.5px] text-rose-400 leading-snug">{importError}</div>
                 )}
-                <button
+                <button type="button"
                   className="w-full py-1 rounded border font-semibold hover:bg-white/10"
                   style={{ borderColor: 'var(--brass)', color: 'var(--brass-bright)' }}
                   onClick={handleImportSubmit}
