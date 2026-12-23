@@ -13,10 +13,51 @@ function mixFloat64(state: { h1: number; h2: number }, val: number | undefined, 
   state.h2 = Math.imul(state.h2 ^ (hi + salt), 2246822519) >>> 0;
 }
 
+const VOLUME_CLASS_CODE: Record<string, number> = {
+  ACTUAL_EXCHANGE_BASE: 1,
+  ACTUAL_EXCHANGE_CONTRACT: 2,
+  SYNTHETIC_DEMO: 3,
+  IMPORTED_FILE: 4,
+  UNAVAILABLE: 5,
+};
+
+const DELTA_PROVENANCE_CODE: Record<string, number> = {
+  EXCHANGE_TAKER_BASE: 1,
+  EXCHANGE_TAKER_CONTRACT: 2,
+  IMPORTED_TAKER_BASE: 3,
+  ESTIMATED: 4,
+  SYNTHETIC: 5,
+  INVALID_VOLUME_RELATION: 6,
+  MIXED_PROVENANCE: 7,
+  MIXED_VOLUME_UNITS: 8,
+  UNAVAILABLE: 9,
+};
+
+const SOURCE_LAYER_CODE: Record<string, number> = {
+  archive: 1,
+  rest: 2,
+  ws: 3,
+  csv: 4,
+  synthetic: 5,
+  resampled: 6,
+};
+
+function mixString(state: { h1: number; h2: number }, str: string, salt: number): void {
+  state.h1 = Math.imul(state.h1 ^ (str.length + salt), 16777619) >>> 0;
+  for (let i = 0; i < str.length; i++) {
+    const c = str.charCodeAt(i);
+    state.h1 = Math.imul(state.h1 ^ (c + salt), 16777619) >>> 0;
+    state.h2 = Math.imul(state.h2 ^ (c + i + salt), 2246822519) >>> 0;
+  }
+}
+
 /**
  * Builds a deterministic, collision-resistant full-history 64-bit FNV-1a fingerprint of a Bar array.
- * Any insertion, deletion, reorder, historical correction, OHLCV edit, volume/order-flow update,
- * or provenance flag flip at ANY bar index invalidates cached indicator series immediately.
+ * Includes every calculation-relevant OHLCV, order-flow, completeness, and provenance field:
+ * - OHLCV + order flow: t, o, h, l, c, v, buyVol, sellVol, delta, missingBaseBarCount
+ * - Flags: isClosed, isResampled, isIncomplete, hasMissingBaseBars, hasVerifiedTakerDelta
+ * - Provenance: volumeClass, deltaProvenance, sourceLayer, volumeValidationError (when present)
+ * Presentation-only fields (e.g. rawOpenTime duplicate string) are intentionally excluded.
  */
 export function computeBarsSignature(bars: Bar[]): string {
   const len = bars.length;
@@ -39,8 +80,21 @@ export function computeBarsSignature(bars: Bar[]): string {
     const flags =
       (b.isClosed === false ? 0 : 1) |
       (b.isResampled ? 2 : 0) |
-      (b.hasMissingBaseBars ? 4 : 0);
-    mixFloat64(state, flags, idxSalt + 10);
+      (b.isIncomplete ? 4 : 0) |
+      (b.hasMissingBaseBars ? 8 : 0) |
+      (b.hasVerifiedTakerDelta ? 16 : 0);
+    const provCode =
+      flags |
+      ((b.volumeClass ? VOLUME_CLASS_CODE[b.volumeClass] ?? 0 : 0) << 5) |
+      ((b.deltaProvenance ? DELTA_PROVENANCE_CODE[b.deltaProvenance] ?? 0 : 0) << 9) |
+      ((b.sourceLayer ? SOURCE_LAYER_CODE[b.sourceLayer] ?? 0 : 0) << 13);
+    mixFloat64(state, provCode, idxSalt + 10);
+    if (b.missingBaseBarCount) {
+      mixFloat64(state, b.missingBaseBarCount, idxSalt + 11);
+    }
+    if (b.volumeValidationError) {
+      mixString(state, b.volumeValidationError, idxSalt + 12);
+    }
   }
   const last = bars[len - 1];
   return `${len}:${last.t}:${state.h1.toString(36)}_${state.h2.toString(36)}`;

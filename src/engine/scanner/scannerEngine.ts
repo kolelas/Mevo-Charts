@@ -640,9 +640,15 @@ export class MarketScannerEngine {
           const ticker = isLive ? adapter.getTicker24h(meta.marketType, meta.symbol) : null;
           const tickersUpdatedAtMs = isLive ? adapter.getTickersUpdatedAt(meta.marketType) : null;
           const feedDisconnected = adapter.mode === 'disconnected';
-          const wsConnected = isLive && !feedDisconnected
-            ? Boolean(adapter.getMeta(meta.symbol, scan.timeframe, meta.marketType)?.wsConnected)
-            : false;
+          const rawWsConnected =
+            isLive && !feedDisconnected
+              ? adapter.getMeta(meta.symbol, scan.timeframe, meta.marketType)?.wsConnected
+              : undefined;
+          const wsConnected: boolean | undefined = feedDisconnected
+            ? false
+            : typeof rawWsConnected === 'boolean'
+              ? rawWsConnected
+              : undefined;
           const trades = isLive ? adapter.getTrades(meta.symbol, meta.marketType) : [];
           const orderBook = isLive ? adapter.getLiveOrderBookState(meta.symbol, meta.marketType) : null;
 
@@ -666,7 +672,7 @@ export class MarketScannerEngine {
             meta.status,
             isLive ? 1 : 0,
             feedDisconnected ? 1 : 0,
-            wsConnected ? 1 : 0,
+            wsConnected === true ? '1' : wsConnected === false ? '0' : 'u',
             tickersUpdatedAtMs ?? -1,
             scan.timeframe,
             scan.higherTimeframe || 'none',
@@ -699,11 +705,12 @@ export class MarketScannerEngine {
             const prevMetrics = prevRow.metrics;
             const lastBar = bars.length ? bars[bars.length - 1] : null;
             const stepMs = TF_MS[scan.timeframe] || 3_600_000;
-            const newFreshnessMs = lastBar
-              ? Math.max(0, nowMs - lastBar.t)
-              : tickersUpdatedAtMs != null && Number.isFinite(tickersUpdatedAtMs)
+            const newFreshnessMs =
+              tickersUpdatedAtMs != null && Number.isFinite(tickersUpdatedAtMs)
                 ? Math.max(0, nowMs - tickersUpdatedAtMs)
-                : null;
+                : lastBar
+                  ? Math.max(0, nowMs - lastBar.t)
+                  : null;
             const newIsDevelopingBar = Boolean(
               lastBar && (lastBar.isClosed === false || nowMs - lastBar.t < stepMs)
             );

@@ -215,10 +215,23 @@ plot(iff(p == na, mt, -1), title = "Safe")
     assert.notEqual(computeBarsSignature(base.map((b, i) => (i === 7 ? { ...b, buyVol: b.buyVol + 1 } : b))), sigBase);
     assert.notEqual(computeBarsSignature(base.map((b, i) => (i === 7 ? { ...b, sellVol: b.sellVol + 1 } : b))), sigBase);
     assert.notEqual(computeBarsSignature(base.map((b, i) => (i === 39 ? { ...b, delta: 42 } : b))), sigBase);
-    // Provenance / bar-close flags
+    // Provenance / bar-close / completeness flags
     assert.notEqual(computeBarsSignature(base.map((b, i) => (i === 39 ? { ...b, isClosed: false } : b))), sigBase);
     assert.notEqual(computeBarsSignature(base.map((b, i) => (i === 10 ? { ...b, isResampled: true } : b))), sigBase);
+    assert.notEqual(computeBarsSignature(base.map((b, i) => (i === 10 ? { ...b, isIncomplete: true } : b))), sigBase);
     assert.notEqual(computeBarsSignature(base.map((b, i) => (i === 10 ? { ...b, hasMissingBaseBars: true } : b))), sigBase);
+    assert.notEqual(computeBarsSignature(base.map((b, i) => (i === 10 ? { ...b, missingBaseBarCount: 3 } : b))), sigBase);
+    assert.notEqual(computeBarsSignature(base.map((b, i) => (i === 15 ? { ...b, hasVerifiedTakerDelta: true } : b))), sigBase);
+    assert.notEqual(computeBarsSignature(base.map((b, i) => (i === 15 ? { ...b, deltaProvenance: 'EXCHANGE_TAKER_BASE' } : b))), sigBase);
+    assert.notEqual(computeBarsSignature(base.map((b, i) => (i === 15 ? { ...b, volumeClass: 'ACTUAL_EXCHANGE_BASE' } : b))), sigBase);
+    assert.notEqual(computeBarsSignature(base.map((b, i) => (i === 15 ? { ...b, sourceLayer: 'ws' } : b))), sigBase);
+    assert.notEqual(computeBarsSignature(base.map((b, i) => (i === 15 ? { ...b, volumeValidationError: 'taker_exceeds_total' } : b))), sigBase);
+    // Changing between distinct provenance enum values produces distinct signatures
+    const sigProvA = computeBarsSignature(base.map((b, i) => (i === 5 ? { ...b, deltaProvenance: 'ESTIMATED' } : b)));
+    const sigProvB = computeBarsSignature(base.map((b, i) => (i === 5 ? { ...b, deltaProvenance: 'EXCHANGE_TAKER_BASE' } : b)));
+    assert.notEqual(sigProvA, sigProvB);
+    // Presentation-only rawOpenTime duplicate string is intentionally excluded
+    assert.equal(computeBarsSignature(base.map((b, i) => (i === 5 ? { ...b, rawOpenTime: '1700000000000' } : b))), sigBase);
     // 7. Insert & remove
     assert.notEqual(computeBarsSignature([...base, { ...base[39], t: base[39].t + 3_600_000 }]), sigBase);
     assert.notEqual(computeBarsSignature(base.slice(0, 39)), sigBase);
@@ -305,10 +318,17 @@ plot(iff(p == na, mt, -1), title = "Safe")
     );
   });
 
-  it('Correction 3: scanner resolveDataStatus uses provider timestamps & connection state honestly', async () => {
-    const { resolveDataStatus, computeDataQualityScore } = await import('../src/engine/scanner/metrics');
+  it('Correction 3: scanner resolveDataStatus uses unified 120s/600s thresholds & tri-state connection state honestly', async () => {
+    const { resolveDataStatus, computeDataQualityScore, SCANNER_FRESHNESS_THRESHOLDS } = await import('../src/engine/scanner/metrics');
+    const { liveMaxAgeMs, delayedMaxAgeMs, barStaleStepMult } = SCANNER_FRESHNESS_THRESHOLDS;
+    assert.equal(liveMaxAgeMs, 120_000);
+    assert.equal(delayedMaxAgeMs, 600_000);
+    assert.equal(barStaleStepMult, 8);
+
     const nowMs = 1_700_000_000_000;
-    const bars = makeBars(5, nowMs - 4 * 86_400_000, 86_400_000);
+    const stepMs = 86_400_000;
+    const bars = makeBars(5, nowMs - 4 * stepMs, stepMs);
+    const staleBars = makeBars(5, nowMs - 14 * stepMs, stepMs);
     const meta: SymbolMetadata = {
       symbol: 'BTCUSDT',
       pair: 'BTCUSDT',
@@ -321,6 +341,15 @@ plot(iff(p == na, mt, -1), title = "Safe")
       pricePrecision: 2,
       quantityPrecision: 4,
       exchange: 'Binance',
+    };
+    const dummyTicker = {
+      symbol: 'BTCUSDT',
+      lastPrice: 100,
+      priceChangePercent: 0,
+      volume: 1000,
+      quoteVolume: 100_000,
+      baseVolume: 1000,
+      count: 10,
     };
     const baseInput = {
       meta,
@@ -337,45 +366,67 @@ plot(iff(p == na, mt, -1), title = "Safe")
       isLiveFeed: true,
     };
 
-    // 1. Connected provider with recent ticker -> live
-    assert.equal(
-      resolveDataStatus({ ...baseInput, wsConnected: true, tickersUpdatedAtMs: nowMs - 30_000 }),
-      'live'
-    );
-    // 2. Connected provider with delayed ticker (>10m, <=30m) -> delayed
-    assert.equal(
-      resolveDataStatus({ ...baseInput, wsConnected: true, tickersUpdatedAtMs: nowMs - 900_000 }),
-      'delayed'
-    );
-    // 3. Explicitly disconnected adapter -> disconnected (even with recent bars)
+    // 1. Connected provider exact threshold boundaries (120s live, 600s delayed/stale)
+    assert.equal(resolveDataStatus({ ...baseInput, wsConnected: true, tickersUpdatedAtMs: nowMs - liveMaxAgeMs }), 'live');
+    assert.equal(resolveDataStatus({ ...baseInput, wsConnected: true, tickersUpdatedAtMs: nowMs - (liveMaxAgeMs + 1) }), 'delayed');
+    assert.equal(resolveDataStatus({ ...baseInput, wsConnected: true, tickersUpdatedAtMs: nowMs - delayedMaxAgeMs }), 'delayed');
+    assert.equal(resolveDataStatus({ ...baseInput, wsConnected: true, tickersUpdatedAtMs: nowMs - (delayedMaxAgeMs + 1) }), 'stale');
+    assert.equal(resolveDataStatus({ ...baseInput, wsConnected: true, tickersUpdatedAtMs: nowMs - 900_000 }), 'stale');
+
+    // 2. Connected provider with fresh ticker but lagging bars (> step * 8) -> delayed
+    assert.equal(resolveDataStatus({ ...baseInput, bars: staleBars, wsConnected: true, tickersUpdatedAtMs: nowMs - 5_000 }), 'delayed');
+
+    // 3. Connected provider with missing ticker timestamp never labels live from candles alone
+    assert.equal(resolveDataStatus({ ...baseInput, wsConnected: true, tickersUpdatedAtMs: null }), 'unknown');
+    assert.equal(resolveDataStatus({ ...baseInput, bars: staleBars, wsConnected: true, tickersUpdatedAtMs: null }), 'stale');
+
+    // 4. Explicitly disconnected adapter -> disconnected (even with recent bars & ticker)
     assert.equal(
       resolveDataStatus({ ...baseInput, feedDisconnected: true, wsConnected: false, tickersUpdatedAtMs: nowMs - 5_000 }),
       'disconnected'
     );
-    // 4. Disconnected socket with recent historical candles & missing ticker -> cached (never live)
+
+    // 5. Explicitly disconnected socket -> never live
+    assert.equal(resolveDataStatus({ ...baseInput, wsConnected: false, tickersUpdatedAtMs: nowMs - liveMaxAgeMs }), 'delayed');
+    assert.equal(resolveDataStatus({ ...baseInput, wsConnected: false, tickersUpdatedAtMs: nowMs - (liveMaxAgeMs + 1) }), 'cached');
+    assert.equal(resolveDataStatus({ ...baseInput, wsConnected: false, tickersUpdatedAtMs: nowMs - delayedMaxAgeMs }), 'cached');
+    assert.equal(resolveDataStatus({ ...baseInput, wsConnected: false, tickersUpdatedAtMs: nowMs - (delayedMaxAgeMs + 1) }), 'stale');
     assert.equal(resolveDataStatus({ ...baseInput, wsConnected: false }), 'cached');
-    // 5. Disconnected socket with recent ticker (<=2m) -> delayed (never live)
-    assert.equal(
-      resolveDataStatus({ ...baseInput, wsConnected: false, tickersUpdatedAtMs: nowMs - 30_000 }),
-      'delayed'
-    );
-    // 6. Disconnected socket with expired ticker (>10m) -> stale
-    assert.equal(
-      resolveDataStatus({ ...baseInput, wsConnected: false, tickersUpdatedAtMs: nowMs - 900_000 }),
-      'stale'
-    );
-    // 7. Missing ticker timestamp & unknown wsConnected -> unknown (candle timestamps alone never prove live)
+    assert.equal(resolveDataStatus({ ...baseInput, bars: staleBars, wsConnected: false }), 'stale');
+    assert.equal(resolveDataStatus({ ...baseInput, bars: [], ticker: dummyTicker, wsConnected: false }), 'disconnected');
+
+    // 6. Missing WS metadata (undefined) -> never converted into confirmed disconnection or live
+    assert.equal(resolveDataStatus({ ...baseInput, wsConnected: undefined, tickersUpdatedAtMs: nowMs - liveMaxAgeMs }), 'delayed');
+    assert.equal(resolveDataStatus({ ...baseInput, wsConnected: undefined, tickersUpdatedAtMs: nowMs - (liveMaxAgeMs + 1) }), 'cached');
+    assert.equal(resolveDataStatus({ ...baseInput, wsConnected: undefined, tickersUpdatedAtMs: nowMs - delayedMaxAgeMs }), 'cached');
+    assert.equal(resolveDataStatus({ ...baseInput, wsConnected: undefined, tickersUpdatedAtMs: nowMs - (delayedMaxAgeMs + 1) }), 'stale');
     assert.equal(resolveDataStatus(baseInput), 'unknown');
-    // 8. Reconnect transition: stale/disconnected -> connected with fresh ticker -> live
-    assert.equal(
-      resolveDataStatus({ ...baseInput, wsConnected: false, tickersUpdatedAtMs: nowMs - 900_000 }),
-      'stale'
-    );
-    assert.equal(
-      resolveDataStatus({ ...baseInput, wsConnected: true, tickersUpdatedAtMs: nowMs - 5_000 }),
-      'live'
-    );
-    // 9. Distinct quality scoring for degraded states
+
+    // 7. Reconnect transition: stale/disconnected -> connected with fresh ticker -> live
+    assert.equal(resolveDataStatus({ ...baseInput, wsConnected: false, tickersUpdatedAtMs: nowMs - 900_000 }), 'stale');
+    assert.equal(resolveDataStatus({ ...baseInput, wsConnected: true, tickersUpdatedAtMs: nowMs - 5_000 }), 'live');
+
+    // 8. CSV (historical/unavailable) and synthetic classifications preserved
+    assert.equal(resolveDataStatus({ ...baseInput, meta: { ...meta, marketType: 'csv' }, wsConnected: true, tickersUpdatedAtMs: nowMs - 1_000 }), 'historical');
+    assert.equal(resolveDataStatus({ ...baseInput, meta: { ...meta, marketType: 'csv' }, bars: [], ticker: dummyTicker }), 'unavailable');
+    assert.equal(resolveDataStatus({ ...baseInput, meta: { ...meta, marketType: 'synthetic' }, wsConnected: true, tickersUpdatedAtMs: nowMs - 1_000 }), 'synthetic');
+
+    // 9. freshnessMs prefers provider update timestamp over latest candle timestamp
+    const metricsWithTickerTs = computeScannerMetrics({
+      ...baseInput,
+      wsConnected: true,
+      tickersUpdatedAtMs: nowMs - 15_000,
+    });
+    assert.equal(metricsWithTickerTs.freshnessMs, 15_000);
+    assert.equal(metricsWithTickerTs.providerId, 'unknown');
+    const metricsWithoutTickerTs = computeScannerMetrics({
+      ...baseInput,
+      wsConnected: true,
+      tickersUpdatedAtMs: null,
+    });
+    assert.equal(metricsWithoutTickerTs.freshnessMs, nowMs - bars[bars.length - 1].t);
+
+    // 10. Distinct quality scoring for degraded states
     const qLive = computeDataQualityScore({ dataStatus: 'live', barCount: 100, missingBarCount: 0, cvdVerified: true, isResampled: false });
     const qDelayed = computeDataQualityScore({ dataStatus: 'delayed', barCount: 100, missingBarCount: 0, cvdVerified: true, isResampled: false });
     const qUnknown = computeDataQualityScore({ dataStatus: 'unknown', barCount: 100, missingBarCount: 0, cvdVerified: true, isResampled: false });

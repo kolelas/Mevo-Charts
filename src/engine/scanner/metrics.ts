@@ -220,9 +220,14 @@ export function computeDataQualityScore(params: {
   return Math.max(0, Math.min(100, qScore));
 }
 
-const LIVE_TICKER_MAX_AGE_MS = 120_000;
-const DELAYED_TICKER_MAX_AGE_MS = 600_000;
-const STALE_TICKER_MAX_AGE_MS = 1_800_000;
+export const SCANNER_FRESHNESS_THRESHOLDS = {
+  /** Max provider-update age to qualify as 'live' when WebSocket connection is confirmed. */
+  liveMaxAgeMs: 120_000,
+  /** Max provider-update age before data transitions from 'delayed'/'cached' to 'stale'. */
+  delayedMaxAgeMs: 600_000,
+  /** Max candle-open age multiplier (× timeframe step) before candles are treated as lagging/stale. */
+  barStaleStepMult: 8,
+} as const;
 
 export function resolveDataStatus(input: ComputeMetricsInput): DataStatusKind {
   const {
@@ -250,6 +255,7 @@ export function resolveDataStatus(input: ComputeMetricsInput): DataStatusKind {
   if (!isLiveFeed) return 'historical';
   if (feedDisconnected === true) return 'disconnected';
 
+  const { liveMaxAgeMs, delayedMaxAgeMs, barStaleStepMult } = SCANNER_FRESHNESS_THRESHOLDS;
   const step = TF_MS[timeframe] || 60_000;
   const last = bars.length > 0 ? bars[bars.length - 1] : null;
   const barAgeMs = last ? Math.max(0, nowMs - last.t) : null;
@@ -258,44 +264,39 @@ export function resolveDataStatus(input: ComputeMetricsInput): DataStatusKind {
       ? Math.max(0, nowMs - tickersUpdatedAtMs)
       : null;
 
-  // Case 1: Active WebSocket stream confirmed
+  // Case 1: Active WebSocket stream explicitly confirmed
   if (wsConnected === true) {
     if (tickerAgeMs !== null) {
-      if (tickerAgeMs > STALE_TICKER_MAX_AGE_MS) return 'stale';
-      if (tickerAgeMs > DELAYED_TICKER_MAX_AGE_MS) return 'delayed';
-      if (barAgeMs !== null && barAgeMs > step * 8) return 'delayed';
+      if (tickerAgeMs > delayedMaxAgeMs) return 'stale';
+      if (tickerAgeMs > liveMaxAgeMs) return 'delayed';
+      if (barAgeMs !== null && barAgeMs > step * barStaleStepMult) return 'delayed';
       return 'live';
     }
-    if (barAgeMs !== null) {
-      if (barAgeMs <= step * 2.5) return 'live';
-      if (barAgeMs <= step * 8) return 'delayed';
-      return 'stale';
-    }
-    return 'live';
+    // Never label live purely from recent historical candles when provider update timestamp is missing
+    if (barAgeMs !== null && barAgeMs > step * barStaleStepMult) return 'stale';
+    return 'unknown';
   }
 
   // Case 2: WebSocket explicitly disconnected — never classify as 'live'
   if (wsConnected === false) {
     if (tickerAgeMs !== null) {
-      if (tickerAgeMs <= LIVE_TICKER_MAX_AGE_MS) return 'delayed';
-      if (tickerAgeMs <= DELAYED_TICKER_MAX_AGE_MS) return 'cached';
+      if (tickerAgeMs <= liveMaxAgeMs) return 'delayed';
+      if (tickerAgeMs <= delayedMaxAgeMs) return 'cached';
       return 'stale';
     }
     if (barAgeMs !== null) {
-      return barAgeMs <= step * 8 ? 'cached' : 'stale';
+      return barAgeMs <= step * barStaleStepMult ? 'cached' : 'stale';
     }
     return 'disconnected';
   }
 
-  // Case 3: Connection state unknown — require explicit recent provider update timestamp
+  // Case 3: Connection metadata missing (undefined) — never convert into confirmed disconnection or live
   if (tickerAgeMs !== null) {
-    if (tickerAgeMs <= LIVE_TICKER_MAX_AGE_MS) return 'live';
-    if (tickerAgeMs <= DELAYED_TICKER_MAX_AGE_MS) return 'delayed';
-    if (tickerAgeMs <= STALE_TICKER_MAX_AGE_MS) return 'cached';
+    if (tickerAgeMs <= liveMaxAgeMs) return 'delayed';
+    if (tickerAgeMs <= delayedMaxAgeMs) return 'cached';
     return 'stale';
   }
 
-  // Insufficient evidence to establish freshness (candle timestamps alone never prove 'live')
   return 'unknown';
 }
 
@@ -365,11 +366,12 @@ export function computeScannerMetrics(input: ComputeMetricsInput): ScannerMetric
   const missingBarCount = countMissingBars(bars, timeframe);
   const isResampled = bars.some((b) => b.isResampled || b.sourceLayer === 'resampled');
   const isSynthetic = meta.marketType === 'synthetic';
-  const freshnessMs = lastBar
-    ? Math.max(0, nowMs - lastBar.t)
-    : tickersUpdatedAtMs != null && Number.isFinite(tickersUpdatedAtMs)
+  const freshnessMs =
+    tickersUpdatedAtMs != null && Number.isFinite(tickersUpdatedAtMs)
       ? Math.max(0, nowMs - tickersUpdatedAtMs)
-      : null;
+      : lastBar
+        ? Math.max(0, nowMs - lastBar.t)
+        : null;
 
   // Base defaults (null = unavailable, never fabricated!)
   let dailyHigh: number | null = null;
