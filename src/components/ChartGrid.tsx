@@ -6,7 +6,7 @@ import {
   type InstitutionalAlert,
 } from '../engine/alerts';
 import {
-  renderChartCanvas,
+  renderLayeredChart,
   type AlertOverlayHitbox,
   type ChartAlertLineOverlay,
   type ChartAlertMarkerOverlay,
@@ -17,6 +17,7 @@ import {
   type ChartReplayMarkerOverlay,
   type ReplayMarkerHitbox,
 } from '../engine/chartRenderer';
+import { transientInteractionStore, type ChartHoverState } from '../engine/transientStore';
 import {
   mapEventsToCandleClusters,
   type CalendarEvent,
@@ -43,6 +44,7 @@ import type {
   Bar,
   ChartAppearancePrefs,
   ChartConfig,
+  ChartGeometry,
   DrawingAnchor,
   DrawingObject,
   DrawingTool,
@@ -113,7 +115,93 @@ interface ChartCellProps {
   onInspectReplayMarker?: (marker: ChartReplayMarkerOverlay) => void;
 }
 
-const ChartCell: React.FC<ChartCellProps> = ({
+interface ChartOhlcDisplayProps {
+  chartId: string;
+  symbol: string;
+  bars: Bar[];
+  priceDecOverride?: number;
+  adapterMode: string;
+  isReplayActive: boolean;
+  liveOrderBook: any;
+  showRealQuote: boolean;
+  showDataQualityFlags?: boolean;
+}
+
+const ChartOhlcDisplay: React.FC<ChartOhlcDisplayProps> = React.memo(({
+  chartId,
+  symbol,
+  bars,
+  priceDecOverride,
+  adapterMode,
+  isReplayActive,
+  liveOrderBook,
+  showRealQuote,
+  showDataQualityFlags = true,
+}) => {
+  const [hoverState, setHoverState] = useState<ChartHoverState | null>(() =>
+    transientInteractionStore.getHover(chartId)
+  );
+
+  useEffect(() => {
+    return transientInteractionStore.subscribeHover(chartId, (state) => {
+      setHoverState(state);
+    });
+  }, [chartId]);
+
+  const lastBar = bars.length > 0 ? bars[bars.length - 1] : null;
+  const isHistorical =
+    hoverState?.barIdx != null && hoverState.barIdx >= 0 && hoverState.barIdx < bars.length - 1;
+  const ohlcBar =
+    hoverState?.barIdx != null && bars[hoverState.barIdx] ? bars[hoverState.barIdx] : lastBar;
+
+  const hasMissingFlag = showDataQualityFlags && Boolean(ohlcBar?.hasMissingBaseBars);
+
+  if (!ohlcBar) {
+    return (
+      <span className="chart-ohlc">
+        {adapterMode === 'disconnected' ? 'N/A — Feed disconnected' : 'Syncing historical & live data…'}
+      </span>
+    );
+  }
+
+  const up = ohlcBar.c >= ohlcBar.o;
+  const chgPct = ohlcBar.o ? ((ohlcBar.c - ohlcBar.o) / ohlcBar.o) * 100 : 0;
+
+  return (
+    <>
+      {hasMissingFlag && (
+        <span className="na-badge" style={{ fontSize: 8.5, padding: '0 4px', marginRight: 4 }} title="Bar aggregated with missing base candles">
+          GAP
+        </span>
+      )}
+      <span className="chart-ohlc">
+        <span
+          style={{
+            fontSize: 8.5,
+            marginRight: 4,
+            color: isReplayActive || isHistorical ? '#FBBF24' : '#2EC4B6',
+            fontWeight: 700,
+          }}
+        >
+          {isReplayActive ? 'REPLAY · HIST' : isHistorical ? 'HIST' : 'LIVE'}
+        </span>
+        O <span className={up ? 'bull' : 'bear'}>{fmtPx(ohlcBar.o, symbol, priceDecOverride)}</span> H{' '}
+        {fmtPx(ohlcBar.h, symbol, priceDecOverride)} L {fmtPx(ohlcBar.l, symbol, priceDecOverride)} C{' '}
+        <span className={up ? 'bull' : 'bear'}>{fmtPx(ohlcBar.c, symbol, priceDecOverride)}</span> (
+        {chgPct >= 0 ? '+' : ''}
+        {chgPct.toFixed(2)}%) V {ohlcBar.v.toLocaleString(undefined, { maximumFractionDigits: 2 })}
+        {ohlcBar.contractVolume != null ? ' CT' : ''}
+        {showRealQuote && liveOrderBook && (
+          <span className="muted" style={{ marginLeft: 6, fontSize: 9.5 }}>
+            B {fmtPx(liveOrderBook.bestBid, symbol, priceDecOverride)} / A {fmtPx(liveOrderBook.bestAsk, symbol, priceDecOverride)} (spr {liveOrderBook.spreadBps.toFixed(1)}bp)
+          </span>
+        )}
+      </span>
+    </>
+  );
+});
+
+const ChartCell: React.FC<ChartCellProps> = React.memo(({
   chart,
   idx,
   focused,
@@ -163,7 +251,15 @@ const ChartCell: React.FC<ChartCellProps> = ({
   onInspectReplayMarker,
 }) => {
   const wrapRef = useRef<HTMLDivElement>(null);
-  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const canvasLayer0Ref = useRef<HTMLCanvasElement>(null);
+  const canvasLayer1Ref = useRef<HTMLCanvasElement>(null);
+  const canvasLayer2Ref = useRef<HTMLCanvasElement>(null);
+  const geomRef = useRef<ChartGeometry | null>(null);
+  const dirtyLayersRef = useRef<{ layer0: boolean; layer1: boolean; layer2: boolean }>({
+    layer0: true,
+    layer1: true,
+    layer2: true,
+  });
   const panState = useRef<{
     active: boolean;
     startX: number;
@@ -194,8 +290,6 @@ const ChartCell: React.FC<ChartCellProps> = ({
   const lastHistoryTriggerRef = useRef<number>(0);
   const rafIdRef = useRef<number | null>(null);
 
-  const [ohlcBar, setOhlcBar] = useState<Bar | null>(null);
-  const [isHistoricalHover, setIsHistoricalHover] = useState(false);
   const [badges, setBadges] = useState<IndicatorBadge[]>([]);
   const [transformedLabel, setTransformedLabel] = useState<string | null>(null);
   const [tzLabel, setTzLabel] = useState('UTC');
@@ -215,7 +309,8 @@ const ChartCell: React.FC<ChartCellProps> = ({
     multiStepClicksRef.current = [];
     brushPointsRef.current = [];
     snapIndicatorRef.current = null;
-    drawNowRef.current();
+    dirtyLayersRef.current.layer2 = true;
+    scheduleDraw();
   }, [tool]);
 
   // Finalize multi-vertex tool with Enter
@@ -235,7 +330,8 @@ const ChartCell: React.FC<ChartCellProps> = ({
         tempDrawRef.current = null;
         multiStepClicksRef.current = [];
         brushPointsRef.current = [];
-        drawNowRef.current();
+        dirtyLayersRef.current.layer2 = true;
+        scheduleDraw();
       }
     };
     window.addEventListener('keydown', onKey);
@@ -243,14 +339,17 @@ const ChartCell: React.FC<ChartCellProps> = ({
   }, [focused, idx, onAddDrawing, stayInDrawMode]);
 
   useEffect(() => {
-    registerCanvas(chart.id, canvasRef.current);
+    registerCanvas(chart.id, canvasLayer2Ref.current);
     return () => registerCanvas(chart.id, null);
   }, [chart.id, registerCanvas]);
 
-  const effectiveAppearance: Partial<ChartAppearancePrefs> | undefined =
-    chart.appearance || appearance
-      ? { ...(appearance || {}), ...(chart.appearance || {}) }
-      : undefined;
+  const effectiveAppearance: Partial<ChartAppearancePrefs> | undefined = useMemo(
+    () =>
+      chart.appearance || appearance
+        ? { ...(appearance || {}), ...(chart.appearance || {}) }
+        : undefined,
+    [appearance, chart.appearance]
+  );
 
   const hiddenGroupIds = new Set(
     (chart.drawingGroups || []).filter((g) => !g.visible).map((g) => g.id)
@@ -372,46 +471,62 @@ const ChartCell: React.FC<ChartCellProps> = ({
   }, [ctxMenu]);
 
   const drawNow = () => {
-    const canvas = canvasRef.current;
+    const l0 = canvasLayer0Ref.current;
+    const l1 = canvasLayer1Ref.current;
+    const l2 = canvasLayer2Ref.current;
     const wrap = wrapRef.current;
-    if (!canvas || !wrap) return;
-    const chartWithTemp: ChartConfig = { ...chart, tempDraw: tempDrawRef.current };
-    const res = renderChartCanvas(canvas, wrap, chartWithTemp, bars, adapter, {
-      showDrawings,
-      showVP,
-      showSessions,
-      sync,
-      sharedCrosshair,
-      appearance: effectiveAppearance,
-      selectedDrawingIds,
-      hiddenGroupIds,
-      snapIndicator: snapIndicatorRef.current,
-      orderBook: isReplayActive ? null : liveOrderBook,
-      alertLines: chartAlertLines,
-      alertMarkers: chartAlertMarkers,
-      economicEvents: chartEconomicEvents,
-      showEconomicEvents,
-      isReplayActive,
-      replayMarkers,
-    });
-    chart.geom = chartWithTemp.geom;
-    alertHitboxesRef.current = res.alertHitboxes || [];
-    economicEventHitboxesRef.current = res.economicEventHitboxes || [];
-    replayMarkerHitboxesRef.current = res.replayMarkerHitboxes || [];
+    if (!l0 || !l1 || !l2 || !wrap) return;
 
-    const ob = res.ohlcBar;
-    const sig = `${ob ? `${ob.t}|${ob.o}|${ob.h}|${ob.l}|${ob.c}|${ob.v}|${ob.isClosed}` : 'null'}|${
-      res.isHistoricalHover ? 'H' : 'L'
-    }|${res.transformedLabel || ''}|${res.timezoneLabel || ''}::${res.badges
-      .map((b) => `${b.name}:${b.val}:${b.color}`)
-      .join('|')}`;
-    if (sig !== lastUiSigRef.current) {
-      lastUiSigRef.current = sig;
-      setOhlcBar(ob);
-      setIsHistoricalHover(Boolean(res.isHistoricalHover));
-      setBadges(res.badges);
-      setTransformedLabel(res.transformedLabel || null);
-      if (res.timezoneLabel) setTzLabel(res.timezoneLabel);
+    const dirty = { ...dirtyLayersRef.current };
+    dirtyLayersRef.current = { layer0: false, layer1: false, layer2: false };
+
+    const transientHover = transientInteractionStore.getHover(chart.id);
+    const sharedCh = sync.crosshair ? transientInteractionStore.getSharedCrosshair() || sharedCrosshair : null;
+
+    const res = renderLayeredChart(
+      { layer0: l0, layer1: l1, layer2: l2 },
+      wrap,
+      chart,
+      bars,
+      adapter,
+      {
+        showDrawings,
+        showVP,
+        showSessions,
+        sync,
+        sharedCrosshair: sharedCh,
+        appearance: effectiveAppearance,
+        selectedDrawingIds,
+        hiddenGroupIds,
+        snapIndicator: snapIndicatorRef.current,
+        orderBook: isReplayActive ? null : liveOrderBook,
+        alertLines: chartAlertLines,
+        alertMarkers: chartAlertMarkers,
+        economicEvents: chartEconomicEvents,
+        showEconomicEvents,
+        isReplayActive,
+        replayMarkers,
+        transientHover,
+        tempDraw: tempDrawRef.current,
+      },
+      dirty
+    );
+
+    geomRef.current = res.geom || null;
+    if (res.alertHitboxes) alertHitboxesRef.current = res.alertHitboxes;
+    if (res.economicEventHitboxes) economicEventHitboxesRef.current = res.economicEventHitboxes;
+    if (res.replayMarkerHitboxes) replayMarkerHitboxesRef.current = res.replayMarkerHitboxes;
+
+    if (dirty.layer1 || (res.badges && res.badges.length > 0)) {
+      const sig = `${res.transformedLabel || ''}|${res.timezoneLabel || ''}::${(res.badges || [])
+        .map((b) => `${b.name}:${b.val}:${b.color}`)
+        .join('|')}`;
+      if (sig !== lastUiSigRef.current) {
+        lastUiSigRef.current = sig;
+        setBadges(res.badges);
+        setTransformedLabel(res.transformedLabel || null);
+        if (res.timezoneLabel) setTzLabel(res.timezoneLabel);
+      }
     }
   };
   drawNowRef.current = drawNow;
@@ -426,25 +541,87 @@ const ChartCell: React.FC<ChartCellProps> = ({
     });
   };
 
+  const invalidateAll = () => {
+    dirtyLayersRef.current.layer0 = true;
+    dirtyLayersRef.current.layer1 = true;
+    dirtyLayersRef.current.layer2 = true;
+    scheduleDraw();
+  };
+
+  // Viewport, layout, symbol, or timeframe changes -> Invalidate All
   useEffect(() => {
+    invalidateAll();
+  }, [
+    chart.symbol,
+    chart.tf,
+    chart.marketType,
+    chart.seriesType,
+    chart.contractType,
+    chart.pair,
+    chart.type,
+    chart.viewCount,
+    chart.offset,
+    chart.futureOffsetBars,
+    chart.logScale,
+    chart.autoScale,
+    chart.scaleMult,
+    chart.scaleConfig,
+    chart.timeAxisConfig,
+    chart.sessionConfig,
+    appearance,
+    effectiveAppearance,
+  ]);
+
+  // Market data, indicators, drawings, or alerts change -> Invalidate Layer 1 + 2
+  useEffect(() => {
+    dirtyLayersRef.current.layer1 = true;
+    dirtyLayersRef.current.layer2 = true;
     scheduleDraw();
   }, [
-    chart,
     bars,
     adapter,
     showDrawings,
     showVP,
-    showSessions,
     selectedDrawingIds,
-    appearance,
-    sync,
-    sharedCrosshair,
     renderNonce,
     chartAlertLines,
     chartAlertMarkers,
     isReplayActive,
     replayMarkers,
+    chart.drawings,
+    chart.indicators,
+    chart.showFootprint,
+    chart.footprintSettings,
+    chart.compareSym,
+    economicEvents,
+    showEconomicEvents,
   ]);
+
+  // Sessions toggle -> Invalidate Layer 0
+  useEffect(() => {
+    dirtyLayersRef.current.layer0 = true;
+    scheduleDraw();
+  }, [showSessions]);
+
+  // ResizeObserver -> Invalidate All
+  useEffect(() => {
+    const wrap = wrapRef.current;
+    if (!wrap) return;
+    const ro = new ResizeObserver(() => invalidateAll());
+    ro.observe(wrap);
+    return () => ro.disconnect();
+  }, []);
+
+  // Shared Crosshair Subscription from transient interaction store
+  useEffect(() => {
+    if (!sync.crosshair) return;
+    const unsub = transientInteractionStore.subscribeSharedCrosshair((shared) => {
+      if (shared && shared.sourceChartId === chart.id) return;
+      dirtyLayersRef.current.layer2 = true;
+      scheduleDraw();
+    });
+    return unsub;
+  }, [sync.crosshair, chart.id]);
 
   useEffect(() => {
     return () => {
@@ -453,14 +630,6 @@ const ChartCell: React.FC<ChartCellProps> = ({
         rafIdRef.current = null;
       }
     };
-  }, []);
-
-  useEffect(() => {
-    const wrap = wrapRef.current;
-    if (!wrap) return;
-    const ro = new ResizeObserver(() => scheduleDraw());
-    ro.observe(wrap);
-    return () => ro.disconnect();
   }, []);
 
   useEffect(() => {
@@ -525,7 +694,7 @@ const ChartCell: React.FC<ChartCellProps> = ({
   };
 
   const getSnapped = (x: number, y: number, ignoreId?: number) => {
-    const g = chart.geom;
+    const g = geomRef.current;
     if (!g) return null;
     return snapPointToMarket(x, y, bars, g, magnetMode, snapTargets, chart.drawings, ignoreId);
   };
@@ -534,8 +703,8 @@ const ChartCell: React.FC<ChartCellProps> = ({
     if (e.button === 2) return;
     setCtxMenu(null);
     onFocus(idx);
-    const g = chart.geom;
-    const canvas = canvasRef.current;
+    const g = geomRef.current;
+    const canvas = canvasLayer2Ref.current;
     if (!g || !canvas) return;
     const r = canvas.getBoundingClientRect();
     const x = e.clientX - r.left;
@@ -791,8 +960,8 @@ const ChartCell: React.FC<ChartCellProps> = ({
   };
 
   const handleMouseMove = (e: React.MouseEvent<HTMLCanvasElement>) => {
-    const g = chart.geom;
-    const canvas = canvasRef.current;
+    const g = geomRef.current;
+    const canvas = canvasLayer2Ref.current;
     if (!g || !canvas) return;
     const r = canvas.getBoundingClientRect();
     const x = e.clientX - r.left;
@@ -801,9 +970,10 @@ const ChartCell: React.FC<ChartCellProps> = ({
     const barIdx = g.startIdx + local;
     const barTs = bars[barIdx]?.t;
 
-    onHoverBarChange(idx, barIdx, y);
+    // Transient interaction store update - decoupled from React tree
+    transientInteractionStore.setHover(chart.id, barIdx, y, x, barTs);
     if (sync.crosshair && typeof barTs === 'number') {
-      onSharedCrosshair({
+      transientInteractionStore.setSharedCrosshair({
         ts: barTs,
         sourceChartId: chart.id,
         sourceIdx: barIdx,
@@ -924,6 +1094,8 @@ const ChartCell: React.FC<ChartCellProps> = ({
           }
         }
       }
+      dirtyLayersRef.current.layer1 = true;
+      dirtyLayersRef.current.layer2 = true;
       scheduleDraw();
       return;
     }
@@ -1000,13 +1172,17 @@ const ChartCell: React.FC<ChartCellProps> = ({
           ...(td.tool === 'long_pos' || td.tool === 'short_pos' ? { targetPrice: snap.price } : {}),
         };
       }
+      dirtyLayersRef.current.layer2 = true;
+      scheduleDraw();
+    } else {
+      dirtyLayersRef.current.layer2 = true;
       scheduleDraw();
     }
   };
 
   const handleDoubleClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
-    const g = chart.geom;
-    const canvas = canvasRef.current;
+    const g = geomRef.current;
+    const canvas = canvasLayer2Ref.current;
     if (!g || !canvas) return;
     const r = canvas.getBoundingClientRect();
     const x = e.clientX - r.left;
@@ -1032,14 +1208,18 @@ const ChartCell: React.FC<ChartCellProps> = ({
   const handleMouseLeave = () => {
     snapIndicatorRef.current = null;
     setHoveredAlertTip(null);
-    onHoverBarChange(idx, null, null);
-    if (sync.crosshair) onSharedCrosshair(null);
+    setHoveredEventTip(null);
+    setHoveredReplayTip(null);
+    transientInteractionStore.clearHover(chart.id);
+    if (sync.crosshair) transientInteractionStore.clearSharedCrosshair();
+    dirtyLayersRef.current.layer2 = true;
+    scheduleDraw();
   };
 
   const handleContextMenu = (e: React.MouseEvent<HTMLCanvasElement>) => {
     if (!onQuickCreateAlertAtPrice) return;
-    const g = chart.geom;
-    const canvas = canvasRef.current;
+    const g = geomRef.current;
+    const canvas = canvasLayer2Ref.current;
     if (!g || !canvas) return;
     e.preventDefault();
     onFocus(idx);
@@ -1057,8 +1237,8 @@ const ChartCell: React.FC<ChartCellProps> = ({
   };
 
   const handleWheel = (e: React.WheelEvent<HTMLCanvasElement>) => {
-    const canvas = canvasRef.current;
-    const g = chart.geom;
+    const canvas = canvasLayer2Ref.current;
+    const g = geomRef.current;
     if (!canvas) return;
     const r = canvas.getBoundingClientRect();
     const mx = e.clientX - r.left;
@@ -1074,8 +1254,6 @@ const ChartCell: React.FC<ChartCellProps> = ({
     if (g) maybeTriggerLeftBackfill(bars.length - chart.offset - nextCount);
   };
 
-  const chgPct = ohlcBar ? ((ohlcBar.c - ohlcBar.o) / (ohlcBar.o || 1)) * 100 : 0;
-  const up = ohlcBar ? ohlcBar.c >= ohlcBar.o : true;
   const effMkt = adapter.getEffectiveMarket(chart.marketType);
   const sState = adapter.getSeriesState(
     seriesKeyOf(effMkt, chart.symbol, chart.tf, chart.seriesType, chart.contractType, chart.pair)
@@ -1096,7 +1274,6 @@ const ChartCell: React.FC<ChartCellProps> = ({
           return ageSec < 60 ? `${ageSec}s ago` : `${Math.round(ageSec / 60)}m ago`;
         })()
       : null;
-  const hasMissingFlag = showDataQualityFlags && Boolean(ohlcBar?.hasMissingBaseBars);
   const fpQuality = chart.showFootprint
     ? adapter.getTradeDataQuality(chart.symbol, chart.marketType)
     : null;
@@ -1154,9 +1331,6 @@ const ChartCell: React.FC<ChartCellProps> = ({
                     : 'FP PARTIAL'}
             </span>
           )}
-          {hasMissingFlag && (
-            <span className="na-badge" style={{ fontSize: 8.5, padding: '0 4px' }} title="Bar aggregated with missing base candles">GAP</span>
-          )}
           {freshnessLabel && (
             <span className="muted mono" style={{ fontSize: 8.5 }} title="Time since last data sync">
               {freshnessLabel}
@@ -1164,30 +1338,17 @@ const ChartCell: React.FC<ChartCellProps> = ({
           )}
           {sState?.loadingMore && <span className="muted" style={{ fontSize: 9 }}>Loading history…</span>}
           {statusVisible && (
-            <span className="chart-ohlc">
-              {ohlcBar ? (
-                <>
-                  <span style={{ fontSize: 8.5, marginRight: 4, color: isReplayActive || isHistoricalHover ? '#FBBF24' : '#2EC4B6', fontWeight: 700 }}>
-                    {isReplayActive ? 'REPLAY · HIST' : isHistoricalHover ? 'HIST' : 'LIVE'}
-                  </span>
-                  O <span className={up ? 'bull' : 'bear'}>{fmtPx(ohlcBar.o, chart.symbol, priceDecOverride)}</span> H{' '}
-                  {fmtPx(ohlcBar.h, chart.symbol, priceDecOverride)} L {fmtPx(ohlcBar.l, chart.symbol, priceDecOverride)} C{' '}
-                  <span className={up ? 'bull' : 'bear'}>{fmtPx(ohlcBar.c, chart.symbol, priceDecOverride)}</span> (
-                  {chgPct >= 0 ? '+' : ''}
-                  {chgPct.toFixed(2)}%) V {ohlcBar.v.toLocaleString(undefined, { maximumFractionDigits: 2 })}
-                  {ohlcBar.contractVolume != null ? ' CT' : ''}
-                  {showRealQuote && (
-                    <span className="muted" style={{ marginLeft: 6, fontSize: 9.5 }}>
-                      B {fmtPx(liveOrderBook.bestBid, chart.symbol, priceDecOverride)} / A {fmtPx(liveOrderBook.bestAsk, chart.symbol, priceDecOverride)} (spr {liveOrderBook.spreadBps.toFixed(1)}bp)
-                    </span>
-                  )}
-                </>
-              ) : adapter.mode === 'disconnected' ? (
-                'N/A — Feed disconnected'
-              ) : (
-                'Syncing historical & live data…'
-              )}
-            </span>
+            <ChartOhlcDisplay
+              chartId={chart.id}
+              symbol={chart.symbol}
+              bars={bars}
+              priceDecOverride={priceDecOverride}
+              adapterMode={adapter.mode}
+              isReplayActive={isReplayActive}
+              liveOrderBook={liveOrderBook}
+              showRealQuote={Boolean(showRealQuote)}
+              showDataQualityFlags={showDataQualityFlags}
+            />
           )}
         </div>
         <div className="chart-hdr-right">
@@ -1273,7 +1434,18 @@ const ChartCell: React.FC<ChartCellProps> = ({
 
       <div className="chart-canvas-wrap relative" ref={wrapRef}>
         <canvas
-          ref={canvasRef}
+          ref={canvasLayer0Ref}
+          className="pointer-events-none absolute inset-0"
+          style={{ width: '100%', height: '100%', display: 'block', zIndex: 0 }}
+        />
+        <canvas
+          ref={canvasLayer1Ref}
+          className="pointer-events-none absolute inset-0"
+          style={{ width: '100%', height: '100%', display: 'block', zIndex: 1 }}
+        />
+        <canvas
+          ref={canvasLayer2Ref}
+          className="absolute inset-0"
           onMouseDown={handleMouseDown}
           onMouseMove={handleMouseMove}
           onDoubleClick={handleDoubleClick}
@@ -1281,6 +1453,10 @@ const ChartCell: React.FC<ChartCellProps> = ({
           onContextMenu={handleContextMenu}
           onWheel={handleWheel}
           style={{
+            width: '100%',
+            height: '100%',
+            display: 'block',
+            zIndex: 2,
             cursor: hoveredAlertTip
               ? 'pointer'
               : tool === 'cursor'
@@ -1371,7 +1547,7 @@ const ChartCell: React.FC<ChartCellProps> = ({
       </div>
     </div>
   );
-};
+});
 
 interface ChartGridProps {
   layout: LayoutCount;

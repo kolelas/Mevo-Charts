@@ -2333,10 +2333,9 @@ export default function App() {
     [getDisplayBars]
   );
 
-  const handleHoverBarChange = useCallback((idx: number, barIdx: number | null, hoverY: number | null) => {
-    setCharts((prev) =>
-      prev.map((c, i) => (i === idx ? { ...c, hoverBarIdx: barIdx, hoverY } : c))
-    );
+  const handleHoverBarChange = useCallback((_idx: number, _barIdx: number | null, _hoverY: number | null) => {
+    // Stage 1A: Transient interaction state is isolated in transientInteractionStore.
+    // Moving cursor over charts never triggers full-tree React re-renders in App.tsx.
   }, []);
 
   const handleAddDrawing = useCallback(

@@ -23,6 +23,7 @@ import type {
   TapeFilterConfig,
   VolumeProfileScope,
 } from '../types/mevo';
+import { transientInteractionStore, type ChartHoverState } from '../engine/transientStore';
 
 function fmtCompactVol(v: number): string {
   if (!Number.isFinite(v)) return '—';
@@ -118,6 +119,18 @@ export const RightDock: React.FC<RightDockProps> = ({
   const [resyncingDom, setResyncingDom] = useState(false);
   const [tapeFilterOpen, setTapeFilterOpen] = useState(false);
   const [tapeFilters, setTapeFilters] = useState<TapeFilterConfig>(DEFAULT_TAPE_FILTERS);
+  const [transientHover, setTransientHover] = useState<ChartHoverState | null>(() =>
+    chart ? transientInteractionStore.getHover(chart.id) : null
+  );
+
+  useEffect(() => {
+    if (!chart?.id) return;
+    return transientInteractionStore.subscribeHover(chart.id, (state) => {
+      if (activeTab === 'footprint' || activeTab === 'data') {
+        setTransientHover(state);
+      }
+    });
+  }, [chart?.id, activeTab]);
 
   const last = bars[bars.length - 1];
   const meta = adapter.getMeta(
@@ -436,7 +449,8 @@ export const RightDock: React.FC<RightDockProps> = ({
       baseQuality: tradeQuality,
     });
 
-    const hoveredBar = chart.hoverBarIdx != null ? bars[chart.hoverBarIdx] : last;
+    const effHoverIdx = transientHover?.barIdx ?? chart.hoverBarIdx;
+    const hoveredBar = effHoverIdx != null ? bars[effHoverIdx] : last;
     const targetOpenTime = hoveredBar?.openTime ?? hoveredBar?.t;
     const activeFp =
       (targetOpenTime != null ? fpBars.find((f) => f.openTime === targetOpenTime) : null) ||
@@ -1242,7 +1256,8 @@ export const RightDock: React.FC<RightDockProps> = ({
   };
 
   const renderData = () => {
-    const hb = chart.hoverBarIdx != null && bars[chart.hoverBarIdx] ? bars[chart.hoverBarIdx] : last;
+    const effHoverIdx = transientHover?.barIdx ?? chart.hoverBarIdx;
+    const hb = effHoverIdx != null && bars[effHoverIdx] ? bars[effHoverIdx] : last;
     return (
       <>
         <div className="p-card">
