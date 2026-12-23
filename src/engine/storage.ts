@@ -162,6 +162,7 @@ function sanitizePartialAppearance(raw: unknown): Partial<ChartAppearancePrefs> 
   if (isColorStr(obj.bullColor)) out.bullColor = obj.bullColor;
   if (isColorStr(obj.bearColor)) out.bearColor = obj.bearColor;
   if (isColorStr(obj.bgColor)) out.bgColor = obj.bgColor;
+  if (typeof obj.bgColorIsCustom === 'boolean') out.bgColorIsCustom = obj.bgColorIsCustom;
   if (typeof obj.showGrid === 'boolean') out.showGrid = obj.showGrid;
   if (
     obj.priceDecimalsMode === 'auto' ||
@@ -338,6 +339,7 @@ export function createDefaultSettings(): MevoSettings {
       bullColor: '#2EC4B6',
       bearColor: '#E05A5A',
       bgColor: '#090E1B',
+      bgColorIsCustom: false,
       showGrid: true,
       priceDecimalsMode: 'auto',
       showTimeAxis: true,

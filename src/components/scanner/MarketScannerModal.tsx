@@ -150,6 +150,8 @@ function downloadText(filename: string, content: string, mime: string) {
 function statusBadgeCls(st: DataStatusKind): string {
   if (st === 'live') return 'border-emerald-500/40 bg-emerald-950/40 text-emerald-300';
   if (st === 'delayed' || st === 'resampled') return 'border-amber-500/40 bg-amber-950/35 text-amber-300';
+  if (st === 'stale' || st === 'disconnected') return 'border-orange-500/40 bg-orange-950/35 text-orange-300';
+  if (st === 'unknown') return 'border-slate-500/40 bg-slate-900/60 text-slate-300';
   if (st === 'synthetic') return 'border-purple-500/40 bg-purple-950/35 text-purple-300';
   if (st === 'historical' || st === 'cached') return 'border-blue-500/40 bg-blue-950/35 text-blue-300';
   return 'border-rose-500/40 bg-rose-950/35 text-rose-300';

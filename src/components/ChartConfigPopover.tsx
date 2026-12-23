@@ -427,11 +427,25 @@ export const ChartConfigPopover: React.FC<ChartConfigPopoverProps> = ({
                 />
               </label>
               <label className="block">
-                <span className="text-[var(--text-muted)]">Canvas BG</span>
+                <span className="text-[var(--text-muted)] flex items-center justify-between">
+                  <span>Canvas BG</span>
+                  {app.bgColorIsCustom && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.preventDefault();
+                        onPatchAppearance({ bgColor: undefined, bgColorIsCustom: false });
+                      }}
+                      className="text-[9px] text-[var(--accent-purple)] hover:underline px-0 py-0"
+                    >
+                      Auto
+                    </button>
+                  )}
+                </span>
                 <input
                   type="color"
-                  value={app.bgColor || '#090E1B'}
-                  onChange={(e) => onPatchAppearance({ bgColor: e.target.value })}
+                  value={app.bgColor || '#0B0C14'}
+                  onChange={(e) => onPatchAppearance({ bgColor: e.target.value, bgColorIsCustom: true })}
                   className="w-full h-6 mt-0.5 rounded bg-transparent cursor-pointer"
                 />
               </label>

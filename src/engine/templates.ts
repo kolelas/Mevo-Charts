@@ -65,6 +65,7 @@ function sanitizeAppearance(raw: unknown): Partial<ChartAppearancePrefs> {
   if (isSafeColor(obj.bullColor)) out.bullColor = obj.bullColor.trim();
   if (isSafeColor(obj.bearColor)) out.bearColor = obj.bearColor.trim();
   if (isSafeColor(obj.bgColor)) out.bgColor = obj.bgColor.trim();
+  if (typeof obj.bgColorIsCustom === 'boolean') out.bgColorIsCustom = obj.bgColorIsCustom;
   if (typeof obj.showGrid === 'boolean') out.showGrid = obj.showGrid;
   if (
     obj.priceDecimalsMode === 'auto' ||

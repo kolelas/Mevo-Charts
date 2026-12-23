@@ -193,6 +193,7 @@ export interface ComputeMetricsInput {
   isUnresolved?: boolean;
   tickersUpdatedAtMs?: number | null;
   wsConnected?: boolean;
+  feedDisconnected?: boolean;
 }
 
 export function computeDataQualityScore(params: {
@@ -210,11 +211,18 @@ export function computeDataQualityScore(params: {
   else if (barCount < 60) qScore -= 15;
   if (missingBarCount > 0) qScore -= Math.min(20, missingBarCount * 3);
   if (dataStatus === 'delayed') qScore -= 10;
+  if (dataStatus === 'unknown') qScore -= 20;
   if (dataStatus === 'cached') qScore -= 25;
+  if (dataStatus === 'disconnected') qScore -= 30;
+  if (dataStatus === 'stale') qScore -= 35;
   if (!cvdVerified) qScore -= 8;
   if (isResampled) qScore -= 5;
   return Math.max(0, Math.min(100, qScore));
 }
+
+const LIVE_TICKER_MAX_AGE_MS = 120_000;
+const DELAYED_TICKER_MAX_AGE_MS = 600_000;
+const STALE_TICKER_MAX_AGE_MS = 1_800_000;
 
 export function resolveDataStatus(input: ComputeMetricsInput): DataStatusKind {
   const {
@@ -228,6 +236,7 @@ export function resolveDataStatus(input: ComputeMetricsInput): DataStatusKind {
     isUnresolved,
     tickersUpdatedAtMs,
     wsConnected,
+    feedDisconnected,
   } = input;
   if (isUnresolved) return 'unavailable';
   if (meta.marketType === 'synthetic' || provenance === 'synthetic-research') return 'synthetic';
@@ -239,32 +248,55 @@ export function resolveDataStatus(input: ComputeMetricsInput): DataStatusKind {
   }
   if (!bars.length && !ticker) return 'unavailable';
   if (!isLiveFeed) return 'historical';
-  if (bars.length > 0) {
-    const step = TF_MS[timeframe] || 60_000;
-    const last = bars[bars.length - 1];
-    const ageMs = nowMs - last.t;
-    if (ageMs <= step * 2.5) {
-      // Downgrade from 'live' when WebSocket is explicitly disconnected AND ticker timestamp proves staleness
-      if (wsConnected === false && tickersUpdatedAtMs != null && Number.isFinite(tickersUpdatedAtMs)) {
-        const tickerAgeMs = Math.max(0, nowMs - tickersUpdatedAtMs);
-        if (tickerAgeMs > 600_000) return 'cached';
-        if (tickerAgeMs > 120_000) return 'delayed';
-      }
+  if (feedDisconnected === true) return 'disconnected';
+
+  const step = TF_MS[timeframe] || 60_000;
+  const last = bars.length > 0 ? bars[bars.length - 1] : null;
+  const barAgeMs = last ? Math.max(0, nowMs - last.t) : null;
+  const tickerAgeMs =
+    tickersUpdatedAtMs != null && Number.isFinite(tickersUpdatedAtMs)
+      ? Math.max(0, nowMs - tickersUpdatedAtMs)
+      : null;
+
+  // Case 1: Active WebSocket stream confirmed
+  if (wsConnected === true) {
+    if (tickerAgeMs !== null) {
+      if (tickerAgeMs > STALE_TICKER_MAX_AGE_MS) return 'stale';
+      if (tickerAgeMs > DELAYED_TICKER_MAX_AGE_MS) return 'delayed';
+      if (barAgeMs !== null && barAgeMs > step * 8) return 'delayed';
       return 'live';
     }
-    if (ageMs <= step * 8) return 'delayed';
-    return 'cached';
-  }
-  if (ticker) {
-    if (tickersUpdatedAtMs != null && Number.isFinite(tickersUpdatedAtMs)) {
-      const tickerAgeMs = Math.max(0, nowMs - tickersUpdatedAtMs);
-      if (tickerAgeMs <= 120_000) return 'live';
-      if (tickerAgeMs <= 600_000) return 'delayed';
-      return 'cached';
+    if (barAgeMs !== null) {
+      if (barAgeMs <= step * 2.5) return 'live';
+      if (barAgeMs <= step * 8) return 'delayed';
+      return 'stale';
     }
-    return wsConnected ? 'live' : 'cached';
+    return 'live';
   }
-  return 'unavailable';
+
+  // Case 2: WebSocket explicitly disconnected — never classify as 'live'
+  if (wsConnected === false) {
+    if (tickerAgeMs !== null) {
+      if (tickerAgeMs <= LIVE_TICKER_MAX_AGE_MS) return 'delayed';
+      if (tickerAgeMs <= DELAYED_TICKER_MAX_AGE_MS) return 'cached';
+      return 'stale';
+    }
+    if (barAgeMs !== null) {
+      return barAgeMs <= step * 8 ? 'cached' : 'stale';
+    }
+    return 'disconnected';
+  }
+
+  // Case 3: Connection state unknown — require explicit recent provider update timestamp
+  if (tickerAgeMs !== null) {
+    if (tickerAgeMs <= LIVE_TICKER_MAX_AGE_MS) return 'live';
+    if (tickerAgeMs <= DELAYED_TICKER_MAX_AGE_MS) return 'delayed';
+    if (tickerAgeMs <= STALE_TICKER_MAX_AGE_MS) return 'cached';
+    return 'stale';
+  }
+
+  // Insufficient evidence to establish freshness (candle timestamps alone never prove 'live')
+  return 'unknown';
 }
 
 export function computeScannerMetrics(input: ComputeMetricsInput): ScannerMetrics {

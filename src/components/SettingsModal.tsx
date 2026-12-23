@@ -328,18 +328,33 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <div style={rowStyle}>
                   <div style={labelStyle}>
                     <span>Chart Background</span>
-                    <span style={subStyle}>Default: Theme gradient (#0B0C14 Modern / #090E1B Legacy)</span>
+                    <span style={subStyle}>
+                      {settings.appearance.bgColorIsCustom
+                        ? 'Custom solid background (preserved across theme switches)'
+                        : 'Auto theme gradient (#0B0C14 Modern / #090E1B Legacy)'}
+                    </span>
                   </div>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                     <input
                       type="color"
                       value={settings.appearance.bgColor}
-                      onChange={(e) => update('appearance', { bgColor: e.target.value })}
+                      onChange={(e) =>
+                        update('appearance', { bgColor: e.target.value, bgColorIsCustom: true })
+                      }
                       style={{ width: 32, height: 24, padding: 1 }}
                     />
                     <span className="mono muted" style={{ fontSize: 10 }}>
                       {settings.appearance.bgColor.toUpperCase()}
                     </span>
+                    {settings.appearance.bgColorIsCustom && (
+                      <button
+                        type="button"
+                        onClick={() => update('appearance', { bgColor: '#090E1B', bgColorIsCustom: false })}
+                        style={{ fontSize: 9.5, padding: '2px 6px' }}
+                      >
+                        Use Theme
+                      </button>
+                    )}
                   </div>
                 </div>
 

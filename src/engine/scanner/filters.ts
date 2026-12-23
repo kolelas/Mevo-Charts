@@ -98,7 +98,7 @@ export const METRIC_CATALOG: MetricFieldDef[] = [
   { id: 'benchmarkCorr', label: 'Benchmark Correlation', category: 'context', type: 'number', requiresBenchmark: true, description: 'Pearson correlation vs benchmark on aligned bars.' },
   { id: 'quoteAsset', label: 'Quote Asset', category: 'context', type: 'string', description: 'Instrument quote currency (e.g. USDT, USDC, USD).' },
   { id: 'contractType', label: 'Contract Type', category: 'context', type: 'string', description: 'SPOT, PERPETUAL, CURRENT_QUARTER, SYNTHETIC.' },
-  { id: 'dataStatus', label: 'Data Status', category: 'context', type: 'string', description: 'live, delayed, historical, cached, resampled, synthetic, unavailable.' },
+  { id: 'dataStatus', label: 'Data Status', category: 'context', type: 'string', description: 'live, delayed, historical, cached, stale, disconnected, unknown, resampled, synthetic, unavailable.' },
   { id: 'dataQualityScore', label: 'Data Quality Score', category: 'context', type: 'number', unit: '0-100', description: 'Completeness & freshness score.' },
 ];
 

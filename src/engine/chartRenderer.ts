@@ -495,9 +495,11 @@ export function prepareChartGeometryAndData(
   }
 
   const rawSig = computeBarsSignature(rawBars);
+  const effMkt = adapter.getEffectiveMarket(chart.marketType);
+  const seriesCtx = `${effMkt}:${chart.symbol}:${chart.tf}:${chart.seriesType || 'std'}:${chart.contractType || ''}:${chart.pair || ''}`;
   const cachedCalc = <T,>(key: string, sig: string, fn: () => T): T => {
     const t0 = nowPerfMs();
-    const res = sharedIndicatorCache.getOrCompute(chart.id, key, sig, fn);
+    const res = sharedIndicatorCache.getOrCompute(chart.id, `${seriesCtx}|${key}`, sig, fn);
     indicatorMs += nowPerfMs() - t0;
     if (res.hit) cacheHits++;
     else cacheMisses++;
@@ -533,7 +535,6 @@ export function prepareChartGeometryAndData(
   }
 
   const barSig = bars === rawBars ? rawSig : computeBarsSignature(bars);
-  const effMkt = adapter.getEffectiveMarket(chart.marketType);
   const effectiveTimezone = resolveEffectiveTimezone(chart.timeAxisConfig?.timezone, effMkt);
   const timezoneLabel = formatShortTzLabel(chart.timeAxisConfig?.timezone, effMkt);
   const stepMs = TF_MS[chart.tf] || 3_600_000;
@@ -821,10 +822,32 @@ function isLegacyUiTheme(): boolean {
   return typeof document !== 'undefined' && document.documentElement?.getAttribute('data-theme') === 'legacy';
 }
 
-function isDefaultThemeBg(customBg?: string): boolean {
-  if (!customBg) return true;
-  const upper = customBg.trim().toUpperCase();
-  return upper === '#090E1B' || upper === '#0B0C14';
+/**
+ * Single source of truth distinguishing an explicit user-selected background color
+ * from an automatic theme default gradient.
+ * - `bgColorIsCustom === true`: ALWAYS custom (even if equal to '#090E1B' or '#0B0C14').
+ * - `bgColorIsCustom === false`: ALWAYS use active theme gradient.
+ * - `bgColorIsCustom === undefined` (legacy saved state): only empty/undefined or legacy sentinel '#090E1B'
+ *   defaults to theme gradient; any other color (including '#0B0C14') is honored as custom.
+ */
+export function resolveEffectiveChartBg(
+  customBg?: string,
+  bgColorIsCustom?: boolean,
+  isLegacyTheme: boolean = isLegacyUiTheme()
+): { isCustom: boolean; fill: string } {
+  const themeFill = isLegacyTheme ? '#090E1B' : '#0B0C14';
+  const trimmed = typeof customBg === 'string' ? customBg.trim() : '';
+  if (bgColorIsCustom === true && trimmed) {
+    return { isCustom: true, fill: trimmed };
+  }
+  if (bgColorIsCustom === false || !trimmed) {
+    return { isCustom: false, fill: themeFill };
+  }
+  // Legacy persisted configs written before bgColorIsCustom existed
+  if (trimmed.toUpperCase() === '#090E1B') {
+    return { isCustom: false, fill: themeFill };
+  }
+  return { isCustom: true, fill: trimmed };
 }
 
 /**
@@ -873,8 +896,9 @@ export function renderLayer0Background(
   ctx.clearRect(0, 0, w, h);
 
   const isLegacyTheme = isLegacyUiTheme();
-  if (!isDefaultThemeBg(customBg)) {
-    ctx.fillStyle = customBg!;
+  const effectiveBg = resolveEffectiveChartBg(customBg, app.bgColorIsCustom, isLegacyTheme);
+  if (effectiveBg.isCustom) {
+    ctx.fillStyle = effectiveBg.fill;
     ctx.fillRect(0, 0, w, h);
   } else {
     const bgGrad = ctx.createLinearGradient(0, 0, 0, h);
@@ -1101,6 +1125,7 @@ export function renderLayer1Data(
     w,
     h,
     customBg,
+    app,
     rawBarsEmpty,
     slice,
     pMin,
@@ -1294,11 +1319,7 @@ export function renderLayer1Data(
       const top = Math.min(yToPx(b.o), yToPx(b.c));
       const bodyH = Math.max(1.5, Math.abs(yToPx(b.o) - yToPx(b.c)));
       if (isUp) {
-        ctx.fillStyle = !isDefaultThemeBg(customBg)
-          ? customBg!
-          : isLegacyUiTheme()
-            ? '#090E1B'
-            : '#0B0C14';
+        ctx.fillStyle = resolveEffectiveChartBg(customBg, app.bgColorIsCustom, isLegacyUiTheme()).fill;
         ctx.fillRect(x - bw / 2, top, bw, bodyH);
         ctx.strokeRect(x - bw / 2, top, bw, bodyH);
       } else {

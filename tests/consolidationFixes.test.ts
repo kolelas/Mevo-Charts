@@ -194,26 +194,119 @@ plot(iff(p == na, mt, -1), title = "Safe")
     assert.equal(protoCompile.isValid, false);
   });
 
-  it('computeBarsSignature invalidates on mid-bar repair, prev volume, delta, and isClosed transitions', async () => {
+  it('Correction 1: computeBarsSignature detects first, last, middle, arbitrary, volume, insert, remove, reorder, and flag mutations', async () => {
     const { computeBarsSignature } = await import('../src/engine/perfCache');
-    const base = makeBars(10);
+    const base = makeBars(40);
     const sigBase = computeBarsSignature(base);
 
-    const midMut = base.map((b, i) => (i === 5 ? { ...b, c: b.c + 1 } : b));
-    assert.notEqual(computeBarsSignature(midMut), sigBase);
-
-    const prevVolMut = base.map((b, i) => (i === 8 ? { ...b, v: b.v + 50 } : b));
-    assert.notEqual(computeBarsSignature(prevVolMut), sigBase);
-
-    const deltaMut = base.map((b, i) => (i === 9 ? { ...b, delta: 42 } : b));
-    assert.notEqual(computeBarsSignature(deltaMut), sigBase);
-
-    const openMut = base.map((b, i) => (i === 9 ? { ...b, isClosed: false } : b));
-    assert.notEqual(computeBarsSignature(openMut), sigBase);
+    // 1. Unchanged dataset produces identical signature
+    assert.equal(computeBarsSignature(base.map((b) => ({ ...b }))), sigBase);
+    // 2. First candle change
+    assert.notEqual(computeBarsSignature(base.map((b, i) => (i === 0 ? { ...b, c: b.c + 0.0001 } : b))), sigBase);
+    // 3. Last candle change
+    assert.notEqual(computeBarsSignature(base.map((b, i) => (i === 39 ? { ...b, h: b.h + 0.01 } : b))), sigBase);
+    // 4. Middle candle change
+    assert.notEqual(computeBarsSignature(base.map((b, i) => (i === 20 ? { ...b, l: b.l - 0.01 } : b))), sigBase);
+    // 5. Arbitrary historical candle changes (e.g., index 3 and 17)
+    assert.notEqual(computeBarsSignature(base.map((b, i) => (i === 3 ? { ...b, o: b.o + 0.005 } : b))), sigBase);
+    assert.notEqual(computeBarsSignature(base.map((b, i) => (i === 17 ? { ...b, c: b.c - 0.005 } : b))), sigBase);
+    // 6. Volume and order-flow mutations at arbitrary historical index
+    assert.notEqual(computeBarsSignature(base.map((b, i) => (i === 7 ? { ...b, v: b.v + 1 } : b))), sigBase);
+    assert.notEqual(computeBarsSignature(base.map((b, i) => (i === 7 ? { ...b, buyVol: b.buyVol + 1 } : b))), sigBase);
+    assert.notEqual(computeBarsSignature(base.map((b, i) => (i === 7 ? { ...b, sellVol: b.sellVol + 1 } : b))), sigBase);
+    assert.notEqual(computeBarsSignature(base.map((b, i) => (i === 39 ? { ...b, delta: 42 } : b))), sigBase);
+    // Provenance / bar-close flags
+    assert.notEqual(computeBarsSignature(base.map((b, i) => (i === 39 ? { ...b, isClosed: false } : b))), sigBase);
+    assert.notEqual(computeBarsSignature(base.map((b, i) => (i === 10 ? { ...b, isResampled: true } : b))), sigBase);
+    assert.notEqual(computeBarsSignature(base.map((b, i) => (i === 10 ? { ...b, hasMissingBaseBars: true } : b))), sigBase);
+    // 7. Insert & remove
+    assert.notEqual(computeBarsSignature([...base, { ...base[39], t: base[39].t + 3_600_000 }]), sigBase);
+    assert.notEqual(computeBarsSignature(base.slice(0, 39)), sigBase);
+    // 8. Reordering identical candles changes signature
+    const reordered = [...base];
+    const tmp = reordered[11];
+    reordered[11] = reordered[12];
+    reordered[12] = tmp;
+    assert.notEqual(computeBarsSignature(reordered), sigBase);
   });
 
-  it('scanner resolveDataStatus downgrades disconnected feeds with stale tickers from live', async () => {
-    const { resolveDataStatus } = await import('../src/engine/scanner/metrics');
+  it('Correction 1: IndicatorCache isolates charts (including :: IDs), parameters, and enforces LRU eviction', async () => {
+    const { IndicatorCache, computeBarsSignature } = await import('../src/engine/perfCache');
+    const cache = new IndicatorCache(3);
+    const bars = makeBars(20);
+    const sig = computeBarsSignature(bars);
+
+    let computes = 0;
+    const fn = (val: number) => () => {
+      computes++;
+      return val;
+    };
+
+    // Unchanged repeat hits cache
+    assert.deepEqual(cache.getOrCompute('chart::a', 'ema:20', sig, fn(1)), { value: 1, hit: false });
+    assert.deepEqual(cache.getOrCompute('chart::a', 'ema:20', sig, fn(999)), { value: 1, hit: true });
+    assert.equal(computes, 1);
+
+    // Different chart ID cannot collide
+    assert.deepEqual(cache.getOrCompute('chart::b', 'ema:20', sig, fn(2)), { value: 2, hit: false });
+    // Different indicator parameters cannot collide
+    assert.deepEqual(cache.getOrCompute('chart::a', 'ema:50', sig, fn(3)), { value: 3, hit: false });
+
+    // Refresh 'chart::a' ema:20 so 'chart::b' ema:20 becomes LRU
+    assert.equal(cache.getOrCompute('chart::a', 'ema:20', sig, fn(1)).hit, true);
+
+    // Insert 4th entry -> evicts 'chart::b' ema:20
+    assert.deepEqual(cache.getOrCompute('chart::c', 'rsi:14', sig, fn(4)), { value: 4, hit: false });
+    assert.equal(cache.getStats().entries, 3);
+    assert.equal(cache.getOrCompute('chart::b', 'ema:20', sig, fn(22)).hit, false);
+    assert.equal(cache.getOrCompute('chart::a', 'ema:20', sig, fn(1)).hit, true);
+
+    // Clearing chart with '::' in ID removes only that chart's entries
+    cache.clearChartCache('chart::a');
+    assert.equal(cache.getOrCompute('chart::a', 'ema:20', sig, fn(11)).hit, false);
+  });
+
+  it('Correction 2: resolveEffectiveChartBg & storage preserve explicit custom backgrounds across themes', async () => {
+    const { resolveEffectiveChartBg } = await import('../src/engine/chartRenderer');
+    const { createDefaultSettings, resolveChartPreferences, validateAndMigrateSettings } = await import('../src/engine/storage');
+
+    // 1. Modern default background
+    assert.deepEqual(resolveEffectiveChartBg('#090E1B', false, false), { isCustom: false, fill: '#0B0C14' });
+    // 2. Legacy default background
+    assert.deepEqual(resolveEffectiveChartBg('#090E1B', false, true), { isCustom: false, fill: '#090E1B' });
+    // 3. Explicit custom background
+    assert.deepEqual(resolveEffectiveChartBg('#1A1625', true, false), { isCustom: true, fill: '#1A1625' });
+    assert.deepEqual(resolveEffectiveChartBg('#1A1625', true, true), { isCustom: true, fill: '#1A1625' });
+    // 4. Explicit custom equal to '#090E1B' honored even in Modern mode
+    assert.deepEqual(resolveEffectiveChartBg('#090E1B', true, false), { isCustom: true, fill: '#090E1B' });
+    // 5. Explicit custom (and legacy undefined-flag) equal to '#0B0C14' honored even in Legacy mode
+    assert.deepEqual(resolveEffectiveChartBg('#0B0C14', true, true), { isCustom: true, fill: '#0B0C14' });
+    assert.deepEqual(resolveEffectiveChartBg('#0B0C14', undefined, true), { isCustom: true, fill: '#0B0C14' });
+    // 6. Legacy undefined-flag sentinel '#090E1B' falls back to active theme default
+    assert.deepEqual(resolveEffectiveChartBg('#090E1B', undefined, false), { isCustom: false, fill: '#0B0C14' });
+    assert.deepEqual(resolveEffectiveChartBg('#090E1B', undefined, true), { isCustom: false, fill: '#090E1B' });
+
+    // 7. Workspace/settings round-trip preserves bgColorIsCustom & bgColor across theme switches
+    const base = createDefaultSettings();
+    assert.equal(base.appearance.bgColorIsCustom, false);
+    const saved = {
+      ...base,
+      appearance: { ...base.appearance, bgColor: '#090E1B', bgColorIsCustom: true },
+      interface: { ...base.interface, uiTheme: 'modern' as const },
+    };
+    const { settings: restored } = validateAndMigrateSettings(JSON.parse(JSON.stringify(saved)));
+    assert.equal(restored.appearance.bgColor, '#090E1B');
+    assert.equal(restored.appearance.bgColorIsCustom, true);
+    const resolved = resolveChartPreferences(restored);
+    assert.equal(resolved.appearance.bgColorIsCustom, true);
+    assert.deepEqual(
+      resolveEffectiveChartBg(resolved.appearance.bgColor, resolved.appearance.bgColorIsCustom, false),
+      { isCustom: true, fill: '#090E1B' }
+    );
+  });
+
+  it('Correction 3: scanner resolveDataStatus uses provider timestamps & connection state honestly', async () => {
+    const { resolveDataStatus, computeDataQualityScore } = await import('../src/engine/scanner/metrics');
     const nowMs = 1_700_000_000_000;
     const bars = makeBars(5, nowMs - 4 * 86_400_000, 86_400_000);
     const meta: SymbolMetadata = {
@@ -244,22 +337,51 @@ plot(iff(p == na, mt, -1), title = "Safe")
       isLiveFeed: true,
     };
 
-    // Disconnected + ticker older than 10m -> cached
+    // 1. Connected provider with recent ticker -> live
     assert.equal(
-      resolveDataStatus({ ...baseInput, wsConnected: false, tickersUpdatedAtMs: nowMs - 900_000 }),
-      'cached'
-    );
-    // Disconnected + ticker older than 2m but <= 10m -> delayed
-    assert.equal(
-      resolveDataStatus({ ...baseInput, wsConnected: false, tickersUpdatedAtMs: nowMs - 240_000 }),
-      'delayed'
-    );
-    // Connected -> stays live
-    assert.equal(
-      resolveDataStatus({ ...baseInput, wsConnected: true, tickersUpdatedAtMs: nowMs - 900_000 }),
+      resolveDataStatus({ ...baseInput, wsConnected: true, tickersUpdatedAtMs: nowMs - 30_000 }),
       'live'
     );
-    // No ticker timestamp provided -> stays live for recent bar open
-    assert.equal(resolveDataStatus(baseInput), 'live');
+    // 2. Connected provider with delayed ticker (>10m, <=30m) -> delayed
+    assert.equal(
+      resolveDataStatus({ ...baseInput, wsConnected: true, tickersUpdatedAtMs: nowMs - 900_000 }),
+      'delayed'
+    );
+    // 3. Explicitly disconnected adapter -> disconnected (even with recent bars)
+    assert.equal(
+      resolveDataStatus({ ...baseInput, feedDisconnected: true, wsConnected: false, tickersUpdatedAtMs: nowMs - 5_000 }),
+      'disconnected'
+    );
+    // 4. Disconnected socket with recent historical candles & missing ticker -> cached (never live)
+    assert.equal(resolveDataStatus({ ...baseInput, wsConnected: false }), 'cached');
+    // 5. Disconnected socket with recent ticker (<=2m) -> delayed (never live)
+    assert.equal(
+      resolveDataStatus({ ...baseInput, wsConnected: false, tickersUpdatedAtMs: nowMs - 30_000 }),
+      'delayed'
+    );
+    // 6. Disconnected socket with expired ticker (>10m) -> stale
+    assert.equal(
+      resolveDataStatus({ ...baseInput, wsConnected: false, tickersUpdatedAtMs: nowMs - 900_000 }),
+      'stale'
+    );
+    // 7. Missing ticker timestamp & unknown wsConnected -> unknown (candle timestamps alone never prove live)
+    assert.equal(resolveDataStatus(baseInput), 'unknown');
+    // 8. Reconnect transition: stale/disconnected -> connected with fresh ticker -> live
+    assert.equal(
+      resolveDataStatus({ ...baseInput, wsConnected: false, tickersUpdatedAtMs: nowMs - 900_000 }),
+      'stale'
+    );
+    assert.equal(
+      resolveDataStatus({ ...baseInput, wsConnected: true, tickersUpdatedAtMs: nowMs - 5_000 }),
+      'live'
+    );
+    // 9. Distinct quality scoring for degraded states
+    const qLive = computeDataQualityScore({ dataStatus: 'live', barCount: 100, missingBarCount: 0, cvdVerified: true, isResampled: false });
+    const qDelayed = computeDataQualityScore({ dataStatus: 'delayed', barCount: 100, missingBarCount: 0, cvdVerified: true, isResampled: false });
+    const qUnknown = computeDataQualityScore({ dataStatus: 'unknown', barCount: 100, missingBarCount: 0, cvdVerified: true, isResampled: false });
+    const qCached = computeDataQualityScore({ dataStatus: 'cached', barCount: 100, missingBarCount: 0, cvdVerified: true, isResampled: false });
+    const qDisc = computeDataQualityScore({ dataStatus: 'disconnected', barCount: 100, missingBarCount: 0, cvdVerified: true, isResampled: false });
+    const qStale = computeDataQualityScore({ dataStatus: 'stale', barCount: 100, missingBarCount: 0, cvdVerified: true, isResampled: false });
+    assert.ok(qLive > qDelayed && qDelayed > qUnknown && qUnknown > qCached && qCached > qDisc && qDisc > qStale);
   });
 });

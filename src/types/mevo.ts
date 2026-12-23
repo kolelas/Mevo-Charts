@@ -505,6 +505,8 @@ export interface ChartAppearancePrefs {
   bullColor: string;
   bearColor: string;
   bgColor: string;
+  /** True when bgColor was explicitly selected by the user; false/undefined uses active theme gradient unless legacy non-default color. */
+  bgColorIsCustom?: boolean;
   showGrid: boolean;
   priceDecimalsMode: 'auto' | 'fixed2' | 'fixed4' | 'fixed6';
   showTimeAxis: boolean;

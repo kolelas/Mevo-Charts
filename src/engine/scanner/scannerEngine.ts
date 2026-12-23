@@ -639,7 +639,8 @@ export class MarketScannerEngine {
 
           const ticker = isLive ? adapter.getTicker24h(meta.marketType, meta.symbol) : null;
           const tickersUpdatedAtMs = isLive ? adapter.getTickersUpdatedAt(meta.marketType) : null;
-          const wsConnected = isLive
+          const feedDisconnected = adapter.mode === 'disconnected';
+          const wsConnected = isLive && !feedDisconnected
             ? Boolean(adapter.getMeta(meta.symbol, scan.timeframe, meta.marketType)?.wsConnected)
             : false;
           const trades = isLive ? adapter.getTrades(meta.symbol, meta.marketType) : [];
@@ -664,6 +665,7 @@ export class MarketScannerEngine {
             meta.marketType,
             meta.status,
             isLive ? 1 : 0,
+            feedDisconnected ? 1 : 0,
             wsConnected ? 1 : 0,
             tickersUpdatedAtMs ?? -1,
             scan.timeframe,
@@ -722,6 +724,7 @@ export class MarketScannerEngine {
               provenance,
               tickersUpdatedAtMs,
               wsConnected,
+              feedDisconnected,
             });
             const newQualityScore = computeDataQualityScore({
               dataStatus: newDataStatus,
@@ -790,6 +793,7 @@ export class MarketScannerEngine {
             provenance,
             tickersUpdatedAtMs,
             wsConnected,
+            feedDisconnected,
           });
 
           const regimeAssessment = classifyMarketRegime(metrics, nowMs);

@@ -23,6 +23,9 @@ export type DataStatusKind =
   | 'delayed'
   | 'historical'
   | 'cached'
+  | 'stale'
+  | 'disconnected'
+  | 'unknown'
   | 'resampled'
   | 'synthetic'
   | 'unavailable';
