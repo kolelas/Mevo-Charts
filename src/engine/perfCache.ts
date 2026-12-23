@@ -8,9 +8,11 @@ export function computeBarsSignature(bars: Bar[]): string {
   const len = bars.length;
   if (len === 0) return '0';
   const first = bars[0];
+  const mid = bars[len >> 1];
   const last = bars[len - 1];
   const prev = len > 1 ? bars[len - 2] : last;
-  return `${len}:${first.t}:${prev.t}:${prev.c}:${last.t}:${last.o}:${last.h}:${last.l}:${last.c}:${last.v}`;
+  const closedFlag = last.isClosed === false ? 0 : 1;
+  return `${len}:${first.t}:${mid.t}:${mid.c}:${prev.t}:${prev.c}:${prev.v}:${last.t}:${last.o}:${last.h}:${last.l}:${last.c}:${last.v}:${last.delta}:${closedFlag}`;
 }
 
 export class IndicatorCache {

@@ -632,6 +632,14 @@ const ChartCell: React.FC<ChartCellProps> = React.memo(({
     return () => ro.disconnect();
   }, []);
 
+  // Re-render canvas layers immediately when UI theme (modern <-> legacy) toggles
+  useEffect(() => {
+    if (typeof document === 'undefined' || typeof MutationObserver === 'undefined') return;
+    const mo = new MutationObserver(() => invalidateAll());
+    mo.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+    return () => mo.disconnect();
+  }, []);
+
   // Shared Crosshair Subscription from transient interaction store
   useEffect(() => {
     if (!sync.crosshair) return;

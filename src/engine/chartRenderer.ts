@@ -817,6 +817,16 @@ export function prepareChartGeometryAndData(
   };
 }
 
+function isLegacyUiTheme(): boolean {
+  return typeof document !== 'undefined' && document.documentElement?.getAttribute('data-theme') === 'legacy';
+}
+
+function isDefaultThemeBg(customBg?: string): boolean {
+  if (!customBg) return true;
+  const upper = customBg.trim().toUpperCase();
+  return upper === '#090E1B' || upper === '#0B0C14';
+}
+
 /**
  * Layer 0: Static background, watermark, grid, static price/time axes, sessions.
  */
@@ -862,20 +872,34 @@ export function renderLayer0Background(
 
   ctx.clearRect(0, 0, w, h);
 
-  if (customBg && customBg !== '#090E1B') {
-    ctx.fillStyle = customBg;
+  const isLegacyTheme = isLegacyUiTheme();
+  if (!isDefaultThemeBg(customBg)) {
+    ctx.fillStyle = customBg!;
     ctx.fillRect(0, 0, w, h);
   } else {
     const bgGrad = ctx.createLinearGradient(0, 0, 0, h);
-    bgGrad.addColorStop(0, '#0E1628');
-    bgGrad.addColorStop(0.45, '#090E1B');
-    bgGrad.addColorStop(1, '#050810');
+    if (isLegacyTheme) {
+      bgGrad.addColorStop(0, '#0E1628');
+      bgGrad.addColorStop(0.45, '#090E1B');
+      bgGrad.addColorStop(1, '#050810');
+    } else {
+      // Approved Modern obsidian/deep charcoal canvas gradient matching src/index.css
+      bgGrad.addColorStop(0, '#0E0F1B');
+      bgGrad.addColorStop(0.45, '#0B0C14');
+      bgGrad.addColorStop(1, '#07080E');
+    }
     ctx.fillStyle = bgGrad;
     ctx.fillRect(0, 0, w, h);
 
     const sheen = ctx.createLinearGradient(0, 0, 0, Math.min(120, h * 0.35));
-    sheen.addColorStop(0, 'rgba(147, 197, 253, 0.08)');
-    sheen.addColorStop(1, 'rgba(147, 197, 253, 0)');
+    if (isLegacyTheme) {
+      sheen.addColorStop(0, 'rgba(147, 197, 253, 0.08)');
+      sheen.addColorStop(1, 'rgba(147, 197, 253, 0)');
+    } else {
+      // Restrained violet top sheen aligned with --accent-purple
+      sheen.addColorStop(0, 'rgba(129, 140, 248, 0.075)');
+      sheen.addColorStop(1, 'rgba(129, 140, 248, 0)');
+    }
     ctx.fillStyle = sheen;
     ctx.fillRect(0, 0, w, Math.min(120, h * 0.35));
   }
@@ -894,7 +918,7 @@ export function renderLayer0Background(
   // Background Watermark
   if (showWatermark) {
     ctx.save();
-    ctx.fillStyle = 'rgba(148, 180, 230, 0.055)';
+    ctx.fillStyle = isLegacyTheme ? 'rgba(148, 180, 230, 0.055)' : 'rgba(165, 172, 200, 0.055)';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     const wmText = app.watermarkText?.trim() || `${chart.symbol} · ${chart.tf.toUpperCase()}`;
@@ -1076,6 +1100,7 @@ export function renderLayer1Data(
   const {
     w,
     h,
+    customBg,
     rawBarsEmpty,
     slice,
     pMin,
@@ -1269,7 +1294,11 @@ export function renderLayer1Data(
       const top = Math.min(yToPx(b.o), yToPx(b.c));
       const bodyH = Math.max(1.5, Math.abs(yToPx(b.o) - yToPx(b.c)));
       if (isUp) {
-        ctx.fillStyle = '#090E1B';
+        ctx.fillStyle = !isDefaultThemeBg(customBg)
+          ? customBg!
+          : isLegacyUiTheme()
+            ? '#090E1B'
+            : '#0B0C14';
         ctx.fillRect(x - bw / 2, top, bw, bodyH);
         ctx.strokeRect(x - bw / 2, top, bw, bodyH);
       } else {

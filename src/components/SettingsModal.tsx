@@ -328,7 +328,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <div style={rowStyle}>
                   <div style={labelStyle}>
                     <span>Chart Background</span>
-                    <span style={subStyle}>Default: #090E1B (institutional navy gradient)</span>
+                    <span style={subStyle}>Default: Theme gradient (#0B0C14 Modern / #090E1B Legacy)</span>
                   </div>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                     <input

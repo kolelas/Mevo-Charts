@@ -193,4 +193,73 @@ plot(iff(p == na, mt, -1), title = "Safe")
     const protoCompile = compileMevoScript('//@version=1\nindicator("T", overlay = true)\np = math.__proto__\nplot(p)');
     assert.equal(protoCompile.isValid, false);
   });
+
+  it('computeBarsSignature invalidates on mid-bar repair, prev volume, delta, and isClosed transitions', async () => {
+    const { computeBarsSignature } = await import('../src/engine/perfCache');
+    const base = makeBars(10);
+    const sigBase = computeBarsSignature(base);
+
+    const midMut = base.map((b, i) => (i === 5 ? { ...b, c: b.c + 1 } : b));
+    assert.notEqual(computeBarsSignature(midMut), sigBase);
+
+    const prevVolMut = base.map((b, i) => (i === 8 ? { ...b, v: b.v + 50 } : b));
+    assert.notEqual(computeBarsSignature(prevVolMut), sigBase);
+
+    const deltaMut = base.map((b, i) => (i === 9 ? { ...b, delta: 42 } : b));
+    assert.notEqual(computeBarsSignature(deltaMut), sigBase);
+
+    const openMut = base.map((b, i) => (i === 9 ? { ...b, isClosed: false } : b));
+    assert.notEqual(computeBarsSignature(openMut), sigBase);
+  });
+
+  it('scanner resolveDataStatus downgrades disconnected feeds with stale tickers from live', async () => {
+    const { resolveDataStatus } = await import('../src/engine/scanner/metrics');
+    const nowMs = 1_700_000_000_000;
+    const bars = makeBars(5, nowMs - 4 * 86_400_000, 86_400_000);
+    const meta: SymbolMetadata = {
+      symbol: 'BTCUSDT',
+      pair: 'BTCUSDT',
+      name: 'Bitcoin / Tether',
+      marketType: 'spot',
+      baseAsset: 'BTC',
+      quoteAsset: 'USDT',
+      contractType: 'SPOT',
+      status: 'TRADING',
+      pricePrecision: 2,
+      quantityPrecision: 4,
+      exchange: 'Binance',
+    };
+    const baseInput = {
+      meta,
+      timeframe: '1d' as const,
+      higherTimeframe: null,
+      bars,
+      htfBars: [],
+      ticker: null,
+      trades: [],
+      orderBook: null,
+      benchmarkBars: [],
+      lookbackBars: 5,
+      nowMs,
+      isLiveFeed: true,
+    };
+
+    // Disconnected + ticker older than 10m -> cached
+    assert.equal(
+      resolveDataStatus({ ...baseInput, wsConnected: false, tickersUpdatedAtMs: nowMs - 900_000 }),
+      'cached'
+    );
+    // Disconnected + ticker older than 2m but <= 10m -> delayed
+    assert.equal(
+      resolveDataStatus({ ...baseInput, wsConnected: false, tickersUpdatedAtMs: nowMs - 240_000 }),
+      'delayed'
+    );
+    // Connected -> stays live
+    assert.equal(
+      resolveDataStatus({ ...baseInput, wsConnected: true, tickersUpdatedAtMs: nowMs - 900_000 }),
+      'live'
+    );
+    // No ticker timestamp provided -> stays live for recent bar open
+    assert.equal(resolveDataStatus(baseInput), 'live');
+  });
 });

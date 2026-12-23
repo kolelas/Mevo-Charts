@@ -243,7 +243,15 @@ export function resolveDataStatus(input: ComputeMetricsInput): DataStatusKind {
     const step = TF_MS[timeframe] || 60_000;
     const last = bars[bars.length - 1];
     const ageMs = nowMs - last.t;
-    if (ageMs <= step * 2.5) return 'live';
+    if (ageMs <= step * 2.5) {
+      // Downgrade from 'live' when WebSocket is explicitly disconnected AND ticker timestamp proves staleness
+      if (wsConnected === false && tickersUpdatedAtMs != null && Number.isFinite(tickersUpdatedAtMs)) {
+        const tickerAgeMs = Math.max(0, nowMs - tickersUpdatedAtMs);
+        if (tickerAgeMs > 600_000) return 'cached';
+        if (tickerAgeMs > 120_000) return 'delayed';
+      }
+      return 'live';
+    }
     if (ageMs <= step * 8) return 'delayed';
     return 'cached';
   }
