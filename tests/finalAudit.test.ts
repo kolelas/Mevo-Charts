@@ -176,7 +176,7 @@ describe('Final engineering audit regression tests', () => {
       prevBars = state.bars;
     }
 
-    // Reorder two identical bars -> MUST invalidate cache
+    // Reorder two distinct chronological bars -> MUST invalidate cache
     const reordered = [...prevBars];
     [reordered[8], reordered[9]] = [reordered[9], reordered[8]];
     state.bars = reordered;
@@ -455,6 +455,21 @@ describe('Final engineering audit regression tests', () => {
       const recomputed = cache.getOrCompute('chart_a', 'ema:20', nextSig, () => [42]);
       assert.equal(recomputed.hit, false, `Cache must miss when "${label}" changes`);
     }
+
+    // Transposition tests:
+    // 1. Swapping two genuinely different chronological bars changes sequence and MUST invalidate signature
+    const swappedDifferent = [...baseBars];
+    [swappedDifferent[5], swappedDifferent[6]] = [swappedDifferent[6], swappedDifferent[5]];
+    const sigSwappedDiff = computeBarsSignature(swappedDifferent);
+    assert.notEqual(sigSwappedDiff, sig1, 'Transposing two genuinely different bars must change signature');
+
+    // 2. Swapping two genuinely identical bars produces an identical sequence and MUST NOT change signature
+    const identicalBar = { ...baseBars[0] };
+    const identicalPairBase = [{ ...identicalBar }, { ...identicalBar }];
+    const identicalPairSwapped = [identicalPairBase[1], identicalPairBase[0]];
+    const sigPairBase = computeBarsSignature(identicalPairBase);
+    const sigPairSwapped = computeBarsSignature(identicalPairSwapped);
+    assert.equal(sigPairSwapped, sigPairBase, 'Transposing two genuinely identical bars preserves sequence and must produce identical signature');
 
     // Multi-chart isolation: clearing chart_a must preserve chart_b
     const multiCache = new IndicatorCache(6);
