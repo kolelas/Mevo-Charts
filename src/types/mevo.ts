@@ -99,9 +99,12 @@ export type DrawingTool =
   | 'fib_time'
   | 'fib_time_trend'
   | 'fib_circles'
+  | 'fib_spiral'
+  | 'fib_wedge'
   | 'pitchfork'
   | 'schiff_pitchfork'
   | 'mod_schiff_pitchfork'
+  | 'pitchfan'
   | 'gann_fan'
   | 'gann_box'
   // Pattern Tools
@@ -109,14 +112,28 @@ export type DrawingTool =
   | 'cypher_pattern'
   | 'head_shoulders'
   | 'abcd_pattern'
+  | 'three_drives_pattern'
   | 'elliott_impulse'
   | 'elliott_correction'
   | 'elliott_triangle'
+  | 'elliott_double_combo'
+  | 'elliott_triple_combo'
+  | 'cyclic_lines'
   // Forecasting & Measurement Tools
   | 'long_pos'
   | 'short_pos'
   | 'position_forecast'
-  | 'anchored_vwap';
+  | 'bar_pattern'
+  | 'ghost_feed'
+  | 'sector'
+  | 'anchored_vwap'
+  | 'fixed_range_vp'
+  | 'anchored_vp'
+  // Rich Annotation Tools
+  | 'table'
+  | 'signpost'
+  | 'flag_mark'
+  | 'image';
 
 export type DrawingLineStyle = 'solid' | 'dashed' | 'dotted';
 export type DrawingTextAlign = 'left' | 'center' | 'right';
@@ -498,8 +515,38 @@ export interface DrawingObject {
   visibility?: DrawingVisibilityRules;
   /** True if any anchor was placed in extrapolated future space */
   usesInterpolatedTime?: boolean;
+  /** Cloned relative OHLC snapshot for `bar_pattern` (never mutates market bars) */
+  patternBars?: PatternBarOffset[];
+  /** Synthetic projected candle offsets for `ghost_feed` (strictly isolated from market bars) */
+  ghostBars?: PatternBarOffset[];
+  ghostConfig?: { count: number; volatility: number; seed: number };
+  /** Drawing-anchored volume profile options (`fixed_range_vp` / `anchored_vp`) */
+  vpRows?: number;
+  vpValueAreaPct?: number;
+  /** Editable chart-anchored table state (`table`) */
+  tableData?: DrawingTableData;
+  /** Local uploaded data URL for `image` drawings (strictly validated image MIME, quota-capped) */
+  imageDataUrl?: string;
+  imageOpacity?: number;
+  /** Reverse spiral winding direction for `fib_spiral` */
+  spiralReverse?: boolean;
   /** Explicit provenance tag */
   createdAt?: number;
+}
+
+export interface PatternBarOffset {
+  relIdx: number;
+  dO: number;
+  dH: number;
+  dL: number;
+  dC: number;
+}
+
+export interface DrawingTableData {
+  rows: string[][];
+  hasHeader?: boolean;
+  widthPx?: number;
+  rowHeightPx?: number;
 }
 
 export interface ChartGeometry {

@@ -30,6 +30,11 @@ import {
   DEFAULT_FIB_RETRACEMENT_LEVELS,
   TOOL_META_MAP,
 } from '../engine/drawings/catalog';
+import {
+  defaultTableData,
+  extractBarPatternSnapshot,
+  generateGhostFeedBars,
+} from '../engine/drawings/compute';
 import { resolveToolDefaults } from '../engine/drawings/defaultsStore';
 import {
   hitTestHandle,
@@ -769,6 +774,15 @@ const ChartCell: React.FC<ChartCellProps> = React.memo(({
       base.lineWidth = 14;
       base.fillOpacity = 0.28;
     }
+    if (t === 'table') base.tableData = defaultTableData(3, 3);
+    if (t === 'fixed_range_vp' || t === 'anchored_vp') {
+      base.vpRows = 24;
+      base.vpValueAreaPct = 0.7;
+    }
+    if (t === 'ghost_feed') {
+      base.ghostConfig = { count: 16, volatility: 0.012, seed: Math.floor(Date.now() % 100000) || 1337 };
+    }
+    if (t === 'image') base.imageOpacity = 0.85;
     return base;
   };
 
@@ -948,7 +962,18 @@ const ChartCell: React.FC<ChartCellProps> = React.memo(({
         t2: snap.ts,
         usesInterpolatedTime: snap.interpolated,
         ...defaults,
-        ...(meta.hasText ? { text: tool === 'price_label' ? '' : `Note @ ${fmtPx(snap.price, chart.symbol)}` } : {}),
+        ...(meta.hasText
+          ? {
+              text:
+                tool === 'price_label'
+                  ? ''
+                  : tool === 'signpost'
+                    ? 'Milestone'
+                    : tool === 'flag_mark'
+                      ? 'Flag'
+                      : `Note @ ${fmtPx(snap.price, chart.symbol)}`,
+            }
+          : {}),
       };
       onAddDrawing(idx, obj, !stayInDrawMode);
       return;
@@ -994,10 +1019,14 @@ const ChartCell: React.FC<ChartCellProps> = React.memo(({
       return;
     }
 
-    // Multi-point fixed-anchor tools (3–7 pts: channels, pitchforks, rotated_rect, triangle, fib_proj, fib_channel, fib_time_trend, flat_top_bottom, harmonic & Elliott patterns)
+    // Multi-point fixed-anchor tools (3–7 pts: channels, pitchforks, pitchfan, fib_wedge, rotated_rect, triangle, fib_proj, fib_channel, fib_time_trend, flat_top_bottom, sector, bar_pattern, harmonic & Elliott patterns)
     if (meta && meta.anchors >= 3 && !meta.multiVertex) {
       const pt: DrawingAnchor = { i: snap.barIdx, p: snap.price, t: snap.ts, interpolated: snap.interpolated };
       const clicks = [...multiStepClicksRef.current, pt];
+      const patternBars =
+        tool === 'bar_pattern' && clicks.length >= 2
+          ? extractBarPatternSnapshot(bars, clicks[0].i, clicks[1].i)
+          : undefined;
       if (clicks.length < meta.anchors) {
         multiStepClicksRef.current = clicks;
         tempDrawRef.current = {
@@ -1010,6 +1039,7 @@ const ChartCell: React.FC<ChartCellProps> = React.memo(({
           t1: clicks[0].t,
           t2: clicks[1]?.t ?? clicks[0].t,
           points: clicks.slice(2),
+          ...(patternBars ? { patternBars } : {}),
           usesInterpolatedTime: clicks.some((a) => a.interpolated),
           ...defaults,
         };
@@ -1025,6 +1055,7 @@ const ChartCell: React.FC<ChartCellProps> = React.memo(({
           t1: clicks[0].t,
           t2: clicks[1].t,
           points: clicks.slice(2),
+          ...(patternBars ? { patternBars } : {}),
           usesInterpolatedTime: clicks.some((a) => a.interpolated),
           ...defaults,
         };
@@ -1036,8 +1067,9 @@ const ChartCell: React.FC<ChartCellProps> = React.memo(({
     }
 
     // Standard 2-point drag tools
+    const tdId = Date.now();
     tempDrawRef.current = {
-      id: Date.now(),
+      id: tdId,
       tool,
       i1: snap.barIdx,
       p1: snap.price,
@@ -1047,6 +1079,17 @@ const ChartCell: React.FC<ChartCellProps> = React.memo(({
       t2: snap.ts,
       usesInterpolatedTime: snap.interpolated,
       ...defaults,
+      ...(tool === 'ghost_feed'
+        ? {
+            ghostBars: generateGhostFeedBars(
+              snap.price,
+              snap.price,
+              defaults.ghostConfig?.count ?? 16,
+              defaults.ghostConfig?.volatility ?? 0.012,
+              defaults.ghostConfig?.seed ?? 1337
+            ),
+          }
+        : {}),
       ...(tool === 'long_pos'
         ? { stopPrice: snap.price * 0.99, targetPrice: snap.price * 1.02 }
         : tool === 'short_pos'
@@ -1171,12 +1214,22 @@ const ChartCell: React.FC<ChartCellProps> = React.memo(({
               i === ptIdx ? { i: snap.barIdx, p: snap.price, t: snap.ts, interpolated: snap.interpolated } : pt
             );
           }
-          if (orig.tool === 'polyline' || orig.tool === 'polygon') {
+          if (orig.tool === 'polyline' || orig.tool === 'polygon' || orig.tool === 'path') {
             if (orig.points && dr.handleIndex >= 0 && dr.handleIndex < orig.points.length) {
               next.points = orig.points.map((pt, i) =>
                 i === dr.handleIndex ? { i: snap.barIdx, p: snap.price, t: snap.ts, interpolated: snap.interpolated } : pt
               );
             }
+          }
+          if (orig.tool === 'bar_pattern' && (dr.handleIndex === 0 || dr.handleIndex === 1)) {
+            next.patternBars = extractBarPatternSnapshot(bars, next.i1, next.i2);
+          }
+          if (orig.tool === 'ghost_feed') {
+            const count = Math.max(6, Math.min(60, Math.abs(next.i2 - next.i1) || orig.ghostConfig?.count || 16));
+            const vol = orig.ghostConfig?.volatility ?? 0.012;
+            const seed = orig.ghostConfig?.seed ?? 1337;
+            next.ghostConfig = { count, volatility: vol, seed };
+            next.ghostBars = generateGhostFeedBars(next.p1, next.p2, count, vol, seed);
           }
           onUpdateDrawingLive(idx, dr.drawingId, next);
           if (snap.snapped) {
@@ -1263,12 +1316,30 @@ const ChartCell: React.FC<ChartCellProps> = React.memo(({
           ],
         };
       } else {
+        const ghostCount =
+          td.tool === 'ghost_feed' ? Math.max(6, Math.min(60, Math.abs(snap.barIdx - td.i1) || td.ghostConfig?.count || 16)) : 0;
         tempDrawRef.current = {
           ...td,
           i2: snap.barIdx,
           p2: snap.price,
           t2: snap.ts,
           usesInterpolatedTime: td.usesInterpolatedTime || snap.interpolated,
+          ...(td.tool === 'ghost_feed'
+            ? {
+                ghostConfig: {
+                  count: ghostCount,
+                  volatility: td.ghostConfig?.volatility ?? 0.012,
+                  seed: td.ghostConfig?.seed ?? 1337,
+                },
+                ghostBars: generateGhostFeedBars(
+                  td.p1,
+                  snap.price,
+                  ghostCount,
+                  td.ghostConfig?.volatility ?? 0.012,
+                  td.ghostConfig?.seed ?? 1337
+                ),
+              }
+            : {}),
           ...(td.tool === 'long_pos' || td.tool === 'short_pos' ? { targetPrice: snap.price } : {}),
         };
       }

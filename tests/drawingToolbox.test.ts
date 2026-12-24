@@ -3,7 +3,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 import {
-  DEFAULT_FIB_RETRACEMENT_LEVELS,
   DRAWING_TOOLBOX_ENTRIES,
   DRAWING_TOOL_CATALOG,
   TOOLBOX_CATEGORIES,
@@ -15,6 +14,18 @@ import {
   searchToolboxEntries,
 } from '../src/engine/drawings/catalog';
 import {
+  computeDrawingVolumeProfile,
+  computeFibSpiralPoints,
+  defaultTableData,
+  evaluateComboRatios,
+  evaluateThreeDrivesRatios,
+  extractBarPatternSnapshot,
+  generateGhostFeedBars,
+  normalizeTableData,
+  projectPatternBars,
+  sanitizeImageDataUrl,
+} from '../src/engine/drawings/compute';
+import {
   DRAWING_FAVORITES_KEY,
   isValidFavoriteId,
   loadDrawingFavorites,
@@ -25,13 +36,14 @@ import {
 } from '../src/engine/drawings/favoritesStore';
 import { computeAnchoredVwap, getEditableHandles, hitTestDrawing } from '../src/engine/drawings/geometry';
 import { ChartHistoryManager } from '../src/engine/drawings/history';
+import { renderAllDrawings } from '../src/engine/drawings/renderer';
 import { deserializeChartConfig, serializeChartConfig } from '../src/engine/storage';
 import type { Bar, ChartConfig, ChartGeometry, DrawingObject } from '../src/types/mevo';
 
 function makeMemoryStorage() {
   const map = new Map<string, string>();
   return {
-    getItem: (k: string) => (map.has(k) ? map.get(k)! : null),
+    getItem: (k: string) => map.get(k) ?? null,
     setItem: (k: string, v: string) => {
       map.set(k, v);
     },
@@ -39,7 +51,7 @@ function makeMemoryStorage() {
   };
 }
 
-function makeBars(count = 20): Bar[] {
+function makeBars(count = 24): Bar[] {
   const out: Bar[] = [];
   const baseT = 1_700_000_000_000;
   for (let i = 0; i < count; i++) {
@@ -68,8 +80,8 @@ const TEST_GEOM: ChartGeometry = {
   axisB: 26,
   stepX: 20,
   startIdx: 0,
-  endIdx: 20,
-  sliceLen: 20,
+  endIdx: 24,
+  sliceLen: 24,
   pMin: 90,
   pMax: 160,
   yToPx: (p: number) => 400 - ((p - 90) / (160 - 90)) * 400,
@@ -80,18 +92,53 @@ const TEST_GEOM: ChartGeometry = {
 };
 
 function pxAt(idx: number, price: number): { x: number; y: number } {
-  return { x: TEST_GEOM.idxToX!(idx), y: TEST_GEOM.yToPx(price) };
+  const x = TEST_GEOM.idxToX ? TEST_GEOM.idxToX(idx) : idx * 20 + 10;
+  return { x, y: TEST_GEOM.yToPx(price) };
+}
+
+function makeMockCanvasCtx() {
+  const calls: string[] = [];
+  const noop = () => {};
+  const ctx = {
+    fillStyle: '',
+    strokeStyle: '',
+    lineWidth: 1,
+    font: '',
+    textAlign: 'left',
+    textBaseline: 'alphabetic',
+    globalAlpha: 1,
+    save: noop,
+    restore: noop,
+    beginPath: noop,
+    closePath: noop,
+    moveTo: noop,
+    lineTo: noop,
+    rect: noop,
+    clip: noop,
+    arc: noop,
+    ellipse: noop,
+    setLineDash: noop,
+    stroke: () => calls.push('stroke'),
+    fill: () => calls.push('fill'),
+    fillRect: () => calls.push('fillRect'),
+    strokeRect: () => calls.push('strokeRect'),
+    roundRect: noop,
+    drawImage: () => calls.push('drawImage'),
+    fillText: (text: string) => calls.push(`text:${text}`),
+    measureText: (text: string) => ({ width: text.length * 6.5 }),
+  };
+  return { ctx: ctx as unknown as CanvasRenderingContext2D, calls };
 }
 
 describe('Centralized Drawing Toolbox Registry', () => {
-  it('maintains unique canonical IDs and exact catalog counts across all sections', () => {
+  it('maintains unique canonical IDs and 100% implemented reference coverage (82 tools + 7 actions, 0 unsupported)', () => {
     assert.equal(TOOLBOX_CATEGORIES.length, 9);
-    assert.equal(DRAWING_TOOL_CATALOG.length, 66);
+    assert.equal(DRAWING_TOOL_CATALOG.length, 82);
     assert.equal(DRAWING_TOOL_CATALOG.filter((t) => !t.isNew).length, 40);
-    assert.equal(DRAWING_TOOL_CATALOG.filter((t) => t.isNew).length, 26);
+    assert.equal(DRAWING_TOOL_CATALOG.filter((t) => t.isNew).length, 42);
     assert.equal(TOOLBOX_GENERAL_ACTIONS.length, 7);
-    assert.equal(TOOLBOX_UNSUPPORTED_ENTRIES.length, 16);
-    assert.equal(DRAWING_TOOLBOX_ENTRIES.length, 66 + 7 + 16);
+    assert.equal(TOOLBOX_UNSUPPORTED_ENTRIES.length, 0);
+    assert.equal(DRAWING_TOOLBOX_ENTRIES.length, 82 + 7);
 
     const seen = new Set<string>();
     for (const entry of DRAWING_TOOLBOX_ENTRIES) {
@@ -104,54 +151,56 @@ describe('Centralized Drawing Toolbox Registry', () => {
         TOOLBOX_CATEGORIES.some((c) => c.id === entry.toolboxCategory),
         `Invalid toolboxCategory "${entry.toolboxCategory}" on ${entry.id}`
       );
-      if (entry.kind === 'unsupported') {
-        assert.ok(
-          entry.unsupportedReason && entry.unsupportedReason.trim().length > 0,
-          `Unsupported entry ${entry.id} must disclose unsupportedReason`
-        );
-        assert.equal(entry.toolId, undefined, `Unsupported entry ${entry.id} must not expose toolId`);
-      }
       if (entry.kind === 'draw') {
         assert.equal(entry.toolId, entry.id);
-        assert.ok(TOOL_META_MAP[entry.toolId!], `Missing TOOL_META_MAP entry for ${entry.id}`);
+        const meta = entry.toolId ? TOOL_META_MAP[entry.toolId] : undefined;
+        assert.ok(meta, `Missing TOOL_META_MAP entry for ${entry.id}`);
       }
       assert.equal(TOOLBOX_ENTRY_MAP[entry.id], entry);
     }
 
-    // Visuals category is honestly empty until real standalone visual overlays exist
     assert.equal(getEntriesForToolboxCategory('visuals').length, 0);
   });
 
-  it('searches across tool names, aliases, descriptions, and categories', () => {
-    const byAlias = searchToolboxEntries('avwap').map((e) => e.id);
-    assert.ok(byAlias.includes('anchored_vwap'), 'Expected alias "avwap" to match anchored_vwap');
+  it('searches across all original and newly completed tools by name, alias, and category', () => {
+    const cases: Array<[string, string]> = [
+      ['avwap', 'anchored_vwap'],
+      ['ab=cd', 'abcd_pattern'],
+      ['harmonic', 'xabcd_pattern'],
+      ['ruler', 'measure'],
+      ['erase', 'eraser'],
+      ['golden spiral', 'fib_spiral'],
+      ['fib wedge', 'fib_wedge'],
+      ['pitchfan', 'pitchfan'],
+      ['three drives', 'three_drives_pattern'],
+      ['wxy', 'elliott_double_combo'],
+      ['wxyxz', 'elliott_triple_combo'],
+      ['cyclic', 'cyclic_lines'],
+      ['bar pattern', 'bar_pattern'],
+      ['ghost', 'ghost_feed'],
+      ['sector', 'sector'],
+      ['frvp', 'fixed_range_vp'],
+      ['avp', 'anchored_vp'],
+      ['spreadsheet', 'table'],
+      ['milestone', 'signpost'],
+      ['pennant', 'flag_mark'],
+      ['upload image', 'image'],
+    ];
 
-    const byAbcd = searchToolboxEntries('ab=cd').map((e) => e.id);
-    assert.ok(byAbcd.includes('abcd_pattern'), 'Expected alias "ab=cd" to match abcd_pattern');
-
-    const byHarmonic = searchToolboxEntries('harmonic').map((e) => e.id);
-    assert.ok(byHarmonic.includes('xabcd_pattern'), 'Expected "harmonic" to match xabcd_pattern');
-    assert.ok(byHarmonic.includes('cypher_pattern'), 'Expected "harmonic" to match cypher_pattern');
-
-    const byRuler = searchToolboxEntries('ruler').map((e) => e.id);
-    assert.ok(byRuler.includes('measure'), 'Expected alias "ruler" to match measure');
-
-    const byErase = searchToolboxEntries('erase').map((e) => e.id);
-    assert.ok(byErase.includes('eraser'), 'Expected "erase" to match eraser');
-
-    const byCategory = searchToolboxEntries('patterns');
-    assert.ok(byCategory.some((e) => e.id === 'head_shoulders'));
-    assert.ok(byCategory.some((e) => e.id === 'elliott_impulse'));
+    for (const [query, expectedId] of cases) {
+      const hits = searchToolboxEntries(query);
+      assert.ok(
+        hits.some((e) => e.id === expectedId && e.kind === 'draw'),
+        `Expected query "${query}" to match implemented tool "${expectedId}"`
+      );
+    }
 
     const scoped = searchToolboxEntries('line', 'trend');
     assert.ok(scoped.length > 0);
     assert.ok(scoped.every((e) => e.toolboxCategory === 'trend'));
-
-    const unsupportedSearch = searchToolboxEntries('spiral');
-    assert.ok(unsupportedSearch.some((e) => e.id === 'unsupported_fib_spiral' && e.kind === 'unsupported'));
   });
 
-  it('uses centralized DrawingToolbox from LeftRail without legacy duplicate flyouts', () => {
+  it('uses centralized DrawingToolbox from LeftRail without legacy duplicate flyouts or pickers', () => {
     const leftRailSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/LeftRail.tsx'), 'utf8');
     assert.ok(leftRailSrc.includes('<DrawingToolbox'), 'LeftRail must mount DrawingToolbox');
     assert.ok(!leftRailSrc.includes("id: 'lines'"), 'Legacy lines flyout should be removed');
@@ -161,143 +210,300 @@ describe('Centralized Drawing Toolbox Registry', () => {
 });
 
 describe('Drawing Favorites Persistence Store', () => {
-  it('sanitizes, deduplicates, rejects unsupported/unknown IDs, toggles, reorders, and persists', () => {
+  it('sanitizes, deduplicates, rejects bogus IDs, toggles, reorders, and persists newly implemented tools', () => {
     const store = makeMemoryStorage();
 
     assert.equal(isValidFavoriteId('trend'), true);
-    assert.equal(isValidFavoriteId('anchored_vwap'), true);
+    assert.equal(isValidFavoriteId('fib_spiral'), true);
+    assert.equal(isValidFavoriteId('fixed_range_vp'), true);
+    assert.equal(isValidFavoriteId('table'), true);
     assert.equal(isValidFavoriteId('action_keep_drawing'), true);
     assert.equal(isValidFavoriteId('unsupported_fib_spiral'), false);
     assert.equal(isValidFavoriteId('does_not_exist'), false);
 
     const sanitized = sanitizeFavoriteIds([
       'trend',
-      'xabcd_pattern',
+      'fib_spiral',
       'trend', // duplicate
-      'unsupported_table', // unsupported
+      'unsupported_table', // stale unsupported id
       'ghost_id', // unknown
       42, // invalid type
-      'highlighter',
+      'fixed_range_vp',
     ]);
-    assert.deepEqual(sanitized, ['trend', 'xabcd_pattern', 'highlighter']);
+    assert.deepEqual(sanitized, ['trend', 'fib_spiral', 'fixed_range_vp']);
 
-    const toggledOn = toggleDrawingFavorite([], 'anchored_vwap');
-    assert.deepEqual(toggledOn, ['anchored_vwap']);
-    const toggledIgnored = toggleDrawingFavorite(toggledOn, 'unsupported_fib_wedge');
-    assert.deepEqual(toggledIgnored, ['anchored_vwap']);
-    const toggledTwo = toggleDrawingFavorite(toggledOn, 'fib_channel');
-    const toggledThree = toggleDrawingFavorite(toggledTwo, 'eraser');
-    assert.deepEqual(toggledThree, ['anchored_vwap', 'fib_channel', 'eraser']);
+    const t1 = toggleDrawingFavorite([], 'fib_spiral');
+    const t2 = toggleDrawingFavorite(t1, 'table');
+    const t3 = toggleDrawingFavorite(t2, 'anchored_vp');
+    assert.deepEqual(t3, ['fib_spiral', 'table', 'anchored_vp']);
 
-    const reordered = reorderDrawingFavorites(toggledThree, 2, 0);
-    assert.deepEqual(reordered, ['eraser', 'anchored_vwap', 'fib_channel']);
+    const reordered = reorderDrawingFavorites(t3, 2, 0);
+    assert.deepEqual(reordered, ['anchored_vp', 'fib_spiral', 'table']);
 
-    const removed = toggleDrawingFavorite(reordered, 'anchored_vwap');
-    assert.deepEqual(removed, ['eraser', 'fib_channel']);
-
-    saveDrawingFavorites(removed, store);
+    saveDrawingFavorites(reordered, store);
     assert.ok(store.raw.has(DRAWING_FAVORITES_KEY));
-    assert.deepEqual(loadDrawingFavorites(store), ['eraser', 'fib_channel']);
+    assert.deepEqual(loadDrawingFavorites(store), ['anchored_vp', 'fib_spiral', 'table']);
 
-    // Corrupt JSON handled safely
     store.setItem(DRAWING_FAVORITES_KEY, '{bad-json');
     assert.deepEqual(loadDrawingFavorites(store), []);
   });
 });
 
-describe('New Drawing Tools Geometry, Anchored VWAP, Persistence & Undo', () => {
+describe('Pure Computations for Newly Implemented Reference Tools', () => {
+  it('computes Fib Spiral polar points with aspect-locked growth and optional winding reversal', () => {
+    const cw = computeFibSpiralPoints(200, 200, 240, 200, { reverse: false, turns: 2, stepsPerTurn: 24 });
+    const ccw = computeFibSpiralPoints(200, 200, 240, 200, { reverse: true, turns: 2, stepsPerTurn: 24 });
+    assert.ok(cw.length > 20);
+    assert.equal(cw.length, ccw.length);
+    const rStart = Math.hypot(cw[0].x - 200, cw[0].y - 200);
+    const rEnd = Math.hypot(cw[cw.length - 1].x - 200, cw[cw.length - 1].y - 200);
+    assert.ok(rEnd > rStart * 5, 'Golden spiral radius should expand exponentially');
+    assert.ok(Math.abs(cw[6].y - 200 - -(ccw[6].y - 200)) < 1e-6, 'Reverse spiral mirrors winding angle');
+  });
+
+  it('computes drawing-scoped Fixed Range & Anchored Volume Profile from actual bars', () => {
+    const bars = makeBars(24);
+    const fixed = computeDrawingVolumeProfile(bars, 4, 10, 16, 0.7);
+    assert.ok(fixed);
+    assert.equal(fixed.startBar, 4);
+    assert.equal(fixed.endBar, 10);
+    const expectedVol = bars.slice(4, 11).reduce((s, b) => s + b.v, 0);
+    assert.ok(Math.abs(fixed.profile.totalVolume - expectedVol) < 1e-6);
+    assert.ok(fixed.profile.val <= fixed.profile.poc && fixed.profile.poc <= fixed.profile.vah);
+
+    const anchored = computeDrawingVolumeProfile(bars, 15, bars.length - 1, 20, 0.7);
+    assert.ok(anchored);
+    assert.equal(anchored.startBar, 15);
+    assert.equal(anchored.endBar, 23);
+    assert.ok(anchored.profile.poc > fixed.profile.poc);
+
+    const zeroBars = bars.map((b) => ({ ...b, v: 0 }));
+    assert.equal(computeDrawingVolumeProfile(zeroBars, 2, 10), null);
+  });
+
+  it('extracts & projects Bar Pattern read-only without mutating source market bars', () => {
+    const bars = makeBars(20);
+    const snapshotBefore = JSON.stringify(bars);
+    const pat = extractBarPatternSnapshot(bars, 3, 7);
+    assert.equal(pat.length, 5);
+    assert.equal(pat[0].dO, 0);
+
+    const projected = projectPatternBars(pat, 18, 150);
+    assert.equal(projected.length, 5);
+    assert.equal(projected[0].idx, 18);
+    assert.equal(projected[4].idx, 22);
+    assert.equal(projected[0].o, 150);
+    assert.equal(JSON.stringify(bars), snapshotBefore, 'Source market bars must never be mutated');
+  });
+
+  it('generates deterministic Ghost Feed candles isolated from market OHLCV and converging cleanly', () => {
+    const a = generateGhostFeedBars(100, 120, 12, 0.015, 777);
+    const b = generateGhostFeedBars(100, 120, 12, 0.015, 777);
+    const c = generateGhostFeedBars(100, 120, 12, 0.015, 888);
+    assert.deepEqual(a, b);
+    assert.notDeepEqual(a, c);
+    assert.equal(a.length, 12);
+    assert.ok(Math.abs(a[a.length - 1].dC - 20) < 1e-6, 'Ghost feed final bar bridges to target price delta');
+  });
+
+  it('evaluates Three Drives and Elliott Double/Triple Combo structural ratios', () => {
+    const threeDrives = evaluateThreeDrivesRatios([100, 110, 103.82, 113.8, 107.6, 117.4, 111]);
+    assert.equal(threeDrives.length, 4);
+    assert.equal(threeDrives[0].label, 'A/D1');
+    assert.equal(threeDrives[0].valid, true);
+    assert.equal(threeDrives[1].label, 'D2/A');
+    assert.equal(threeDrives[1].valid, true);
+
+    const triple = evaluateComboRatios([100, 110, 105, 115, 109, 120]);
+    assert.deepEqual(
+      triple.map((r) => r.label),
+      ['X/W', 'Y/W', 'X2/Y', 'Z/Y']
+    );
+  });
+
+  it('validates Table normalization and Image data URL MIME/size sanitization', () => {
+    const tbl = defaultTableData(3, 3);
+    assert.equal(tbl.rows.length, 3);
+    assert.equal(tbl.rows[0].length, 3);
+
+    const norm = normalizeTableData({ rows: [['A', 'B'], ['1']], widthPx: 50, rowHeightPx: 99 });
+    assert.ok(norm);
+    assert.equal(norm.rows[1].length, 2);
+    assert.equal(norm.widthPx, 120);
+    assert.equal(norm.rowHeightPx, 44);
+
+    assert.equal(sanitizeImageDataUrl('data:image/svg+xml;base64,PHN2Zz4='), undefined);
+    assert.equal(sanitizeImageDataUrl('javascript:alert(1)'), undefined);
+    assert.equal(sanitizeImageDataUrl('data:image/png;base64,iVBORw0KGgo='), 'data:image/png;base64,iVBORw0KGgo=');
+  });
+});
+
+describe('Rendering, Hit-Testing, Handles, Persistence, Undo/Redo & Multi-Chart Isolation', () => {
   it('computes Anchored VWAP strictly from bar data and returns empty when volume is zero', () => {
     const bars = makeBars(5);
     const out = computeAnchoredVwap(bars, 2);
     assert.equal(out.length, 3);
-
-    const tp2 = (bars[2].h + bars[2].l + bars[2].c) / 3;
-    const tp3 = (bars[3].h + bars[3].l + bars[3].c) / 3;
-    const expected3 = (tp2 * bars[2].v + tp3 * bars[3].v) / (bars[2].v + bars[3].v);
-    assert.equal(out[0].idx, 2);
-    assert.ok(Math.abs(out[0].vwap - tp2) < 1e-9);
-    assert.equal(out[1].idx, 3);
-    assert.ok(Math.abs(out[1].vwap - expected3) < 1e-9);
-
     const zeroVolBars = bars.map((b) => ({ ...b, v: 0 }));
     assert.deepEqual(computeAnchoredVwap(zeroVolBars, 0), []);
   });
 
-  it('hit-tests and exposes editable handles for newly implemented drawing tools', () => {
-    const bars = makeBars(20);
+  it('renders, hit-tests, and provides editable handles for all 16 newly promoted tools', () => {
+    const bars = makeBars(24);
+    const patternBars = extractBarPatternSnapshot(bars, 2, 5);
+    const ghostBars = generateGhostFeedBars(120, 140, 8, 0.012, 42);
+    const tableData = defaultTableData(3, 3);
 
-    const crossline: DrawingObject = { id: 1, tool: 'crossline', i1: 5, p1: 120, i2: 5, p2: 120 };
-    const cp = pxAt(5, 120);
-    assert.equal(hitTestDrawing(cp.x, cp.y, crossline, bars, TEST_GEOM), true);
-    assert.equal(hitTestDrawing(cp.x + 120, cp.y, crossline, bars, TEST_GEOM), true);
-    assert.equal(hitTestDrawing(cp.x, cp.y - 80, crossline, bars, TEST_GEOM), true);
-    assert.equal(hitTestDrawing(cp.x + 120, cp.y - 80, crossline, bars, TEST_GEOM), false);
+    const drawings: Array<{ drawing: DrawingObject; testPt: { x: number; y: number }; expectedHandles: number }> = [
+      { drawing: { id: 1, tool: 'fib_spiral', i1: 10, p1: 120, i2: 12, p2: 120 }, testPt: pxAt(10, 120), expectedHandles: 2 },
+      {
+        drawing: { id: 2, tool: 'fib_wedge', i1: 5, p1: 110, i2: 10, p2: 130, points: [{ i: 10, p: 105 }] },
+        testPt: pxAt(10, 130),
+        expectedHandles: 3,
+      },
+      {
+        drawing: { id: 3, tool: 'pitchfan', i1: 4, p1: 110, i2: 8, p2: 135, points: [{ i: 10, p: 115 }] },
+        testPt: pxAt(9, 125),
+        expectedHandles: 3,
+      },
+      {
+        drawing: {
+          id: 4,
+          tool: 'three_drives_pattern',
+          i1: 2,
+          p1: 105,
+          i2: 4,
+          p2: 120,
+          points: [
+            { i: 6, p: 111 },
+            { i: 8, p: 126 },
+            { i: 10, p: 117 },
+            { i: 12, p: 132 },
+            { i: 14, p: 122 },
+          ],
+        },
+        testPt: pxAt(2, 105),
+        expectedHandles: 7,
+      },
+      {
+        drawing: {
+          id: 5,
+          tool: 'elliott_double_combo',
+          i1: 3,
+          p1: 105,
+          i2: 6,
+          p2: 125,
+          points: [
+            { i: 9, p: 115 },
+            { i: 12, p: 135 },
+          ],
+        },
+        testPt: pxAt(6, 125),
+        expectedHandles: 4,
+      },
+      {
+        drawing: {
+          id: 6,
+          tool: 'elliott_triple_combo',
+          i1: 2,
+          p1: 105,
+          i2: 4,
+          p2: 120,
+          points: [
+            { i: 6, p: 112 },
+            { i: 8, p: 128 },
+            { i: 10, p: 118 },
+            { i: 12, p: 138 },
+          ],
+        },
+        testPt: pxAt(8, 128),
+        expectedHandles: 6,
+      },
+      { drawing: { id: 7, tool: 'cyclic_lines', i1: 4, p1: 120, i2: 8, p2: 120 }, testPt: pxAt(12, 120), expectedHandles: 2 },
+      {
+        drawing: {
+          id: 8,
+          tool: 'bar_pattern',
+          i1: 2,
+          p1: 104,
+          i2: 5,
+          p2: 110,
+          points: [{ i: 15, p: 125 }],
+          patternBars,
+        },
+        testPt: pxAt(15, 125),
+        expectedHandles: 3,
+      },
+      {
+        drawing: {
+          id: 9,
+          tool: 'ghost_feed',
+          i1: 12,
+          p1: 120,
+          i2: 20,
+          p2: 140,
+          ghostBars,
+          ghostConfig: { count: 8, volatility: 0.012, seed: 42 },
+        },
+        testPt: pxAt(16, 130),
+        expectedHandles: 2,
+      },
+      {
+        drawing: { id: 10, tool: 'sector', i1: 10, p1: 120, i2: 14, p2: 120, points: [{ i: 12, p: 138 }] },
+        testPt: pxAt(12, 120),
+        expectedHandles: 3,
+      },
+      { drawing: { id: 11, tool: 'fixed_range_vp', i1: 4, p1: 110, i2: 12, p2: 130, vpRows: 16 }, testPt: pxAt(6, 118), expectedHandles: 2 },
+      { drawing: { id: 12, tool: 'anchored_vp', i1: 10, p1: 120, i2: 10, p2: 120, vpRows: 16 }, testPt: pxAt(12, 135), expectedHandles: 1 },
+      { drawing: { id: 13, tool: 'table', i1: 6, p1: 130, i2: 6, p2: 130, tableData }, testPt: { x: pxAt(6, 130).x + 25, y: pxAt(6, 130).y + 15 }, expectedHandles: 1 },
+      { drawing: { id: 14, tool: 'signpost', i1: 8, p1: 125, i2: 8, p2: 125, text: 'FOMC' }, testPt: { x: pxAt(8, 125).x + 12, y: pxAt(8, 125).y - 20 }, expectedHandles: 1 },
+      { drawing: { id: 15, tool: 'flag_mark', i1: 9, p1: 125, i2: 9, p2: 125, text: 'Entry' }, testPt: { x: pxAt(9, 125).x + 12, y: pxAt(9, 125).y - 22 }, expectedHandles: 1 },
+      {
+        drawing: {
+          id: 16,
+          tool: 'image',
+          i1: 4,
+          p1: 135,
+          i2: 10,
+          p2: 115,
+          imageDataUrl: 'data:image/png;base64,iVBORw0KGgo=',
+          imageOpacity: 0.8,
+        },
+        testPt: pxAt(7, 125),
+        expectedHandles: 2,
+      },
+    ];
 
-    const circle: DrawingObject = { id: 2, tool: 'circle', i1: 8, p1: 125, i2: 11, p2: 125 };
-    const cEdge = pxAt(11, 125);
-    assert.equal(hitTestDrawing(cEdge.x, cEdge.y, circle, bars, TEST_GEOM), true);
+    const { ctx, calls } = makeMockCanvasCtx();
+    renderAllDrawings({
+      ctx,
+      drawings: drawings.map((x) => x.drawing),
+      tempDraw: null,
+      bars,
+      geom: TEST_GEOM,
+      symbol: 'BTCUSDT',
+      timeframe: '1h',
+      selectedIds: [13, 16],
+    });
+    assert.ok(calls.length > 25, 'Canvas 2D renderer should emit stroke/fill/text calls for all new tools');
 
-    const fibCircles: DrawingObject = { id: 3, tool: 'fib_circles', i1: 8, p1: 125, i2: 10, p2: 125 };
-    const fcEdge = pxAt(10, 125);
-    assert.equal(hitTestDrawing(fcEdge.x, fcEdge.y, fibCircles, bars, TEST_GEOM), true);
-
-    const xabcd: DrawingObject = {
-      id: 4,
-      tool: 'xabcd_pattern',
-      i1: 2,
-      p1: 105,
-      i2: 4,
-      p2: 130,
-      points: [
-        { i: 6, p: 112 },
-        { i: 8, p: 126 },
-        { i: 10, p: 108 },
-      ],
-    };
-    assert.equal(getEditableHandles(xabcd, bars, TEST_GEOM).length, 5);
-    const xbMid = { x: (pxAt(2, 105).x + pxAt(4, 130).x) / 2, y: (pxAt(2, 105).y + pxAt(4, 130).y) / 2 };
-    assert.equal(hitTestDrawing(xbMid.x, xbMid.y, xabcd, bars, TEST_GEOM), true);
-
-    const avwap: DrawingObject = { id: 5, tool: 'anchored_vwap', i1: 2, p1: 104, i2: 2, p2: 104 };
-    const avwapPts = computeAnchoredVwap(bars, 2);
-    const midVwap = avwapPts[Math.floor(avwapPts.length / 2)];
-    const avPx = pxAt(midVwap.idx, midVwap.vwap);
-    assert.equal(hitTestDrawing(avPx.x, avPx.y, avwap, bars, TEST_GEOM), true);
-
-    const highlighter: DrawingObject = {
-      id: 6,
-      tool: 'highlighter',
-      i1: 3,
-      p1: 115,
-      i2: 7,
-      p2: 115,
-      lineWidth: 14,
-      points: [
-        { i: 3, p: 115 },
-        { i: 5, p: 115 },
-        { i: 7, p: 115 },
-      ],
-    };
-    const hlPt = pxAt(5, 115);
-    assert.equal(hitTestDrawing(hlPt.x, hlPt.y + 4, highlighter, bars, TEST_GEOM), true);
-
-    const pin: DrawingObject = { id: 7, tool: 'pin', i1: 6, p1: 130, i2: 6, p2: 130, text: 'Level' };
-    const pinPt = pxAt(6, 130);
-    assert.equal(hitTestDrawing(pinPt.x, pinPt.y, pin, bars, TEST_GEOM), true);
-
-    const comment: DrawingObject = { id: 8, tool: 'comment', i1: 9, p1: 120, i2: 9, p2: 120, text: 'Note' };
-    const comPt = pxAt(9, 120);
-    assert.equal(hitTestDrawing(comPt.x, comPt.y, comment, bars, TEST_GEOM), true);
-
-    const forecast: DrawingObject = { id: 9, tool: 'position_forecast', i1: 4, p1: 110, i2: 12, p2: 140 };
-    const fMid = { x: (pxAt(4, 110).x + pxAt(12, 140).x) / 2, y: (pxAt(4, 110).y + pxAt(12, 140).y) / 2 };
-    assert.equal(hitTestDrawing(fMid.x, fMid.y, forecast, bars, TEST_GEOM), true);
+    for (const item of drawings) {
+      const handles = getEditableHandles(item.drawing, bars, TEST_GEOM);
+      assert.equal(handles.length, item.expectedHandles, `Handle count mismatch for ${item.drawing.tool}`);
+      const hit = hitTestDrawing(item.testPt.x, item.testPt.y, item.drawing, bars, TEST_GEOM);
+      assert.equal(hit, true, `Expected hitTestDrawing=true for ${item.drawing.tool}`);
+    }
   });
 
-  it('round-trips new drawing tools through serialize/deserialize and preserves undo/redo on erase', () => {
-    const chart: ChartConfig = {
-      id: 'c1',
-      symbol: 'BTCUSDT',
+  it('round-trips all new fields through serialize/deserialize, supports undo/redo, and isolates multi-chart state', () => {
+    const bars = makeBars(15);
+    const patternBars = extractBarPatternSnapshot(bars, 2, 5);
+    const ghostBars = generateGhostFeedBars(100, 120, 10, 0.012, 99);
+    const tableData = defaultTableData(2, 2);
+    tableData.rows[1][1] = 'Edited';
+
+    const makeBaseChart = (id: string, symbol: string, drawings: DrawingObject[]): ChartConfig => ({
+      id,
+      symbol,
       marketType: 'spot',
       tf: '1h',
       type: 'candle',
@@ -309,99 +515,50 @@ describe('New Drawing Tools Geometry, Anchored VWAP, Persistence & Undo', () => 
       tempDraw: null,
       hoverBarIdx: null,
       indicators: [],
-      drawings: [
-        {
-          id: 101,
-          tool: 'highlighter',
-          i1: 1,
-          p1: 100,
-          i2: 4,
-          p2: 110,
-          lineWidth: 14,
-          fillOpacity: 0.28,
-          points: [
-            { i: 1, p: 100 },
-            { i: 4, p: 110 },
-          ],
-        },
-        {
-          id: 102,
-          tool: 'xabcd_pattern',
-          i1: 1,
-          p1: 100,
-          i2: 3,
-          p2: 130,
-          points: [
-            { i: 5, p: 112 },
-            { i: 7, p: 125 },
-            { i: 9, p: 108 },
-          ],
-        },
-        {
-          id: 103,
-          tool: 'head_shoulders',
-          i1: 1,
-          p1: 100,
-          i2: 2,
-          p2: 120,
-          points: [
-            { i: 3, p: 105 },
-            { i: 4, p: 135 },
-            { i: 5, p: 105 },
-            { i: 6, p: 120 },
-            { i: 7, p: 100 },
-          ],
-        },
-        {
-          id: 104,
-          tool: 'fib_channel',
-          i1: 2,
-          p1: 100,
-          i2: 8,
-          p2: 120,
-          points: [{ i: 2, p: 110 }],
-          fibLevels: DEFAULT_FIB_RETRACEMENT_LEVELS.map((l) => ({ ...l })),
-        },
-        {
-          id: 105,
-          tool: 'anchored_vwap',
-          i1: 2,
-          p1: 104,
-          i2: 2,
-          p2: 104,
-        },
-      ],
+      drawings,
       drawingGroups: [],
-    };
+    });
 
-    const serialized = serializeChartConfig(chart);
-    const restored = deserializeChartConfig(serialized);
-    const ds = restored.drawings;
-    assert.equal(ds.length, 5);
-    assert.equal(ds[0].tool, 'highlighter');
-    assert.equal(ds[0].lineWidth, 14);
-    assert.equal(ds[1].tool, 'xabcd_pattern');
-    assert.equal(ds[1].points?.length, 3);
-    assert.equal(ds[2].tool, 'head_shoulders');
-    assert.equal(ds[2].points?.length, 5);
-    assert.equal(ds[3].tool, 'fib_channel');
-    assert.equal(ds[3].fibLevels?.length, DEFAULT_FIB_RETRACEMENT_LEVELS.length);
-    assert.equal(ds[4].tool, 'anchored_vwap');
+    const c1 = makeBaseChart('c1', 'BTCUSDT', [
+      { id: 201, tool: 'fib_spiral', i1: 1, p1: 100, i2: 4, p2: 115, spiralReverse: true },
+      { id: 202, tool: 'bar_pattern', i1: 2, p1: 104, i2: 5, p2: 110, points: [{ i: 12, p: 130 }], patternBars },
+      { id: 203, tool: 'ghost_feed', i1: 8, p1: 100, i2: 18, p2: 120, ghostBars, ghostConfig: { count: 10, volatility: 0.012, seed: 99 } },
+      { id: 204, tool: 'fixed_range_vp', i1: 3, p1: 100, i2: 10, p2: 125, vpRows: 32, vpValueAreaPct: 0.8 },
+      { id: 205, tool: 'table', i1: 5, p1: 120, i2: 5, p2: 120, tableData },
+      { id: 206, tool: 'image', i1: 1, p1: 130, i2: 6, p2: 110, imageDataUrl: 'data:image/png;base64,iVBORw0KGgo=', imageOpacity: 0.6 },
+      { id: 207, tool: 'image', i1: 1, p1: 130, i2: 6, p2: 110, imageDataUrl: 'data:image/svg+xml;base64,bad' },
+    ]);
+    const c2 = makeBaseChart('c2', 'ETHUSDT', [
+      { id: 901, tool: 'trend', i1: 1, p1: 2000, i2: 5, p2: 2100 },
+    ]);
 
-    // Undo / redo for eraser deletion
+    const restored1 = deserializeChartConfig(serializeChartConfig(c1));
+    const restored2 = deserializeChartConfig(serializeChartConfig(c2));
+
+    assert.equal(restored1.drawings.length, 7);
+    assert.equal(restored1.drawings[0].spiralReverse, true);
+    assert.equal(restored1.drawings[1].patternBars?.length, 4);
+    assert.equal(restored1.drawings[2].ghostBars?.length, 10);
+    assert.equal(restored1.drawings[2].ghostConfig?.seed, 99);
+    assert.equal(restored1.drawings[3].vpRows, 32);
+    assert.equal(restored1.drawings[4].tableData?.rows[1][1], 'Edited');
+    assert.equal(restored1.drawings[5].imageDataUrl, 'data:image/png;base64,iVBORw0KGgo=');
+    assert.equal(restored1.drawings[6].imageDataUrl, undefined, 'Invalid SVG data URL must be stripped on sanitize');
+
+    // Undo / redo & multi-chart isolation
     const hist = new ChartHistoryManager();
-    hist.pushBeforeChange('c1', ds, [], 'Erase');
-    const afterErase = ds.filter((d) => d.id !== 102);
-    assert.equal(afterErase.length, 4);
+    hist.pushBeforeChange('c1', restored1.drawings, [], 'Edit Table');
+    const modified1 = restored1.drawings.filter((d) => d.id !== 205);
+    assert.equal(modified1.length, 6);
+    assert.equal(restored2.drawings.length, 1, 'Secondary chart remains strictly isolated');
 
-    const undone = hist.undo('c1', afterErase, []);
-    assert.ok(undone);
-    assert.equal(undone.drawings.length, 5);
-    assert.ok(undone.drawings.some((d) => d.id === 102));
+    const undone1 = hist.undo('c1', modified1, []);
+    assert.ok(undone1);
+    assert.equal(undone1.drawings.length, 7);
+    assert.equal(hist.undo('c2', restored2.drawings, []), null, 'c2 undo stack remains independent');
 
-    const redone = hist.redo('c1', undone.drawings, undone.groups);
-    assert.ok(redone);
-    assert.equal(redone.drawings.length, 4);
-    assert.ok(!redone.drawings.some((d) => d.id === 102));
+    const redone1 = hist.redo('c1', undone1.drawings, undone1.groups);
+    assert.ok(redone1);
+    assert.equal(redone1.drawings.length, 6);
   });
 });

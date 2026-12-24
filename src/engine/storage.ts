@@ -29,6 +29,7 @@ import type {
   WorkspaceRecord,
   WorkspaceStorePayload,
 } from '../types/mevo';
+import { normalizeTableData, sanitizeImageDataUrl, sanitizePatternBars } from './drawings/compute';
 import { marketTypeToProviderId } from './providers';
 import { isTimeframeSupportedOnMarket, normalizeTimeframe } from './timeframes';
 
@@ -690,6 +691,25 @@ function cloneDrawing(d: DrawingObject): DrawingObject {
   if (isFiniteNum(d.angle)) out.angle = d.angle;
   if (d.visibility && typeof d.visibility === 'object') out.visibility = { ...d.visibility };
   if (typeof d.usesInterpolatedTime === 'boolean') out.usesInterpolatedTime = d.usesInterpolatedTime;
+  const pat = sanitizePatternBars(d.patternBars);
+  if (pat) out.patternBars = pat;
+  const gb = sanitizePatternBars(d.ghostBars);
+  if (gb) out.ghostBars = gb;
+  if (d.ghostConfig && typeof d.ghostConfig === 'object') {
+    out.ghostConfig = {
+      count: clamp(isFiniteNum(d.ghostConfig.count) ? Math.round(d.ghostConfig.count) : 16, 4, 60),
+      volatility: clamp(isFiniteNum(d.ghostConfig.volatility) ? d.ghostConfig.volatility : 0.012, 0.001, 0.15),
+      seed: isFiniteNum(d.ghostConfig.seed) ? Math.round(d.ghostConfig.seed) : 1337,
+    };
+  }
+  if (isFiniteNum(d.vpRows)) out.vpRows = clamp(Math.round(d.vpRows), 8, 64);
+  if (isFiniteNum(d.vpValueAreaPct)) out.vpValueAreaPct = clamp(d.vpValueAreaPct, 0.4, 0.95);
+  const tbl = normalizeTableData(d.tableData);
+  if (tbl) out.tableData = tbl;
+  const img = sanitizeImageDataUrl(d.imageDataUrl);
+  if (img) out.imageDataUrl = img;
+  if (isFiniteNum(d.imageOpacity)) out.imageOpacity = clamp(d.imageOpacity, 0.05, 1);
+  if (typeof d.spiralReverse === 'boolean') out.spiralReverse = d.spiralReverse;
   if (isFiniteNum(d.createdAt)) out.createdAt = d.createdAt;
   return out;
 }

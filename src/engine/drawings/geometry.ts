@@ -13,6 +13,12 @@ import type {
   MagnetMode,
   SnapTarget,
 } from '../../types/mevo';
+import {
+  computeDrawingVolumeProfile,
+  computeFibSpiralPoints,
+  normalizeTableData,
+  projectPatternBars,
+} from './compute';
 import { estimateBarStepMs, resolveDrawingIndicesForBars } from '../sync';
 
 export interface ScreenPoint {
@@ -350,6 +356,10 @@ export function getEditableHandles(
     d.tool === 'vray' ||
     d.tool === 'crossline' ||
     d.tool === 'anchored_vwap' ||
+    d.tool === 'anchored_vp' ||
+    d.tool === 'table' ||
+    d.tool === 'signpost' ||
+    d.tool === 'flag_mark' ||
     d.tool === 'text' ||
     d.tool === 'anchored_text' ||
     d.tool === 'price_label' ||
@@ -487,7 +497,7 @@ export function hitTestDrawing(
   if (t === 'ext_trend') {
     return distToInfiniteLine(x, y, p1.x, p1.y, p2.x, p2.y) <= tolPx;
   }
-  if (t === 'rect' || t === 'measure' || t === 'gann_box' || t === 'position_forecast') {
+  if (t === 'rect' || t === 'measure' || t === 'gann_box' || t === 'position_forecast' || t === 'image') {
     const minX = Math.min(p1.x, p2.x) - tolPx;
     const maxX = Math.max(p1.x, p2.x) + tolPx;
     const minY = Math.min(p1.y, p2.y) - tolPx;
@@ -557,10 +567,13 @@ export function hitTestDrawing(
     t === 'xabcd_pattern' ||
     t === 'cypher_pattern' ||
     t === 'abcd_pattern' ||
+    t === 'three_drives_pattern' ||
     t === 'head_shoulders' ||
     t === 'elliott_impulse' ||
     t === 'elliott_correction' ||
-    t === 'elliott_triangle'
+    t === 'elliott_triangle' ||
+    t === 'elliott_double_combo' ||
+    t === 'elliott_triple_combo'
   ) {
     for (let i = 1; i < all.length; i++) {
       if (distToSegment(x, y, all[i - 1].x, all[i - 1].y, all[i].x, all[i].y) <= tolPx + 2) return true;
@@ -648,6 +661,20 @@ export function hitTestDrawing(
       (x >= p2.x - 10 && x <= p2.x + Math.max(90, (d.text?.length || 8) * 7 + 16) && y >= p2.y - 24 && y <= p2.y + 12)
     );
   }
+  if (t === 'signpost' || t === 'flag_mark') {
+    const labelW = Math.max(70, (d.text?.length || 6) * 7.2 + 24);
+    return (
+      (x >= p1.x - 10 && x <= p1.x + labelW && y >= p1.y - 38 && y <= p1.y + 8) ||
+      distToSegment(x, y, p1.x, p1.y, p1.x, p1.y - 32) <= tolPx
+    );
+  }
+  if (t === 'table') {
+    const td = normalizeTableData(d.tableData);
+    const rows = td?.rows.length ?? 3;
+    const w = td?.widthPx ?? 228;
+    const h = rows * (td?.rowHeightPx ?? 22);
+    return x >= p1.x - tolPx && x <= p1.x + w + tolPx && y >= p1.y - tolPx && y <= p1.y + h + tolPx;
+  }
   if (t === 'fib' || t === 'fib_ext' || t === 'fib_proj') {
     const levels = d.fibLevels?.filter((l) => l.visible) || [{ ratio: 0 }, { ratio: 0.382 }, { ratio: 0.5 }, { ratio: 0.618 }, { ratio: 1 }];
     const base = t === 'fib_proj' && extra[0] ? extra[0].y : p1.y;
@@ -680,6 +707,49 @@ export function hitTestDrawing(
     const dist = Math.hypot(x - p1.x, y - p1.y);
     return [0.236, 0.382, 0.5, 0.618, 0.786, 1, 1.618].some((r) => Math.abs(dist - rad * r) <= tolPx);
   }
+  if (t === 'fib_spiral') {
+    const pts = computeFibSpiralPoints(p1.x, p1.y, p2.x, p2.y, { reverse: d.spiralReverse });
+    for (let i = 1; i < pts.length; i++) {
+      if (distToSegment(x, y, pts[i - 1].x, pts[i - 1].y, pts[i].x, pts[i].y) <= tolPx + 2) return true;
+    }
+    return distToSegment(x, y, p1.x, p1.y, p2.x, p2.y) <= tolPx;
+  }
+  if (t === 'fib_wedge') {
+    const p3 = extra[0] || { x: p2.x, y: p2.y - 40 };
+    if (distToRay(x, y, p1.x, p1.y, p2.x, p2.y) <= tolPx || distToRay(x, y, p1.x, p1.y, p3.x, p3.y) <= tolPx) {
+      return true;
+    }
+    const r = Math.max(Math.hypot(p2.x - p1.x, p2.y - p1.y), Math.hypot(p3.x - p1.x, p3.y - p1.y));
+    const dist = Math.hypot(x - p1.x, y - p1.y);
+    return [0.382, 0.5, 0.618, 0.786, 1].some((ratio) => Math.abs(dist - r * ratio) <= tolPx);
+  }
+  if (t === 'pitchfan') {
+    const p3 = extra[0] || { x: p2.x, y: p2.y + 40 };
+    const ratios = [0, 0.25, 0.382, 0.5, 0.618, 0.75, 1];
+    return ratios.some((r) => {
+      const tx = p2.x + (p3.x - p2.x) * r;
+      const ty = p2.y + (p3.y - p2.y) * r;
+      return distToRay(x, y, p1.x, p1.y, tx, ty) <= tolPx;
+    });
+  }
+  if (t === 'sector') {
+    const p3 = extra[0] || { x: p2.x, y: p2.y - 30 };
+    const rad = Math.max(8, Math.hypot(p2.x - p1.x, p2.y - p1.y));
+    if (distToSegment(x, y, p1.x, p1.y, p2.x, p2.y) <= tolPx) return true;
+    const ang = Math.atan2(p3.y - p1.y, p3.x - p1.x);
+    if (distToSegment(x, y, p1.x, p1.y, p1.x + rad * Math.cos(ang), p1.y + rad * Math.sin(ang)) <= tolPx) return true;
+    const dist = Math.hypot(x - p1.x, y - p1.y);
+    return dist <= rad + tolPx && Math.abs(dist - rad) <= tolPx * 2.5;
+  }
+  if (t === 'cyclic_lines') {
+    const step = Math.max(8, Math.abs(p2.x - p1.x));
+    const minN = Math.ceil((0 - p1.x) / step);
+    const maxN = Math.floor((geom.plotW - p1.x) / step);
+    for (let n = minN; n <= maxN; n++) {
+      if (Math.abs(x - (p1.x + n * step)) <= tolPx) return true;
+    }
+    return false;
+  }
   if (t === 'fib_time') {
     const dx = Math.max(2, Math.abs(p2.x - p1.x));
     const dir = p2.x >= p1.x ? 1 : -1;
@@ -691,6 +761,54 @@ export function hitTestDrawing(
     const span = p2.x - p1.x;
     const ratios = [0, 0.382, 0.618, 1, 1.618, 2.618, 4.236];
     return ratios.some((r) => Math.abs(x - (p3.x + span * r)) <= tolPx);
+  }
+  if (t === 'fixed_range_vp' || t === 'anchored_vp') {
+    const endIdx = t === 'anchored_vp' ? Math.max(resolvedI1, bars.length - 1) : resolvedI2;
+    const vp = computeDrawingVolumeProfile(bars, resolvedI1, endIdx, d.vpRows ?? 24, d.vpValueAreaPct ?? 0.7);
+    const xOf = (idx: number) => (geom.idxToX ? geom.idxToX(idx) : (idx - geom.startIdx) * geom.stepX + geom.stepX * 0.5);
+    if (!vp) {
+      return Math.abs(x - p1.x) <= tolPx + 4 && y >= 0 && y <= geom.mainH;
+    }
+    const minX = Math.min(xOf(vp.startBar), xOf(vp.endBar)) - tolPx;
+    const maxX = Math.max(xOf(vp.startBar), xOf(vp.endBar), minX + 48) + tolPx;
+    const minY = geom.yToPx(vp.profile.bins[vp.profile.bins.length - 1].high) - tolPx;
+    const maxY = geom.yToPx(vp.profile.bins[0].low) + tolPx;
+    return x >= minX && x <= maxX && y >= minY && y <= maxY;
+  }
+  if (t === 'bar_pattern') {
+    if (distToSegment(x, y, p1.x, p1.y, p2.x, p2.y) <= tolPx) return true;
+    const cPt = extra[0];
+    const cAnchor = d.points?.[0];
+    if (cPt && cAnchor && d.patternBars && d.patternBars.length > 0) {
+      const proj = projectPatternBars(d.patternBars, cAnchor.i, cAnchor.p);
+      const xOf = (idx: number) => (geom.idxToX ? geom.idxToX(idx) : (idx - geom.startIdx) * geom.stepX + geom.stepX * 0.5);
+      for (const pb of proj) {
+        const bx = xOf(pb.idx);
+        const byHi = geom.yToPx(pb.h);
+        const byLo = geom.yToPx(pb.l);
+        if (Math.abs(x - bx) <= Math.max(tolPx, geom.stepX * 0.45) && y >= byHi - tolPx && y <= byLo + tolPx) {
+          return true;
+        }
+      }
+      return Math.hypot(x - cPt.x, y - cPt.y) <= tolPx + 6;
+    }
+    return false;
+  }
+  if (t === 'ghost_feed') {
+    if (distToSegment(x, y, p1.x, p1.y, p2.x, p2.y) <= tolPx) return true;
+    if (d.ghostBars && d.ghostBars.length > 0) {
+      const xOf = (idx: number) => (geom.idxToX ? geom.idxToX(idx) : (idx - geom.startIdx) * geom.stepX + geom.stepX * 0.5);
+      const proj = projectPatternBars(d.ghostBars, resolvedI1, d.p1);
+      for (const gb of proj) {
+        const bx = xOf(gb.idx);
+        const byHi = geom.yToPx(gb.h);
+        const byLo = geom.yToPx(gb.l);
+        if (Math.abs(x - bx) <= Math.max(tolPx, geom.stepX * 0.45) && y >= byHi - tolPx && y <= byLo + tolPx) {
+          return true;
+        }
+      }
+    }
+    return false;
   }
   if (t === 'pitchfork' || t === 'schiff_pitchfork' || t === 'mod_schiff_pitchfork') {
     const p3 = extra[0] || p2;

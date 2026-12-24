@@ -191,13 +191,13 @@ function renderEntryIcon(entry: ToolboxEntry, magnetMode: MagnetMode, showDrawin
       return <BarChart3 size={sz} />;
     case 'fib_fan':
     case 'gann_fan':
-    case 'unsupported_pitchfan':
+    case 'pitchfan':
       return <Radio size={sz} />;
     case 'fib_circles':
       return <Circle size={sz} />;
     case 'fib_arcs':
-    case 'unsupported_fib_spiral':
-    case 'unsupported_fib_wedge':
+    case 'fib_spiral':
+    case 'fib_wedge':
       return <Spline size={sz} />;
     case 'gann_box':
       return <BoxSelect size={sz} />;
@@ -211,17 +211,17 @@ function renderEntryIcon(entry: ToolboxEntry, magnetMode: MagnetMode, showDrawin
     case 'cypher_pattern':
     case 'head_shoulders':
     case 'abcd_pattern':
-    case 'unsupported_three_drives':
+    case 'three_drives_pattern':
       return <Activity size={sz} />;
     case 'triangle':
       return <Triangle size={sz} />;
     case 'elliott_impulse':
     case 'elliott_correction':
     case 'elliott_triangle':
-    case 'unsupported_elliott_double':
-    case 'unsupported_elliott_triple':
+    case 'elliott_double_combo':
+    case 'elliott_triple_combo':
       return <Waves size={sz} />;
-    case 'unsupported_cyclic_lines':
+    case 'cyclic_lines':
       return <BarChart3 size={sz} />;
 
     // Forecasting & Measurement
@@ -233,13 +233,13 @@ function renderEntryIcon(entry: ToolboxEntry, magnetMode: MagnetMode, showDrawin
       return <ArrowUpRight size={sz} />;
     case 'anchored_vwap':
       return <Anchor size={sz} />;
-    case 'unsupported_bar_pattern':
-    case 'unsupported_fixed_range_vp':
-    case 'unsupported_anchored_vp':
+    case 'bar_pattern':
+    case 'fixed_range_vp':
+    case 'anchored_vp':
       return <BarChart3 size={sz} />;
-    case 'unsupported_ghost_feed':
+    case 'ghost_feed':
       return <Ghost size={sz} />;
-    case 'unsupported_sector':
+    case 'sector':
       return <PieChart size={sz} />;
 
     // Shapes
@@ -284,13 +284,13 @@ function renderEntryIcon(entry: ToolboxEntry, magnetMode: MagnetMode, showDrawin
       return <MessageCircle size={sz} />;
     case 'price_label':
       return <Tag size={sz} />;
-    case 'unsupported_table':
+    case 'table':
       return <Table2 size={sz} />;
-    case 'unsupported_signpost':
+    case 'signpost':
       return <PenTool size={sz} />;
-    case 'unsupported_flag_mark':
+    case 'flag_mark':
       return <Flag size={sz} />;
-    case 'unsupported_image_annotation':
+    case 'image':
       return <ImageIcon size={sz} />;
     default:
       return <Sparkles size={sz} />;
@@ -880,7 +880,8 @@ export const DrawingToolbox: React.FC<DrawingToolboxProps> = ({
         }}
       >
         <span className="mono">
-          {DRAWING_TOOL_CATALOG.length} tools · {TOOLBOX_GENERAL_ACTIONS.length} actions · {TOOLBOX_UNSUPPORTED_ENTRIES.length} unavailable
+          {DRAWING_TOOL_CATALOG.length} tools · {TOOLBOX_GENERAL_ACTIONS.length} actions
+          {TOOLBOX_UNSUPPORTED_ENTRIES.length > 0 ? ` · ${TOOLBOX_UNSUPPORTED_ENTRIES.length} unavailable` : ''}
         </span>
         {onOpenDrawingSettings && (
           <button
