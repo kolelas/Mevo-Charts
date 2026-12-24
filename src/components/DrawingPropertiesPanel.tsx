@@ -83,7 +83,11 @@ export const DrawingPropertiesPanel: React.FC<DrawingPropertiesPanelProps> = ({
   const [fibTemplates, setFibTemplates] = useState<FibTemplate[]>(() => loadFibTemplates());
   const [newTplName, setNewTplName] = useState('');
 
-  const isFib = drawing.tool === 'fib' || drawing.tool === 'fib_ext' || drawing.tool === 'fib_proj';
+  const isFib =
+    drawing.tool === 'fib' ||
+    drawing.tool === 'fib_ext' ||
+    drawing.tool === 'fib_proj' ||
+    drawing.tool === 'fib_channel';
   const fibLevels: FibLevelConfig[] =
     drawing.fibLevels && drawing.fibLevels.length > 0
       ? drawing.fibLevels
@@ -314,7 +318,7 @@ export const DrawingPropertiesPanel: React.FC<DrawingPropertiesPanelProps> = ({
                 <input
                   type="range"
                   min={0.5}
-                  max={5}
+                  max={drawing.tool === 'highlighter' ? 24 : 5}
                   step={0.5}
                   value={drawing.lineWidth ?? 1.5}
                   onChange={(e) => onUpdate({ lineWidth: Number(e.target.value) })}

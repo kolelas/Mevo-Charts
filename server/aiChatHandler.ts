@@ -4,14 +4,14 @@ import {
   reduceQuantReport,
   selectOptimumModel,
   type ConnectedAiModel,
-} from './aiModels.js';
-import { QUANT_SPECIALIST_SYSTEM_PROMPT } from './quantKnowledge.js';
+} from './aiModels.ts';
+import { QUANT_SPECIALIST_SYSTEM_PROMPT } from './quantKnowledge.ts';
 import {
   bindClientDisconnect,
   ConcurrencyGuard,
   getClientIdentifier,
   validateAiChatRequest,
-} from './requestProtection.js';
+} from './requestProtection.ts';
 
 export interface InteractionsStreamEventLike {
   event_type?: string;

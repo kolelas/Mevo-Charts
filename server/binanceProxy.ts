@@ -8,15 +8,15 @@ import {
   verifySha256Checksum,
   type ArchiveCadence,
   type ArchiveMarket,
-} from './binanceArchive.js';
-import { sharedRateLimiter, type RateLimitError } from './binanceRateLimiter.js';
+} from './binanceArchive.ts';
+import { sharedRateLimiter, type RateLimitError } from './binanceRateLimiter.ts';
 import {
   bindClientDisconnect,
   ConcurrencyGuard,
   createRateLimitMiddleware,
   getClientIdentifier,
   type RateLimitStore,
-} from './requestProtection.js';
+} from './requestProtection.ts';
 
 const VALID_MARKETS = new Set<ArchiveMarket>(['spot', 'usdm', 'coinm']);
 const VALID_INTERVALS = new Set([
@@ -53,7 +53,12 @@ interface CachedItem<T> {
 
 class SimpleTtlCache<T> {
   private map = new Map<string, CachedItem<T>>();
-  constructor(private maxItems = 120, private ttlMs = 180_000) {}
+  private maxItems: number;
+  private ttlMs: number;
+  constructor(maxItems = 120, ttlMs = 180_000) {
+    this.maxItems = maxItems;
+    this.ttlMs = ttlMs;
+  }
 
   get(key: string): T | null {
     const hit = this.map.get(key);

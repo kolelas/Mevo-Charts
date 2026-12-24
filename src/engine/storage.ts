@@ -661,7 +661,7 @@ function cloneDrawing(d: DrawingObject): DrawingObject {
   if (typeof d.color === 'string' && d.color.trim()) out.color = d.color;
   if (typeof d.fillColor === 'string' && d.fillColor.trim()) out.fillColor = d.fillColor;
   if (isFiniteNum(d.fillOpacity)) out.fillOpacity = clamp(d.fillOpacity, 0, 1);
-  if (isFiniteNum(d.lineWidth)) out.lineWidth = clamp(d.lineWidth, 0.5, 8);
+  if (isFiniteNum(d.lineWidth)) out.lineWidth = clamp(d.lineWidth, 0.5, 24);
   if (d.lineStyle === 'solid' || d.lineStyle === 'dashed' || d.lineStyle === 'dotted') out.lineStyle = d.lineStyle;
   if (typeof d.text === 'string') out.text = d.text;
   if (isFiniteNum(d.textSize)) out.textSize = clamp(d.textSize, 8, 28);

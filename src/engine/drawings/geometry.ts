@@ -34,13 +34,17 @@ export interface HandleHit {
   handleIndex: number; // 0 = anchor1, 1 = anchor2, 2+ = extra points, -1 = stopPrice, -2 = targetPrice
 }
 
+function isPointsOnlyTool(tool: DrawingObject['tool']): boolean {
+  return tool === 'brush' || tool === 'highlighter' || tool === 'polyline' || tool === 'path' || tool === 'polygon';
+}
+
 export function getDrawingAnchors(d: DrawingObject): DrawingAnchor[] {
   const base: DrawingAnchor[] = [
     { i: d.i1, p: d.p1, t: d.t1 },
     { i: d.i2, p: d.p2, t: d.t2 },
   ];
   if (d.points && d.points.length > 0) {
-    if (d.tool === 'brush' || d.tool === 'polyline' || d.tool === 'polygon') {
+    if (isPointsOnlyTool(d.tool)) {
       return d.points.slice();
     }
     return [...base, ...d.points];
@@ -99,12 +103,11 @@ export function resolveDrawingScreenPoints(
   const p2: ScreenPoint = { x: xOf(f2), y: geom.yToPx(d.p2) };
 
   const extra = (d.points || []).map((pt) => resolveAnchorScreenPoint(pt, bars, geom));
-  const all =
-    d.tool === 'brush' || d.tool === 'polyline' || d.tool === 'polygon'
-      ? extra.length > 0
-        ? extra
-        : [p1, p2]
-      : [p1, p2, ...extra];
+  const all = isPointsOnlyTool(d.tool)
+    ? extra.length > 0
+      ? extra
+      : [p1, p2]
+    : [p1, p2, ...extra];
 
   return { p1, p2, extra, all, resolvedI1: resolved.i1, resolvedI2: resolved.i2 };
 }
@@ -226,7 +229,7 @@ export function snapPointToMarket(
     const anchorThreshold = magnetMode === 'strong' ? 28 : 16;
     for (const d of existingDrawings) {
       if (d.visible === false || d.id === ignoreDrawingId) continue;
-      if (d.tool === 'brush') continue;
+      if (d.tool === 'brush' || d.tool === 'highlighter') continue;
       const pts = resolveDrawingScreenPoints(d, bars, geom);
       const anchors = [
         { pt: pts.p1, p: d.p1, i: pts.resolvedI1, t: d.t1 },
@@ -302,6 +305,32 @@ export function computeRegressionChannel(
 }
 
 /**
+ * Computes real Anchored VWAP from `startIdx` forward using actual loaded OHLCV bars.
+ * Returns empty array if bars lack volume or startIdx is out of range.
+ */
+export function computeAnchoredVwap(
+  bars: Bar[],
+  startIdx: number
+): Array<{ idx: number; vwap: number }> {
+  if (!bars.length) return [];
+  const s = Math.max(0, Math.min(bars.length - 1, Math.round(startIdx)));
+  const out: Array<{ idx: number; vwap: number }> = [];
+  let cumPV = 0;
+  let cumV = 0;
+  for (let i = s; i < bars.length; i++) {
+    const b = bars[i];
+    const v = Number.isFinite(b.v) && b.v > 0 ? b.v : 0;
+    const tp = (b.h + b.l + b.c) / 3;
+    cumPV += tp * v;
+    cumV += v;
+    if (cumV > 0) {
+      out.push({ idx: i, vwap: cumPV / cumV });
+    }
+  }
+  return out;
+}
+
+/**
  * Returns visible editable handle coordinates for a selected drawing object.
  */
 export function getEditableHandles(
@@ -316,13 +345,28 @@ export function getEditableHandles(
   if (d.tool === 'vline' || d.tool === 'ext_vline') {
     return [{ index: 0, x: p1.x, y: Math.max(30, Math.min(geom.mainH - 30, p1.y)), kind: 'anchor' }];
   }
-  if (d.tool === 'hray' || d.tool === 'vray' || d.tool === 'text' || d.tool === 'price_label' || d.tool === 'note' || d.tool === 'arrow_marker') {
+  if (
+    d.tool === 'hray' ||
+    d.tool === 'vray' ||
+    d.tool === 'crossline' ||
+    d.tool === 'anchored_vwap' ||
+    d.tool === 'text' ||
+    d.tool === 'anchored_text' ||
+    d.tool === 'price_label' ||
+    d.tool === 'note' ||
+    d.tool === 'price_note' ||
+    d.tool === 'pin' ||
+    d.tool === 'comment' ||
+    d.tool === 'arrow_marker' ||
+    d.tool === 'arrow_mark_up' ||
+    d.tool === 'arrow_mark_down'
+  ) {
     return [{ index: 0, x: p1.x, y: p1.y, kind: 'anchor' }];
   }
-  if (d.tool === 'brush') {
+  if (d.tool === 'brush' || d.tool === 'highlighter') {
     return [];
   }
-  if (d.tool === 'polyline' || d.tool === 'polygon') {
+  if (d.tool === 'polyline' || d.tool === 'path' || d.tool === 'polygon') {
     return (d.points || []).map((pt, i) => {
       const sp = resolveAnchorScreenPoint(pt, bars, geom);
       return { index: i, x: sp.x, y: sp.y, kind: 'anchor' as const };
@@ -431,7 +475,10 @@ export function hitTestDrawing(
   if (t === 'vray') {
     return Math.abs(x - p1.x) <= tolPx && y >= 0 && y <= p1.y + tolPx;
   }
-  if (t === 'trend' || t === 'arrow') {
+  if (t === 'crossline') {
+    return (Math.abs(y - p1.y) <= tolPx && x >= 0 && x <= geom.plotW) || (Math.abs(x - p1.x) <= tolPx && y >= 0 && y <= geom.mainH);
+  }
+  if (t === 'trend' || t === 'arrow' || t === 'info_line' || t === 'trend_angle') {
     return distToSegment(x, y, p1.x, p1.y, p2.x, p2.y) <= tolPx;
   }
   if (t === 'ray') {
@@ -440,7 +487,7 @@ export function hitTestDrawing(
   if (t === 'ext_trend') {
     return distToInfiniteLine(x, y, p1.x, p1.y, p2.x, p2.y) <= tolPx;
   }
-  if (t === 'rect' || t === 'measure' || t === 'gann_box') {
+  if (t === 'rect' || t === 'measure' || t === 'gann_box' || t === 'position_forecast') {
     const minX = Math.min(p1.x, p2.x) - tolPx;
     const maxX = Math.max(p1.x, p2.x) + tolPx;
     const minY = Math.min(p1.y, p2.y) - tolPx;
@@ -458,6 +505,10 @@ export function hitTestDrawing(
     const minY = Math.min(yEntry, yStop, yTarget) - tolPx;
     const maxY = Math.max(yEntry, yStop, yTarget) + tolPx;
     return x >= minX && x <= maxX && y >= minY && y <= maxY;
+  }
+  if (t === 'circle') {
+    const r = Math.max(4, Math.hypot(p2.x - p1.x, p2.y - p1.y));
+    return Math.hypot(x - p1.x, y - p1.y) <= r + tolPx;
   }
   if (t === 'ellipse') {
     const cx = (p1.x + p2.x) * 0.5;
@@ -495,19 +546,49 @@ export function hitTestDrawing(
     }
     return false;
   }
-  if (t === 'polyline' || t === 'brush') {
+  if (t === 'polyline' || t === 'path' || t === 'brush' || t === 'highlighter') {
+    const extraTol = t === 'highlighter' ? Math.max(tolPx + 3, (d.lineWidth ?? 14) * 0.5) : tolPx + 1;
     for (let i = 1; i < all.length; i++) {
-      if (distToSegment(x, y, all[i - 1].x, all[i - 1].y, all[i].x, all[i].y) <= tolPx + 1) return true;
+      if (distToSegment(x, y, all[i - 1].x, all[i - 1].y, all[i].x, all[i].y) <= extraTol) return true;
     }
     return false;
   }
-  if (t === 'parallel_channel') {
+  if (
+    t === 'xabcd_pattern' ||
+    t === 'cypher_pattern' ||
+    t === 'abcd_pattern' ||
+    t === 'head_shoulders' ||
+    t === 'elliott_impulse' ||
+    t === 'elliott_correction' ||
+    t === 'elliott_triangle'
+  ) {
+    for (let i = 1; i < all.length; i++) {
+      if (distToSegment(x, y, all[i - 1].x, all[i - 1].y, all[i].x, all[i].y) <= tolPx + 2) return true;
+    }
+    if ((t === 'xabcd_pattern' || t === 'cypher_pattern') && all.length >= 5) {
+      if (pointInPolygon(x, y, [all[0], all[1], all[2]]) || pointInPolygon(x, y, [all[2], all[3], all[4]])) return true;
+    }
+    if (t === 'head_shoulders' && all.length >= 5) {
+      if (distToSegment(x, y, all[2].x, all[2].y, all[4].x, all[4].y) <= tolPx) return true;
+    }
+    return false;
+  }
+  if (t === 'parallel_channel' || t === 'fib_channel') {
     const p3 = extra[0] || { x: p1.x, y: p1.y - 30 };
     const offY = p3.y - p1.y - ((p2.y - p1.y) / (p2.x - p1.x || 1)) * (p3.x - p1.x);
     if (distToSegment(x, y, p1.x, p1.y, p2.x, p2.y) <= tolPx) return true;
     if (distToSegment(x, y, p1.x, p1.y + offY, p2.x, p2.y + offY) <= tolPx) return true;
     const poly = [p1, p2, { x: p2.x, y: p2.y + offY }, { x: p1.x, y: p1.y + offY }];
     return pointInPolygon(x, y, poly);
+  }
+  if (t === 'flat_top_bottom') {
+    const p3 = extra[0] || { x: p1.x, y: p1.y - 36 };
+    const poly = [p1, p2, { x: p2.x, y: p3.y }, { x: p1.x, y: p3.y }];
+    return (
+      pointInPolygon(x, y, poly) ||
+      distToSegment(x, y, p1.x, p1.y, p2.x, p2.y) <= tolPx ||
+      distToSegment(x, y, p1.x, p3.y, p2.x, p3.y) <= tolPx
+    );
   }
   if (t === 'disjoint_channel') {
     const p3 = extra[0] || { x: p1.x, y: p1.y - 30 };
@@ -533,8 +614,33 @@ export function hitTestDrawing(
       distToSegment(x, y, sx, ySL, ex, yEL) <= tolPx
     );
   }
-  if (t === 'text' || t === 'price_label' || t === 'note' || t === 'arrow_marker') {
-    return x >= p1.x - 16 && x <= p1.x + Math.max(60, (d.text?.length || 6) * 7.2) && y >= p1.y - 18 && y <= p1.y + 12;
+  if (t === 'anchored_vwap') {
+    const pts = computeAnchoredVwap(bars, resolvedI1);
+    if (!pts.length) return Math.hypot(x - p1.x, y - p1.y) <= tolPx + 4;
+    const xOf = (idx: number) => (geom.idxToX ? geom.idxToX(idx) : (idx - geom.startIdx) * geom.stepX + geom.stepX * 0.5);
+    for (let i = 1; i < pts.length; i++) {
+      if (
+        distToSegment(x, y, xOf(pts[i - 1].idx), geom.yToPx(pts[i - 1].vwap), xOf(pts[i].idx), geom.yToPx(pts[i].vwap)) <=
+        tolPx + 2
+      ) {
+        return true;
+      }
+    }
+    return Math.hypot(x - p1.x, y - p1.y) <= tolPx + 4;
+  }
+  if (
+    t === 'text' ||
+    t === 'anchored_text' ||
+    t === 'price_label' ||
+    t === 'note' ||
+    t === 'price_note' ||
+    t === 'pin' ||
+    t === 'comment' ||
+    t === 'arrow_marker' ||
+    t === 'arrow_mark_up' ||
+    t === 'arrow_mark_down'
+  ) {
+    return x >= p1.x - 18 && x <= p1.x + Math.max(64, (d.text?.length || 6) * 7.5 + 16) && y >= p1.y - 24 && y <= p1.y + 20;
   }
   if (t === 'callout') {
     return (
@@ -554,7 +660,7 @@ export function hitTestDrawing(
           : geom.yToPx(d.p1 + (d.p2 - d.p1) * lv.ratio);
       if (x >= minX - tolPx && x <= maxX + tolPx && Math.abs(y - ly) <= tolPx) return true;
     }
-    return distToSegment(x, y, p1.x, p1.y, p2.x, p2.y) <= tolPx || Math.abs(y - base) <= tolPx && x >= minX && x <= maxX;
+    return distToSegment(x, y, p1.x, p1.y, p2.x, p2.y) <= tolPx || (Math.abs(y - base) <= tolPx && x >= minX && x <= maxX);
   }
   if (t === 'fib_fan') {
     const ratios = [0.382, 0.5, 0.618, 0.786];
@@ -569,11 +675,22 @@ export function hitTestDrawing(
     const dist = Math.hypot(x - p2.x, y - p2.y);
     return [0.382, 0.5, 0.618, 0.786, 1].some((r) => Math.abs(dist - rad * r) <= tolPx);
   }
+  if (t === 'fib_circles') {
+    const rad = Math.hypot(p2.x - p1.x, p2.y - p1.y);
+    const dist = Math.hypot(x - p1.x, y - p1.y);
+    return [0.236, 0.382, 0.5, 0.618, 0.786, 1, 1.618].some((r) => Math.abs(dist - rad * r) <= tolPx);
+  }
   if (t === 'fib_time') {
     const dx = Math.max(2, Math.abs(p2.x - p1.x));
     const dir = p2.x >= p1.x ? 1 : -1;
     const seq = [0, 1, 2, 3, 5, 8, 13, 21];
     return seq.some((s) => Math.abs(x - (p1.x + s * dx * dir)) <= tolPx);
+  }
+  if (t === 'fib_time_trend') {
+    const p3 = extra[0] || p2;
+    const span = p2.x - p1.x;
+    const ratios = [0, 0.382, 0.618, 1, 1.618, 2.618, 4.236];
+    return ratios.some((r) => Math.abs(x - (p3.x + span * r)) <= tolPx);
   }
   if (t === 'pitchfork' || t === 'schiff_pitchfork' || t === 'mod_schiff_pitchfork') {
     const p3 = extra[0] || p2;

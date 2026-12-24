@@ -98,6 +98,7 @@ interface ChartCellProps {
   ) => void;
   onSelectDrawings: (idx: number, ids: number[]) => void;
   onAddDrawing: (idx: number, d: DrawingObject, resetTool: boolean) => void;
+  onDeleteDrawingById?: (idx: number, drawingId: number) => void;
   onBeginDrawingEdit: (idx: number) => void;
   onUpdateDrawingLive: (idx: number, drawingId: number, updated: DrawingObject) => void;
   onUpdateDrawingsLive?: (idx: number, updates: Array<{ id: number; drawing: DrawingObject }>) => void;
@@ -239,6 +240,7 @@ const ChartCell: React.FC<ChartCellProps> = React.memo(({
   onPanZoom,
   onSelectDrawings,
   onAddDrawing,
+  onDeleteDrawingById,
   onBeginDrawingEdit,
   onUpdateDrawingLive,
   onUpdateDrawingsLive,
@@ -761,8 +763,12 @@ const ChartCell: React.FC<ChartCellProps> = React.memo(({
       locked: false,
       createdAt: Date.now(),
     };
-    if (t === 'fib') base.fibLevels = DEFAULT_FIB_RETRACEMENT_LEVELS.map((l) => ({ ...l }));
+    if (t === 'fib' || t === 'fib_channel') base.fibLevels = DEFAULT_FIB_RETRACEMENT_LEVELS.map((l) => ({ ...l }));
     if (t === 'fib_ext' || t === 'fib_proj') base.fibLevels = DEFAULT_FIB_EXTENSION_LEVELS.map((l) => ({ ...l }));
+    if (t === 'highlighter') {
+      base.lineWidth = 14;
+      base.fillOpacity = 0.28;
+    }
     return base;
   };
 
@@ -785,6 +791,24 @@ const ChartCell: React.FC<ChartCellProps> = React.memo(({
 
     // Double-click price axis handled in onDoubleClick; ignore drag on axis
     if (x > g.plotW) return;
+
+    // Interactive Eraser tool: click any visible unlocked drawing to delete it (undoable)
+    if (tool === 'eraser') {
+      const visibleDrawings = showDrawings
+        ? chart.drawings.filter(
+            (d) =>
+              d.visible !== false &&
+              !d.locked &&
+              !(d.groupId && hiddenGroupIds.has(d.groupId)) &&
+              !(d.groupId && lockedGroupIds.has(d.groupId))
+          )
+        : [];
+      const hit = pickTopDrawing(x, y, visibleDrawings, bars, g);
+      if (hit && onDeleteDrawingById) {
+        onDeleteDrawingById(idx, hit.id);
+      }
+      return;
+    }
 
     if (tool === 'cursor') {
       // 0) Check Batch 7 alert overlay tag / trigger marker hitbox click-to-edit
@@ -970,11 +994,11 @@ const ChartCell: React.FC<ChartCellProps> = React.memo(({
       return;
     }
 
-    // 3-point tools (parallel_channel, disjoint_channel, rotated_rect, triangle, fib_proj, pitchforks)
-    if (meta && meta.anchors === 3) {
+    // Multi-point fixed-anchor tools (3–7 pts: channels, pitchforks, rotated_rect, triangle, fib_proj, fib_channel, fib_time_trend, flat_top_bottom, harmonic & Elliott patterns)
+    if (meta && meta.anchors >= 3 && !meta.multiVertex) {
       const pt: DrawingAnchor = { i: snap.barIdx, p: snap.price, t: snap.ts, interpolated: snap.interpolated };
       const clicks = [...multiStepClicksRef.current, pt];
-      if (clicks.length < 3) {
+      if (clicks.length < meta.anchors) {
         multiStepClicksRef.current = clicks;
         tempDrawRef.current = {
           id: tempDrawRef.current?.id || Date.now(),
@@ -985,7 +1009,7 @@ const ChartCell: React.FC<ChartCellProps> = React.memo(({
           p2: clicks[1]?.p ?? clicks[0].p,
           t1: clicks[0].t,
           t2: clicks[1]?.t ?? clicks[0].t,
-          points: clicks[2] ? [clicks[2]] : [],
+          points: clicks.slice(2),
           usesInterpolatedTime: clicks.some((a) => a.interpolated),
           ...defaults,
         };
@@ -1000,7 +1024,7 @@ const ChartCell: React.FC<ChartCellProps> = React.memo(({
           p2: clicks[1].p,
           t1: clicks[0].t,
           t2: clicks[1].t,
-          points: [clicks[2]],
+          points: clicks.slice(2),
           usesInterpolatedTime: clicks.some((a) => a.interpolated),
           ...defaults,
         };
@@ -1230,10 +1254,13 @@ const ChartCell: React.FC<ChartCellProps> = React.memo(({
             { i: snap.barIdx, p: snap.price, t: snap.ts, interpolated: snap.interpolated },
           ],
         };
-      } else if (meta?.anchors === 3 && multiStepClicksRef.current.length === 2) {
+      } else if (meta && meta.anchors >= 3 && !meta.multiVertex && multiStepClicksRef.current.length >= 2) {
         tempDrawRef.current = {
           ...td,
-          points: [{ i: snap.barIdx, p: snap.price, t: snap.ts, interpolated: snap.interpolated }],
+          points: [
+            ...multiStepClicksRef.current.slice(2),
+            { i: snap.barIdx, p: snap.price, t: snap.ts, interpolated: snap.interpolated },
+          ],
         };
       } else {
         tempDrawRef.current = {
@@ -1559,7 +1586,9 @@ const ChartCell: React.FC<ChartCellProps> = React.memo(({
               ? 'pointer'
               : tool === 'cursor'
                 ? 'crosshair'
-                : 'cell',
+                : tool === 'eraser'
+                  ? 'not-allowed'
+                  : 'cell',
           }}
         />
         {hoveredAlertTip && !ctxMenu && (
@@ -1687,6 +1716,7 @@ interface ChartGridProps {
   ) => void;
   onSelectDrawings: (idx: number, ids: number[]) => void;
   onAddDrawing: (idx: number, d: DrawingObject, resetTool: boolean) => void;
+  onDeleteDrawingById?: (idx: number, drawingId: number) => void;
   onBeginDrawingEdit: (idx: number) => void;
   onUpdateDrawingLive: (idx: number, drawingId: number, updated: DrawingObject) => void;
   onUpdateDrawingsLive?: (idx: number, updates: Array<{ id: number; drawing: DrawingObject }>) => void;
@@ -1741,6 +1771,7 @@ export const ChartGrid: React.FC<ChartGridProps> = ({
   onPanZoom,
   onSelectDrawings,
   onAddDrawing,
+  onDeleteDrawingById,
   onBeginDrawingEdit,
   onUpdateDrawingLive,
   onUpdateDrawingsLive,
@@ -1895,6 +1926,7 @@ export const ChartGrid: React.FC<ChartGridProps> = ({
             onPanZoom={onPanZoom}
             onSelectDrawings={onSelectDrawings}
             onAddDrawing={onAddDrawing}
+            onDeleteDrawingById={onDeleteDrawingById}
             onBeginDrawingEdit={onBeginDrawingEdit}
             onUpdateDrawingLive={onUpdateDrawingLive}
             onUpdateDrawingsLive={onUpdateDrawingsLive}

@@ -132,11 +132,13 @@ export class ConcurrencyGuard {
   private globalActive = 0;
   private perClientActive = new Map<string, number>();
   private waiters: PendingSlotWaiter[] = [];
+  private maxGlobal: number;
+  private maxPerClient: number;
 
-  constructor(
-    private maxGlobal: number,
-    private maxPerClient: number
-  ) {}
+  constructor(maxGlobal: number, maxPerClient: number) {
+    this.maxGlobal = maxGlobal;
+    this.maxPerClient = maxPerClient;
+  }
 
   tryAcquire(clientKey: string): (() => void) | null {
     const clientCount = this.perClientActive.get(clientKey) ?? 0;

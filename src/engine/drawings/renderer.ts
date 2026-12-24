@@ -17,9 +17,11 @@ import { formatTimestampInTimezone } from '../sessions';
 import {
   DEFAULT_FIB_EXTENSION_LEVELS,
   DEFAULT_FIB_RETRACEMENT_LEVELS,
+  TOOL_META_MAP,
   isToolVisibleForTimeframe,
 } from './catalog';
 import {
+  computeAnchoredVwap,
   computeRegressionChannel,
   getEditableHandles,
   resolveDrawingScreenPoints,
@@ -236,6 +238,66 @@ export function renderAllDrawings(params: DrawObjectsContext): void {
       ctx.moveTo(p1.x, p1.y);
       ctx.lineTo(p1.x, 0);
       ctx.stroke();
+    } else if (t === 'crossline') {
+      ctx.beginPath();
+      ctx.moveTo(0, p1.y);
+      ctx.lineTo(plotW, p1.y);
+      ctx.moveTo(p1.x, 0);
+      ctx.lineTo(p1.x, mainH);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      if (d.showPrice !== false) {
+        drawTextPill(ctx, fmtPx(d.p1, symbol, overrideDec), plotW - 4, p1.y - 9, hexToRgba(color, 0.9), '#090D16', '700 9px JetBrains Mono, monospace', 'right');
+      }
+      if (d.showLabel !== false) {
+        const ts = d.t1 ?? bars[resolvedI1]?.t;
+        const lbl = ts ? formatTimestampInTimezone(ts, timezone, 'date-time') : `Bar #${resolvedI1}`;
+        drawTextPill(ctx, lbl, p1.x + 4, mainH - 12, hexToRgba(color, 0.85), '#090D16', '600 9px JetBrains Mono, monospace');
+      }
+    } else if (t === 'info_line') {
+      ctx.beginPath();
+      ctx.moveTo(p1.x, p1.y);
+      ctx.lineTo(p2.x, p2.y);
+      ctx.stroke();
+      const diff = d.p2 - d.p1;
+      const pct = d.p1 !== 0 ? (diff / Math.abs(d.p1)) * 100 : 0;
+      const barDiff = Math.abs(resolvedI2 - resolvedI1);
+      const deg = (Math.atan2(-(p2.y - p1.y), p2.x - p1.x) * 180) / Math.PI;
+      const lbl = `${diff >= 0 ? '+' : ''}${fmtPx(diff, symbol, overrideDec)} (${pct >= 0 ? '+' : ''}${pct.toFixed(2)}%) · ${barDiff}b · ${deg.toFixed(1)}°`;
+      drawTextPill(
+        ctx,
+        lbl,
+        (p1.x + p2.x) * 0.5,
+        (p1.y + p2.y) * 0.5 - 12,
+        'rgba(10,11,18,0.92)',
+        '#E6EAF2',
+        '600 9px JetBrains Mono, monospace',
+        'center'
+      );
+    } else if (t === 'trend_angle') {
+      const dx = p2.x - p1.x;
+      const dy = p2.y - p1.y;
+      const angleRad = Math.atan2(dy, dx);
+      const deg = (-angleRad * 180) / Math.PI;
+      ctx.beginPath();
+      ctx.moveTo(p1.x, p1.y);
+      ctx.lineTo(p2.x, p2.y);
+      ctx.stroke();
+      // Horizontal baseline + angle arc
+      const arcR = Math.max(18, Math.min(48, Math.hypot(dx, dy) * 0.55));
+      ctx.save();
+      ctx.setLineDash([3, 3]);
+      ctx.strokeStyle = hexToRgba(color, 0.65);
+      ctx.beginPath();
+      ctx.moveTo(p1.x, p1.y);
+      ctx.lineTo(p1.x + arcR + 12, p1.y);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.beginPath();
+      ctx.arc(p1.x, p1.y, arcR, angleRad < 0 ? angleRad : 0, angleRad < 0 ? 0 : angleRad);
+      ctx.stroke();
+      ctx.restore();
+      drawTextPill(ctx, `${deg >= 0 ? '+' : ''}${deg.toFixed(1)}°`, p1.x + arcR + 8, p1.y + (dy < 0 ? -12 : 12), 'rgba(10,11,18,0.92)', color, '700 9px JetBrains Mono, monospace');
     } else if (t === 'trend' || t === 'ext_trend' || t === 'ray' || t === 'arrow') {
       const extL = t === 'ext_trend' || Boolean(d.extendLeft);
       const extR = t === 'ext_trend' || t === 'ray' || Boolean(d.extendRight);
@@ -289,6 +351,66 @@ export function renderAllDrawings(params: DrawObjectsContext): void {
       ctx.moveTo(s1.sx, s1.sy + offY * 0.5);
       ctx.lineTo(s1.ex, s1.ey + offY * 0.5);
       ctx.stroke();
+    } else if (t === 'flat_top_bottom') {
+      const p3 = extra[0] || { x: p1.x, y: p1.y - 36 };
+      const flatY = p3.y;
+      ctx.fillStyle = hexToRgba(fillColor, fillOpacity);
+      ctx.beginPath();
+      ctx.moveTo(p1.x, p1.y);
+      ctx.lineTo(p2.x, p2.y);
+      ctx.lineTo(p2.x, flatY);
+      ctx.lineTo(p1.x, flatY);
+      ctx.closePath();
+      ctx.fill();
+      ctx.beginPath();
+      ctx.moveTo(p1.x, p1.y);
+      ctx.lineTo(p2.x, p2.y);
+      ctx.moveTo(p1.x, flatY);
+      ctx.lineTo(p2.x, flatY);
+      ctx.stroke();
+      ctx.setLineDash([4, 4]);
+      ctx.lineWidth = Math.max(0.8, lw * 0.7);
+      ctx.beginPath();
+      ctx.moveTo(p1.x, (p1.y + flatY) * 0.5);
+      ctx.lineTo(p2.x, (p2.y + flatY) * 0.5);
+      ctx.stroke();
+    } else if (t === 'fib_channel') {
+      const p3 = extra[0] || { x: p1.x, y: p1.y - 40 };
+      const slope = (p2.y - p1.y) / (p2.x - p1.x || 1);
+      const offY = p3.y - p1.y - slope * (p3.x - p1.x);
+      const levels = (d.fibLevels && d.fibLevels.length > 0 ? d.fibLevels : DEFAULT_FIB_RETRACEMENT_LEVELS)
+        .filter((lv) => lv.visible)
+        .sort((a, b) => a.ratio - b.ratio);
+      for (let k = 0; k < levels.length; k++) {
+        const lv = levels[k];
+        const dy = offY * lv.ratio;
+        const seg = extendSegmentToBounds(p1.x, p1.y + dy, p2.x, p2.y + dy, plotW, mainH, Boolean(d.extendLeft), Boolean(d.extendRight));
+        if (k > 0) {
+          const pdy = offY * levels[k - 1].ratio;
+          const pseg = extendSegmentToBounds(p1.x, p1.y + pdy, p2.x, p2.y + pdy, plotW, mainH, Boolean(d.extendLeft), Boolean(d.extendRight));
+          ctx.fillStyle = hexToRgba(lv.color || color, Math.min(0.16, fillOpacity * 0.6));
+          ctx.beginPath();
+          ctx.moveTo(pseg.sx, pseg.sy);
+          ctx.lineTo(pseg.ex, pseg.ey);
+          ctx.lineTo(seg.ex, seg.ey);
+          ctx.lineTo(seg.sx, seg.sy);
+          ctx.closePath();
+          ctx.fill();
+        }
+        ctx.save();
+        ctx.strokeStyle = lv.color || color;
+        applyLineStyle(ctx, lv.lineStyle || 'solid', lw);
+        ctx.beginPath();
+        ctx.moveTo(seg.sx, seg.sy);
+        ctx.lineTo(seg.ex, seg.ey);
+        ctx.stroke();
+        if (d.showLabel !== false) {
+          ctx.fillStyle = lv.color || color;
+          ctx.font = '9px JetBrains Mono, monospace';
+          ctx.fillText(lv.label || `${(lv.ratio * 100).toFixed(1)}%`, p1.x + 4, p1.y + dy - 3);
+        }
+        ctx.restore();
+      }
     } else if (t === 'disjoint_channel') {
       const p3 = extra[0] || { x: p1.x, y: p1.y - 36 };
       const dy = p3.y - p1.y;
@@ -359,12 +481,25 @@ export function renderAllDrawings(params: DrawObjectsContext): void {
       ctx.stroke();
       const lbl = `${diff >= 0 ? '+' : ''}${fmtPx(diff, symbol, overrideDec)} (${pct >= 0 ? '+' : ''}${pct.toFixed(2)}%) · ${barDiff}b`;
       drawTextPill(ctx, lbl, (p1.x + p2.x) * 0.5, isUp ? Math.min(p1.y, p2.y) - 10 : Math.max(p1.y, p2.y) + 10, mc, '#090D16', '700 9.5px JetBrains Mono, monospace', 'center');
-    } else if (t === 'polyline' || t === 'brush') {
+    } else if (t === 'polyline' || t === 'path' || t === 'brush' || t === 'highlighter') {
       if (all.length >= 2) {
+        ctx.save();
+        if (t === 'highlighter') {
+          ctx.globalAlpha = Math.max(0.18, Math.min(0.45, fillOpacity > 0 ? fillOpacity * 2 : 0.3));
+          ctx.lineWidth = Math.max(8, lw);
+          ctx.lineCap = 'round';
+          ctx.lineJoin = 'round';
+        }
         ctx.beginPath();
         ctx.moveTo(all[0].x, all[0].y);
         for (let i = 1; i < all.length; i++) ctx.lineTo(all[i].x, all[i].y);
         ctx.stroke();
+        if (t === 'path' && all.length >= 2) {
+          const prev = all[all.length - 2];
+          const last = all[all.length - 1];
+          drawArrowHead(ctx, prev.x, prev.y, last.x, last.y, Math.max(8, lw * 5), color);
+        }
+        ctx.restore();
       }
     } else if (t === 'rect') {
       const rx = Math.min(p1.x, p2.x);
@@ -397,6 +532,13 @@ export function renderAllDrawings(params: DrawObjectsContext): void {
       ctx.lineTo(p2.x + nx * offset, p2.y + ny * offset);
       ctx.lineTo(p1.x + nx * offset, p1.y + ny * offset);
       ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    } else if (t === 'circle') {
+      const r = Math.max(2, Math.hypot(p2.x - p1.x, p2.y - p1.y));
+      ctx.fillStyle = hexToRgba(fillColor, fillOpacity);
+      ctx.beginPath();
+      ctx.arc(p1.x, p1.y, r, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
     } else if (t === 'ellipse') {
@@ -447,9 +589,75 @@ export function renderAllDrawings(params: DrawObjectsContext): void {
       ctx.textAlign = textAlign;
       ctx.textBaseline = 'alphabetic';
       ctx.fillText(d.text || 'Note', p1.x, p1.y);
+    } else if (t === 'anchored_text') {
+      const txt = d.text || 'Anchored Text';
+      ctx.setLineDash([]);
+      ctx.font = `600 ${textSize}px Plus Jakarta Sans, sans-serif`;
+      const tw = ctx.measureText(txt).width + 14;
+      const bh = textSize + 10;
+      ctx.fillStyle = 'rgba(14,15,24,0.92)';
+      ctx.strokeStyle = color;
+      ctx.fillRect(p1.x, p1.y - bh * 0.5, tw, bh);
+      ctx.strokeRect(p1.x, p1.y - bh * 0.5, tw, bh);
+      ctx.fillStyle = color;
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(txt, p1.x + 7, p1.y);
     } else if (t === 'price_label') {
       const txt = d.text ? `${d.text} · ${fmtPx(d.p1, symbol, overrideDec)}` : fmtPx(d.p1, symbol, overrideDec);
       drawTextPill(ctx, txt, p1.x + 4, p1.y, color, '#090D16', `700 ${Math.max(9, textSize - 1)}px JetBrains Mono, monospace`);
+    } else if (t === 'price_note') {
+      const pxTxt = fmtPx(d.p1, symbol, overrideDec);
+      const txt = d.text ? `${pxTxt} · ${d.text}` : pxTxt;
+      ctx.setLineDash([]);
+      ctx.beginPath();
+      ctx.arc(p1.x, p1.y, 3.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.moveTo(p1.x, p1.y);
+      ctx.lineTo(p1.x + 12, p1.y - 16);
+      ctx.stroke();
+      drawTextPill(ctx, txt, p1.x + 12, p1.y - 18, 'rgba(14,15,24,0.94)', '#E6EAF2', `600 ${Math.max(9.5, textSize - 0.5)}px JetBrains Mono, monospace`);
+    } else if (t === 'pin') {
+      ctx.setLineDash([]);
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.arc(p1.x, p1.y - 12, 6, Math.PI * 0.85, Math.PI * 0.15, false);
+      ctx.lineTo(p1.x, p1.y);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = '#0A0B12';
+      ctx.beginPath();
+      ctx.arc(p1.x, p1.y - 12, 2.2, 0, Math.PI * 2);
+      ctx.fill();
+      if (d.text) {
+        drawTextPill(ctx, d.text, p1.x + 9, p1.y - 12, 'rgba(14,15,24,0.92)', '#E6EAF2', `600 ${Math.max(9, textSize - 1)}px Plus Jakarta Sans, sans-serif`);
+      }
+    } else if (t === 'comment') {
+      const txt = d.text || 'Comment';
+      ctx.setLineDash([]);
+      ctx.font = `600 ${Math.max(9.5, textSize - 0.5)}px Plus Jakarta Sans, sans-serif`;
+      const tw = Math.max(40, ctx.measureText(txt).width + 14);
+      const bh = textSize + 10;
+      const bx = p1.x;
+      const by = p1.y - bh - 7;
+      ctx.fillStyle = 'rgba(14,15,24,0.94)';
+      ctx.strokeStyle = color;
+      ctx.beginPath();
+      ctx.roundRect(bx, by, tw, bh, 5);
+      ctx.fill();
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(p1.x + 6, by + bh);
+      ctx.lineTo(p1.x + 2, p1.y);
+      ctx.lineTo(p1.x + 14, by + bh);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#E6EAF2';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(txt, bx + 7, by + bh * 0.5);
     } else if (t === 'note') {
       const txt = d.text || 'Note';
       ctx.setLineDash([]);
@@ -457,8 +665,13 @@ export function renderAllDrawings(params: DrawObjectsContext): void {
       ctx.arc(p1.x, p1.y, 4, 0, Math.PI * 2);
       ctx.fill();
       drawTextPill(ctx, `✎ ${txt}`, p1.x + 8, p1.y - 10, 'rgba(9,14,27,0.92)', '#E6EAF0', `600 ${Math.max(9.5, textSize - 0.5)}px Plus Jakarta Sans, sans-serif`);
-    } else if (t === 'arrow_marker') {
-      const isDown = (d.color || '').toUpperCase().includes('E05') || (d.text || '').toLowerCase().includes('sell');
+    } else if (t === 'arrow_marker' || t === 'arrow_mark_up' || t === 'arrow_mark_down') {
+      const isDown =
+        t === 'arrow_mark_down'
+          ? true
+          : t === 'arrow_mark_up'
+            ? false
+            : (d.color || '').toUpperCase().includes('E05') || (d.text || '').toLowerCase().includes('sell');
       ctx.setLineDash([]);
       ctx.fillStyle = color;
       ctx.beginPath();
@@ -572,6 +785,29 @@ export function renderAllDrawings(params: DrawObjectsContext): void {
         ctx.fillText(`${(r * 100).toFixed(1)}%`, p2.x + 4, p2.y + (upper ? 1 : -1) * rad * r);
         ctx.restore();
       });
+    } else if (t === 'fib_circles') {
+      const rad = Math.hypot(p2.x - p1.x, p2.y - p1.y);
+      const ratios = [0.236, 0.382, 0.5, 0.618, 0.786, 1, 1.618];
+      ctx.save();
+      ctx.setLineDash([2, 3]);
+      ctx.strokeStyle = hexToRgba(color, 0.5);
+      ctx.beginPath();
+      ctx.moveTo(p1.x, p1.y);
+      ctx.lineTo(p2.x, p2.y);
+      ctx.stroke();
+      ctx.restore();
+      ratios.forEach((r) => {
+        const cr = Math.max(3, rad * r);
+        ctx.save();
+        ctx.strokeStyle = r === 0.618 || r === 1 ? '#F59E0B' : hexToRgba(color, 0.58);
+        ctx.beginPath();
+        ctx.arc(p1.x, p1.y, cr, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.fillStyle = r === 0.618 || r === 1 ? '#F59E0B' : color;
+        ctx.font = '8.5px JetBrains Mono, monospace';
+        ctx.fillText(`${(r * 100).toFixed(1)}%`, p1.x + cr + 3, p1.y);
+        ctx.restore();
+      });
     } else if (t === 'fib_time') {
       const dx = Math.max(3, Math.abs(p2.x - p1.x));
       const dir = p2.x >= p1.x ? 1 : -1;
@@ -588,6 +824,33 @@ export function renderAllDrawings(params: DrawObjectsContext): void {
         ctx.fillStyle = color;
         ctx.font = '9px JetBrains Mono, monospace';
         ctx.fillText(String(n), lx + 3, 12);
+        ctx.restore();
+      });
+    } else if (t === 'fib_time_trend') {
+      const p3 = extra[0] || p2;
+      const span = p2.x - p1.x;
+      const ratios = [0, 0.382, 0.618, 1, 1.618, 2.618, 4.236];
+      ctx.save();
+      ctx.setLineDash([3, 3]);
+      ctx.strokeStyle = hexToRgba(color, 0.5);
+      ctx.beginPath();
+      ctx.moveTo(p1.x, p1.y);
+      ctx.lineTo(p2.x, p2.y);
+      ctx.lineTo(p3.x, p3.y);
+      ctx.stroke();
+      ctx.restore();
+      ratios.forEach((r) => {
+        const lx = p3.x + span * r;
+        if (lx < 0 || lx > plotW) return;
+        ctx.save();
+        ctx.strokeStyle = r === 0.618 || r === 1 || r === 1.618 ? '#F59E0B' : hexToRgba(color, 0.58);
+        ctx.beginPath();
+        ctx.moveTo(lx, 0);
+        ctx.lineTo(lx, mainH);
+        ctx.stroke();
+        ctx.fillStyle = r === 0.618 || r === 1 || r === 1.618 ? '#F59E0B' : color;
+        ctx.font = '9px JetBrains Mono, monospace';
+        ctx.fillText(r.toFixed(3), lx + 3, 12);
         ctx.restore();
       });
     } else if (t === 'pitchfork' || t === 'schiff_pitchfork' || t === 'mod_schiff_pitchfork') {
@@ -733,6 +996,159 @@ export function renderAllDrawings(params: DrawObjectsContext): void {
         '#090D16',
         '600 9px JetBrains Mono, monospace'
       );
+    } else if (t === 'position_forecast') {
+      const isUp = d.p2 >= d.p1;
+      const fc = isUp ? '#2EC4B6' : '#E05A5A';
+      const pct = d.p1 !== 0 ? ((d.p2 - d.p1) / Math.abs(d.p1)) * 100 : 0;
+      const barDiff = Math.abs(resolvedI2 - resolvedI1);
+      ctx.fillStyle = hexToRgba(fc, 0.12);
+      ctx.strokeStyle = fc;
+      ctx.beginPath();
+      ctx.moveTo(p1.x, p1.y);
+      ctx.lineTo(p2.x, p1.y);
+      ctx.lineTo(p2.x, p2.y);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.save();
+      ctx.setLineDash([4, 3]);
+      ctx.beginPath();
+      ctx.moveTo(p1.x, p1.y);
+      ctx.lineTo(p2.x, p2.y);
+      ctx.stroke();
+      ctx.restore();
+      drawTextPill(
+        ctx,
+        `FORECAST ${fmtPx(d.p2, symbol, overrideDec)} (${pct >= 0 ? '+' : ''}${pct.toFixed(2)}%) · ${barDiff}b`,
+        (p1.x + p2.x) * 0.5,
+        isUp ? Math.min(p1.y, p2.y) - 10 : Math.max(p1.y, p2.y) + 10,
+        fc,
+        '#090D16',
+        '700 9px JetBrains Mono, monospace',
+        'center'
+      );
+    } else if (t === 'anchored_vwap') {
+      const pts = computeAnchoredVwap(bars, resolvedI1);
+      const xOf = (idx: number) => (geom.idxToX ? geom.idxToX(idx) : (idx - geom.startIdx) * geom.stepX + geom.stepX * 0.5);
+      // Anchor vertical marker
+      ctx.save();
+      ctx.setLineDash([3, 3]);
+      ctx.strokeStyle = hexToRgba(color, 0.45);
+      ctx.beginPath();
+      ctx.moveTo(p1.x, 0);
+      ctx.lineTo(p1.x, mainH);
+      ctx.stroke();
+      ctx.restore();
+      if (pts.length >= 2) {
+        ctx.beginPath();
+        ctx.moveTo(xOf(pts[0].idx), geom.yToPx(pts[0].vwap));
+        for (let i = 1; i < pts.length; i++) {
+          ctx.lineTo(xOf(pts[i].idx), geom.yToPx(pts[i].vwap));
+        }
+        ctx.stroke();
+        const last = pts[pts.length - 1];
+        drawTextPill(
+          ctx,
+          `AVWAP ${fmtPx(last.vwap, symbol, overrideDec)}`,
+          Math.min(plotW - 4, xOf(last.idx) - 4),
+          geom.yToPx(last.vwap) - 10,
+          'rgba(14,15,24,0.92)',
+          color,
+          '700 9px JetBrains Mono, monospace',
+          'right'
+        );
+      } else {
+        drawTextPill(ctx, 'AVWAP (no vol)', p1.x + 6, p1.y - 10, 'rgba(14,15,24,0.92)', '#FBBF24', '600 9px JetBrains Mono, monospace');
+      }
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.arc(p1.x, p1.y, 4, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (
+      t === 'xabcd_pattern' ||
+      t === 'cypher_pattern' ||
+      t === 'abcd_pattern' ||
+      t === 'head_shoulders' ||
+      t === 'elliott_impulse' ||
+      t === 'elliott_correction' ||
+      t === 'elliott_triangle'
+    ) {
+      const labels = TOOL_META_MAP[t]?.vertexLabels || [];
+      const pricePts = [d.p1, d.p2, ...(d.points || []).map((pt) => pt.p)];
+      // Wing shading for harmonic patterns
+      if ((t === 'xabcd_pattern' || t === 'cypher_pattern') && all.length >= 3) {
+        ctx.fillStyle = hexToRgba(fillColor, Math.max(0.1, fillOpacity));
+        ctx.beginPath();
+        ctx.moveTo(all[0].x, all[0].y);
+        ctx.lineTo(all[1].x, all[1].y);
+        ctx.lineTo(all[2].x, all[2].y);
+        ctx.closePath();
+        ctx.fill();
+        if (all.length >= 5) {
+          ctx.beginPath();
+          ctx.moveTo(all[2].x, all[2].y);
+          ctx.lineTo(all[3].x, all[3].y);
+          ctx.lineTo(all[4].x, all[4].y);
+          ctx.closePath();
+          ctx.fill();
+        }
+      }
+      // Head & Shoulders neckline
+      if (t === 'head_shoulders' && all.length >= 5) {
+        ctx.save();
+        ctx.setLineDash([4, 3]);
+        ctx.strokeStyle = hexToRgba(color, 0.8);
+        ctx.beginPath();
+        ctx.moveTo(all[2].x, all[2].y);
+        ctx.lineTo(all[4].x, all[4].y);
+        ctx.stroke();
+        ctx.restore();
+      }
+      // Connecting legs
+      if (all.length >= 2) {
+        ctx.beginPath();
+        ctx.moveTo(all[0].x, all[0].y);
+        for (let i = 1; i < all.length; i++) ctx.lineTo(all[i].x, all[i].y);
+        ctx.stroke();
+      }
+      // Live ratio dashed diagonals for harmonics & ABCD
+      if ((t === 'xabcd_pattern' || t === 'cypher_pattern') && all.length >= 3) {
+        const xa = Math.abs(pricePts[1] - pricePts[0]);
+        const ab = Math.abs(pricePts[2] - pricePts[1]);
+        if (xa > 1e-9) {
+          drawTextPill(ctx, `${(ab / xa).toFixed(3)}`, (all[0].x + all[2].x) * 0.5, (all[0].y + all[2].y) * 0.5, 'rgba(10,11,18,0.86)', color, '600 8.5px JetBrains Mono, monospace', 'center');
+        }
+        if (all.length >= 5) {
+          const bc = Math.abs(pricePts[3] - pricePts[2]);
+          const cd = Math.abs(pricePts[4] - pricePts[3]);
+          if (bc > 1e-9) {
+            drawTextPill(ctx, `${(cd / bc).toFixed(3)}`, (all[2].x + all[4].x) * 0.5, (all[2].y + all[4].y) * 0.5, 'rgba(10,11,18,0.86)', color, '600 8.5px JetBrains Mono, monospace', 'center');
+          }
+        }
+      } else if (t === 'abcd_pattern' && all.length >= 4) {
+        const ab = Math.abs(pricePts[1] - pricePts[0]);
+        const bc = Math.abs(pricePts[2] - pricePts[1]);
+        const cd = Math.abs(pricePts[3] - pricePts[2]);
+        if (ab > 1e-9) {
+          drawTextPill(ctx, `BC/AB ${(bc / ab).toFixed(3)}`, (all[0].x + all[2].x) * 0.5, (all[0].y + all[2].y) * 0.5, 'rgba(10,11,18,0.86)', color, '600 8.5px JetBrains Mono, monospace', 'center');
+          drawTextPill(ctx, `CD/AB ${(cd / ab).toFixed(3)}`, (all[1].x + all[3].x) * 0.5, (all[1].y + all[3].y) * 0.5, 'rgba(10,11,18,0.86)', color, '600 8.5px JetBrains Mono, monospace', 'center');
+        }
+      }
+      // Vertex dots & labels
+      all.forEach((pt, idx) => {
+        const lbl = labels[idx];
+        ctx.save();
+        ctx.fillStyle = color;
+        ctx.beginPath();
+        ctx.arc(pt.x, pt.y, 2.8, 0, Math.PI * 2);
+        ctx.fill();
+        if (lbl) {
+          const prevY = idx > 0 ? all[idx - 1].y : pt.y + 10;
+          const above = pt.y <= prevY;
+          drawTextPill(ctx, lbl, pt.x, pt.y + (above ? -11 : 11), 'rgba(10,11,18,0.9)', '#E6EAF2', '700 9px JetBrains Mono, monospace', 'center');
+        }
+        ctx.restore();
+      });
     }
 
     // Selected object anchor handles

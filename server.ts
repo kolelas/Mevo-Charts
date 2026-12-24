@@ -4,18 +4,18 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI } from '@google/genai';
-import { createAiChatHandler } from './server/aiChatHandler.js';
+import { createAiChatHandler } from './server/aiChatHandler.ts';
 import {
   createModelDiscoveryCache,
   type ConnectedAiModel,
   type ModelDiscoveryResult,
-} from './server/aiModels.js';
-import { createBinanceRouter } from './server/binanceProxy.js';
+} from './server/aiModels.ts';
+import { createBinanceRouter } from './server/binanceProxy.ts';
 import {
   bindClientDisconnect,
   ConcurrencyGuard,
   createRateLimitMiddleware,
-} from './server/requestProtection.js';
+} from './server/requestProtection.ts';
 
 export type { ConnectedAiModel };
 

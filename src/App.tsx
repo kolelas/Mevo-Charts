@@ -2946,6 +2946,20 @@ export default function App() {
             setChartConfigSettingId('canvas.drawings');
             setChartConfigOpen(true);
           }}
+          onZoomIn={() =>
+            setCharts((prev) =>
+              prev.map((c, i) =>
+                i === safeFocusedIdx ? { ...c, viewCount: Math.max(20, Math.round(c.viewCount * 0.85)) } : c
+              )
+            )
+          }
+          onZoomOut={() =>
+            setCharts((prev) =>
+              prev.map((c, i) =>
+                i === safeFocusedIdx ? { ...c, viewCount: Math.min(450, Math.round(c.viewCount * 1.18)) } : c
+              )
+            )
+          }
         />
 
         <div className="mevo-center-col">
@@ -2994,6 +3008,32 @@ export default function App() {
             onPanZoom={handlePanZoom}
             onSelectDrawings={handleSelectDrawings}
             onAddDrawing={handleAddDrawing}
+            onDeleteDrawingById={(chartIdx, drawingId) => {
+              const target = charts[chartIdx];
+              if (!target) return;
+              const existing = target.drawings.find((d) => d.id === drawingId);
+              if (!existing || existing.locked || existing.visible === false) return;
+              historyRef.current.pushBeforeChange(
+                target.id,
+                target.drawings,
+                target.drawingGroups || [],
+                'Erase'
+              );
+              bumpHistory();
+              setCharts((prev) => {
+                const srcSym = prev[chartIdx]?.symbol;
+                return prev.map((c, i) => {
+                  const shouldApply = sync.drawings && srcSym ? c.symbol === srcSym : i === chartIdx;
+                  if (!shouldApply) return c;
+                  return { ...c, drawings: c.drawings.filter((d) => d.id !== drawingId) };
+                });
+              });
+              setSelectedDrawingIdsByChart((prev) => ({
+                ...prev,
+                [target.id]: (prev[target.id] || []).filter((x) => x !== drawingId),
+              }));
+              showToast('Erased drawing (Ctrl+Z to undo)');
+            }}
             onBeginDrawingEdit={handleBeginDrawingEdit}
             onUpdateDrawingLive={handleUpdateDrawingLive}
             onUpdateDrawingsLive={handleUpdateDrawingsLive}

@@ -46,12 +46,17 @@ export type ChartType =
 
 export type DrawingTool =
   | 'cursor'
+  | 'eraser'
   // Trend & Line Tools
   | 'trend'
   | 'ext_trend'
   | 'ray'
+  | 'info_line'
+  | 'trend_angle'
+  | 'crossline'
   | 'parallel_channel'
   | 'disjoint_channel'
+  | 'flat_top_bottom'
   | 'hray'
   | 'vray'
   | 'hline'
@@ -60,34 +65,58 @@ export type DrawingTool =
   | 'ext_vline'
   | 'regression_channel'
   | 'measure'
-  | 'polyline'
-  | 'brush'
-  | 'arrow'
-  // Geometric & Annotation Tools
+  // Geometric Shapes
   | 'rect'
   | 'rotated_rect'
+  | 'path'
+  | 'circle'
   | 'ellipse'
   | 'triangle'
   | 'polygon'
+  | 'polyline'
+  // Annotation Tools
+  | 'brush'
+  | 'highlighter'
+  | 'arrow'
+  | 'arrow_marker'
+  | 'arrow_mark_up'
+  | 'arrow_mark_down'
   | 'callout'
   | 'text'
+  | 'anchored_text'
   | 'price_label'
   | 'note'
-  | 'arrow_marker'
-  // Fibonacci & Advanced Analysis Tools
+  | 'price_note'
+  | 'pin'
+  | 'comment'
+  // Fibonacci, Gann & Pitchfork Tools
   | 'fib'
   | 'fib_ext'
   | 'fib_proj'
+  | 'fib_channel'
   | 'fib_fan'
   | 'fib_arcs'
   | 'fib_time'
+  | 'fib_time_trend'
+  | 'fib_circles'
   | 'pitchfork'
   | 'schiff_pitchfork'
   | 'mod_schiff_pitchfork'
   | 'gann_fan'
   | 'gann_box'
+  // Pattern Tools
+  | 'xabcd_pattern'
+  | 'cypher_pattern'
+  | 'head_shoulders'
+  | 'abcd_pattern'
+  | 'elliott_impulse'
+  | 'elliott_correction'
+  | 'elliott_triangle'
+  // Forecasting & Measurement Tools
   | 'long_pos'
-  | 'short_pos';
+  | 'short_pos'
+  | 'position_forecast'
+  | 'anchored_vwap';
 
 export type DrawingLineStyle = 'solid' | 'dashed' | 'dotted';
 export type DrawingTextAlign = 'left' | 'center' | 'right';
