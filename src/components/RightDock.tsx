@@ -15,7 +15,14 @@ import {
 } from '../engine/orderflow/tape';
 import { computeTradeVolumeProfile } from '../engine/orderflow/volumeProfile';
 import { evaluateCvdWindow } from '../engine/quant/agents';
-import { loadFavorites, saveFavorites } from '../engine/scanner/storage';
+import {
+  DEFAULT_WATCHLIST_PREFS,
+  loadFavorites,
+  loadWatchlistPrefs,
+  saveFavorites,
+  saveWatchlistPrefs,
+  type WatchlistSortCol,
+} from '../engine/scanner/storage';
 import { TF_MS } from '../engine/timeframes';
 import { ObjectTreePanel } from './ObjectTreePanel';
 import { ScopeBadge } from './settings/SettingsPrimitives';
@@ -105,14 +112,25 @@ export const RightDock: React.FC<RightDockProps> = ({
   onOpenJournal,
   onLogPaperTradeToJournal,
 }) => {
-  const [scannerFilter, setScannerFilter] = useState<string>('ALL');
+  const [watchlistSettingsOpen, setWatchlistSettingsOpen] = useState(false);
+  const [initialWlPrefs] = useState(() => loadWatchlistPrefs());
+  const [scannerFilter, setScannerFilter] = useState<string>(initialWlPrefs.filter);
   const [scannerQuery, setScannerQuery] = useState<string>('');
-  const [scannerFavOnly, setScannerFavOnly] = useState<boolean>(false);
+  const [scannerFavOnly, setScannerFavOnly] = useState<boolean>(initialWlPrefs.favOnly);
   const [scannerFavs, setScannerFavs] = useState<string[]>(() => loadFavorites());
-  const [scannerSort, setScannerSort] = useState<{ col: 'symbol' | 'px' | 'chg' | 'vol'; dir: number }>({
-    col: 'vol',
-    dir: -1,
+  const [scannerSort, setScannerSort] = useState<{ col: WatchlistSortCol; dir: 1 | -1 }>({
+    col: initialWlPrefs.sortCol,
+    dir: initialWlPrefs.sortDir,
   });
+
+  useEffect(() => {
+    saveWatchlistPrefs({
+      filter: scannerFilter,
+      favOnly: scannerFavOnly,
+      sortCol: scannerSort.col,
+      sortDir: scannerSort.dir,
+    });
+  }, [scannerFilter, scannerFavOnly, scannerSort]);
   const [refreshingScan, setRefreshingScan] = useState(false);
   const [editingDrawIdx, setEditingDrawIdx] = useState<number | null>(null);
   const [editDrawText, setEditDrawText] = useState<string>('');
@@ -255,10 +273,10 @@ export const RightDock: React.FC<RightDockProps> = ({
     const totalMatched = rows.length;
     const displayRows = rows.slice(0, 200);
 
-    const toggleSort = (col: 'symbol' | 'px' | 'chg' | 'vol') => {
+    const toggleSort = (col: WatchlistSortCol) => {
       setScannerSort((prev) => ({
         col,
-        dir: prev.col === col ? -prev.dir : col === 'symbol' ? 1 : -1,
+        dir: prev.col === col ? (prev.dir === 1 ? -1 : 1) : col === 'symbol' ? 1 : -1,
       }));
     };
 
@@ -305,11 +323,96 @@ export const RightDock: React.FC<RightDockProps> = ({
                 <RefreshCw size={10} className={refreshingScan ? 'animate-spin' : undefined} />
               </button>
             )}
+            <button
+              type="button"
+              className={watchlistSettingsOpen ? 'active' : ''}
+              onClick={() => setWatchlistSettingsOpen((v) => !v)}
+              title="Watchlist Display Preferences (Module)"
+              aria-label="Watchlist Display Preferences"
+              style={{ fontSize: 9.5, padding: '2px 5px', display: 'inline-flex', alignItems: 'center' }}
+            >
+              <Settings size={10} />
+            </button>
             <span className="na-badge">
               {meta.status === 'OFFLINE' ? 'N/A' : effMarket === 'synthetic' ? 'SIM' : tickersUpdatedAt ? 'LIVE 24H' : 'SYNCING'}
             </span>
           </div>
         </div>
+        {watchlistSettingsOpen && (
+          <div
+            style={{
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 5,
+              padding: 6,
+              marginBottom: 4,
+              borderRadius: 4,
+              background: 'rgba(7,11,20,0.6)',
+              border: '1px solid var(--border)',
+              fontSize: 9.5,
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, paddingBottom: 4, borderBottom: '1px solid var(--border)' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+                <span style={{ fontSize: 9.5, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em', color: 'var(--text-secondary)' }}>
+                  Watchlist Preferences
+                </span>
+                <ScopeBadge scope="module" label="Watchlist" />
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setScannerFilter(DEFAULT_WATCHLIST_PREFS.filter);
+                  setScannerFavOnly(DEFAULT_WATCHLIST_PREFS.favOnly);
+                  setScannerSort({
+                    col: DEFAULT_WATCHLIST_PREFS.sortCol,
+                    dir: DEFAULT_WATCHLIST_PREFS.sortDir,
+                  });
+                }}
+                title="Resets filter, favorites-only toggle, and sort order without deleting saved watchlists or favorites"
+                style={{ fontSize: 9, padding: '1px 5px', display: 'inline-flex', alignItems: 'center', gap: 3, border: '1px solid var(--border)' }}
+              >
+                <RotateCcw size={9} /> Reset
+              </button>
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 5 }}>
+              <label className="muted" style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                Sort By
+                <select
+                  value={scannerSort.col}
+                  onChange={(e) =>
+                    setScannerSort((prev) => ({ ...prev, col: e.target.value as WatchlistSortCol }))
+                  }
+                >
+                  <option value="vol">Volume</option>
+                  <option value="chg">24h Change %</option>
+                  <option value="px">Last Price</option>
+                  <option value="symbol">Symbol</option>
+                </select>
+              </label>
+              <label className="muted" style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                Direction
+                <select
+                  value={String(scannerSort.dir)}
+                  onChange={(e) =>
+                    setScannerSort((prev) => ({ ...prev, dir: e.target.value === '1' ? 1 : -1 }))
+                  }
+                >
+                  <option value="-1">Descending</option>
+                  <option value="1">Ascending</option>
+                </select>
+              </label>
+            </div>
+            <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 9.5 }}>
+              <input
+                type="checkbox"
+                checked={scannerFavOnly}
+                onChange={(e) => setScannerFavOnly(e.target.checked)}
+              />
+              Show favorites only (persisted)
+            </label>
+          </div>
+        )}
         <div style={{ display: 'flex', gap: 5 }}>
           <input
             placeholder={`Search ${fullCatalog.length.toLocaleString()} symbols…`}

@@ -27,6 +27,8 @@ export interface ChartSettingIndexEntry {
   keywords: string;
   scope: SettingScope;
   scopeLabel?: string;
+  /** Target anchor to focus if the primary control is conditionally hidden. */
+  fallbackSettingId?: string;
 }
 
 export const CHART_SETTINGS_INDEX: ChartSettingIndexEntry[] = [
@@ -72,16 +74,6 @@ export const CHART_SETTINGS_INDEX: ChartSettingIndexEntry[] = [
     scopeLabel: 'This Chart',
   },
   {
-    id: 'appearance.wickColors',
-    category: 'appearance',
-    categoryLabel: 'Appearance & Style',
-    label: 'Wick Colors',
-    desc: 'Independent bullish and bearish wick color overrides.',
-    keywords: 'wick shadow high low color bull bear',
-    scope: 'object',
-    scopeLabel: 'This Chart',
-  },
-  {
     id: 'appearance.bgColor',
     category: 'appearance',
     categoryLabel: 'Appearance & Style',
@@ -105,11 +97,12 @@ export const CHART_SETTINGS_INDEX: ChartSettingIndexEntry[] = [
     id: 'appearance.gridStyle',
     category: 'appearance',
     categoryLabel: 'Appearance & Style',
-    label: 'Grid Line Style & Color',
-    desc: 'Solid, dashed, or dotted gridlines and tint color.',
-    keywords: 'grid style solid dashed dotted color',
+    label: 'Grid Line Style',
+    desc: 'Solid, dashed, or dotted gridlines (visible when grid lines are enabled).',
+    keywords: 'grid style solid dashed dotted line',
     scope: 'object',
     scopeLabel: 'This Chart',
+    fallbackSettingId: 'appearance.showGrid',
   },
   {
     id: 'appearance.showWatermark',
@@ -168,11 +161,10 @@ export const CHART_SETTINGS_INDEX: ChartSettingIndexEntry[] = [
     id: 'sessions.overlays',
     category: 'sessions',
     categoryLabel: 'Timeframes & Sessions',
-    label: 'Session Bands (Asia / London / NY)',
-    desc: 'Shade major trading sessions and open/close markers.',
-    keywords: 'session asia london new york ny shade band open close marker',
-    scope: 'object',
-    scopeLabel: 'This Chart',
+    label: 'Show Session Overlay Layer',
+    desc: 'Master workspace toggle mirroring the SubBar Sessions button.',
+    keywords: 'session asia london new york ny shade band open close marker overlay layer',
+    scope: 'workspace',
   },
   {
     id: 'sessions.keyLevels',
@@ -362,9 +354,9 @@ export const CHART_SETTINGS_INDEX: ChartSettingIndexEntry[] = [
     id: 'interactions.crosshair',
     category: 'interactions',
     categoryLabel: 'Crosshair & Interactions',
-    label: 'Crosshair Style & Color',
-    desc: 'Solid, dashed, or dotted crosshair lines and color override.',
-    keywords: 'crosshair cursor line style solid dashed dotted color',
+    label: 'Crosshair Line Style & Magnet',
+    desc: 'Solid, dashed, or dotted crosshair lines and quick magnet snapping toggle.',
+    keywords: 'crosshair cursor line style solid dashed dotted magnet snap',
     scope: 'object',
     scopeLabel: 'This Chart',
   },

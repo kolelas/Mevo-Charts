@@ -248,11 +248,13 @@ export const SettingsToggle: React.FC<{
 export const SettingsColorRow: React.FC<{
   label: string;
   desc?: string;
+  settingId?: string;
+  highlighted?: boolean;
   value: string;
   onChange: (val: string) => void;
   onReset?: () => void;
-}> = ({ label, desc, value, onChange, onReset }) => (
-  <SettingsRow label={label} desc={desc}>
+}> = ({ label, desc, settingId, highlighted, value, onChange, onReset }) => (
+  <SettingsRow label={label} desc={desc} settingId={settingId} highlighted={highlighted}>
     <input
       type="color"
       value={value}

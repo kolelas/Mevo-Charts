@@ -32,6 +32,12 @@ import {
   Upload,
   X,
 } from 'lucide-react';
+import {
+  loadIndicatorDefaults,
+  resetIndicatorDefault,
+  saveIndicatorDefault,
+  type IndicatorDefaultsMap,
+} from '../../engine/indicatorDefaults';
 import { perfDiagnostics, sharedIndicatorCache } from '../../engine/perfCache';
 import {
   COMMON_TIMEZONES,
@@ -310,6 +316,7 @@ export const ChartSettingsPanel: React.FC<ChartSettingsPanelProps> = ({
   const [query, setQuery] = useState('');
   const [highlightedSettingId, setHighlightedSettingId] = useState<string | null>(null);
   const [editingIndicatorUid, setEditingIndicatorUid] = useState<string | null>(initialIndicatorUid);
+  const [indDefaults, setIndDefaults] = useState<IndicatorDefaultsMap>(() => loadIndicatorDefaults());
   const contentRef = useRef<HTMLDivElement | null>(null);
   const highlightTimerRef = useRef<number | null>(null);
   const [dateInput, setDateInput] = useState('');
@@ -383,19 +390,44 @@ export const ChartSettingsPanel: React.FC<ChartSettingsPanelProps> = ({
   const jumpToSetting = (entry: ChartSettingIndexEntry) => {
     setCat(entry.category);
     setQuery('');
-    setHighlightedSettingId(entry.id);
+    const primaryId = entry.id;
+    const fallbackId = entry.fallbackSettingId;
+    setHighlightedSettingId(primaryId);
     if (highlightTimerRef.current !== null) window.clearTimeout(highlightTimerRef.current);
     window.requestAnimationFrame(() => {
-      const target = contentRef.current?.querySelector(`[data-setting-id="${entry.id}"]`);
-      if (target && 'scrollIntoView' in target) {
-        (target as HTMLElement).scrollIntoView({ behavior: 'smooth', block: 'center' });
-      }
+      window.requestAnimationFrame(() => {
+        const container = contentRef.current;
+        if (!container) return;
+        let target = container.querySelector(`[data-setting-id="${primaryId}"]`);
+        if (!target && fallbackId) {
+          target = container.querySelector(`[data-setting-id="${fallbackId}"]`);
+          if (target) {
+            setHighlightedSettingId(fallbackId);
+            onNotify?.(`Enable the parent option first to reveal "${entry.label}"`);
+          }
+        }
+        if (target && 'scrollIntoView' in target) {
+          (target as HTMLElement).scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }
+      });
     });
     highlightTimerRef.current = window.setTimeout(() => {
       setHighlightedSettingId(null);
       highlightTimerRef.current = null;
     }, 2600);
   };
+
+  const sectionHighlightStyle = (id: string): React.CSSProperties | undefined =>
+    highlightedSettingId === id
+      ? {
+          borderRadius: 4,
+          background: 'rgba(99, 102, 241, 0.1)',
+          boxShadow: 'inset 2px 0 0 rgba(129, 140, 248, 0.85)',
+          padding: '2px 6px',
+          margin: '0 -6px',
+          transition: 'background 0.25s ease, box-shadow 0.25s ease',
+        }
+      : undefined;
 
   const perfSnap = useMemo(() => {
     void perfNonce;
@@ -760,7 +792,11 @@ export const ChartSettingsPanel: React.FC<ChartSettingsPanelProps> = ({
                     <option value="area">Area</option>
                   </select>
                 </SettingsRow>
-                <SettingsRow label={`Candle Opacity (${Math.round((effApp.candleOpacity ?? 1) * 100)}%)`}>
+                <SettingsRow
+                  label={`Candle Opacity (${Math.round((effApp.candleOpacity ?? 1) * 100)}%)`}
+                  settingId="appearance.candleOpacity"
+                  highlighted={highlightedSettingId === 'appearance.candleOpacity'}
+                >
                   <input
                     type="range"
                     min={0.2}
@@ -782,12 +818,16 @@ export const ChartSettingsPanel: React.FC<ChartSettingsPanelProps> = ({
               >
                 <SettingsColorRow
                   label="Bullish Color"
+                  settingId="appearance.bullColor"
+                  highlighted={highlightedSettingId === 'appearance.bullColor'}
                   value={effApp.bullColor}
                   onChange={(v) => onPatchAppearance({ bullColor: v })}
                   onReset={app.bullColor ? () => onPatchAppearance({ bullColor: undefined }) : undefined}
                 />
                 <SettingsColorRow
                   label="Bearish Color"
+                  settingId="appearance.bearColor"
+                  highlighted={highlightedSettingId === 'appearance.bearColor'}
                   value={effApp.bearColor}
                   onChange={(v) => onPatchAppearance({ bearColor: v })}
                   onReset={app.bearColor ? () => onPatchAppearance({ bearColor: undefined }) : undefined}
@@ -795,6 +835,8 @@ export const ChartSettingsPanel: React.FC<ChartSettingsPanelProps> = ({
                 <SettingsRow
                   label="Custom Canvas Background"
                   desc={app.bgColorIsCustom ? 'Overriding theme surface' : 'Inheriting active UI theme'}
+                  settingId="appearance.bgColor"
+                  highlighted={highlightedSettingId === 'appearance.bgColor'}
                 >
                   <input
                     type="color"
@@ -837,7 +879,11 @@ export const ChartSettingsPanel: React.FC<ChartSettingsPanelProps> = ({
                   />
                 </SettingsRow>
                 {effApp.showGrid && (
-                  <SettingsRow label="Grid Line Style">
+                  <SettingsRow
+                    label="Grid Line Style"
+                    settingId="appearance.gridStyle"
+                    highlighted={highlightedSettingId === 'appearance.gridStyle'}
+                  >
                     <select
                       value={effApp.gridStyle ?? 'solid'}
                       aria-label="Grid Line Style"
@@ -896,7 +942,7 @@ export const ChartSettingsPanel: React.FC<ChartSettingsPanelProps> = ({
           {/* 2. SYMBOL & MARKET CONFIGURATION */}
           {effectiveCat === 'symbol' && (
             <>
-              <div data-setting-id="symbol.instrument">
+              <div data-setting-id="symbol.instrument" style={sectionHighlightStyle('symbol.instrument')}>
               <SettingsSection title="Active Instrument" scope="object" scopeLabel="This Chart">
                 <div className="kv-grid" style={{ gridTemplateColumns: '1fr' }}>
                   <div className="kv">
@@ -917,7 +963,7 @@ export const ChartSettingsPanel: React.FC<ChartSettingsPanelProps> = ({
                       {(chart.seriesType || 'kline').toUpperCase()} · {chart.contractType || 'PERPETUAL'}
                     </span>
                   </div>
-                  <div className="kv">
+                  <div className="kv" data-setting-id="symbol.compare" style={sectionHighlightStyle('symbol.compare')}>
                     <span>Compare Overlay</span>
                     <span className="mono">{chart.compareSym || 'None'}</span>
                   </div>
@@ -941,7 +987,7 @@ export const ChartSettingsPanel: React.FC<ChartSettingsPanelProps> = ({
                 </div>
               </SettingsSection>
               </div>
-              <div data-setting-id="symbol.resamplingLabel">
+              <div data-setting-id="symbol.resamplingLabel" style={sectionHighlightStyle('symbol.resamplingLabel')}>
               <SettingsSection title="Resampling Context" scope="global">
                 <SettingsRow
                   label="Show RESAMPLED Badge"
@@ -961,7 +1007,7 @@ export const ChartSettingsPanel: React.FC<ChartSettingsPanelProps> = ({
           {/* 3. TIMEFRAMES & SESSIONS */}
           {effectiveCat === 'sessions' && (
             <>
-              <div data-setting-id="sessions.timezone">
+              <div data-setting-id="sessions.timezone" style={sectionHighlightStyle('sessions.timezone')}>
               <SettingsSection title="Timezone & Session Overlays" scope="object" scopeLabel="This Chart">
                 <SettingsRow label="Display Timezone" desc="DST-safe IANA timezone formatting">
                   <select
@@ -980,6 +1026,8 @@ export const ChartSettingsPanel: React.FC<ChartSettingsPanelProps> = ({
                 <SettingsRow
                   label="Show Session Overlay Layer"
                   desc="Master workspace toggle (matches SubBar Sessions button)"
+                  settingId="sessions.overlays"
+                  highlighted={highlightedSettingId === 'sessions.overlays'}
                 >
                   <SettingsToggle
                     label="Show Session Overlay Layer"
@@ -995,7 +1043,7 @@ export const ChartSettingsPanel: React.FC<ChartSettingsPanelProps> = ({
               </SettingsSection>
               </div>
 
-              <div data-setting-id="sessions.keyLevels">
+              <div data-setting-id="sessions.keyLevels" style={sectionHighlightStyle('sessions.keyLevels')}>
               <SettingsSection title="Session Windows & Key Levels" scope="object" scopeLabel="This Chart">
                 {(
                   [
@@ -1034,7 +1082,7 @@ export const ChartSettingsPanel: React.FC<ChartSettingsPanelProps> = ({
               </SettingsSection>
               </div>
 
-              <div data-setting-id="sessions.custom">
+              <div data-setting-id="sessions.custom" style={sectionHighlightStyle('sessions.custom')}>
               <SettingsSection title="Custom Sessions" scope="object" scopeLabel="This Chart">
                 {(sess.customSessions || []).map((cs) => (
                   <div
@@ -1135,7 +1183,7 @@ export const ChartSettingsPanel: React.FC<ChartSettingsPanelProps> = ({
           {/* 4. SCALES & AXES */}
           {effectiveCat === 'scales' && (
             <>
-              <div data-setting-id="scales.mode">
+              <div data-setting-id="scales.mode" style={sectionHighlightStyle('scales.mode')}>
               <SettingsSection title="Price Scale" scope="object" scopeLabel="This Chart" onReset={onResetScale}>
                 <SettingsRow label="Scale Mode">
                   <select
@@ -1149,7 +1197,11 @@ export const ChartSettingsPanel: React.FC<ChartSettingsPanelProps> = ({
                     <option value="indexed100">Indexed 100</option>
                   </select>
                 </SettingsRow>
-                <SettingsRow label="Auto-Scale">
+                <SettingsRow
+                  label="Auto-Scale"
+                  settingId="scales.autoScale"
+                  highlighted={highlightedSettingId === 'scales.autoScale'}
+                >
                   <SettingsToggle
                     label="Auto-Scale"
                     checked={scale.autoScale ?? chart.autoScale ?? true}
@@ -1170,7 +1222,12 @@ export const ChartSettingsPanel: React.FC<ChartSettingsPanelProps> = ({
                     onChange={(next) => onPatchScale({ visible: next })}
                   />
                 </SettingsRow>
-                <SettingsRow label="Manual Min / Max" desc="Leave blank for automatic bounds">
+                <SettingsRow
+                  label="Manual Min / Max"
+                  desc="Leave blank for automatic bounds"
+                  settingId="scales.manualRange"
+                  highlighted={highlightedSettingId === 'scales.manualRange'}
+                >
                   <div style={{ display: 'flex', gap: 4 }}>
                     <input
                       type="number"
@@ -1198,6 +1255,7 @@ export const ChartSettingsPanel: React.FC<ChartSettingsPanelProps> = ({
                     />
                   </div>
                 </SettingsRow>
+                <div data-setting-id="scales.margins" style={sectionHighlightStyle('scales.margins')}>
                 <SettingsRow label={`Top Margin (${scale.topMarginPct ?? 8}%)`}>
                   <input
                     type="range"
@@ -1218,10 +1276,11 @@ export const ChartSettingsPanel: React.FC<ChartSettingsPanelProps> = ({
                     style={{ width: 92 }}
                   />
                 </SettingsRow>
+                </div>
               </SettingsSection>
               </div>
 
-              <div data-setting-id="scales.timeAxis">
+              <div data-setting-id="scales.timeAxis" style={sectionHighlightStyle('scales.timeAxis')}>
               <SettingsSection title="Time Axis & Navigation" scope="object" scopeLabel="This Chart">
                 <SettingsRow label="Show Time Axis">
                   <SettingsToggle
@@ -1364,7 +1423,7 @@ export const ChartSettingsPanel: React.FC<ChartSettingsPanelProps> = ({
                 </SettingsRow>
               </SettingsSection>
 
-              <div data-setting-id="indicators.activeList">
+              <div data-setting-id="indicators.activeList" style={sectionHighlightStyle('indicators.activeList')}>
               <SettingsSection
                 title={`Active Indicators (${chart.indicators.length})`}
                 scope="object"
@@ -1447,49 +1506,99 @@ export const ChartSettingsPanel: React.FC<ChartSettingsPanelProps> = ({
                               borderRadius: 4,
                               background: 'rgba(6, 9, 15, 0.72)',
                               border: '1px solid var(--border)',
-                              display: 'grid',
-                              gridTemplateColumns: ind.period > 0 ? '1fr 1fr 1fr' : '1fr 1fr',
+                              display: 'flex',
+                              flexDirection: 'column',
                               gap: 6,
                               fontSize: 9.5,
                             }}
                           >
-                            {ind.period > 0 && (
+                            <div
+                              style={{
+                                display: 'grid',
+                                gridTemplateColumns: ind.period > 0 ? '1fr 1fr 1fr' : '1fr 1fr',
+                                gap: 6,
+                              }}
+                            >
+                              {ind.period > 0 && (
+                                <label className="muted" style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                                  Period
+                                  <input
+                                    type="number"
+                                    min={1}
+                                    max={500}
+                                    value={ind.period}
+                                    onChange={(e) => {
+                                      const nextP = Math.max(1, Math.min(500, Math.round(Number(e.target.value) || 1)));
+                                      onUpdateIndicator(ind.uid, { period: nextP });
+                                    }}
+                                    style={{ fontSize: 10, padding: '2px 4px' }}
+                                  />
+                                </label>
+                              )}
                               <label className="muted" style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-                                Period
-                                <input
-                                  type="number"
-                                  min={1}
-                                  max={500}
-                                  value={ind.period}
-                                  onChange={(e) => {
-                                    const nextP = Math.max(1, Math.min(500, Math.round(Number(e.target.value) || 1)));
-                                    onUpdateIndicator(ind.uid, { period: nextP });
-                                  }}
+                                Width
+                                <select
+                                  value={ind.width}
+                                  onChange={(e) => onUpdateIndicator(ind.uid, { width: Number(e.target.value) })}
                                   style={{ fontSize: 10, padding: '2px 4px' }}
+                                >
+                                  {[1, 1.5, 2, 2.5, 3, 4].map((w) => (
+                                    <option key={w} value={w}>{w}px</option>
+                                  ))}
+                                </select>
+                              </label>
+                              <label className="muted" style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                                Color
+                                <input
+                                  type="color"
+                                  value={ind.color}
+                                  onChange={(e) => onUpdateIndicator(ind.uid, { color: e.target.value })}
+                                  style={{ width: '100%', height: 22, padding: 0, border: '1px solid var(--border-strong)', borderRadius: 3 }}
                                 />
                               </label>
-                            )}
-                            <label className="muted" style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-                              Width
-                              <select
-                                value={ind.width}
-                                onChange={(e) => onUpdateIndicator(ind.uid, { width: Number(e.target.value) })}
-                                style={{ fontSize: 10, padding: '2px 4px' }}
+                            </div>
+                            {ind.kind !== 'mevo-script' && (
+                              <div
+                                style={{
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  justifyContent: 'space-between',
+                                  gap: 6,
+                                  paddingTop: 4,
+                                  borderTop: '1px solid var(--border)',
+                                }}
                               >
-                                {[1, 1.5, 2, 2.5, 3, 4].map((w) => (
-                                  <option key={w} value={w}>{w}px</option>
-                                ))}
-                              </select>
-                            </label>
-                            <label className="muted" style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-                              Color
-                              <input
-                                type="color"
-                                value={ind.color}
-                                onChange={(e) => onUpdateIndicator(ind.uid, { color: e.target.value })}
-                                style={{ width: '100%', height: 22, padding: 0, border: '1px solid var(--border-strong)', borderRadius: 3 }}
-                              />
-                            </label>
+                                <button
+                                  type="button"
+                                  title="Saves period, width, and color as the Module default for future instances (does not overwrite existing indicators)"
+                                  onClick={() => {
+                                    const nextMap = saveIndicatorDefault(ind.id, {
+                                      ...(ind.period > 0 ? { period: ind.period } : {}),
+                                      color: ind.color,
+                                      width: ind.width,
+                                    });
+                                    setIndDefaults(nextMap);
+                                    onNotify?.(`Saved ${ind.id.toUpperCase()} module default for newly added indicators`);
+                                  }}
+                                  style={{ fontSize: 9, padding: '2px 6px', border: '1px solid var(--border)' }}
+                                >
+                                  Save as Default (Module)
+                                </button>
+                                {indDefaults[ind.id] && (
+                                  <button
+                                    type="button"
+                                    title="Clears saved module default for future instances of this indicator"
+                                    onClick={() => {
+                                      setIndDefaults(resetIndicatorDefault(ind.id));
+                                      onNotify?.(`Reset ${ind.id.toUpperCase()} module default`);
+                                    }}
+                                    style={{ fontSize: 9, padding: '2px 6px', color: 'var(--text-muted)' }}
+                                  >
+                                    Clear Default
+                                  </button>
+                                )}
+                              </div>
+                            )}
                           </div>
                         )}
                       </div>
@@ -1507,7 +1616,7 @@ export const ChartSettingsPanel: React.FC<ChartSettingsPanelProps> = ({
               </SettingsSection>
               </div>
 
-              <div data-setting-id="indicators.templates">
+              <div data-setting-id="indicators.templates" style={sectionHighlightStyle('indicators.templates')}>
               <SettingsSection title="Chart Templates" scope="module" scopeLabel="Templates">
                 <div style={{ display: 'flex', gap: 4, marginBottom: 6 }}>
                   <input
@@ -1689,7 +1798,7 @@ export const ChartSettingsPanel: React.FC<ChartSettingsPanelProps> = ({
                 </SettingsRow>
               </SettingsSection>
 
-              <div data-setting-id="drawings.magnet">
+              <div data-setting-id="drawings.magnet" style={sectionHighlightStyle('drawings.magnet')}>
               <SettingsSection title="Magnet & Snapping" scope="module" scopeLabel="Drawing Tools">
                 <SettingsRow label="Magnet Mode">
                   <select
@@ -1730,7 +1839,7 @@ export const ChartSettingsPanel: React.FC<ChartSettingsPanelProps> = ({
               </SettingsSection>
               </div>
 
-              <div data-setting-id="drawings.layers">
+              <div data-setting-id="drawings.layers" style={sectionHighlightStyle('drawings.layers')}>
               <SettingsSection title="Layer Management" scope="object" scopeLabel="This Chart">
                 <div className="muted" style={{ fontSize: 10, lineHeight: 1.4, marginBottom: 6 }}>
                   To style an individual drawing (color, Fib levels, coordinates, timeframe visibility), click it directly on the chart to open contextual Drawing Properties.
@@ -1784,7 +1893,7 @@ export const ChartSettingsPanel: React.FC<ChartSettingsPanelProps> = ({
           {/* 7. CROSSHAIR & INTERACTIONS */}
           {effectiveCat === 'interactions' && (
             <>
-              <div data-setting-id="interactions.crosshair">
+              <div data-setting-id="interactions.crosshair" style={sectionHighlightStyle('interactions.crosshair')}>
               <SettingsSection title="Crosshair Style" scope="object" scopeLabel="This Chart">
                 <SettingsRow label="Line Style">
                   <select
@@ -1814,7 +1923,7 @@ export const ChartSettingsPanel: React.FC<ChartSettingsPanelProps> = ({
               </SettingsSection>
               </div>
 
-              <div data-setting-id="interactions.viewCount">
+              <div data-setting-id="interactions.viewCount" style={sectionHighlightStyle('interactions.viewCount')}>
               <SettingsSection title="Navigation & Controls" scope="object" scopeLabel="This Chart">
                 <SettingsRow label="Visible Bars Count">
                   <input
@@ -1852,7 +1961,7 @@ export const ChartSettingsPanel: React.FC<ChartSettingsPanelProps> = ({
           {/* 8. PRICE & DATA DISPLAY */}
           {effectiveCat === 'display' && (
             <>
-              <div data-setting-id="display.decimals">
+              <div data-setting-id="display.decimals" style={sectionHighlightStyle('display.decimals')}>
               <SettingsSection title="Price Lines & Formatting" scope="object" scopeLabel="This Chart">
                 <SettingsRow label="Price Decimal Precision">
                   <select
@@ -1870,6 +1979,7 @@ export const ChartSettingsPanel: React.FC<ChartSettingsPanelProps> = ({
                     <option value="fixed6">Fixed 6</option>
                   </select>
                 </SettingsRow>
+                <div data-setting-id="display.priceLines" style={sectionHighlightStyle('display.priceLines')}>
                 <SettingsRow label="Last Price Line">
                   <SettingsToggle
                     label="Last Price Line"
@@ -1898,6 +2008,8 @@ export const ChartSettingsPanel: React.FC<ChartSettingsPanelProps> = ({
                     onChange={(next) => onPatchAppearance({ showBidAskLines: next })}
                   />
                 </SettingsRow>
+                </div>
+                <div data-setting-id="display.headerStatus" style={sectionHighlightStyle('display.headerStatus')}>
                 <SettingsRow label="Show Chart Title">
                   <SettingsToggle
                     label="Show Chart Title"
@@ -1912,10 +2024,11 @@ export const ChartSettingsPanel: React.FC<ChartSettingsPanelProps> = ({
                     onChange={(next) => onPatchAppearance({ showStatusLine: next })}
                   />
                 </SettingsRow>
+                </div>
               </SettingsSection>
               </div>
 
-              <div data-setting-id="display.dataQuality">
+              <div data-setting-id="display.dataQuality" style={sectionHighlightStyle('display.dataQuality')}>
               <SettingsSection title="Data Quality Badges" scope="global">
                 <SettingsRow label="Show Data Freshness" desc="Displays time since last feed sync">
                   <SettingsToggle
@@ -1946,7 +2059,7 @@ export const ChartSettingsPanel: React.FC<ChartSettingsPanelProps> = ({
           {/* 9. CHART LAYOUTS & SYNCHRONIZATION */}
           {effectiveCat === 'layouts' && (
             <>
-              <div data-setting-id="layouts.grid">
+              <div data-setting-id="layouts.grid" style={sectionHighlightStyle('layouts.grid')}>
               <SettingsSection title="Grid Layout" scope="workspace">
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: 4, marginBottom: 8 }}>
                   {([1, 2, 4, 6, 8] as LayoutCount[]).map((n) => (
@@ -1985,7 +2098,7 @@ export const ChartSettingsPanel: React.FC<ChartSettingsPanelProps> = ({
               </SettingsSection>
               </div>
 
-              <div data-setting-id="layouts.sync">
+              <div data-setting-id="layouts.sync" style={sectionHighlightStyle('layouts.sync')}>
               <SettingsSection
                 title="Multi-Chart Synchronization"
                 subtitle="Applies live to the current workspace"
@@ -2024,7 +2137,7 @@ export const ChartSettingsPanel: React.FC<ChartSettingsPanelProps> = ({
           {/* 10. PERFORMANCE & RENDERING */}
           {effectiveCat === 'performance' && (
             <>
-              <div data-setting-id="performance.cache">
+              <div data-setting-id="performance.cache" style={sectionHighlightStyle('performance.cache')}>
               <SettingsSection
                 title="Live Cache & Render Snapshot"
                 subtitle="Measured directly from IndicatorCache & PerfDiagnosticsCollector"

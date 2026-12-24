@@ -1,7 +1,28 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import { describe, it } from 'node:test';
-import { searchChartSettings } from '../src/components/settings/chartSettingsIndex';
+import {
+  CHART_SETTINGS_INDEX,
+  searchChartSettings,
+} from '../src/components/settings/chartSettingsIndex';
+import {
+  ALERT_HISTORY_KEY,
+  ALERT_PREFS_KEY,
+  INSTITUTIONAL_ALERTS_KEY,
+} from '../src/engine/alerts/storage';
+import {
+  resolveNewIndicatorConfig,
+  sanitizeIndicatorDefaults,
+} from '../src/engine/indicatorDefaults';
 import { DEFAULT_TAPE_FILTERS, sanitizeTapeFilters } from '../src/engine/orderflow/tape';
+import {
+  DEFAULT_WATCHLIST_PREFS,
+  SCANNER_FAVORITES_KEY,
+  SCANNER_WATCHLISTS_KEY,
+  WATCHLIST_PREFS_KEY,
+  sanitizeWatchlistPrefs,
+} from '../src/engine/scanner/storage';
 import {
   createDefaultSettings,
   deserializeChartConfig,
@@ -13,6 +34,37 @@ import {
 import type { ChartConfig } from '../src/types/mevo';
 
 describe('Settings Architecture & Persistence Governance', () => {
+  it('reconciles 100% of CHART_SETTINGS_INDEX entries and fallbacks to real anchors in ChartSettingsPanel', () => {
+    const panelPath = path.resolve(process.cwd(), 'src/components/settings/ChartSettingsPanel.tsx');
+    const source = fs.readFileSync(panelPath, 'utf8');
+    const anchors = new Set([
+      ...[...source.matchAll(/data-setting-id="([^"]+)"/g)].map((m) => m[1]),
+      ...[...source.matchAll(/settingId="([^"]+)"/g)].map((m) => m[1]),
+    ]);
+
+    const seenIds = new Set<string>();
+    for (const entry of CHART_SETTINGS_INDEX) {
+      assert.ok(!seenIds.has(entry.id), `Duplicate setting ID in index: ${entry.id}`);
+      seenIds.add(entry.id);
+      assert.ok(
+        anchors.has(entry.id),
+        `Indexed setting "${entry.id}" has no matching data-setting-id / settingId anchor in ChartSettingsPanel.tsx`
+      );
+      if (entry.fallbackSettingId) {
+        assert.ok(
+          anchors.has(entry.fallbackSettingId),
+          `Fallback anchor "${entry.fallbackSettingId}" for "${entry.id}" does not exist in ChartSettingsPanel.tsx`
+        );
+      }
+      // Every entry must be findable by searching its own label
+      const matches = searchChartSettings(entry.label);
+      assert.ok(
+        matches.some((m) => m.id === entry.id),
+        `Searching label "${entry.label}" did not return "${entry.id}"`
+      );
+    }
+  });
+
   it('preserves valid gridStyle values across settings validation/migration', () => {
     for (const style of ['solid', 'dashed', 'dotted'] as const) {
       const base = createDefaultSettings();
@@ -107,6 +159,12 @@ describe('Settings Architecture & Persistence Governance', () => {
 
     const cache = searchChartSettings('cache');
     assert.ok(cache.some((e) => e.category === 'performance'));
+
+    const gridStyle = searchChartSettings('grid line style');
+    assert.ok(gridStyle.some((e) => e.id === 'appearance.gridStyle' && e.fallbackSettingId === 'appearance.showGrid'));
+
+    // Unimplemented wickColors was removed honestly instead of creating a dead target
+    assert.equal(CHART_SETTINGS_INDEX.some((e) => e.id === 'appearance.wickColors'), false);
   });
 
   it('preserves per-chart footprint, appearance, scale, timeAxis, and session configs independently', () => {
@@ -196,5 +254,69 @@ describe('Settings Architecture & Persistence Governance', () => {
     assert.equal(valid.windowMs, 60_000);
     assert.equal(valid.largeTradeMult, 6);
   });
+
+  it('isolates Watchlist display preferences from saved watchlists and favorites and sanitizes invalid values', () => {
+    assert.notEqual(WATCHLIST_PREFS_KEY, SCANNER_WATCHLISTS_KEY);
+    assert.notEqual(WATCHLIST_PREFS_KEY, SCANNER_FAVORITES_KEY);
+
+    assert.deepEqual(sanitizeWatchlistPrefs(null), DEFAULT_WATCHLIST_PREFS);
+    assert.deepEqual(sanitizeWatchlistPrefs([]), DEFAULT_WATCHLIST_PREFS);
+
+    const cleaned = sanitizeWatchlistPrefs({
+      filter: 'INVALID_QUOTE',
+      favOnly: 'yes',
+      sortCol: 'marketCap',
+      sortDir: 99,
+    });
+    assert.equal(cleaned.filter, 'ALL');
+    assert.equal(cleaned.favOnly, true);
+    assert.equal(cleaned.sortCol, 'vol');
+    assert.equal(cleaned.sortDir, -1);
+
+    const valid = sanitizeWatchlistPrefs({
+      filter: 'USDT',
+      favOnly: true,
+      sortCol: 'chg',
+      sortDir: 1,
+    });
+    assert.deepEqual(valid, { filter: 'USDT', favOnly: true, sortCol: 'chg', sortDir: 1 });
+  });
+
+  it('sanitizes indicator module defaults and applies them only to new instances without altering existing ones', () => {
+    const cleaned = sanitizeIndicatorDefaults({
+      ema: { period: 50.4, color: '#aabbcc', width: 2.5 },
+      bad1: { period: -3, color: 'not-hex', width: 99 },
+      bad2: 'not-an-object',
+    });
+    assert.deepEqual(cleaned, { ema: { period: 50, color: '#aabbcc', width: 2.5 } });
+
+    const existingEma = { uid: 'existing', id: 'ema', period: 20, color: '#2563EB', width: 1.4, visible: true };
+    const newEma = resolveNewIndicatorConfig(
+      { id: 'ema', period: 20, color: '#2563EB' },
+      cleaned,
+      'new_1'
+    );
+    assert.equal(newEma.period, 50);
+    assert.equal(newEma.color, '#aabbcc');
+    assert.equal(newEma.width, 2.5);
+    assert.equal(existingEma.period, 20);
+    assert.equal(existingEma.color, '#2563EB');
+
+    const newVwap = resolveNewIndicatorConfig(
+      { id: 'vwap', period: 0, color: '#60A5FA' },
+      { vwap: { period: 14, color: '#112233', width: 2 } },
+      'new_2'
+    );
+    assert.equal(newVwap.period, 0);
+    assert.equal(newVwap.color, '#112233');
+    assert.equal(newVwap.width, 2);
+  });
+
+  it('keeps Alert notification preferences storage key strictly isolated from alerts and trigger history', () => {
+    assert.notEqual(ALERT_PREFS_KEY, INSTITUTIONAL_ALERTS_KEY);
+    assert.notEqual(ALERT_PREFS_KEY, ALERT_HISTORY_KEY);
+    assert.notEqual(INSTITUTIONAL_ALERTS_KEY, ALERT_HISTORY_KEY);
+  });
 });
+
 

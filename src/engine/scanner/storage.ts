@@ -213,6 +213,83 @@ export function saveFavorites(keys: string[]): ScannerStorageWriteResult {
   );
 }
 
+// Watchlist module display preferences (strictly separate from saved watchlists & favorites)
+export const WATCHLIST_PREFS_KEY = 'mevo_watchlist_prefs_v1';
+
+export type WatchlistSortCol = 'symbol' | 'px' | 'chg' | 'vol';
+
+export interface WatchlistPreferences {
+  filter: string;
+  favOnly: boolean;
+  sortCol: WatchlistSortCol;
+  sortDir: 1 | -1;
+}
+
+const VALID_WATCHLIST_FILTERS = new Set([
+  'ALL',
+  'USDT',
+  'USDC',
+  'FDUSD',
+  'BTC',
+  'ETH',
+  'PERPETUAL',
+  'DELIVERY',
+  'SPOT',
+]);
+
+export const DEFAULT_WATCHLIST_PREFS: WatchlistPreferences = {
+  filter: 'ALL',
+  favOnly: false,
+  sortCol: 'vol',
+  sortDir: -1,
+};
+
+export function sanitizeWatchlistPrefs(raw: unknown): WatchlistPreferences {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { ...DEFAULT_WATCHLIST_PREFS };
+  const obj = raw as Record<string, unknown>;
+  const filter =
+    typeof obj.filter === 'string' && VALID_WATCHLIST_FILTERS.has(obj.filter)
+      ? obj.filter
+      : DEFAULT_WATCHLIST_PREFS.filter;
+  const sortCol: WatchlistSortCol =
+    obj.sortCol === 'symbol' || obj.sortCol === 'px' || obj.sortCol === 'chg' || obj.sortCol === 'vol'
+      ? obj.sortCol
+      : DEFAULT_WATCHLIST_PREFS.sortCol;
+  const sortDir: 1 | -1 = obj.sortDir === 1 ? 1 : obj.sortDir === -1 ? -1 : DEFAULT_WATCHLIST_PREFS.sortDir;
+  return {
+    filter,
+    favOnly: Boolean(obj.favOnly),
+    sortCol,
+    sortDir,
+  };
+}
+
+export function loadWatchlistPrefs(): WatchlistPreferences {
+  const s = safeStore();
+  if (!s) return { ...DEFAULT_WATCHLIST_PREFS };
+  try {
+    const raw = s.getItem(WATCHLIST_PREFS_KEY);
+    if (!raw) return { ...DEFAULT_WATCHLIST_PREFS };
+    return sanitizeWatchlistPrefs(JSON.parse(raw));
+  } catch {
+    return { ...DEFAULT_WATCHLIST_PREFS };
+  }
+}
+
+export function saveWatchlistPrefs(prefs: WatchlistPreferences): ScannerStorageWriteResult {
+  return writeStorageItem(
+    WATCHLIST_PREFS_KEY,
+    JSON.stringify(sanitizeWatchlistPrefs(prefs)),
+    'watchlist display preferences'
+  );
+}
+
+export function resetWatchlistPrefs(): WatchlistPreferences {
+  const defaults = { ...DEFAULT_WATCHLIST_PREFS };
+  saveWatchlistPrefs(defaults);
+  return defaults;
+}
+
 // Immutable Scan History Snapshots
 export function getFullScanSnapshot(id: string): ScanHistorySnapshot | undefined {
   const cached = fullSnapshotCache.get(id);

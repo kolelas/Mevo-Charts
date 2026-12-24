@@ -12,6 +12,7 @@ import {
   X,
 } from 'lucide-react';
 import {
+  DEFAULT_NOTIFICATION_PREFS,
   getBrowserNotificationPermission,
   playTestAlertChime,
   requestBrowserNotificationPermission,
@@ -1150,6 +1151,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 style={{ fontSize: 10.5, border: '1px solid var(--border)' }}
               >
                 <RotateCcw size={11} /> Reset {activeMeta.label.split(' ')[0]}
+              </button>
+            )}
+            {effectiveTab === 'notifications' && onUpdateNotificationPreferences && (
+              <button
+                type="button"
+                title="Resets notification delivery preferences without deleting alert rules or trigger history"
+                onClick={() => onUpdateNotificationPreferences({ ...DEFAULT_NOTIFICATION_PREFS })}
+                style={{ fontSize: 10.5, border: '1px solid var(--border)' }}
+              >
+                <RotateCcw size={11} /> Reset Notifications
               </button>
             )}
             {!confirmResetAll ? (

@@ -126,6 +126,7 @@ import {
 import { compositeChartLayers, type ChartLayerCanvases } from './engine/chartRenderer';
 import { ChartHistoryManager } from './engine/drawings/history';
 import { IND_CATALOG } from './engine/indicators';
+import { loadIndicatorDefaults, resolveNewIndicatorConfig } from './engine/indicatorDefaults';
 import {
   DEFAULT_BINANCE_SYMBOLS,
   feedModeToMarketType,
@@ -3409,22 +3410,14 @@ export default function App() {
             onAddIndicator={(indId, keepOpen) => {
               const m = IND_CATALOG.find((x) => x.id === indId);
               if (!m) return;
+              const uid = 'i_' + Date.now() + Math.random().toString(36).slice(2, 5);
+              const newInd = resolveNewIndicatorConfig(m, loadIndicatorDefaults(), uid);
               setCharts((prev) =>
                 prev.map((c, i) =>
                   i === safeFocusedIdx
                     ? {
                         ...c,
-                        indicators: [
-                          ...c.indicators,
-                          {
-                            uid: 'i_' + Date.now() + Math.random().toString(36).slice(2, 5),
-                            id: m.id,
-                            period: m.period,
-                            color: m.color,
-                            width: 1.3,
-                            visible: true,
-                          },
-                        ],
+                        indicators: [...c.indicators, newInd],
                       }
                     : c
                 )
