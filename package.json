@@ -12,7 +12,7 @@
     "typecheck": "tsc --noEmit",
     "lint": "biome lint .",
     "bench:cache": "node --expose-gc --import tsx benchmarks/indicatorCache.bench.ts",
-    "test": "tsx --test tests/binancePipeline.test.ts tests/timeframesAndIndicators.test.ts tests/quantAndAntiRepaint.test.ts tests/benchmarksAndModules.test.ts tests/serverSecurityAndAi.test.ts tests/quantCorrectness.test.ts tests/batch1Architecture.test.ts tests/releaseReadiness.test.ts tests/consolidationFixes.test.ts tests/finalAudit.test.ts"
+    "test": "tsx --test tests/binancePipeline.test.ts tests/timeframesAndIndicators.test.ts tests/quantAndAntiRepaint.test.ts tests/benchmarksAndModules.test.ts tests/serverSecurityAndAi.test.ts tests/quantCorrectness.test.ts tests/batch1Architecture.test.ts tests/releaseReadiness.test.ts tests/consolidationFixes.test.ts tests/finalAudit.test.ts tests/settingsArchitecture.test.ts"
   },
   "dependencies": {
     "@codemirror/autocomplete": "^6.20.4",

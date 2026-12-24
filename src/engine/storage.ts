@@ -164,6 +164,9 @@ function sanitizePartialAppearance(raw: unknown): Partial<ChartAppearancePrefs> 
   if (isColorStr(obj.bgColor)) out.bgColor = obj.bgColor;
   if (typeof obj.bgColorIsCustom === 'boolean') out.bgColorIsCustom = obj.bgColorIsCustom;
   if (typeof obj.showGrid === 'boolean') out.showGrid = obj.showGrid;
+  if (obj.gridStyle === 'solid' || obj.gridStyle === 'dashed' || obj.gridStyle === 'dotted') {
+    out.gridStyle = obj.gridStyle;
+  }
   if (
     obj.priceDecimalsMode === 'auto' ||
     obj.priceDecimalsMode === 'fixed2' ||

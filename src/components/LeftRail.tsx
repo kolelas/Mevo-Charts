@@ -15,6 +15,7 @@ import {
   Percent,
   Trash2,
   Camera,
+  Settings,
 } from 'lucide-react';
 import { DRAWING_TOOL_CATALOG, type DrawingCategory } from '../engine/drawings/catalog';
 import type { DrawingTool, MagnetMode, SnapTarget } from '../types/mevo';
@@ -39,6 +40,7 @@ interface LeftRailProps {
   onClearDraw: () => void;
   onOpenObjectTree: () => void;
   onSnapshot: () => void;
+  onOpenDrawingSettings?: () => void;
 }
 
 const CATEGORIES: Array<{ id: Exclude<DrawingCategory, 'cursor'>; label: string; icon: React.ReactNode }> = [
@@ -76,6 +78,7 @@ export const LeftRail: React.FC<LeftRailProps> = ({
   onClearDraw,
   onOpenObjectTree,
   onSnapshot,
+  onOpenDrawingSettings,
 }) => {
   const [openCat, setOpenCat] = useState<Exclude<DrawingCategory, 'cursor'> | null>(null);
   const [showMagnetPop, setShowMagnetPop] = useState(false);
@@ -265,6 +268,17 @@ export const LeftRail: React.FC<LeftRailProps> = ({
       <button type="button" className="rail-btn" onClick={onSnapshot} title="Export Chart Snapshot (PNG)">
         <Camera size={14} />
       </button>
+      {onOpenDrawingSettings && (
+        <button
+          type="button"
+          className="rail-btn"
+          onClick={onOpenDrawingSettings}
+          title="Drawing Tool Settings (Magnet, Snap Targets, Visibility & Lock)"
+          aria-label="Drawing Tool Settings"
+        >
+          <Settings size={14} />
+        </button>
+      )}
     </aside>
   );
 };

@@ -1,4 +1,17 @@
 import React, { useRef } from 'react';
+import {
+  BarChart3,
+  Bell,
+  BookOpen,
+  CalendarDays,
+  Code2,
+  Crosshair,
+  HelpCircle,
+  Layers,
+  Settings,
+  Sigma,
+  Sparkles,
+} from 'lucide-react';
 import type { FeedMode, MarketType, SeriesType, UiThemeId } from '../types/mevo';
 
 interface TopBarProps {
@@ -154,7 +167,7 @@ export const TopBar: React.FC<TopBarProps> = ({
               fontWeight: 600,
             }}
           >
-            <span style={{ fontSize: 13, color: '#2EC4B6' }}>λ</span> Script Studio
+            <Code2 size={12} style={{ color: '#2EC4B6' }} /> Script Studio
           </button>
         )}
         {onOpenQuantLab && (
@@ -169,7 +182,7 @@ export const TopBar: React.FC<TopBarProps> = ({
               fontWeight: 600,
             }}
           >
-            <span style={{ fontSize: 12, color: '#60A5FA' }}>∑</span> Quant Lab
+            <Sigma size={12} style={{ color: '#60A5FA' }} /> Quant Lab
           </button>
         )}
         {onOpenScanner && (
@@ -184,7 +197,7 @@ export const TopBar: React.FC<TopBarProps> = ({
               fontWeight: 600,
             }}
           >
-            <span style={{ fontSize: 12, color: '#F59E0B' }}>⌖</span> Scanner
+            <Crosshair size={12} style={{ color: '#F59E0B' }} /> Scanner
           </button>
         )}
         {onOpenCalendar && (
@@ -199,7 +212,7 @@ export const TopBar: React.FC<TopBarProps> = ({
               fontWeight: 600,
             }}
           >
-            <span style={{ fontSize: 11 }}>📅</span> Calendar
+            <CalendarDays size={12} /> Calendar
           </button>
         )}
         {onOpenFundamentals && (
@@ -214,7 +227,7 @@ export const TopBar: React.FC<TopBarProps> = ({
               fontWeight: 600,
             }}
           >
-            <span style={{ fontSize: 11 }}>📊</span> Fundamentals
+            <BarChart3 size={12} /> Fundamentals
           </button>
         )}
         {onOpenJournal && (
@@ -229,7 +242,7 @@ export const TopBar: React.FC<TopBarProps> = ({
               fontWeight: 600,
             }}
           >
-            <span style={{ fontSize: 11 }}>▤</span> Journal
+            <BookOpen size={12} /> Journal
           </button>
         )}
         {onOpenIntelligence && (
@@ -244,7 +257,7 @@ export const TopBar: React.FC<TopBarProps> = ({
               fontWeight: 600,
             }}
           >
-            <span style={{ fontSize: 11, color: 'var(--brass)' }}>◆</span> Intelligence
+            <Layers size={12} style={{ color: 'var(--brass)' }} /> Intelligence
           </button>
         )}
         <button type="button"
@@ -320,21 +333,22 @@ export const TopBar: React.FC<TopBarProps> = ({
           </button>
         )}
         {onOpenSettings && (
-          <button type="button" onClick={onOpenSettings} title="MEVO Settings & Preferences">
-            ⚙
+          <button type="button" onClick={onOpenSettings} title="Global Application Settings" aria-label="Global Settings">
+            <Settings size={13} />
           </button>
         )}
-        <button type="button" onClick={onOpenShortcuts} title="Keyboard Shortcuts">
-          ?
+        <button type="button" onClick={onOpenShortcuts} title="Keyboard Shortcuts" aria-label="Keyboard Shortcuts">
+          <HelpCircle size={13} />
         </button>
         {onOpenNotificationCentre && (
           <button type="button"
             className={notificationCentreOpen ? 'active' : ''}
             onClick={onOpenNotificationCentre}
             title="Notification Centre & Alert Delivery Preferences"
+            aria-label="Notification Centre"
             style={{ position: 'relative' }}
           >
-            <span>🔔</span>
+            <Bell size={13} />
             {unreadNotificationsCount > 0 && (
               <span
                 className="mono"
@@ -357,7 +371,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           Dock
         </button>
         <button type="button" className={`btn-insert ${aiOpen ? 'active' : ''}`} onClick={onToggleAi} title="Open MEVO AI Copilot Drawer">
-          ✦ MEVO AI
+          <Sparkles size={12} /> MEVO AI
         </button>
         <button type="button" className={!rightCollapsed ? 'active' : ''} onClick={onToggleRight} title="Toggle Right Sidebar">
           Sidebar

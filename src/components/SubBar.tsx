@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Maximize2, Minimize2, SlidersHorizontal } from 'lucide-react';
+import { CalendarDays, Maximize2, Minimize2, Settings } from 'lucide-react';
 import { CHART_TYPE_DOCS, isTransformedChartType } from '../engine/chartTypes';
 import {
   ALL_TIMEFRAMES,
@@ -43,6 +43,7 @@ interface SubBarProps {
   onToggleFootprint: () => void;
   onToggleEconomicEvents?: () => void;
   onToggleSync: (key: keyof SyncState) => void;
+  chartConfigOpen?: boolean;
   onOpenChartConfig?: () => void;
   onToggleMaximize?: () => void;
 }
@@ -90,6 +91,7 @@ export const SubBar: React.FC<SubBarProps> = ({
   onToggleFootprint,
   onToggleEconomicEvents,
   onToggleSync,
+  chartConfigOpen = false,
   onOpenChartConfig,
   onToggleMaximize,
 }) => {
@@ -195,8 +197,9 @@ export const SubBar: React.FC<SubBarProps> = ({
             className={showEconomicEvents ? 'active' : ''}
             onClick={onToggleEconomicEvents}
             title="Toggle On-Chart Macroeconomic Release Flags & Pins"
+            style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}
           >
-            📅 Events
+            <CalendarDays size={11} /> Events
           </button>
         )}
         {magnetMode !== 'off' && (
@@ -229,11 +232,13 @@ export const SubBar: React.FC<SubBarProps> = ({
         ))}
         {onOpenChartConfig && (
           <button type="button"
+            className={chartConfigOpen ? 'active' : ''}
             onClick={onOpenChartConfig}
-            title="Per-Chart Scale, Time Axis, Style, Sessions & Templates"
+            aria-label="Chart Settings Centre"
+            title="Chart Settings Centre (Style, Scales, Sessions, Indicators, Drawings, Layout & Performance)"
             style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}
           >
-            <SlidersHorizontal size={12} /> Chart
+            <Settings size={12} /> Chart
           </button>
         )}
         {onToggleMaximize && (

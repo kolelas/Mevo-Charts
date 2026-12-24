@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Copy, Maximize2, Minimize2, Settings, X } from 'lucide-react';
 import {
   collectConditionLeafList,
   formatConditionTree,
@@ -84,6 +85,7 @@ interface ChartCellProps {
   onFocus: (idx: number) => void;
   onToggleMaximize: (chartId: string) => void;
   onOpenIndicators: (idx: number) => void;
+  onOpenSettings?: (idx: number) => void;
   onDuplicate: (idx: number) => void;
   onClose: (idx: number) => void;
   onHoverBarChange: (idx: number, barIdx: number | null, hoverY: number | null) => void;
@@ -229,6 +231,7 @@ const ChartCell: React.FC<ChartCellProps> = React.memo(({
   onFocus,
   onToggleMaximize,
   onOpenIndicators,
+  onOpenSettings,
   onDuplicate,
   onClose,
   onHoverBarChange,
@@ -1451,23 +1454,40 @@ const ChartCell: React.FC<ChartCellProps> = React.memo(({
           >
             ƒx
           </button>
+          {onOpenSettings && (
+            <button type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onOpenSettings(idx);
+              }}
+              aria-label="Chart Settings"
+              title="Chart Settings Centre"
+              style={{ display: 'inline-flex', alignItems: 'center' }}
+            >
+              <Settings size={11} />
+            </button>
+          )}
           <button type="button"
             onClick={(e) => {
               e.stopPropagation();
               onToggleMaximize(chart.id);
             }}
+            aria-label={isMaximized ? 'Restore Layout' : 'Maximize Chart'}
             title={isMaximized ? 'Restore Layout (Alt+Enter)' : 'Maximize Chart (Alt+Enter)'}
+            style={{ display: 'inline-flex', alignItems: 'center' }}
           >
-            {isMaximized ? '❐' : '□'}
+            {isMaximized ? <Minimize2 size={11} /> : <Maximize2 size={11} />}
           </button>
           <button type="button"
             onClick={(e) => {
               e.stopPropagation();
               onDuplicate(idx);
             }}
+            aria-label="Duplicate Chart"
             title="Duplicate"
+            style={{ display: 'inline-flex', alignItems: 'center' }}
           >
-            ⧉
+            <Copy size={10} />
           </button>
           {totalVisible > 1 && (
             <button type="button"
@@ -1475,9 +1495,11 @@ const ChartCell: React.FC<ChartCellProps> = React.memo(({
                 e.stopPropagation();
                 onClose(idx);
               }}
+              aria-label="Remove Chart"
               title="Remove"
+              style={{ display: 'inline-flex', alignItems: 'center' }}
             >
-              ✕
+              <X size={11} />
             </button>
           )}
         </div>
@@ -1646,6 +1668,7 @@ interface ChartGridProps {
   onFocus: (idx: number) => void;
   onToggleMaximize: (chartId: string) => void;
   onOpenIndicators: (idx: number) => void;
+  onOpenSettings?: (idx: number) => void;
   onDuplicate: (idx: number) => void;
   onClose: (idx: number) => void;
   onHoverBarChange: (idx: number, barIdx: number | null, hoverY: number | null) => void;
@@ -1704,6 +1727,7 @@ export const ChartGrid: React.FC<ChartGridProps> = ({
   onFocus,
   onToggleMaximize,
   onOpenIndicators,
+  onOpenSettings,
   onDuplicate,
   onClose,
   onHoverBarChange,
@@ -1857,6 +1881,7 @@ export const ChartGrid: React.FC<ChartGridProps> = ({
             onFocus={onFocus}
             onToggleMaximize={onToggleMaximize}
             onOpenIndicators={onOpenIndicators}
+            onOpenSettings={onOpenSettings}
             onDuplicate={onDuplicate}
             onClose={onClose}
             onHoverBarChange={onHoverBarChange}

@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { Settings, SlidersHorizontal } from 'lucide-react';
 import { fmtPx, MarketDataAdapter } from '../engine/marketData';
 import { analyzeOrderFlowSignals, computeOrderFlowAnalytics } from '../engine/orderflow/cvdAndSignals';
 import {
@@ -510,10 +511,11 @@ export const RightDock: React.FC<RightDockProps> = ({
               <button type="button"
                 className={fpSettingsOpen ? 'active' : ''}
                 onClick={() => setFpSettingsOpen((v) => !v)}
-                style={{ fontSize: 9.5, padding: '1px 5px' }}
+                style={{ fontSize: 9.5, padding: '2px 5px', display: 'inline-flex', alignItems: 'center' }}
+                aria-label="Footprint Cluster Settings"
                 title="Footprint Cluster Settings"
               >
-                ⚙
+                <Settings size={11} />
               </button>
             </div>
           </div>
@@ -1141,9 +1143,11 @@ export const RightDock: React.FC<RightDockProps> = ({
               <button type="button"
                 className={tapeFilterOpen ? 'active' : ''}
                 onClick={() => setTapeFilterOpen((v) => !v)}
-                style={{ fontSize: 9.5, padding: '0 5px' }}
+                style={{ fontSize: 9.5, padding: '1px 5px', display: 'inline-flex', alignItems: 'center', gap: 3 }}
+                aria-label="Time and Sales Filter Settings"
+                title="Time & Sales Filter Settings"
               >
-                Filters
+                <SlidersHorizontal size={10} /> Filters
               </button>
               <span className="na-badge">{liveBook.quality.isSynthetic ? 'SIM' : trades.length ? 'AGG WS+REST' : 'REST'}</span>
             </div>

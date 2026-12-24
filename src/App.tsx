@@ -33,8 +33,10 @@ import {
   type JournalTradeRecord,
 } from './engine/journal/types';
 
-const ChartConfigPopover = lazy(() =>
-  import('./components/ChartConfigPopover').then((m) => ({ default: m.ChartConfigPopover }))
+import type { ChartSettingsCategory } from './components/settings/ChartSettingsPanel';
+
+const ChartSettingsPanel = lazy(() =>
+  import('./components/settings/ChartSettingsPanel').then((m) => ({ default: m.ChartSettingsPanel }))
 );
 const DrawingPropertiesPanel = lazy(() =>
   import('./components/DrawingPropertiesPanel').then((m) => ({ default: m.DrawingPropertiesPanel }))
@@ -544,6 +546,7 @@ export default function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [wsManagerOpen, setWsManagerOpen] = useState(false);
   const [chartConfigOpen, setChartConfigOpen] = useState(false);
+  const [chartConfigTab, setChartConfigTab] = useState<ChartSettingsCategory>('appearance');
 
   const historyRef = useRef<ChartHistoryManager>(new ChartHistoryManager(60));
   const [, setHistoryNonce] = useState(0);
@@ -2842,7 +2845,11 @@ export default function App() {
           });
         }}
         onToggleSync={(k) => setSync((prev) => ({ ...prev, [k]: !prev[k] }))}
-        onOpenChartConfig={() => setChartConfigOpen((v) => !v)}
+        chartConfigOpen={chartConfigOpen}
+        onOpenChartConfig={() => {
+          setChartConfigTab('appearance');
+          setChartConfigOpen((v) => !v);
+        }}
         onToggleMaximize={() =>
           setMaximizedChartId((cur) => (cur === activeChart.id ? null : activeChart.id))
         }
@@ -2899,6 +2906,10 @@ export default function App() {
             setRightTab('data');
           }}
           onSnapshot={handleSnapshot}
+          onOpenDrawingSettings={() => {
+            setChartConfigTab('drawings');
+            setChartConfigOpen(true);
+          }}
         />
 
         <div className="mevo-center-col">
@@ -2932,6 +2943,11 @@ export default function App() {
             onOpenIndicators={(idx) => {
               setFocusedIdx(idx);
               setIndOpen(true);
+            }}
+            onOpenSettings={(idx) => {
+              setFocusedIdx(idx);
+              setChartConfigTab('appearance');
+              setChartConfigOpen(true);
             }}
             onDuplicate={handleDuplicateChart}
             onClose={handleCloseChart}
@@ -3653,6 +3669,22 @@ export default function App() {
             settings={settings}
             workspaces={savedWorkspaces}
             storageWarning={storageWarning}
+            notificationPreferences={alertSnap.preferences}
+            onUpdateNotificationPreferences={(prefs) => {
+              alertEngineRef.current?.updatePreferences(prefs);
+              showToast('Updated notification preferences');
+            }}
+            onOpenNotificationCentre={() => setNotifCentreOpen(true)}
+            shortcuts={shortcuts}
+            onOpenShortcuts={() => setShortcutsOpen(true)}
+            onResetShortcuts={handleResetShortcuts}
+            onOpenWorkspaces={() => setWsManagerOpen(true)}
+            onApplyAppearanceToFocusedChart={() => {
+              setCharts((prev) =>
+                prev.map((c, i) => (i === safeFocusedIdx ? { ...c, appearance: undefined } : c))
+              );
+              showToast(`Applied global appearance defaults to ${activeChart.symbol}`);
+            }}
             onClose={() => setSettingsOpen(false)}
             onUpdateSettings={handleUpdateSettings}
           />
@@ -3685,12 +3717,29 @@ export default function App() {
       )}
 
       {chartConfigOpen && (
-        <LazyModuleBoundary label="Chart Config" fallbackMode="none" onDismiss={() => setChartConfigOpen(false)}>
-          <ChartConfigPopover
+        <LazyModuleBoundary label="Chart Settings Centre" fallbackMode="none" onDismiss={() => setChartConfigOpen(false)}>
+          <ChartSettingsPanel
             chart={activeChart}
+            globalSettings={settings}
             templates={templates}
+            initialCategory={chartConfigTab}
+            layout={layout}
+            isMaximized={maximizedChartId === activeChart.id}
+            sync={sync}
+            showVP={showVP}
+            showSessions={showSessions}
+            showDrawings={showDrawings}
+            showEconomicEvents={showEconomicEvents}
+            magnetMode={magnetMode}
+            snapTargets={snapTargets}
+            stayInDrawMode={stayInDrawMode}
             onPatchChart={handlePatchChart}
             onPatchAppearance={handlePatchAppearance}
+            onResetChartAppearance={() =>
+              setCharts((prev) =>
+                prev.map((c, i) => (i === safeFocusedIdx ? { ...c, appearance: undefined } : c))
+              )
+            }
             onPatchScale={handlePatchScale}
             onPatchTimeAxis={handlePatchTimeAxis}
             onPatchSessions={handlePatchSessions}
@@ -3698,6 +3747,92 @@ export default function App() {
             onGoToDate={handleGoToDate}
             onReturnToLatest={handleReturnToLatest}
             onStepRange={handleStepRange}
+            onUpdateDataPrefs={(patch) =>
+              handleUpdateSettings({
+                ...settings,
+                data: { ...settings.data, ...patch },
+              })
+            }
+            onToggleVP={() => setShowVP((v) => !v)}
+            onToggleSessions={() => setShowSessions((v) => !v)}
+            onToggleStructure={() =>
+              setCharts((prev) =>
+                prev.map((c, i) =>
+                  i === safeFocusedIdx ? { ...c, showStructure: !c.showStructure } : c
+                )
+              )
+            }
+            onToggleFootprint={() =>
+              setCharts((prev) =>
+                prev.map((c, i) =>
+                  i === safeFocusedIdx ? { ...c, showFootprint: !c.showFootprint } : c
+                )
+              )
+            }
+            onToggleEconomicEvents={() => setShowEconomicEvents((v) => !v)}
+            onToggleIndicator={handleToggleIndicator}
+            onRemoveIndicator={handleRemoveIndicator}
+            onOpenIndicators={() => {
+              setChartConfigOpen(false);
+              setIndOpen(true);
+            }}
+            onToggleShowDrawings={() => setShowDrawings((v) => !v)}
+            onToggleLockAllDrawings={handleToggleLockAll}
+            onToggleStayInDraw={() => setStayInDrawMode((v) => !v)}
+            onSetMagnetMode={(m) => {
+              setMagnetMode(m);
+              showToast(`Magnet mode: ${m.toUpperCase()}`);
+            }}
+            onToggleSnapTarget={(t) =>
+              setSnapTargets((prev) =>
+                prev.includes(t) ? prev.filter((x) => x !== t) : [...prev, t]
+              )
+            }
+            onOpenObjectTree={() => {
+              setAiOpen(false);
+              setRightCollapsed(false);
+              setRightTab('data');
+              setChartConfigOpen(false);
+            }}
+            onClearDrawings={() => {
+              const target = charts[safeFocusedIdx];
+              if (target) {
+                historyRef.current.pushBeforeChange(target.id, target.drawings, target.drawingGroups || [], 'Clear');
+                bumpHistory();
+              }
+              setCharts((prev) => {
+                const targetSym = prev[safeFocusedIdx]?.symbol;
+                return prev.map((c, i) =>
+                  sync.drawings
+                    ? c.symbol === targetSym
+                      ? { ...c, drawings: [] }
+                      : c
+                    : i === safeFocusedIdx
+                      ? { ...c, drawings: [] }
+                      : c
+                );
+              });
+              setSelectedDrawingIdsByChart((prev) => ({ ...prev, [activeChart.id]: [] }));
+              showToast(sync.drawings ? 'Cleared drawings on synced charts' : 'Cleared drawings on active chart');
+            }}
+            onOpenSymbolSearch={() => {
+              setChartConfigOpen(false);
+              setSymbolModalOpen(true);
+            }}
+            onOpenCompare={() => {
+              setChartConfigOpen(false);
+              setCompareOpen(true);
+            }}
+            onLayoutChange={handleLayoutChange}
+            onToggleMaximize={() =>
+              setMaximizedChartId((cur) => (cur === activeChart.id ? null : activeChart.id))
+            }
+            onDuplicateChart={() => handleDuplicateChart(safeFocusedIdx)}
+            onToggleSync={(k) => setSync((prev) => ({ ...prev, [k]: !prev[k] }))}
+            onOpenWorkspaces={() => {
+              setChartConfigOpen(false);
+              setWsManagerOpen(true);
+            }}
             onSaveTemplate={handleSaveTemplate}
             onApplyTemplate={handleApplyTemplate}
             onRenameTemplate={handleRenameTemplate}
@@ -3706,6 +3841,14 @@ export default function App() {
             onSetDefaultTemplate={handleSetDefaultTemplate}
             onImportTemplates={handleImportTemplates}
             onResetTemplates={handleResetTemplates}
+            onOpenGlobalSettings={() => {
+              setChartConfigOpen(false);
+              setSettingsOpen(true);
+            }}
+            onOpenShortcuts={() => {
+              setChartConfigOpen(false);
+              setShortcutsOpen(true);
+            }}
             onClose={() => setChartConfigOpen(false)}
             onNotify={showToast}
           />
