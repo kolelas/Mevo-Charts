@@ -1,220 +1,153 @@
 # MEVO CHARTS — FINAL RELEASE VERIFICATION & RECONCILIATION REPORT
 
-### 1. Git & Remote Reconciliation
+### 1. Commit Lineage & Remote Reconciliation
 - **Repository:** `https://github.com/kolelas/Mevo-Charts` (Branch: `main`)
-- **Verified Latest Remote `main` SHA:** `b5cd89afc24556115e66a68d7bf076c27fc9b8fd`
-  - Confirmed directly via `git ls-remote https://github.com/kolelas/Mevo-Charts.git HEAD refs/heads/main`.
-  - Both `HEAD` and `refs/heads/main` resolve to `b5cd89afc24556115e66a68d7bf076c27fc9b8fd`.
-- **Previous Report SHA (Superseded):** `4af7997d4dd9bed576417e66aca1c212d26abdee` (transposition test correction was subsequently committed to `main` at `b5cd89afc24556115e66a68d7bf076c27fc9b8fd`).
-- **Sandbox Workspace Status:** The container workspace (`/app/applet`) is a non-git snapshot (`.git` directory is absent; `git status` returns `fatal: not a git repository`). No commits or pushes were performed from this workspace.
+- **Verification Snapshot SHA:** `b5cd89afc24556115e66a68d7bf076c27fc9b8fd`
+  - Commit message: `test(audit): expand test coverage for bar signature transpositions` (`2026-12-24T10:18:51Z`)
+  - Scope: Application code, test suite (including the corrected transposition assertions), and benchmark evidence apply to this code snapshot.
+- **Report Commit SHA:** `1cda3068a8e08d3fa9e2accc0f927657492cae75`
+  - Commit message: `docs: update final release verification and reconciliation report` (`2026-12-24T10:24:12Z`)
+  - Scope: Docs-only commit on `main` storing the reconciled verification report.
+- **Current Remote `main` SHA (Verified):** `1cda3068a8e08d3fa9e2accc0f927657492cae75`
+  - Confirmed directly via `git ls-remote https://github.com/kolelas/Mevo-Charts.git HEAD refs/heads/main` and GitHub REST API (`/repos/kolelas/Mevo-Charts/commits/main`).
+- **Previous Superseded Benchmark Baseline SHA:** `4af7997d4dd9bed576417e66aca1c212d26abdee` (`test(bench): enable garbage collection in cache benchmark script`, `2026-12-23T19:14:55Z`).
+- **GitHub Actions CI (Run `#51565024020`, `head_sha: 1cda3068a8e08d3fa9e2accc0f927657492cae75`):**
+  - Status: **`completed` / `success`** (`2026-12-24T10:24:15Z–10:24:36Z`)
+  - Passing steps: Checkout, Setup Bun, `bun install --frozen-lockfile`, `bun run typecheck`, `bun run lint`, `bun run test`, `bun run build`.
+  - Note: `.github/workflows/ci.yml` does **not** run `bun run bench:cache`.
+- **Sandbox Git Governance Limitation:** `/app/applet` is a non-git snapshot (no `.git` directory and no GitHub credentials/tokens configured). Therefore, this pass **did not** create a git commit or push changes to `origin/main`; only `docs/FINAL_RELEASE_VERIFICATION_REPORT.md` was updated locally in the sandbox.
 
 ---
 
-### 2. Performance Benchmark Execution (`bun run bench:cache`) — Manual Only
+### 2. Automated Verification Results (Personally Executed in This Pass)
 
-> **Execution Scope Notice:** `bun run bench:cache` is **NOT** executed by GitHub Actions CI (`.github/workflows/ci.yml`). All benchmark and GC-trace results below were executed **manually** in the Linux x64 sandbox on Node `v22.24.0` with `--expose-gc`.
+Environment: Linux x64, Node `v22.24.0`, Bun runtime scripts.
 
-Command:
-```bash
-bun run bench:cache
-# invokes: node --expose-gc --import tsx benchmarks/indicatorCache.bench.ts
-```
+| Check | Exact Command | Executed In | Exit Code | Outcome |
+| :--- | :--- | :--- | :--- | :--- |
+| **TypeScript Typecheck** | `bun run typecheck` (`tsc --noEmit`) | CI + Manual | `0` | **0 errors** |
+| **Biome Linter** | `bun run lint` (`biome lint .`) | CI + Manual | `0` | **0 blocking errors**, **450 warnings**, **59 infos** (162 files) |
+| **Deterministic Tests** | `bun run test` (`tsx --test ...`) | CI + Manual | `0` | **124/124 passed across 37 suites** (0 fail, 0 cancelled, 0 skipped, 0 todo, `17081.7 ms`) |
+| **Production Build** | `bun run build` (`NODE_ENV=production vite build`) | CI + Manual | `0` | **Succeeded** (`1811` modules transformed, `2.86s`, 49 JS chunks + 1 CSS bundle + `index.html`) |
+| **Cache Benchmark** | `bun run bench:cache` | **Manual Only** | `0` | Completed across 1k / 10k / 50k / 100k bars |
 
-Baseline manual run output (retained verbatim, including the 402.275 ms maximum at 100,000 bars):
+#### Lint Diagnostics Classification (Non-Blocking Technical Debt)
+Biome exits `0` with **0 errors**. The **450 warnings** and **59 infos** represent pre-existing style/complexity/type-import hygiene debt and were **not** suppressed or hidden (`bun run lint --reporter=summary`, 162 files):
+- **Warnings (450):** `noNonNullAssertion` (309), `useImportType` (54), `useOptionalChain` (36), `noDescendingSpecificity` (14), `noImportantStyles` (11), `noUnusedFunctionParameters` (7), `noExplicitAny` (6), `useMathMinMax` (6), `useConst` (4), `noPrototypeBuiltins` (2), `noGlobalIsNan` (1).
+- **Infos (59):** `useExponentiationOperator` (24), `useTemplate` (16), `useNodejsImportProtocol` (7), `useLiteralKeys` (6), `useShorthandFunctionType` (2), `noExtraBooleanCast` (1), `useParseIntRadix` (1), `noUselessTernary` (1), `useIndexOf` (1).
+
+---
+
+### 3. Benchmark Environment & Results (`bun run bench:cache` — Manual Only)
+
+- **Environment:** Node `v22.24.0` | Arch: `x64` | Platform: `linux` | GC Available: `YES (--expose-gc)`
+- **Command:** `node --expose-gc --import tsx benchmarks/indicatorCache.bench.ts`
+- **CI Scope:** Executed **manually** only; not part of `.github/workflows/ci.yml`.
+
+#### Isolated Manual Execution (This Pass)
 
 ```text
-MEVO Charts — Indicator Cache Benchmark Suite
-Runtime: Node v22.24.0 | Arch: x64 | Platform: linux
-GC Available: YES (--expose-gc)
-
 === INDICATOR CACHE BENCHMARK: 1,000 BARS ===
-1. computeBarsSignature():          p50=0.034ms p95=2.300ms mean=0.537ms min=0.033ms max=2.423ms (n=25) [sig=1000:1700059940000:1qa3zf_i2al17]
-2. Indicator calculation (3x):      p50=0.303ms p95=0.458ms mean=0.310ms min=0.146ms max=0.458ms (n=25)
-3. Cache miss & initial compute:    p50=0.190ms p95=0.510ms mean=0.270ms min=0.164ms max=0.669ms (n=25)
-4a. Cache-hit w/ signature check:   p50=0.038ms p95=0.047ms mean=0.040ms min=0.037ms max=0.053ms (n=25)
-4b. Cache-hit lookup only (known):  p50=0.004ms p95=0.011ms mean=0.008ms min=0.004ms max=0.093ms (n=25)
-5. Invalidated on candle mutation:  p50=0.082ms p95=2.445ms mean=0.519ms min=0.075ms max=4.203ms (n=25)
-6. Invalidated on order-flow edit:  p50=0.077ms p95=0.098ms mean=0.080ms min=0.074ms max=0.101ms (n=25)
-7a. Multi-chart (4x3) cold pass:    p50=0.744ms p95=3.712ms mean=0.997ms min=0.706ms max=3.712ms (n=12)
-7b. Multi-chart (4x3) warm pass:    p50=0.178ms p95=0.204ms mean=0.181ms min=0.172ms max=0.209ms (n=25)
-8. Separated Memory Breakdown:      1-chart source=0.28MB, 4-chart source=1.10MB, 1-chart ind=0.12MB, 4-chart ind=0.48MB, cacheMeta=0.01MB, rss=108.2MB, lruEntries=240/240
+1. computeBarsSignature():          p50=0.038ms p95=2.100ms mean=0.515ms min=0.037ms max=2.243ms (n=25) [sig=1000:1700059940000:1qa3zf_i2al17]
+2. Indicator calculation (3x):      p50=0.211ms p95=0.559ms mean=0.290ms min=0.140ms max=1.716ms (n=25)
+3. Cache miss & initial compute:    p50=0.359ms p95=0.502ms mean=0.366ms min=0.188ms max=0.709ms (n=25)
+4a. Cache-hit w/ signature check:   p50=0.043ms p95=0.054ms mean=0.045ms min=0.040ms max=0.068ms (n=25)
+4b. Cache-hit lookup only (known):  p50=0.004ms p95=0.011ms mean=0.008ms min=0.004ms max=0.079ms (n=25)
+5. Invalidated on candle mutation:  p50=0.089ms p95=3.051ms mean=0.501ms min=0.077ms max=3.297ms (n=25)
+6. Invalidated on order-flow edit:  p50=0.085ms p95=1.956ms mean=0.454ms min=0.079ms max=5.484ms (n=25)
+7a. Multi-chart (4x3) cold pass:    p50=0.784ms p95=3.947ms mean=1.057ms min=0.758ms max=3.947ms (n=12)
+7b. Multi-chart (4x3) warm pass:    p50=0.169ms p95=0.175ms mean=0.169ms min=0.163ms max=0.177ms (n=25)
+8. Separated Memory Breakdown:      1-chart source=0.28MB, 4-chart source=1.10MB, 1-chart ind=0.12MB, 4-chart ind=0.49MB, cacheMeta=0.01MB, rss=111.6MB, lruEntries=240/240
 
 === INDICATOR CACHE BENCHMARK: 10,000 BARS ===
-1. computeBarsSignature():          p50=0.343ms p95=0.355ms mean=0.342ms min=0.328ms max=0.372ms (n=20) [sig=10000:1700599940000:potduh_nfdtk4]
-2. Indicator calculation (3x):      p50=1.785ms p95=6.862ms mean=2.493ms min=1.319ms max=7.272ms (n=20)
-3. Cache miss & initial compute:    p50=1.725ms p95=3.237ms mean=1.936ms min=1.655ms max=3.829ms (n=20)
-4a. Cache-hit w/ signature check:   p50=0.347ms p95=0.382ms mean=0.351ms min=0.335ms max=0.386ms (n=20)
-4b. Cache-hit lookup only (known):  p50=0.004ms p95=0.005ms mean=0.004ms min=0.004ms max=0.005ms (n=20)
-5. Invalidated on candle mutation:  p50=0.756ms p95=1.094ms mean=1.010ms min=0.725ms max=5.131ms (n=20)
-6. Invalidated on order-flow edit:  p50=0.744ms p95=1.287ms mean=1.563ms min=0.724ms max=16.417ms (n=20)
-7a. Multi-chart (4x3) cold pass:    p50=10.791ms p95=25.993ms mean=12.231ms min=8.652ms max=25.993ms (n=10)
-7b. Multi-chart (4x3) warm pass:    p50=1.448ms p95=1.574ms mean=1.470ms min=1.421ms max=1.671ms (n=20)
-8. Separated Memory Breakdown:      1-chart source=2.75MB, 4-chart source=10.99MB, 1-chart ind=1.22MB, 4-chart ind=4.88MB, cacheMeta=0.01MB, rss=170.4MB, lruEntries=240/240
+1. computeBarsSignature():          p50=0.357ms p95=0.569ms mean=0.441ms min=0.347ms max=1.586ms (n=20) [sig=10000:1700599940000:potduh_nfdtk4]
+2. Indicator calculation (3x):      p50=1.692ms p95=6.009ms mean=2.416ms min=1.400ms max=6.409ms (n=20)
+3. Cache miss & initial compute:    p50=1.834ms p95=3.662ms mean=2.128ms min=1.737ms max=4.573ms (n=20)
+4a. Cache-hit w/ signature check:   p50=0.356ms p95=0.371ms mean=0.357ms min=0.343ms max=0.385ms (n=20)
+4b. Cache-hit lookup only (known):  p50=0.004ms p95=0.004ms mean=0.004ms min=0.004ms max=0.004ms (n=20)
+5. Invalidated on candle mutation:  p50=0.760ms p95=0.834ms mean=1.033ms min=0.735ms max=6.114ms (n=20)
+6. Invalidated on order-flow edit:  p50=0.767ms p95=9.966ms mean=2.065ms min=0.749ms max=17.198ms (n=20)
+7a. Multi-chart (4x3) cold pass:    p50=11.773ms p95=15.055ms mean=11.462ms min=8.250ms max=15.055ms (n=10)
+7b. Multi-chart (4x3) warm pass:    p50=1.472ms p95=1.579ms mean=1.491ms min=1.399ms max=1.730ms (n=20)
+8. Separated Memory Breakdown:      1-chart source=2.75MB, 4-chart source=10.99MB, 1-chart ind=1.22MB, 4-chart ind=4.88MB, cacheMeta=0.01MB, rss=172.1MB, lruEntries=240/240
 
 === INDICATOR CACHE BENCHMARK: 50,000 BARS ===
-1. computeBarsSignature():          p50=2.011ms p95=2.319ms mean=2.022ms min=1.879ms max=2.319ms (n=12) [sig=50000:1702999940000:ztn6sr_ntnzz4]
-2. Indicator calculation (3x):      p50=13.165ms p95=22.190ms mean=15.266ms min=12.519ms max=22.190ms (n=12)
-3. Cache miss & initial compute:    p50=18.123ms p95=25.255ms mean=20.113ms min=17.174ms max=25.255ms (n=12)
-4a. Cache-hit w/ signature check:   p50=1.942ms p95=2.184ms mean=1.955ms min=1.810ms max=2.184ms (n=12)
-4b. Cache-hit lookup only (known):  p50=0.004ms p95=0.004ms mean=0.004ms min=0.004ms max=0.004ms (n=12)
-5. Invalidated on candle mutation:  p50=10.530ms p95=24.659ms mean=12.049ms min=8.733ms max=24.659ms (n=12)
-6. Invalidated on order-flow edit:  p50=10.749ms p95=29.615ms mean=12.664ms min=7.700ms max=29.615ms (n=12)
-7a. Multi-chart (4x3) cold pass:    p50=93.933ms p95=273.321ms mean=124.038ms min=82.685ms max=273.321ms (n=6)
-7b. Multi-chart (4x3) warm pass:    p50=13.453ms p95=16.042ms mean=13.811ms min=12.952ms max=16.042ms (n=12)
-8. Separated Memory Breakdown:      1-chart source=13.73MB, 4-chart source=54.93MB, 1-chart ind=6.10MB, 4-chart ind=24.41MB, cacheMeta=0.01MB, rss=349.2MB, lruEntries=240/240
+1. computeBarsSignature():          p50=2.205ms p95=3.843ms mean=2.373ms min=1.806ms max=3.843ms (n=12) [sig=50000:1702999940000:ztn6sr_ntnzz4]
+2. Indicator calculation (3x):      p50=13.887ms p95=23.191ms mean=15.853ms min=12.698ms max=23.191ms (n=12)
+3. Cache miss & initial compute:    p50=17.863ms p95=25.704ms mean=19.834ms min=15.449ms max=25.704ms (n=12)
+4a. Cache-hit w/ signature check:   p50=2.398ms p95=3.004ms mean=2.452ms min=1.999ms max=3.004ms (n=12)
+4b. Cache-hit lookup only (known):  p50=0.004ms p95=0.010ms mean=0.005ms min=0.004ms max=0.010ms (n=12)
+5. Invalidated on candle mutation:  p50=10.240ms p95=23.085ms mean=12.186ms min=9.041ms max=23.085ms (n=12)
+6. Invalidated on order-flow edit:  p50=10.238ms p95=28.349ms mean=12.245ms min=8.447ms max=28.349ms (n=12)
+7a. Multi-chart (4x3) cold pass:    p50=108.276ms p95=406.758ms mean=154.249ms min=90.167ms max=406.758ms (n=6)
+7b. Multi-chart (4x3) warm pass:    p50=13.576ms p95=15.482ms mean=13.915ms min=13.361ms max=15.482ms (n=12)
+8. Separated Memory Breakdown:      1-chart source=13.73MB, 4-chart source=54.93MB, 1-chart ind=6.10MB, 4-chart ind=24.41MB, cacheMeta=0.01MB, rss=350.1MB, lruEntries=240/240
 
 === INDICATOR CACHE BENCHMARK: 100,000 BARS ===
-1. computeBarsSignature():          p50=6.020ms p95=6.351ms mean=6.027ms min=5.560ms max=6.351ms (n=10) [sig=100000:1705999940000:8wnpn9_102jgvs]
-2. Indicator calculation (3x):      p50=41.075ms p95=45.311ms mean=40.880ms min=38.306ms max=45.311ms (n=10)
-3. Cache miss & initial compute:    p50=44.054ms p95=402.275ms mean=79.262ms min=32.233ms max=402.275ms (n=10)
-4a. Cache-hit w/ signature check:   p50=5.886ms p95=6.412ms mean=5.931ms min=5.544ms max=6.412ms (n=10)
-4b. Cache-hit lookup only (known):  p50=0.004ms p95=0.006ms mean=0.004ms min=0.004ms max=0.006ms (n=10)
-5. Invalidated on candle mutation:  p50=20.046ms p95=30.670ms mean=22.829ms min=18.905ms max=30.670ms (n=10)
-6. Invalidated on order-flow edit:  p50=19.839ms p95=34.020ms mean=23.306ms min=18.663ms max=34.020ms (n=10)
-7a. Multi-chart (4x3) cold pass:    p50=219.609ms p95=696.346ms mean=312.647ms min=207.384ms max=696.346ms (n=5)
-7b. Multi-chart (4x3) warm pass:    p50=26.507ms p95=30.658ms mean=26.780ms min=24.234ms max=30.658ms (n=10)
-8. Separated Memory Breakdown:      1-chart source=27.47MB, 4-chart source=109.86MB, 1-chart ind=12.21MB, 4-chart ind=48.82MB, cacheMeta=0.01MB, rss=575.5MB, lruEntries=240/240
+1. computeBarsSignature():          p50=7.139ms p95=7.720ms mean=7.108ms min=6.510ms max=7.720ms (n=10) [sig=100000:1705999940000:8wnpn9_102jgvs]
+2. Indicator calculation (3x):      p50=40.286ms p95=43.132ms mean=40.495ms min=38.160ms max=43.132ms (n=10)
+3. Cache miss & initial compute:    p50=58.758ms p95=413.983ms mean=94.518ms min=45.984ms max=413.983ms (n=10)
+4a. Cache-hit w/ signature check:   p50=6.877ms p95=9.166ms mean=7.108ms min=6.502ms max=9.166ms (n=10)
+4b. Cache-hit lookup only (known):  p50=0.004ms p95=0.005ms mean=0.004ms min=0.004ms max=0.005ms (n=10)
+5. Invalidated on candle mutation:  p50=22.687ms p95=34.679ms mean=25.744ms min=21.475ms max=34.679ms (n=10)
+6. Invalidated on order-flow edit:  p50=23.817ms p95=38.565ms mean=26.269ms min=20.482ms max=38.565ms (n=10)
+7a. Multi-chart (4x3) cold pass:    p50=239.054ms p95=747.951ms mean=329.311ms min=195.531ms max=747.951ms (n=5)
+7b. Multi-chart (4x3) warm pass:    p50=27.596ms p95=29.269ms mean=27.725ms min=26.750ms max=29.269ms (n=10)
+8. Separated Memory Breakdown:      1-chart source=27.47MB, 4-chart source=109.86MB, 1-chart ind=12.21MB, 4-chart ind=48.82MB, cacheMeta=0.01MB, rss=576.3MB, lruEntries=240/240
 ```
 
-*Note on microsecond resolution:* Sub-10μs differences (e.g., `0.004 ms` vs `0.010 ms` on known-signature lookup) reflect timer jitter and CPU frequency scaling rather than algorithmic changes; both represent O(1) `Map.get` lookups.
+*Note:* A prior concurrent run executed in parallel with `bun run test` produced noisier tails (`50k 4a max=60.481ms`, `100k 3 max=396.122ms`, `100k 7a max=866.694ms`); the isolated run above is the primary reference.
+
+#### 100k Cold-Cache Outlier: Measured Evidence vs. Hypothesis
+- **Measured:** Untraced runs consistently exhibit a single cold-cache max spike (`402.275 ms` earlier; `413.983 ms` isolated in this pass). In `--trace-gc` reproductions, V8 `Mark-Compact` pauses directly coincided with the outliers:
+  - `196.16 ms` `Mark-Compact` during 100k `3. Cache miss & initial compute:` (`max=233.089ms`, `min=35.703ms`).
+  - `574.40 ms` `Mark-Compact` during 100k `7a. Multi-chart (4x3) cold pass:` (`max=782.286ms`, `min=194.091ms`).
+  - Controlled loop with explicit `global.gc()` between iterations stayed within `32.419–39.975 ms` (vs. `42.739–81.677 ms` without).
+- **Hypothesis (for untraced runs):** Major GC (`Mark-Compact`) is strongly consistent with the untraced `402.275 ms` and `413.983 ms` spikes, but because `--trace-gc` was not active on those exact runs, OS scheduling jitter and container CPU throttling cannot be strictly excluded as partial contributors.
 
 ---
 
-### 3. 100k Cold-Cache Outlier — GC Trace Evidence & Hypothesis Separation
-
-#### Retained Original Measurement (Untraced Run)
-- `3. Cache miss & initial compute:` at 100,000 bars recorded **`p50=44.054ms`**, **`min=32.233ms`**, **`p95=402.275ms`**, **`max=402.275ms`** (`mean=79.262ms`, `n=10`).
-- Because that run did **not** capture `--trace-gc`, an exclusive GC root cause cannot be proven for that specific `402.275 ms` sample.
-
-#### Follow-Up Measured Evidence (`--trace-gc` Reproductions)
-Full benchmark executed manually with `node --expose-gc --trace-gc --import tsx benchmarks/indicatorCache.bench.ts`:
-
-1. **During 100,000-bar `3. Cache miss & initial compute:` (`n=10`):**
-   - Result: `p50=47.368ms`, `min=35.703ms`, `p95=233.089ms`, `max=233.089ms`, `mean=66.243ms`.
-   - Observed V8 GC events in the same window (`6,245–6,960 ms`): 11 `Scavenge` pauses (`5.58–15.45 ms` each) and **1 `Mark-Compact` pause**:
-     ```text
-     [640:0x6c15000] 6561 ms: Mark-Compact 281.3 (309.8) -> 127.4 (162.8) MB, pooled: 88 MB, 196.16 / 0.00 ms (+ 0.6 ms in 0 steps since start of marking, biggest step 0.0 ms, walltime since start of marking 218 ms) (average mu = 0.690, current mu = 0.789) finalize incremental marking via stack guard; GC in old space requested
-     ```
-   - `min (35.703 ms) + Mark-Compact (196.16 ms) ≈ 231.86 ms`, matching the observed `233.089 ms` outlier.
-
-2. **During 100,000-bar `7a. Multi-chart (4x3) cold pass:` (`n=5`, separate `--trace-gc` run):**
-   - Result: `p50=226.711ms`, `min=194.091ms`, `p95=782.286ms`, `max=782.286ms`, `mean=330.992ms`.
-   - Observed `Mark-Compact` pause directly preceding the summary line:
-     ```text
-     [619:0x6c15000] 9995 ms: Mark-Compact 544.2 (577.7) -> 229.9 (273.1) MB, pooled: 183 MB, 574.40 / 0.00 ms (+ 3.0 ms in 0 steps since start of marking, biggest step 0.0 ms, walltime since start of marking 589 ms) (average mu = 0.779, current mu = 0.805) finalize incremental marking via stack guard; GC in old space requested
-     ```
-
-3. **Controlled Isolation Run (100,000 bars, `n=10`, after 2 warmups):**
-   | Condition | min | p50 | p95 | max |
-   | :--- | :--- | :--- | :--- | :--- |
-   | No GC between iterations (matches `bench:cache` loop) | 42.739 ms | 45.480 ms | 81.677 ms | 81.677 ms |
-   | Explicit `global.gc()` between iterations | 32.419 ms | 34.136 ms | 39.975 ms | 39.975 ms |
-
-#### Measured Results vs. Hypothesis
-- **Measured:** V8 `Mark-Compact` pauses of `196.16 ms` and `574.40 ms` directly coincided with the `233.089 ms` and `782.286 ms` cold-pass outliers under `--trace-gc`. Calling `global.gc()` between iterations in the isolated loop kept all 10 iterations within `32.419–39.975 ms`.
-- **Hypothesis (Unproven for Original Untraced Sample):** Major GC (`Mark-Compact`) is the most plausible explanation for the original untraced `402.275 ms` sample, given the matching allocation pattern and traced reproduction. However, because no GC trace was attached to that specific run, OS scheduling jitter, container CPU throttling, and minor GC bursts cannot be strictly excluded as partial contributors.
+### 4. Memory Measurement Limitations
+- **Measured `heapUsed` deltas (`benchmarks/indicatorCache.bench.ts` lines 241–287):** Captured after `tryGc()` calls in the same process heap where earlier fixtures (`bars`, `barsAlt`, `multiBars`, `warmCache`) remain in scope. Negative GC deltas are clamped via `Math.max(0, ...)`.
+- **Theoretical Estimates (*Estimates Only — Not Measured*):** For 100,000 bars at 8 bytes/IEEE-754 element (excluding V8 array headers, boxed objects, hidden classes, and temporaries), the raw payload lower-bound estimate is `~0.76 MiB` per series (`closes`, `ema20`, `rsi14`, and 3× `bb20` ≈ `~4.58 MiB` combined for 1 chart vs. `12.21 MB` measured `heapUsed` delta).
+- **Whole-Process RSS:** Reported separately (`111.6–576.3 MB`); RSS includes V8 code space, heap headroom, allocator arenas, C++ bindings, and retained fixtures and must **never** be conflated with cache-retained memory.
 
 ---
 
-### 4. Memory Profiling — Measured Heap Deltas vs. Theoretical Estimates vs. Process RSS
-
-#### Methodology (Actual `benchmarks/indicatorCache.bench.ts` Behavior)
-1. **Measured `heapUsed` Deltas (Table Below):** Captured via `process.memoryUsage().heapUsed` deltas after explicit `tryGc()` calls in `benchmarks/indicatorCache.bench.ts` lines 241–287:
-   - `1-chart source` = `max(0, m1.heapUsed - mBase.heapUsed)`
-   - `4-chart source` = `max(0, m4.heapUsed - mBase.heapUsed)`
-   - `1-chart ind` = `max(0, mInd1.heapUsed - m4.heapUsed)`
-   - `4-chart ind` = `max(0, mInd4.heapUsed - m4.heapUsed)`
-   - `cacheMeta` = `max(0, mCache.heapUsed - mInd4.heapUsed)` (measures only the `IndicatorCache` Maps/Sets holding references to already-allocated `ind4Mem` arrays)
-   - *Caveat:* Earlier benchmark fixture variables (`bars`, `barsAlt`, `multiBars`, `warmCache`) remain in function scope during step 8, and `Math.max(0, ...)` clamps negative GC deltas.
-2. **Theoretical Array/Object Size Estimates (*Estimates Only — Not Measured*):**
-   - For 100,000 bars, raw float64 backing payloads assuming 8 bytes/element (excluding V8 array headers, boxed objects, hidden classes, and intermediate allocations) are **estimated** at:
-     - `closes` (100k numbers): **~0.76 MiB** (estimate)
-     - `ema20` (100k numbers): **~0.76 MiB** (estimate)
-     - `rsi14` (100k numbers): **~0.76 MiB** (estimate)
-     - `bb20` (upper/middle/lower, 300k numbers): **~2.29 MiB** (estimate)
-     - Combined raw payload lower-bound estimate (1 chart, 4 series): **~4.58 MiB** (vs. `12.21 MB` measured V8 `heapUsed` delta, which includes JS array overhead, boxed values/nulls, and object structure).
-3. **Whole-Process RSS (Separate Metric):** `process.memoryUsage().rss` reports total OS resident memory for the Node.js process (V8 code space, heap headroom, C++ bindings, allocator arenas, retained benchmark fixtures). RSS is **not** cache-retained memory.
-
-#### Measured Results Table (`bun run bench:cache`, Manual Execution)
-
-| Scale | 1-Chart Source (`heapUsed` delta) | 4-Chart Source (`heapUsed` delta) | 1-Chart Ind Series (`heapUsed` delta) | 4-Chart Ind Series (`heapUsed` delta) | Cache Metadata (`heapUsed` delta) | Whole-Process RSS (Separate) | LRU Bound |
-| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| **1,000 bars** | 0.28 MB | 1.10 MB | 0.12 MB | 0.48 MB | 0.01 MB | 108.2 MB | 240/240 |
-| **10,000 bars** | 2.75 MB | 10.99 MB | 1.22 MB | 4.88 MB | 0.01 MB | 170.4 MB | 240/240 |
-| **50,000 bars** | 13.73 MB | 54.93 MB | 6.10 MB | 24.41 MB | 0.01 MB | 349.2 MB | 240/240 |
-| **100,000 bars** | 27.47 MB | 109.86 MB | 12.21 MB | 48.82 MB | 0.01 MB | 575.5 MB | 240/240 |
+### 5. Hashing Correctness & Transposition Verification
+- `tests/finalAudit.test.ts` (included in the passing 124/124 suite) verifies:
+  - Swapping two genuinely distinct chronological bars changes sequence and invalidates the signature (`assert.notEqual`).
+  - Swapping two genuinely identical bars preserves sequence and produces an identical signature (`assert.equal`).
+  - 19/19 independent field mutations (`o`, `h`, `l`, `c`, `v`, `buyVol`, `sellVol`, `delta`, flags, provenance, `missingBaseBarCount`, `volumeValidationError`) invalidate the signature.
+  - Multi-chart cache isolation and LRU cap at `maxEntries = 240`.
+- *Known minor code comment debt (non-functional):* `src/engine/perfCache.ts:86` comment states "reordered identical candles always produce a distinct signature"; runtime behavior correctly salts by index `s = (i + 1) * 31`. Left untouched to avoid modifying working code unnecessarily.
 
 ---
 
-### 5. Hashing Correctness & Transposition Invariants
-1. **Transposition Tests (`tests/finalAudit.test.ts`):**
-   - Swapping two genuinely distinct chronological bars changes sequence and invalidates the signature (`assert.notEqual(sigSwappedDiff, sig1)`).
-   - Swapping two genuinely identical bars preserves sequence and produces an identical signature (`assert.equal(sigPairSwapped, sigPairBase)`).
-   - *Note:* `src/engine/perfCache.ts` lines 86–87 use index salting `s = (i + 1) * 31`; its inline comment contains imprecise phrasing ("identical candles always produce a distinct signature"), though the runtime code itself handles both cases correctly. No code change was made to `src/engine/perfCache.ts` to preserve working behavior.
-2. **Independent Field Mutation (19/19 Verified):** OHLCV (`o`, `h`, `l`, `c`, `v`), order flow (`buyVol`, `sellVol`, `delta`), flags (`isClosed`, `isResampled`, `isIncomplete`, `hasMissingBaseBars`, `hasVerifiedTakerDelta`), provenance (`volumeClass`, `deltaProvenance`, `sourceLayer`), `missingBaseBarCount`, and `volumeValidationError`.
-3. **Multi-Chart Isolation & LRU:** `clearChartCache('chart_a')` preserves `chart_b`; LRU enforces `maxEntries = 240`.
+### 6. Live External API & Stream Probes (Rerun in This Pass)
+Executed directly at `2026-12-24T10:26:55Z–10:27:42Z`:
+- **Binance Spot REST:** `https://api.binance.com/api/v3/klines?symbol=BTCUSDT&interval=1m&limit=2` → HTTP `200`, `274.1 ms`, `2` bars, close `48317.95000000`.
+- **Binance USD-M Futures REST:** `https://fapi.binance.com/fapi/v1/klines?symbol=BTCUSDT&interval=1m&limit=2` → HTTP `200`, `261.1 ms`, `2` bars, close `48301.90`.
+- **Local Server Calendar Proxy:** `http://127.0.0.1:3000/api/calendar?start=2026-12-20&end=2026-12-24` → HTTP `200`, `259.4 ms`, `51` events.
+- **Gemini API:** `https://generativelanguage.googleapis.com/v1beta/models?key=...` → HTTP `200`, `86.0 ms`, `50` models available.
+- **Binance WebSocket Stream Lifecycle (`BinanceWsStreamClient`):** `wss://stream.binance.com:9443/ws/btcusdt@kline_1m` → connected (`Live`), received 3 live kline bars, forced disconnect (`ws.close(3001)`), transitioned to `Reconnecting…`, auto-reconnected (`Reconnected`), fired `onReconnectNeedGapFill`, stopped cleanly (`bars=3`, `reconnected=true`, `gapFill=true`, exit `0`).
 
 ---
 
-### 6. Live Provider Evidence (Manual Sandbox Probes)
-Previously executed live against production endpoints in this sandbox:
-- **Binance WebSocket Stream Lifecycle (`BinanceWsStreamClient`):** Connected (`Live`), received 3 live `BTCUSDT` 1m kline updates, forced disconnect (`3001`), transitioned to `Reconnecting…`, auto-reconnected (`Reconnected`), fired `onReconnectNeedGapFill`, stopped cleanly (`2026-12-23T19:29:35Z–19:29:43Z`).
-- **Binance Spot REST:** HTTP 200 (`240.2 ms`).
-- **Binance USD-M Futures REST:** HTTP 200 (`230.7 ms`).
-- **Express Calendar Proxy (`/api/calendar`):** HTTP 200 (`256.0 ms`, 51 events).
-- **Gemini API (`/v1beta/models`):** HTTP 200 (`84.8 ms`, 50 models).
-
----
-
-### 7. CI Workflow & Verification Totals
-
-GitHub Actions workflow (`.github/workflows/ci.yml`) is preserved unchanged and runs the following 5 steps (it does **not** run `bun run bench:cache`):
-
-| Check | Command | Executed In | Exit Code | Outcome |
-| :--- | :--- | :--- | :--- | :--- |
-| **Dependency Install** | `bun install --frozen-lockfile` | CI + Manual | `0` | Locked dependencies verified |
-| **TypeScript Typecheck** | `bun run typecheck` (`tsc --noEmit`) | CI + Manual | `0` | **0 errors** |
-| **Biome Linter** | `bun run lint` (`biome lint .`) | CI + Manual | `0` | **0 errors, 450 warnings, 59 infos** (162 files) |
-| **Automated Tests** | `bun run test` (`tsx --test ...`) | CI + Manual | `0` | **124/124 passed across 37 suites** (0 failed, 0 skipped, 0 todo) |
-| **Production Build** | `bun run build` (`NODE_ENV=production vite build`) | CI + Manual | `0` | **Succeeded** (1.31s in manual run) |
-| **Cache Benchmark** | `bun run bench:cache` | **Manual Only** | `0` | Completed for 1k / 10k / 50k / 100k bars |
-
-#### Accurate Biome Lint Warning Breakdown (`bun run lint --reporter=summary`, 162 files, 0 errors)
-- **Warnings (450 total):**
-  - `lint/style/noNonNullAssertion`: 309
-  - `lint/style/useImportType`: 54
-  - `lint/complexity/useOptionalChain`: 36
-  - `lint/style/noDescendingSpecificity`: 14
-  - `lint/complexity/noImportantStyles`: 11
-  - `lint/correctness/noUnusedFunctionParameters`: 7
-  - `lint/suspicious/noExplicitAny`: 6
-  - `lint/complexity/useMathMinMax`: 6
-  - `lint/style/useConst`: 4
-  - `lint/suspicious/noPrototypeBuiltins`: 2
-  - `lint/suspicious/noGlobalIsNan`: 1
-- **Infos (59 total):**
-  - `lint/style/useExponentiationOperator`: 24
-  - `lint/style/useTemplate`: 16
-  - `lint/style/useNodejsImportProtocol`: 7
-  - `lint/complexity/useLiteralKeys`: 6
-  - `lint/style/useShorthandFunctionType`: 2
-  - `lint/complexity/noExtraBooleanCast`: 1
-  - `lint/correctness/useParseIntRadix`: 1
-  - `lint/complexity/noUselessTernary`: 1
-  - `lint/complexity/useIndexOf`: 1
-
----
-
-### 8. Browser Interactive QA
+### 7. Real Browser QA
 - **Status:** **`UNVERIFIED`**
-- **Evidence:** `which chromium chromium-browser google-chrome firefox playwright` returned `NO_BROWSER_BINARY_FOUND`.
-- **Note:** A successful production build (`vite build`) does **not** verify DOM rendering, chart canvas visuals, pan/zoom gestures, modal focus management, or interactive runtime behavior.
+- **Exact Limitation:** No browser binaries or browser automation frameworks are installed in this container:
+  - `which chromium chromium-browser google-chrome firefox playwright puppeteer` returned none.
+  - System scan found no `chrome`, `chromium`, `headless_shell`, or `firefox` binaries.
+  - `~/.cache/ms-playwright` contains only an empty daemon directory (`default.err`, 0 bytes).
+  - `package.json` and `tests/` contain no `playwright`, `puppeteer`, `cypress`, or `selenium` dependencies.
+- **Governance:** Unit tests, live API probes, and the passing production build (`vite build`) are **not** substituted for real browser QA. Initial rendering, canvas candle visibility, pan/zoom/timeframe interaction, indicator UI updates, multi-chart resizing, module navigation, modal/drawer behavior, client persistence, browser console/network errors, and responsive layouts remain unverified in a real browser.
 
 ---
 
-### 9. Remaining Unverified Areas & Final Release Verdict
-- **Remaining Unverified Release Areas:**
-  1. Real-browser visual and interactive QA (no browser binary available in sandbox).
-  2. Exact root-cause attribution of the original untraced `402.275 ms` 100k cold-cache sample (strongly consistent with traced `Mark-Compact` pauses, but that specific run lacked `--trace-gc`).
-  3. End-to-end persistence/sync and multi-device workflows inside a live browser session.
-- **Final Release Verdict:** **`PARTIALLY VERIFIED`**
+### 8. Remaining Known Issues & Final Release Verdict
+1. **Unverified:** Real-browser interactive & visual QA across desktop and narrow viewports.
+2. **Unverified (Sandbox Limitation):** Local report updates in `/app/applet/docs/FINAL_RELEASE_VERIFICATION_REPORT.md` could not be committed/pushed from this non-git container; remote `main` remains at `1cda3068a8e08d3fa9e2accc0f927657492cae75` (CI run `#51565024020`: `success`).
+3. **Non-Blocking Debt:** 450 Biome warnings / 59 infos (0 errors); imprecise comment at `src/engine/perfCache.ts:86`; `bench:cache` is manual-only and un-scoped heap fixtures inflate step-8 measurements / trigger `Mark-Compact` pauses during tight 100k cold loops.
+
+**Final Release Verdict: `PARTIALLY VERIFIED`**
