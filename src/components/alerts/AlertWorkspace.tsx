@@ -1,4 +1,5 @@
 import React, { useMemo, useRef, useState } from 'react';
+import { Settings } from 'lucide-react';
 import {
   exportAlertsArchiveJson,
   formatAlertTargetSummary,
@@ -23,6 +24,7 @@ interface AlertWorkspaceProps {
   onImportAlerts: (incoming: InstitutionalAlert[], mode: 'merge' | 'overwrite') => void;
   onClearHistory: () => void;
   onJumpToTarget: (symbol: string, marketType: MarketType, timeframe: Timeframe) => void;
+  onOpenNotificationPrefs?: () => void;
   onToast: (msg: string) => void;
 }
 
@@ -44,6 +46,7 @@ export const AlertWorkspace: React.FC<AlertWorkspaceProps> = ({
   onImportAlerts,
   onClearHistory,
   onJumpToTarget,
+  onOpenNotificationPrefs,
   onToast,
 }) => {
   const [viewFilter, setViewFilter] = useState<'all' | 'active' | 'triggered' | 'paused' | 'expired' | 'history'>('all');
@@ -233,6 +236,17 @@ export const AlertWorkspace: React.FC<AlertWorkspaceProps> = ({
               e.target.value = '';
             }}
           />
+          {onOpenNotificationPrefs && (
+            <button
+              type="button"
+              onClick={onOpenNotificationPrefs}
+              title="Notification & Alert Delivery Preferences (Global)"
+              aria-label="Notification and Alert Preferences"
+              style={{ fontSize: 10, padding: '2px 7px', display: 'inline-flex', alignItems: 'center', gap: 4 }}
+            >
+              <Settings size={11} /> Prefs
+            </button>
+          )}
           <button
             type="button"
             onClick={onCreateAlert}

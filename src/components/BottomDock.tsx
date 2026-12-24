@@ -37,6 +37,7 @@ interface BottomDockProps {
   onImportAlerts?: (incoming: InstitutionalAlert[], mode: 'merge' | 'overwrite') => void;
   onClearAlertHistory?: () => void;
   onJumpToAlertTarget?: (symbol: string, marketType: MarketType, timeframe: Timeframe) => void;
+  onOpenNotificationPrefs?: () => void;
   onToast?: (msg: string) => void;
 }
 
@@ -60,6 +61,7 @@ export const BottomDock: React.FC<BottomDockProps> = ({
   onImportAlerts,
   onClearAlertHistory,
   onJumpToAlertTarget,
+  onOpenNotificationPrefs,
   onToast,
 }) => {
   const last = bars[bars.length - 1];
@@ -505,6 +507,7 @@ export const BottomDock: React.FC<BottomDockProps> = ({
             onImportAlerts={onImportAlerts || (() => {})}
             onClearHistory={onClearAlertHistory || (() => {})}
             onJumpToTarget={onJumpToAlertTarget || (() => {})}
+            onOpenNotificationPrefs={onOpenNotificationPrefs}
             onToast={onToast || (() => {})}
           />
         </LazyModuleBoundary>

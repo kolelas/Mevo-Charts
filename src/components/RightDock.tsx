@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Settings, SlidersHorizontal } from 'lucide-react';
+import { Crosshair, RefreshCw, RotateCcw, Settings, Star } from 'lucide-react';
 import { fmtPx, MarketDataAdapter } from '../engine/marketData';
 import { analyzeOrderFlowSignals, computeOrderFlowAnalytics } from '../engine/orderflow/cvdAndSignals';
 import {
@@ -7,12 +7,18 @@ import {
   DEFAULT_FOOTPRINT_SETTINGS,
   inferBaseTickSize,
 } from '../engine/orderflow/footprint';
-import { DEFAULT_TAPE_FILTERS, filterAndEnrichTape } from '../engine/orderflow/tape';
+import {
+  DEFAULT_TAPE_FILTERS,
+  filterAndEnrichTape,
+  loadTapeFilters,
+  saveTapeFilters,
+} from '../engine/orderflow/tape';
 import { computeTradeVolumeProfile } from '../engine/orderflow/volumeProfile';
 import { evaluateCvdWindow } from '../engine/quant/agents';
 import { loadFavorites, saveFavorites } from '../engine/scanner/storage';
 import { TF_MS } from '../engine/timeframes';
 import { ObjectTreePanel } from './ObjectTreePanel';
+import { ScopeBadge } from './settings/SettingsPrimitives';
 import type {
   Bar,
   ChartConfig,
@@ -57,6 +63,7 @@ interface RightDockProps {
   onUpdateGroup?: (id: string, patch: Partial<DrawingGroup>) => void;
   onDeleteGroup?: (id: string) => void;
   onToggleIndicator?: (uid: string) => void;
+  onConfigureIndicator?: (uid: string) => void;
   onRemoveIndicator?: (uid: string) => void;
   onAddPaperTrade: (side: 'LONG' | 'SHORT', qty: number, note: string) => void;
   onClosePaperTrade: (idx: number) => void;
@@ -89,6 +96,7 @@ export const RightDock: React.FC<RightDockProps> = ({
   onUpdateGroup,
   onDeleteGroup,
   onToggleIndicator,
+  onConfigureIndicator,
   onRemoveIndicator,
   onAddPaperTrade,
   onClosePaperTrade,
@@ -119,10 +127,14 @@ export const RightDock: React.FC<RightDockProps> = ({
   const [domTickMult, setDomTickMult] = useState<number>(1);
   const [resyncingDom, setResyncingDom] = useState(false);
   const [tapeFilterOpen, setTapeFilterOpen] = useState(false);
-  const [tapeFilters, setTapeFilters] = useState<TapeFilterConfig>(DEFAULT_TAPE_FILTERS);
+  const [tapeFilters, setTapeFilters] = useState<TapeFilterConfig>(() => loadTapeFilters());
   const [transientHover, setTransientHover] = useState<ChartHoverState | null>(() =>
     chart ? transientInteractionStore.getHover(chart.id) : null
   );
+
+  useEffect(() => {
+    saveTapeFilters(tapeFilters);
+  }, [tapeFilters]);
 
   useEffect(() => {
     if (!chart?.id) return;
@@ -269,26 +281,28 @@ export const RightDock: React.FC<RightDockProps> = ({
               <button type="button"
                 onClick={onOpenFullScanner}
                 title="Open full Multi-Market Screener & Intelligence Engine"
-                style={{ fontSize: 9.5, padding: '0 6px', color: '#F59E0B', fontWeight: 600 }}
+                style={{ fontSize: 9.5, padding: '1px 6px', color: 'var(--brass-bright)', fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: 3 }}
               >
-                ⌖ Screener
+                <Crosshair size={10} /> Screener
               </button>
             )}
             <button type="button"
               className={scannerFavOnly ? 'active' : ''}
               onClick={() => setScannerFavOnly((v) => !v)}
-              title="Toggle Favorites Only"
-              style={{ fontSize: 9.5, padding: '0 5px', color: scannerFavOnly ? '#F59E0B' : undefined }}
+              title="Toggle Favorites Only (Module preference)"
+              aria-label="Toggle Favorites Only"
+              style={{ fontSize: 9.5, padding: '2px 5px', color: scannerFavOnly ? 'var(--brass-bright)' : undefined, display: 'inline-flex', alignItems: 'center' }}
             >
-              ★
+              <Star size={11} fill={scannerFavOnly ? 'currentColor' : 'none'} />
             </button>
             {isBinanceLive && (
               <button type="button"
                 onClick={() => void handleManualRefresh()}
                 title="Refresh all exchange symbols & live 24h prices"
-                style={{ fontSize: 9.5, padding: '0 5px' }}
+                aria-label="Refresh Watchlist"
+                style={{ fontSize: 9.5, padding: '2px 5px', display: 'inline-flex', alignItems: 'center' }}
               >
-                {refreshingScan ? '…' : '↻'}
+                <RefreshCw size={10} className={refreshingScan ? 'animate-spin' : undefined} />
               </button>
             )}
             <span className="na-badge">
@@ -556,6 +570,22 @@ export const RightDock: React.FC<RightDockProps> = ({
                 fontSize: 10,
               }}
             >
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, paddingBottom: 4, borderBottom: '1px solid var(--border)' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+                  <span style={{ fontSize: 9.5, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em', color: 'var(--text-secondary)' }}>
+                    Footprint Settings
+                  </span>
+                  <ScopeBadge scope="object" label="This Chart" />
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onUpdateFootprintSettings?.({ ...DEFAULT_FOOTPRINT_SETTINGS })}
+                  title="Reset this chart's Footprint cluster settings to defaults"
+                  style={{ fontSize: 9, padding: '1px 5px', display: 'inline-flex', alignItems: 'center', gap: 3, border: '1px solid var(--border)' }}
+                >
+                  <RotateCcw size={9} /> Reset
+                </button>
+              </div>
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 5 }}>
                 <label className="muted" style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
                   Tick Mult
@@ -1144,10 +1174,10 @@ export const RightDock: React.FC<RightDockProps> = ({
                 className={tapeFilterOpen ? 'active' : ''}
                 onClick={() => setTapeFilterOpen((v) => !v)}
                 style={{ fontSize: 9.5, padding: '1px 5px', display: 'inline-flex', alignItems: 'center', gap: 3 }}
-                aria-label="Time and Sales Filter Settings"
-                title="Time & Sales Filter Settings"
+                aria-label="Time and Sales Settings"
+                title="Time & Sales Settings (Module)"
               >
-                <SlidersHorizontal size={10} /> Filters
+                <Settings size={10} /> Settings
               </button>
               <span className="na-badge">{liveBook.quality.isSynthetic ? 'SIM' : trades.length ? 'AGG WS+REST' : 'REST'}</span>
             </div>
@@ -1156,60 +1186,110 @@ export const RightDock: React.FC<RightDockProps> = ({
           {tapeFilterOpen && (
             <div
               style={{
-                display: 'grid',
-                gridTemplateColumns: 'repeat(3, 1fr)',
-                gap: 4,
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 5,
                 marginBottom: 6,
-                padding: 5,
+                padding: 6,
                 borderRadius: 4,
                 background: 'rgba(7,11,20,0.6)',
                 border: '1px solid var(--border)',
                 fontSize: 9.5,
               }}
             >
-              <select
-                value={tapeFilters.side}
-                onChange={(e) => setTapeFilters((f) => ({ ...f, side: e.target.value as TapeFilterConfig['side'] }))}
-              >
-                <option value="ALL">All Sides</option>
-                <option value="BUY">Buy Only</option>
-                <option value="SELL">Sell Only</option>
-              </select>
-              <select
-                value={tapeFilters.windowMs}
-                onChange={(e) => setTapeFilters((f) => ({ ...f, windowMs: Number(e.target.value) }))}
-              >
-                <option value={0}>All Window</option>
-                <option value={60_000}>Last 1m</option>
-                <option value={300_000}>Last 5m</option>
-                <option value={900_000}>Last 15m</option>
-              </select>
-              <select
-                value={tapeFilters.sortBy}
-                onChange={(e) => setTapeFilters((f) => ({ ...f, sortBy: e.target.value as TapeFilterConfig['sortBy'] }))}
-              >
-                <option value="time-desc">Newest</option>
-                <option value="size-desc">Largest Qty</option>
-                <option value="value-desc">Largest Value</option>
-                <option value="time-asc">Oldest</option>
-              </select>
-              <input
-                type="number"
-                placeholder="Min Qty"
-                value={tapeFilters.minQty || ''}
-                onChange={(e) => setTapeFilters((f) => ({ ...f, minQty: Math.max(0, Number(e.target.value) || 0) }))}
-              />
-              <input
-                type="number"
-                placeholder="Min $ Val"
-                value={tapeFilters.minValueUsd || ''}
-                onChange={(e) =>
-                  setTapeFilters((f) => ({ ...f, minValueUsd: Math.max(0, Number(e.target.value) || 0) }))
-                }
-              />
-              <button type="button" onClick={() => setTapeFilters(DEFAULT_TAPE_FILTERS)} style={{ fontSize: 9.5 }}>
-                Reset
-              </button>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, paddingBottom: 4, borderBottom: '1px solid var(--border)' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+                  <span style={{ fontSize: 9.5, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em', color: 'var(--text-secondary)' }}>
+                    Time &amp; Sales Settings
+                  </span>
+                  <ScopeBadge scope="module" label="Time & Sales" />
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setTapeFilters({ ...DEFAULT_TAPE_FILTERS })}
+                  title="Reset Time & Sales filter defaults"
+                  style={{ fontSize: 9, padding: '1px 5px', display: 'inline-flex', alignItems: 'center', gap: 3, border: '1px solid var(--border)' }}
+                >
+                  <RotateCcw size={9} /> Reset
+                </button>
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 4 }}>
+                <label className="muted" style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                  Side
+                  <select
+                    value={tapeFilters.side}
+                    onChange={(e) => setTapeFilters((f) => ({ ...f, side: e.target.value as TapeFilterConfig['side'] }))}
+                  >
+                    <option value="ALL">All Sides</option>
+                    <option value="BUY">Buy Only</option>
+                    <option value="SELL">Sell Only</option>
+                  </select>
+                </label>
+                <label className="muted" style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                  Window
+                  <select
+                    value={tapeFilters.windowMs}
+                    onChange={(e) => setTapeFilters((f) => ({ ...f, windowMs: Number(e.target.value) }))}
+                  >
+                    <option value={0}>All Window</option>
+                    <option value={60_000}>Last 1m</option>
+                    <option value={300_000}>Last 5m</option>
+                    <option value={900_000}>Last 15m</option>
+                  </select>
+                </label>
+                <label className="muted" style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                  Sort
+                  <select
+                    value={tapeFilters.sortBy}
+                    onChange={(e) => setTapeFilters((f) => ({ ...f, sortBy: e.target.value as TapeFilterConfig['sortBy'] }))}
+                  >
+                    <option value="time-desc">Newest</option>
+                    <option value="size-desc">Largest Qty</option>
+                    <option value="value-desc">Largest Value</option>
+                    <option value="time-asc">Oldest</option>
+                  </select>
+                </label>
+                <label className="muted" style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                  Min Qty
+                  <input
+                    type="number"
+                    min={0}
+                    step="any"
+                    placeholder="0"
+                    value={tapeFilters.minQty || ''}
+                    onChange={(e) => setTapeFilters((f) => ({ ...f, minQty: Math.max(0, Number(e.target.value) || 0) }))}
+                  />
+                </label>
+                <label className="muted" style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                  Min $ Val
+                  <input
+                    type="number"
+                    min={0}
+                    step="any"
+                    placeholder="0"
+                    value={tapeFilters.minValueUsd || ''}
+                    onChange={(e) =>
+                      setTapeFilters((f) => ({ ...f, minValueUsd: Math.max(0, Number(e.target.value) || 0) }))
+                    }
+                  />
+                </label>
+                <label className="muted" style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                  Large Mult ×
+                  <input
+                    type="number"
+                    min={1.5}
+                    max={50}
+                    step="0.5"
+                    value={tapeFilters.largeTradeMult}
+                    onChange={(e) =>
+                      setTapeFilters((f) => ({
+                        ...f,
+                        largeTradeMult: Math.max(1.5, Math.min(50, Number(e.target.value) || DEFAULT_TAPE_FILTERS.largeTradeMult)),
+                      }))
+                    }
+                  />
+                </label>
+              </div>
             </div>
           )}
 
@@ -1378,6 +1458,7 @@ export const RightDock: React.FC<RightDockProps> = ({
             onUpdateGroup={onUpdateGroup}
             onDeleteGroup={onDeleteGroup}
             onToggleIndicator={onToggleIndicator}
+            onConfigureIndicator={onConfigureIndicator}
             onRemoveIndicator={onRemoveIndicator}
           />
         ) : (

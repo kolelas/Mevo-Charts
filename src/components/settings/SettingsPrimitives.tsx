@@ -7,11 +7,11 @@
 import React from 'react';
 import { RotateCcw, Search, X } from 'lucide-react';
 
-export type SettingScope = 'global' | 'workspace' | 'chart' | 'contextual';
+export type SettingScope = 'global' | 'workspace' | 'module' | 'object';
 
 const SCOPE_META: Record<SettingScope, { label: string; color: string; bg: string; border: string }> = {
   global: {
-    label: 'Global Default',
+    label: 'Global',
     color: '#A5B4FC',
     bg: 'rgba(99, 102, 241, 0.12)',
     border: 'rgba(129, 140, 248, 0.28)',
@@ -22,17 +22,17 @@ const SCOPE_META: Record<SettingScope, { label: string; color: string; bg: strin
     bg: 'rgba(59, 130, 246, 0.12)',
     border: 'rgba(96, 165, 250, 0.28)',
   },
-  chart: {
-    label: 'This Chart',
+  module: {
+    label: 'Module',
+    color: '#C4B5FD',
+    bg: 'rgba(139, 92, 246, 0.12)',
+    border: 'rgba(167, 139, 250, 0.28)',
+  },
+  object: {
+    label: 'Object',
     color: 'var(--brass-bright)',
     bg: 'rgba(245, 158, 11, 0.1)',
     border: 'rgba(245, 158, 11, 0.28)',
-  },
-  contextual: {
-    label: 'Selected Object',
-    color: 'var(--bull)',
-    bg: 'rgba(46, 196, 182, 0.12)',
-    border: 'rgba(46, 196, 182, 0.28)',
   },
 };
 
@@ -110,10 +110,11 @@ export const SettingsSection: React.FC<{
   title: string;
   subtitle?: string;
   scope?: SettingScope;
+  scopeLabel?: string;
   onReset?: () => void;
   resetLabel?: string;
   children: React.ReactNode;
-}> = ({ title, subtitle, scope, onReset, resetLabel = 'Reset', children }) => (
+}> = ({ title, subtitle, scope, scopeLabel, onReset, resetLabel = 'Reset', children }) => (
   <div
     style={{
       display: 'flex',
@@ -145,7 +146,7 @@ export const SettingsSection: React.FC<{
           >
             {title}
           </span>
-          {scope && <ScopeBadge scope={scope} />}
+          {scope && <ScopeBadge scope={scope} label={scopeLabel} />}
         </div>
         {subtitle && (
           <span style={{ fontSize: 10, color: 'var(--text-muted)', lineHeight: 1.35 }}>
@@ -176,16 +177,24 @@ export const SettingsSection: React.FC<{
 export const SettingsRow: React.FC<{
   label: string;
   desc?: string;
+  settingId?: string;
+  highlighted?: boolean;
   children: React.ReactNode;
-}> = ({ label, desc, children }) => (
+}> = ({ label, desc, settingId, highlighted = false, children }) => (
   <div
+    data-setting-id={settingId}
     style={{
       display: 'flex',
       alignItems: 'center',
       justifyContent: 'space-between',
       gap: 10,
-      padding: '5px 0',
+      padding: highlighted ? '5px 6px' : '5px 0',
+      margin: highlighted ? '0 -6px' : 0,
       minHeight: 28,
+      borderRadius: highlighted ? 4 : 0,
+      background: highlighted ? 'rgba(99, 102, 241, 0.14)' : 'transparent',
+      boxShadow: highlighted ? 'inset 2px 0 0 rgba(129, 140, 248, 0.85)' : 'none',
+      transition: 'background 0.25s ease, box-shadow 0.25s ease, padding 0.2s ease',
     }}
   >
     <div style={{ display: 'flex', flexDirection: 'column', gap: 1, minWidth: 0, flex: 1 }}>

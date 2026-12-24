@@ -180,6 +180,7 @@ import type {
   DrawingObject,
   DrawingTool,
   FeedMode,
+  IndicatorConfig,
   LayoutCount,
   MagnetMode,
   MarketType,
@@ -191,6 +192,7 @@ import type {
   ScaleConfig,
   SeriesType,
   SessionOverlayConfig,
+  SettingsCategory,
   SharedCrosshairState,
   ShortcutBinding,
   SnapTarget,
@@ -544,9 +546,13 @@ export default function App() {
   const [compareOpen, setCompareOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsInitialTab, setSettingsInitialTab] = useState<
+    SettingsCategory | 'notifications' | 'shortcuts'
+  >('general');
   const [wsManagerOpen, setWsManagerOpen] = useState(false);
   const [chartConfigOpen, setChartConfigOpen] = useState(false);
   const [chartConfigTab, setChartConfigTab] = useState<ChartSettingsCategory>('appearance');
+  const [chartConfigIndicatorUid, setChartConfigIndicatorUid] = useState<string | null>(null);
 
   const historyRef = useRef<ChartHistoryManager>(new ChartHistoryManager(60));
   const [, setHistoryNonce] = useState(0);
@@ -1702,6 +1708,24 @@ export default function App() {
     [safeFocusedIdx]
   );
 
+  const handleUpdateIndicator = useCallback(
+    (uid: string, patch: Partial<IndicatorConfig>) => {
+      setCharts((prev) =>
+        prev.map((c, i) =>
+          i === safeFocusedIdx
+            ? {
+                ...c,
+                indicators: c.indicators.map((ind) =>
+                  ind.uid === uid ? { ...ind, ...patch } : ind
+                ),
+              }
+            : c
+        )
+      );
+    },
+    [safeFocusedIdx]
+  );
+
   const handleRemoveIndicator = useCallback(
     (uid: string) => {
       setCharts((prev) =>
@@ -2775,7 +2799,10 @@ export default function App() {
         onImportFile={handleImportFile}
         onSaveWorkspace={handleSaveWorkspace}
         onOpenWorkspaces={() => setWsManagerOpen(true)}
-        onOpenSettings={() => setSettingsOpen(true)}
+        onOpenSettings={() => {
+          setSettingsInitialTab('general');
+          setSettingsOpen(true);
+        }}
         onOpenShortcuts={() => setShortcutsOpen(true)}
         onToggleBottom={() => setBottomCollapsed((v) => !v)}
         onToggleAi={() => {
@@ -3133,6 +3160,10 @@ export default function App() {
               }
               showToast(`Focused ${sym} (${tf})`);
             }}
+            onOpenNotificationPrefs={() => {
+              setSettingsInitialTab('notifications');
+              setSettingsOpen(true);
+            }}
             onToast={showToast}
           />
         </div>
@@ -3226,6 +3257,11 @@ export default function App() {
           onUpdateGroup={handleUpdateGroup}
           onDeleteGroup={handleDeleteGroup}
           onToggleIndicator={handleToggleIndicator}
+          onConfigureIndicator={(uid) => {
+            setChartConfigTab('indicators');
+            setChartConfigIndicatorUid(uid);
+            setChartConfigOpen(true);
+          }}
           onRemoveIndicator={handleRemoveIndicator}
           onAddPaperTrade={(side, qty, note) => {
             const curPx = activeBars[activeBars.length - 1]?.c;
@@ -3669,6 +3705,7 @@ export default function App() {
             settings={settings}
             workspaces={savedWorkspaces}
             storageWarning={storageWarning}
+            initialTab={settingsInitialTab}
             notificationPreferences={alertSnap.preferences}
             onUpdateNotificationPreferences={(prefs) => {
               alertEngineRef.current?.updatePreferences(prefs);
@@ -3723,6 +3760,7 @@ export default function App() {
             globalSettings={settings}
             templates={templates}
             initialCategory={chartConfigTab}
+            initialIndicatorUid={chartConfigIndicatorUid}
             layout={layout}
             isMaximized={maximizedChartId === activeChart.id}
             sync={sync}
@@ -3771,6 +3809,7 @@ export default function App() {
             }
             onToggleEconomicEvents={() => setShowEconomicEvents((v) => !v)}
             onToggleIndicator={handleToggleIndicator}
+            onUpdateIndicator={handleUpdateIndicator}
             onRemoveIndicator={handleRemoveIndicator}
             onOpenIndicators={() => {
               setChartConfigOpen(false);
@@ -3843,13 +3882,19 @@ export default function App() {
             onResetTemplates={handleResetTemplates}
             onOpenGlobalSettings={() => {
               setChartConfigOpen(false);
+              setChartConfigIndicatorUid(null);
+              setSettingsInitialTab('general');
               setSettingsOpen(true);
             }}
             onOpenShortcuts={() => {
               setChartConfigOpen(false);
+              setChartConfigIndicatorUid(null);
               setShortcutsOpen(true);
             }}
-            onClose={() => setChartConfigOpen(false)}
+            onClose={() => {
+              setChartConfigOpen(false);
+              setChartConfigIndicatorUid(null);
+            }}
             onNotify={showToast}
           />
         </LazyModuleBoundary>

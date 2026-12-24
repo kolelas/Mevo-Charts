@@ -7,6 +7,8 @@ import type {
 } from '../../types/mevo';
 import { exchangeLabelForMarket } from './trades';
 
+export const TAPE_FILTERS_STORAGE_KEY = 'mevo_tape_filters_v1';
+
 export const DEFAULT_TAPE_FILTERS: TapeFilterConfig = {
   minQty: 0,
   minValueUsd: 0,
@@ -17,6 +19,54 @@ export const DEFAULT_TAPE_FILTERS: TapeFilterConfig = {
   sortBy: 'time-desc',
   largeTradeMult: 4,
 };
+
+export function sanitizeTapeFilters(raw: unknown): TapeFilterConfig {
+  if (!raw || typeof raw !== 'object') return { ...DEFAULT_TAPE_FILTERS };
+  const obj = raw as Record<string, unknown>;
+  const side = obj.side === 'BUY' || obj.side === 'SELL' ? obj.side : 'ALL';
+  const sortBy =
+    obj.sortBy === 'time-asc' || obj.sortBy === 'size-desc' || obj.sortBy === 'value-desc'
+      ? obj.sortBy
+      : 'time-desc';
+  const rawMinQty = Number(obj.minQty);
+  const rawMinVal = Number(obj.minValueUsd);
+  const rawWindow = Number(obj.windowMs);
+  const rawMult = Number(obj.largeTradeMult);
+  const rawMinPx = obj.minPrice === null || obj.minPrice === undefined ? null : Number(obj.minPrice);
+  const rawMaxPx = obj.maxPrice === null || obj.maxPrice === undefined ? null : Number(obj.maxPrice);
+
+  return {
+    side,
+    sortBy,
+    minQty: Number.isFinite(rawMinQty) && rawMinQty >= 0 ? rawMinQty : 0,
+    minValueUsd: Number.isFinite(rawMinVal) && rawMinVal >= 0 ? rawMinVal : 0,
+    windowMs: Number.isFinite(rawWindow) && rawWindow >= 0 ? Math.round(rawWindow) : 0,
+    minPrice: rawMinPx !== null && Number.isFinite(rawMinPx) && rawMinPx >= 0 ? rawMinPx : null,
+    maxPrice: rawMaxPx !== null && Number.isFinite(rawMaxPx) && rawMaxPx >= 0 ? rawMaxPx : null,
+    largeTradeMult:
+      Number.isFinite(rawMult) && rawMult >= 1.5 && rawMult <= 50 ? rawMult : DEFAULT_TAPE_FILTERS.largeTradeMult,
+  };
+}
+
+export function loadTapeFilters(): TapeFilterConfig {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return { ...DEFAULT_TAPE_FILTERS };
+    const raw = window.localStorage.getItem(TAPE_FILTERS_STORAGE_KEY);
+    if (!raw) return { ...DEFAULT_TAPE_FILTERS };
+    return sanitizeTapeFilters(JSON.parse(raw));
+  } catch {
+    return { ...DEFAULT_TAPE_FILTERS };
+  }
+}
+
+export function saveTapeFilters(cfg: TapeFilterConfig): void {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    window.localStorage.setItem(TAPE_FILTERS_STORAGE_KEY, JSON.stringify(sanitizeTapeFilters(cfg)));
+  } catch {
+    // Ignore storage quota or restricted context errors
+  }
+}
 
 function median(values: number[]): number {
   if (!values.length) return 0;

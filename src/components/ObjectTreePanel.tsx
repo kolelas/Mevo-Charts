@@ -13,6 +13,7 @@ import {
   FolderPlus,
   Layers,
   Lock,
+  Settings,
   Trash2,
   Unlock,
 } from 'lucide-react';
@@ -29,6 +30,7 @@ interface ObjectTreePanelProps {
   onUpdateGroup: (id: string, patch: Partial<DrawingGroup>) => void;
   onDeleteGroup: (id: string) => void;
   onToggleIndicator: (uid: string) => void;
+  onConfigureIndicator?: (uid: string) => void;
   onRemoveIndicator: (uid: string) => void;
 }
 
@@ -42,6 +44,7 @@ export const ObjectTreePanel: React.FC<ObjectTreePanelProps> = ({
   onUpdateGroup,
   onDeleteGroup,
   onToggleIndicator,
+  onConfigureIndicator,
   onRemoveIndicator,
 }) => {
   const [newGroupName, setNewGroupName] = useState('');
@@ -301,6 +304,17 @@ export const ObjectTreePanel: React.FC<ObjectTreePanelProps> = ({
               <span className="flex-1 truncate font-mono uppercase">
                 {ind.id} {ind.period > 0 ? `(${ind.period})` : ''}
               </span>
+              {onConfigureIndicator && (
+                <button
+                  type="button"
+                  className="p-0.5 rounded hover:bg-white/10 text-[var(--text-muted)]"
+                  title="Configure indicator"
+                  aria-label={`Configure ${ind.id}`}
+                  onClick={() => onConfigureIndicator(ind.uid)}
+                >
+                  <Settings size={11} />
+                </button>
+              )}
               <button type="button"
                 className="p-0.5 rounded hover:bg-white/10 text-[var(--text-muted)]"
                 onClick={() => onToggleIndicator(ind.uid)}
@@ -337,6 +351,17 @@ export const ObjectTreePanel: React.FC<ObjectTreePanelProps> = ({
                 <span className="text-[8.5px] font-mono text-[var(--text-muted)]">
                   {ind.scriptOverlay !== false ? 'OVL' : 'SUB'}
                 </span>
+                {onConfigureIndicator && (
+                  <button
+                    type="button"
+                    className="p-0.5 rounded hover:bg-white/10 text-[var(--text-muted)]"
+                    title="Configure script indicator"
+                    aria-label={`Configure ${ind.scriptName || 'MEVO Script'}`}
+                    onClick={() => onConfigureIndicator(ind.uid)}
+                  >
+                    <Settings size={11} />
+                  </button>
+                )}
                 <button type="button"
                   className="p-0.5 rounded hover:bg-white/10 text-[var(--text-muted)]"
                   onClick={() => onToggleIndicator(ind.uid)}

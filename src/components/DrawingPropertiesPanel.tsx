@@ -27,6 +27,7 @@ import {
   saveDrawingDefaults,
   saveFibTemplates,
 } from '../engine/drawings/defaultsStore';
+import { ScopeBadge } from './settings/SettingsPrimitives';
 import type {
   DrawingGroup,
   DrawingLineStyle,
@@ -187,8 +188,11 @@ export const DrawingPropertiesPanel: React.FC<DrawingPropertiesPanelProps> = ({
         style={{ borderColor: 'var(--border)', backgroundColor: 'var(--bg-elevated)' }}
       >
         <div className="min-w-0">
-          <div className="font-semibold truncate text-[11px]">
-            {multiCount > 1 ? `${multiCount} Drawings Selected` : drawing.name || meta?.name || drawing.tool}
+          <div className="flex items-center gap-1.5 min-w-0">
+            <span className="font-semibold truncate text-[11px]">
+              {multiCount > 1 ? `${multiCount} Drawings Selected` : drawing.name || meta?.name || drawing.tool}
+            </span>
+            <ScopeBadge scope="object" label="Object" />
           </div>
           {drawing.usesInterpolatedTime && (
             <div className="text-[9px] font-mono text-[var(--warn)]">EXTRAPOLATED FUTURE TIME</div>
@@ -462,9 +466,10 @@ export const DrawingPropertiesPanel: React.FC<DrawingPropertiesPanelProps> = ({
             <button type="button"
               className="w-full py-1.5 rounded border text-[10px] font-semibold flex items-center justify-center gap-1.5 hover:bg-white/5"
               style={{ borderColor: 'var(--border-strong)' }}
+              title="Saves this style as the Module default for future drawings of this tool"
               onClick={saveAsToolDefault}
             >
-              <Save size={11} /> Save as Default Style
+              <Save size={11} /> Save as Tool Default (Module)
             </button>
           </>
         )}

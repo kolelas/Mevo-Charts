@@ -4,7 +4,7 @@
  * Organizes all per-chart and related workspace controls into 10 logical categories.
  */
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   BarChart2,
@@ -46,6 +46,7 @@ import type {
   ChartType,
   CustomSessionDef,
   DrawingLineStyle,
+  IndicatorConfig,
   LayoutCount,
   MagnetMode,
   MevoSettings,
@@ -56,6 +57,10 @@ import type {
   SyncState,
   TimeAxisConfig,
 } from '../../types/mevo';
+import {
+  searchChartSettings,
+  type ChartSettingIndexEntry,
+} from './chartSettingsIndex';
 import {
   matchesSettingsQuery,
   ScopeBadge,
@@ -83,6 +88,7 @@ export interface ChartSettingsPanelProps {
   globalSettings: MevoSettings;
   templates: ChartTemplateRecord[];
   initialCategory?: ChartSettingsCategory;
+  initialIndicatorUid?: string | null;
   // Workspace / overlay live state
   layout: LayoutCount;
   isMaximized: boolean;
@@ -114,6 +120,7 @@ export interface ChartSettingsPanelProps {
   onToggleFootprint: () => void;
   onToggleEconomicEvents: () => void;
   onToggleIndicator: (uid: string) => void;
+  onUpdateIndicator?: (uid: string, patch: Partial<IndicatorConfig>) => void;
   onRemoveIndicator: (uid: string) => void;
   onOpenIndicators: () => void;
   // Drawings
@@ -241,6 +248,7 @@ export const ChartSettingsPanel: React.FC<ChartSettingsPanelProps> = ({
   globalSettings,
   templates,
   initialCategory = 'appearance',
+  initialIndicatorUid = null,
   layout,
   isMaximized,
   sync,
@@ -268,6 +276,7 @@ export const ChartSettingsPanel: React.FC<ChartSettingsPanelProps> = ({
   onToggleFootprint,
   onToggleEconomicEvents,
   onToggleIndicator,
+  onUpdateIndicator,
   onRemoveIndicator,
   onOpenIndicators,
   onToggleShowDrawings,
@@ -299,6 +308,10 @@ export const ChartSettingsPanel: React.FC<ChartSettingsPanelProps> = ({
 }) => {
   const [cat, setCat] = useState<ChartSettingsCategory>(initialCategory);
   const [query, setQuery] = useState('');
+  const [highlightedSettingId, setHighlightedSettingId] = useState<string | null>(null);
+  const [editingIndicatorUid, setEditingIndicatorUid] = useState<string | null>(initialIndicatorUid);
+  const contentRef = useRef<HTMLDivElement | null>(null);
+  const highlightTimerRef = useRef<number | null>(null);
   const [dateInput, setDateInput] = useState('');
   const [tplName, setTplName] = useState('');
   const [renamingId, setRenamingId] = useState<string | null>(null);
@@ -316,6 +329,19 @@ export const ChartSettingsPanel: React.FC<ChartSettingsPanelProps> = ({
   useEffect(() => {
     setCat(initialCategory);
   }, [initialCategory]);
+
+  useEffect(() => {
+    if (initialIndicatorUid) {
+      setCat('indicators');
+      setEditingIndicatorUid(initialIndicatorUid);
+    }
+  }, [initialIndicatorUid]);
+
+  useEffect(() => {
+    return () => {
+      if (highlightTimerRef.current !== null) window.clearTimeout(highlightTimerRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -337,13 +363,39 @@ export const ChartSettingsPanel: React.FC<ChartSettingsPanelProps> = ({
   const isCrypto = isContinuousCryptoMarket(chart.marketType);
   const allLocked = chart.drawings.length > 0 && chart.drawings.every((d) => d.locked);
 
-  const visibleCats = useMemo(() => {
-    const q = query.trim();
-    if (!q) return CHART_CATEGORIES;
-    return CHART_CATEGORIES.filter((c) => matchesSettingsQuery(q, c.label, c.shortLabel, c.keywords));
-  }, [query]);
+  const trimmedQuery = query.trim();
 
-  const effectiveCat = visibleCats.some((c) => c.id === cat) ? cat : (visibleCats[0]?.id ?? cat);
+  const settingMatches = useMemo(
+    () => (trimmedQuery ? searchChartSettings(trimmedQuery) : []),
+    [trimmedQuery]
+  );
+
+  const visibleCats = useMemo(() => {
+    if (!trimmedQuery) return CHART_CATEGORIES;
+    const matchedCatIds = new Set(settingMatches.map((m) => m.category));
+    return CHART_CATEGORIES.filter(
+      (c) => matchedCatIds.has(c.id) || matchesSettingsQuery(trimmedQuery, c.label, c.shortLabel, c.keywords)
+    );
+  }, [trimmedQuery, settingMatches]);
+
+  const effectiveCat = cat;
+
+  const jumpToSetting = (entry: ChartSettingIndexEntry) => {
+    setCat(entry.category);
+    setQuery('');
+    setHighlightedSettingId(entry.id);
+    if (highlightTimerRef.current !== null) window.clearTimeout(highlightTimerRef.current);
+    window.requestAnimationFrame(() => {
+      const target = contentRef.current?.querySelector(`[data-setting-id="${entry.id}"]`);
+      if (target && 'scrollIntoView' in target) {
+        (target as HTMLElement).scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+    });
+    highlightTimerRef.current = window.setTimeout(() => {
+      setHighlightedSettingId(null);
+      highlightTimerRef.current = null;
+    }, 2600);
+  };
 
   const perfSnap = useMemo(() => {
     void perfNonce;
@@ -567,6 +619,7 @@ export const ChartSettingsPanel: React.FC<ChartSettingsPanelProps> = ({
         </nav>
 
         <div
+          ref={contentRef}
           style={{
             flex: 1,
             minWidth: 0,
@@ -577,6 +630,88 @@ export const ChartSettingsPanel: React.FC<ChartSettingsPanelProps> = ({
             gap: 12,
           }}
         >
+          {trimmedQuery ? (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+                <span style={{ fontSize: 11, fontWeight: 700, color: 'var(--text-secondary)' }}>
+                  Search Results ({settingMatches.length})
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setQuery('')}
+                  style={{ fontSize: 9.5, padding: '1px 6px', border: '1px solid var(--border)' }}
+                >
+                  Clear
+                </button>
+              </div>
+              {settingMatches.length === 0 ? (
+                <div
+                  style={{
+                    padding: '18px 10px',
+                    borderRadius: 4,
+                    border: '1px solid var(--border)',
+                    background: 'rgba(6, 9, 15, 0.4)',
+                    textAlign: 'center',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 8,
+                    alignItems: 'center',
+                  }}
+                >
+                  <span style={{ fontSize: 11, color: 'var(--text-primary)' }}>
+                    No settings match &ldquo;{trimmedQuery}&rdquo;.
+                  </span>
+                  <span className="muted" style={{ fontSize: 9.5, lineHeight: 1.4 }}>
+                    Try terms like grid, watermark, pdhl, decimals, magnet, indicator, or timezone.
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setQuery('')}
+                    style={{ fontSize: 10, padding: '3px 9px', border: '1px solid var(--border-strong)' }}
+                  >
+                    Clear Search
+                  </button>
+                </div>
+              ) : (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                  {settingMatches.map((entry) => (
+                    <button
+                      key={entry.id}
+                      type="button"
+                      onClick={() => jumpToSetting(entry)}
+                      style={{
+                        width: '100%',
+                        textAlign: 'left',
+                        padding: '7px 8px',
+                        borderRadius: 4,
+                        border: '1px solid var(--border)',
+                        background: 'rgba(8, 12, 22, 0.55)',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        alignItems: 'flex-start',
+                        gap: 3,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%', gap: 6 }}>
+                        <span style={{ fontSize: 11, fontWeight: 600, color: 'var(--text-primary)' }}>
+                          {entry.label}
+                        </span>
+                        <ScopeBadge scope={entry.scope} label={entry.scopeLabel} />
+                      </div>
+                      <span className="muted" style={{ fontSize: 9.5, lineHeight: 1.35 }}>
+                        {entry.desc}
+                      </span>
+                      <span className="mono" style={{ fontSize: 9, color: 'var(--text-secondary)' }}>
+                        {entry.categoryLabel} →
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          ) : (
+            <>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
             <span style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-primary)' }}>
               {activeMeta.label}
@@ -587,17 +722,32 @@ export const ChartSettingsPanel: React.FC<ChartSettingsPanelProps> = ({
                   ? 'workspace'
                   : effectiveCat === 'performance'
                     ? 'global'
-                    : 'chart'
+                    : effectiveCat === 'drawings'
+                      ? 'module'
+                      : 'object'
               }
-              label={effectiveCat === 'performance' ? 'Diagnostics' : undefined}
+              label={
+                effectiveCat === 'performance'
+                  ? 'Diagnostics'
+                  : effectiveCat === 'drawings'
+                    ? 'Drawing Tools'
+                    : effectiveCat === 'layouts'
+                      ? 'Workspace'
+                      : 'This Chart'
+              }
             />
           </div>
 
           {/* 1. APPEARANCE & CHART STYLE */}
           {effectiveCat === 'appearance' && (
             <>
-              <SettingsSection title="Series Style" scope="chart">
-                <SettingsRow label="Chart Type" desc="Overrides how OHLC bars render on this pane">
+              <SettingsSection title="Series Style" scope="object" scopeLabel="This Chart">
+                <SettingsRow
+                  label="Chart Type"
+                  desc="Overrides how OHLC bars render on this pane"
+                  settingId="appearance.chartType"
+                  highlighted={highlightedSettingId === 'appearance.chartType'}
+                >
                   <select
                     value={chart.type}
                     onChange={(e) => onPatchChart({ type: e.target.value as ChartType })}
@@ -627,7 +777,8 @@ export const ChartSettingsPanel: React.FC<ChartSettingsPanelProps> = ({
               <SettingsSection
                 title="Colors"
                 subtitle="Per-chart overrides supersede Global Defaults"
-                scope="chart"
+                scope="object"
+                scopeLabel="This Chart"
               >
                 <SettingsColorRow
                   label="Bullish Color"
@@ -673,8 +824,12 @@ export const ChartSettingsPanel: React.FC<ChartSettingsPanelProps> = ({
                 </SettingsRow>
               </SettingsSection>
 
-              <SettingsSection title="Grid & Watermark" scope="chart">
-                <SettingsRow label="Show Grid Lines">
+              <SettingsSection title="Grid & Watermark" scope="object" scopeLabel="This Chart">
+                <SettingsRow
+                  label="Show Grid Lines"
+                  settingId="appearance.showGrid"
+                  highlighted={highlightedSettingId === 'appearance.showGrid'}
+                >
                   <SettingsToggle
                     label="Show Grid Lines"
                     checked={effApp.showGrid}
@@ -696,7 +851,11 @@ export const ChartSettingsPanel: React.FC<ChartSettingsPanelProps> = ({
                     </select>
                   </SettingsRow>
                 )}
-                <SettingsRow label="Show Watermark">
+                <SettingsRow
+                  label="Show Watermark"
+                  settingId="appearance.showWatermark"
+                  highlighted={highlightedSettingId === 'appearance.showWatermark'}
+                >
                   <SettingsToggle
                     label="Show Watermark"
                     checked={Boolean(effApp.showWatermark)}
@@ -737,7 +896,8 @@ export const ChartSettingsPanel: React.FC<ChartSettingsPanelProps> = ({
           {/* 2. SYMBOL & MARKET CONFIGURATION */}
           {effectiveCat === 'symbol' && (
             <>
-              <SettingsSection title="Active Instrument" scope="chart">
+              <div data-setting-id="symbol.instrument">
+              <SettingsSection title="Active Instrument" scope="object" scopeLabel="This Chart">
                 <div className="kv-grid" style={{ gridTemplateColumns: '1fr' }}>
                   <div className="kv">
                     <span>Symbol</span>
@@ -780,6 +940,8 @@ export const ChartSettingsPanel: React.FC<ChartSettingsPanelProps> = ({
                   </button>
                 </div>
               </SettingsSection>
+              </div>
+              <div data-setting-id="symbol.resamplingLabel">
               <SettingsSection title="Resampling Context" scope="global">
                 <SettingsRow
                   label="Show RESAMPLED Badge"
@@ -792,13 +954,15 @@ export const ChartSettingsPanel: React.FC<ChartSettingsPanelProps> = ({
                   />
                 </SettingsRow>
               </SettingsSection>
+              </div>
             </>
           )}
 
           {/* 3. TIMEFRAMES & SESSIONS */}
           {effectiveCat === 'sessions' && (
             <>
-              <SettingsSection title="Timezone & Session Overlays" scope="chart">
+              <div data-setting-id="sessions.timezone">
+              <SettingsSection title="Timezone & Session Overlays" scope="object" scopeLabel="This Chart">
                 <SettingsRow label="Display Timezone" desc="DST-safe IANA timezone formatting">
                   <select
                     value={time.timezone || 'UTC'}
@@ -829,8 +993,10 @@ export const ChartSettingsPanel: React.FC<ChartSettingsPanelProps> = ({
                     : 'Market session boundaries align to exchange local time with DST transitions.'}
                 </div>
               </SettingsSection>
+              </div>
 
-              <SettingsSection title="Session Windows & Key Levels" scope="chart">
+              <div data-setting-id="sessions.keyLevels">
+              <SettingsSection title="Session Windows & Key Levels" scope="object" scopeLabel="This Chart">
                 {(
                   [
                     ['showAsia', 'Asia Session'],
@@ -866,8 +1032,10 @@ export const ChartSettingsPanel: React.FC<ChartSettingsPanelProps> = ({
                   />
                 </SettingsRow>
               </SettingsSection>
+              </div>
 
-              <SettingsSection title="Custom Sessions" scope="chart">
+              <div data-setting-id="sessions.custom">
+              <SettingsSection title="Custom Sessions" scope="object" scopeLabel="This Chart">
                 {(sess.customSessions || []).map((cs) => (
                   <div
                     key={cs.id}
@@ -960,13 +1128,15 @@ export const ChartSettingsPanel: React.FC<ChartSettingsPanelProps> = ({
                   </div>
                 </div>
               </SettingsSection>
+              </div>
             </>
           )}
 
           {/* 4. SCALES & AXES */}
           {effectiveCat === 'scales' && (
             <>
-              <SettingsSection title="Price Scale" scope="chart" onReset={onResetScale}>
+              <div data-setting-id="scales.mode">
+              <SettingsSection title="Price Scale" scope="object" scopeLabel="This Chart" onReset={onResetScale}>
                 <SettingsRow label="Scale Mode">
                   <select
                     value={scale.mode || (chart.logScale ? 'log' : 'normal')}
@@ -1049,8 +1219,10 @@ export const ChartSettingsPanel: React.FC<ChartSettingsPanelProps> = ({
                   />
                 </SettingsRow>
               </SettingsSection>
+              </div>
 
-              <SettingsSection title="Time Axis & Navigation" scope="chart">
+              <div data-setting-id="scales.timeAxis">
+              <SettingsSection title="Time Axis & Navigation" scope="object" scopeLabel="This Chart">
                 <SettingsRow label="Show Time Axis">
                   <SettingsToggle
                     label="Show Time Axis"
@@ -1126,38 +1298,64 @@ export const ChartSettingsPanel: React.FC<ChartSettingsPanelProps> = ({
                   </button>
                 </div>
               </SettingsSection>
+              </div>
             </>
           )}
 
           {/* 5. INDICATORS & OVERLAYS */}
           {effectiveCat === 'indicators' && (
             <>
-              <SettingsSection title="Analytical Overlays" scope="workspace">
-                <SettingsRow label="Volume Profile (VP)">
+              <SettingsSection title="Workspace Overlays" scope="workspace">
+                <SettingsRow
+                  label="Volume Profile (VP)"
+                  settingId="indicators.vp"
+                  highlighted={highlightedSettingId === 'indicators.vp'}
+                >
                   <SettingsToggle label="Volume Profile" checked={showVP} onChange={() => onToggleVP()} />
                 </SettingsRow>
-                <SettingsRow label="Session Bands & Levels">
+                <SettingsRow
+                  label="Session Bands & Levels"
+                  settingId="indicators.sessionsToggle"
+                  highlighted={highlightedSettingId === 'indicators.sessionsToggle'}
+                >
                   <SettingsToggle
                     label="Session Bands"
                     checked={showSessions}
                     onChange={() => onToggleSessions()}
                   />
                 </SettingsRow>
-                <SettingsRow label="Economic Release Pins">
+                <SettingsRow
+                  label="Economic Release Pins"
+                  settingId="indicators.events"
+                  highlighted={highlightedSettingId === 'indicators.events'}
+                >
                   <SettingsToggle
                     label="Economic Release Pins"
                     checked={showEconomicEvents}
                     onChange={() => onToggleEconomicEvents()}
                   />
                 </SettingsRow>
-                <SettingsRow label="Market Structure (BOS / CHoCH / FVG)" desc="This chart">
+              </SettingsSection>
+
+              <SettingsSection title="This Chart Overlays" scope="object" scopeLabel="This Chart">
+                <SettingsRow
+                  label="Market Structure (BOS / CHoCH / FVG)"
+                  desc="Independent per chart"
+                  settingId="indicators.structure"
+                  highlighted={highlightedSettingId === 'indicators.structure'}
+                >
                   <SettingsToggle
                     label="Market Structure"
                     checked={Boolean(chart.showStructure)}
                     onChange={() => onToggleStructure()}
                   />
                 </SettingsRow>
-                <SettingsRow label="Footprint Overlay (aggTrades)" desc="This chart">
+                <SettingsRow
+                  label="Footprint Overlay (aggTrades)"
+                  desc="Independent per chart · cluster params in Right Dock → Footprint"
+                  settingId="indicators.footprint"
+                  highlighted={highlightedSettingId === 'indicators.footprint'}
+                >
                   <SettingsToggle
                     label="Footprint Overlay"
                     checked={Boolean(chart.showFootprint)}
@@ -1166,62 +1364,137 @@ export const ChartSettingsPanel: React.FC<ChartSettingsPanelProps> = ({
                 </SettingsRow>
               </SettingsSection>
 
+              <div data-setting-id="indicators.activeList">
               <SettingsSection
                 title={`Active Indicators (${chart.indicators.length})`}
-                scope="chart"
+                scope="object"
+                scopeLabel="This Chart"
               >
                 {chart.indicators.length === 0 ? (
                   <div className="muted" style={{ fontSize: 10, padding: '4px 0' }}>
                     No indicators attached to this chart.
                   </div>
                 ) : (
-                  chart.indicators.map((ind) => (
-                    <div
-                      key={ind.uid}
-                      style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        gap: 6,
-                        padding: '4px 0',
-                        borderBottom: '1px solid rgba(255,255,255,0.03)',
-                      }}
-                    >
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
-                        <span
+                  chart.indicators.map((ind) => {
+                    const isEditing = editingIndicatorUid === ind.uid;
+                    return (
+                      <div
+                        key={ind.uid}
+                        style={{
+                          borderBottom: '1px solid rgba(255,255,255,0.04)',
+                          padding: '4px 0',
+                        }}
+                      >
+                        <div
                           style={{
-                            width: 8,
-                            height: 8,
-                            borderRadius: 2,
-                            background: ind.color,
-                            flexShrink: 0,
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            gap: 6,
                           }}
-                        />
-                        <span className="mono truncate" style={{ fontSize: 10.5 }}>
-                          {ind.scriptName || ind.id.toUpperCase()}
-                          {ind.period > 0 ? ` (${ind.period})` : ''}
-                        </span>
-                      </div>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
-                        <button
-                          type="button"
-                          aria-label={ind.visible ? 'Hide indicator' : 'Show indicator'}
-                          onClick={() => onToggleIndicator(ind.uid)}
-                          style={{ padding: 3 }}
                         >
-                          {ind.visible ? <Eye size={11} /> : <EyeOff size={11} />}
-                        </button>
-                        <button
-                          type="button"
-                          aria-label="Remove indicator"
-                          onClick={() => onRemoveIndicator(ind.uid)}
-                          style={{ padding: 3, color: 'var(--bear)' }}
-                        >
-                          <Trash2 size={11} />
-                        </button>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+                            <span
+                              style={{
+                                width: 8,
+                                height: 8,
+                                borderRadius: 2,
+                                background: ind.color,
+                                flexShrink: 0,
+                              }}
+                            />
+                            <span className="mono truncate" style={{ fontSize: 10.5 }}>
+                              {ind.scriptName || ind.id.toUpperCase()}
+                              {ind.period > 0 ? ` (${ind.period})` : ''}
+                            </span>
+                          </div>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
+                            {onUpdateIndicator && (
+                              <button
+                                type="button"
+                                className={isEditing ? 'active' : ''}
+                                aria-label={`Configure ${ind.scriptName || ind.id}`}
+                                title="Configure indicator"
+                                onClick={() => setEditingIndicatorUid(isEditing ? null : ind.uid)}
+                                style={{ padding: 3 }}
+                              >
+                                <Settings size={11} />
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              aria-label={ind.visible ? 'Hide indicator' : 'Show indicator'}
+                              onClick={() => onToggleIndicator(ind.uid)}
+                              style={{ padding: 3 }}
+                            >
+                              {ind.visible ? <Eye size={11} /> : <EyeOff size={11} />}
+                            </button>
+                            <button
+                              type="button"
+                              aria-label="Remove indicator"
+                              onClick={() => onRemoveIndicator(ind.uid)}
+                              style={{ padding: 3, color: 'var(--bear)' }}
+                            >
+                              <Trash2 size={11} />
+                            </button>
+                          </div>
+                        </div>
+                        {isEditing && onUpdateIndicator && (
+                          <div
+                            style={{
+                              marginTop: 5,
+                              padding: '6px 7px',
+                              borderRadius: 4,
+                              background: 'rgba(6, 9, 15, 0.72)',
+                              border: '1px solid var(--border)',
+                              display: 'grid',
+                              gridTemplateColumns: ind.period > 0 ? '1fr 1fr 1fr' : '1fr 1fr',
+                              gap: 6,
+                              fontSize: 9.5,
+                            }}
+                          >
+                            {ind.period > 0 && (
+                              <label className="muted" style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                                Period
+                                <input
+                                  type="number"
+                                  min={1}
+                                  max={500}
+                                  value={ind.period}
+                                  onChange={(e) => {
+                                    const nextP = Math.max(1, Math.min(500, Math.round(Number(e.target.value) || 1)));
+                                    onUpdateIndicator(ind.uid, { period: nextP });
+                                  }}
+                                  style={{ fontSize: 10, padding: '2px 4px' }}
+                                />
+                              </label>
+                            )}
+                            <label className="muted" style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                              Width
+                              <select
+                                value={ind.width}
+                                onChange={(e) => onUpdateIndicator(ind.uid, { width: Number(e.target.value) })}
+                                style={{ fontSize: 10, padding: '2px 4px' }}
+                              >
+                                {[1, 1.5, 2, 2.5, 3, 4].map((w) => (
+                                  <option key={w} value={w}>{w}px</option>
+                                ))}
+                              </select>
+                            </label>
+                            <label className="muted" style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                              Color
+                              <input
+                                type="color"
+                                value={ind.color}
+                                onChange={(e) => onUpdateIndicator(ind.uid, { color: e.target.value })}
+                                style={{ width: '100%', height: 22, padding: 0, border: '1px solid var(--border-strong)', borderRadius: 3 }}
+                              />
+                            </label>
+                          </div>
+                        )}
                       </div>
-                    </div>
-                  ))
+                    );
+                  })
                 )}
                 <button
                   type="button"
@@ -1232,8 +1505,10 @@ export const ChartSettingsPanel: React.FC<ChartSettingsPanelProps> = ({
                   Open Indicator Library…
                 </button>
               </SettingsSection>
+              </div>
 
-              <SettingsSection title="Chart Templates" scope="chart">
+              <div data-setting-id="indicators.templates">
+              <SettingsSection title="Chart Templates" scope="module" scopeLabel="Templates">
                 <div style={{ display: 'flex', gap: 4, marginBottom: 6 }}>
                   <input
                     type="text"
@@ -1370,6 +1645,7 @@ export const ChartSettingsPanel: React.FC<ChartSettingsPanelProps> = ({
                   </div>
                 )}
               </SettingsSection>
+              </div>
             </>
           )}
 
@@ -1377,14 +1653,24 @@ export const ChartSettingsPanel: React.FC<ChartSettingsPanelProps> = ({
           {effectiveCat === 'drawings' && (
             <>
               <SettingsSection title="Drawing Visibility & Lock" scope="workspace">
-                <SettingsRow label="Show All Drawings" desc="Mirrors Left Rail visibility toggle">
+                <SettingsRow
+                  label="Show All Drawings"
+                  desc="Mirrors Left Rail visibility toggle"
+                  settingId="drawings.visibility"
+                  highlighted={highlightedSettingId === 'drawings.visibility'}
+                >
                   <SettingsToggle
                     label="Show All Drawings"
                     checked={showDrawings}
                     onChange={() => onToggleShowDrawings()}
                   />
                 </SettingsRow>
-                <SettingsRow label="Stay in Draw Mode" desc="Keep selected drawing tool active after placement">
+                <SettingsRow
+                  label="Stay in Draw Mode"
+                  desc="Keep selected drawing tool active after placement"
+                  settingId="drawings.stayInDraw"
+                  highlighted={highlightedSettingId === 'drawings.stayInDraw'}
+                >
                   <SettingsToggle
                     label="Stay in Draw Mode"
                     checked={stayInDrawMode}
@@ -1403,7 +1689,8 @@ export const ChartSettingsPanel: React.FC<ChartSettingsPanelProps> = ({
                 </SettingsRow>
               </SettingsSection>
 
-              <SettingsSection title="Magnet & Snapping" scope="workspace">
+              <div data-setting-id="drawings.magnet">
+              <SettingsSection title="Magnet & Snapping" scope="module" scopeLabel="Drawing Tools">
                 <SettingsRow label="Magnet Mode">
                   <select
                     value={magnetMode}
@@ -1441,8 +1728,10 @@ export const ChartSettingsPanel: React.FC<ChartSettingsPanelProps> = ({
                   ))}
                 </div>
               </SettingsSection>
+              </div>
 
-              <SettingsSection title="Layer Management" scope="chart">
+              <div data-setting-id="drawings.layers">
+              <SettingsSection title="Layer Management" scope="object" scopeLabel="This Chart">
                 <div className="muted" style={{ fontSize: 10, lineHeight: 1.4, marginBottom: 6 }}>
                   To style an individual drawing (color, Fib levels, coordinates, timeframe visibility), click it directly on the chart to open contextual Drawing Properties.
                 </div>
@@ -1488,13 +1777,15 @@ export const ChartSettingsPanel: React.FC<ChartSettingsPanelProps> = ({
                   )}
                 </div>
               </SettingsSection>
+              </div>
             </>
           )}
 
           {/* 7. CROSSHAIR & INTERACTIONS */}
           {effectiveCat === 'interactions' && (
             <>
-              <SettingsSection title="Crosshair Style" scope="chart">
+              <div data-setting-id="interactions.crosshair">
+              <SettingsSection title="Crosshair Style" scope="object" scopeLabel="This Chart">
                 <SettingsRow label="Line Style">
                   <select
                     value={effApp.crosshairStyle ?? 'dashed'}
@@ -1521,8 +1812,10 @@ export const ChartSettingsPanel: React.FC<ChartSettingsPanelProps> = ({
                   </button>
                 </SettingsRow>
               </SettingsSection>
+              </div>
 
-              <SettingsSection title="Navigation & Controls" scope="chart">
+              <div data-setting-id="interactions.viewCount">
+              <SettingsSection title="Navigation & Controls" scope="object" scopeLabel="This Chart">
                 <SettingsRow label="Visible Bars Count">
                   <input
                     type="number"
@@ -1552,13 +1845,15 @@ export const ChartSettingsPanel: React.FC<ChartSettingsPanelProps> = ({
                   Configure Keyboard Shortcuts…
                 </button>
               </SettingsSection>
+              </div>
             </>
           )}
 
           {/* 8. PRICE & DATA DISPLAY */}
           {effectiveCat === 'display' && (
             <>
-              <SettingsSection title="Price Lines & Formatting" scope="chart">
+              <div data-setting-id="display.decimals">
+              <SettingsSection title="Price Lines & Formatting" scope="object" scopeLabel="This Chart">
                 <SettingsRow label="Price Decimal Precision">
                   <select
                     value={effApp.priceDecimalsMode}
@@ -1618,7 +1913,9 @@ export const ChartSettingsPanel: React.FC<ChartSettingsPanelProps> = ({
                   />
                 </SettingsRow>
               </SettingsSection>
+              </div>
 
+              <div data-setting-id="display.dataQuality">
               <SettingsSection title="Data Quality Badges" scope="global">
                 <SettingsRow label="Show Data Freshness" desc="Displays time since last feed sync">
                   <SettingsToggle
@@ -1642,12 +1939,14 @@ export const ChartSettingsPanel: React.FC<ChartSettingsPanelProps> = ({
                   />
                 </SettingsRow>
               </SettingsSection>
+              </div>
             </>
           )}
 
           {/* 9. CHART LAYOUTS & SYNCHRONIZATION */}
           {effectiveCat === 'layouts' && (
             <>
+              <div data-setting-id="layouts.grid">
               <SettingsSection title="Grid Layout" scope="workspace">
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: 4, marginBottom: 8 }}>
                   {([1, 2, 4, 6, 8] as LayoutCount[]).map((n) => (
@@ -1684,7 +1983,9 @@ export const ChartSettingsPanel: React.FC<ChartSettingsPanelProps> = ({
                   </button>
                 </div>
               </SettingsSection>
+              </div>
 
+              <div data-setting-id="layouts.sync">
               <SettingsSection
                 title="Multi-Chart Synchronization"
                 subtitle="Applies live to the current workspace"
@@ -1708,6 +2009,7 @@ export const ChartSettingsPanel: React.FC<ChartSettingsPanelProps> = ({
                   </SettingsRow>
                 ))}
               </SettingsSection>
+              </div>
 
               <button
                 type="button"
@@ -1722,6 +2024,7 @@ export const ChartSettingsPanel: React.FC<ChartSettingsPanelProps> = ({
           {/* 10. PERFORMANCE & RENDERING */}
           {effectiveCat === 'performance' && (
             <>
+              <div data-setting-id="performance.cache">
               <SettingsSection
                 title="Live Cache & Render Snapshot"
                 subtitle="Measured directly from IndicatorCache & PerfDiagnosticsCollector"
@@ -1789,9 +2092,12 @@ export const ChartSettingsPanel: React.FC<ChartSettingsPanelProps> = ({
                   </button>
                 </div>
               </SettingsSection>
+              </div>
               <div className="muted" style={{ fontSize: 10, lineHeight: 1.45 }}>
                 Historical loading depth is controlled globally under Global Settings → Data &amp; Historical Loading.
               </div>
+            </>
+          )}
             </>
           )}
         </div>
