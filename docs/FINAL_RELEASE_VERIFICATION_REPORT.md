@@ -2,26 +2,29 @@
 
 ### 1. Commit Lineage & Remote Reconciliation
 - **Repository:** `https://github.com/kolelas/Mevo-Charts` (Branch: `main`)
-- **Verification Snapshot SHA:** `b5cd89afc24556115e66a68d7bf076c27fc9b8fd`
+- **Verification Snapshot SHA (Code & Test Evidence Baseline):** `b5cd89afc24556115e66a68d7bf076c27fc9b8fd`
   - Commit message: `test(audit): expand test coverage for bar signature transpositions` (`2026-12-24T10:18:51Z`)
-  - Scope: Application code, test suite (including the corrected transposition assertions), and benchmark evidence apply to this code snapshot.
-- **Report Commit SHA:** `1cda3068a8e08d3fa9e2accc0f927657492cae75`
+  - Scope: Application code, test suite (including corrected transposition assertions), and benchmark evidence apply to this code snapshot.
+- **Earlier Report Commit SHA (Superseded):** `1cda3068a8e08d3fa9e2accc0f927657492cae75`
   - Commit message: `docs: update final release verification and reconciliation report` (`2026-12-24T10:24:12Z`)
-  - Scope: Docs-only commit on `main` storing the reconciled verification report.
-- **Current Remote `main` SHA (Verified):** `1cda3068a8e08d3fa9e2accc0f927657492cae75`
-  - Confirmed directly via `git ls-remote https://github.com/kolelas/Mevo-Charts.git HEAD refs/heads/main` and GitHub REST API (`/repos/kolelas/Mevo-Charts/commits/main`).
+  - Scope: Docs-only commit (`docs/FINAL_RELEASE_VERIFICATION_REPORT.md`, `+132/-140`); no application source files changed.
+- **Previous Report Commit / Inspected Remote `main` SHA:** `b54e74af8d369046c28292056dec230887cede4a`
+  - Commit message: `docs: update final release verification report` (`2026-12-24T10:30:20Z`)
+  - Scope: Docs-only commit (`docs/FINAL_RELEASE_VERIFICATION_REPORT.md`, `+116/-183`); no application source files changed.
+  - Confirmed directly via `git ls-remote https://github.com/kolelas/Mevo-Charts.git HEAD refs/heads/main` and GitHub REST API (`/repos/kolelas/Mevo-Charts/commits`).
+- **Self-Reference Rule:** This document intentionally omits the SHA of any new commit created to store this edit; the resulting commit SHA is recorded in git history and the final handover.
 - **Previous Superseded Benchmark Baseline SHA:** `4af7997d4dd9bed576417e66aca1c212d26abdee` (`test(bench): enable garbage collection in cache benchmark script`, `2026-12-23T19:14:55Z`).
-- **GitHub Actions CI (Run `#51565024020`, `head_sha: 1cda3068a8e08d3fa9e2accc0f927657492cae75`):**
-  - Status: **`completed` / `success`** (`2026-12-24T10:24:15Z–10:24:36Z`)
-  - Passing steps: Checkout, Setup Bun, `bun install --frozen-lockfile`, `bun run typecheck`, `bun run lint`, `bun run test`, `bun run build`.
-  - Note: `.github/workflows/ci.yml` does **not** run `bun run bench:cache`.
+- **GitHub Actions CI Status:**
+  - Latest run on `b54e74af8d369046c28292056dec230887cede4a`: Run `#51566012783` — **`completed` / `success`** (`https://github.com/kolelas/Mevo-Charts/actions/runs/51566012783`).
+  - Prior runs: `#51565024020` (`1cda3068a...`, `completed` / `success`), `#51564141431` (`b5cd89afc...`, `completed` / `success`).
+  - Note: `.github/workflows/ci.yml` executes `bun install --frozen-lockfile`, `bun run typecheck`, `bun run lint`, `bun run test`, and `bun run build`. It does **not** run `bun run bench:cache`.
 - **Sandbox Git Governance Limitation:** `/app/applet` is a non-git snapshot (no `.git` directory and no GitHub credentials/tokens configured). Therefore, this pass **did not** create a git commit or push changes to `origin/main`; only `docs/FINAL_RELEASE_VERIFICATION_REPORT.md` was updated locally in the sandbox.
 
 ---
 
-### 2. Automated Verification Results (Personally Executed in This Pass)
+### 2. Automated Verification Results (Preserved From Verification Run)
 
-Environment: Linux x64, Node `v22.24.0`, Bun runtime scripts.
+Environment: Linux x64, Node `v22.24.0`, Bun runtime scripts. (Not re-executed during this documentation-only reconciliation pass; automated CI passed on `b54e74af8d369046c28292056dec230887cede4a`.)
 
 | Check | Exact Command | Executed In | Exit Code | Outcome |
 | :--- | :--- | :--- | :--- | :--- |
@@ -124,8 +127,8 @@ Biome exits `0` with **0 errors**. The **450 warnings** and **59 infos** represe
 
 ---
 
-### 6. Live External API & Stream Probes (Rerun in This Pass)
-Executed directly at `2026-12-24T10:26:55Z–10:27:42Z`:
+### 6. Live External API & Stream Probes (Previously Reported — Not Re-Executed in This Review)
+Recorded previously at `2026-12-24T10:26:55Z–10:27:42Z`; **not independently re-confirmed during this documentation-only reconciliation pass**:
 - **Binance Spot REST:** `https://api.binance.com/api/v3/klines?symbol=BTCUSDT&interval=1m&limit=2` → HTTP `200`, `274.1 ms`, `2` bars, close `48317.95000000`.
 - **Binance USD-M Futures REST:** `https://fapi.binance.com/fapi/v1/klines?symbol=BTCUSDT&interval=1m&limit=2` → HTTP `200`, `261.1 ms`, `2` bars, close `48301.90`.
 - **Local Server Calendar Proxy:** `http://127.0.0.1:3000/api/calendar?start=2026-12-20&end=2026-12-24` → HTTP `200`, `259.4 ms`, `51` events.
@@ -147,7 +150,7 @@ Executed directly at `2026-12-24T10:26:55Z–10:27:42Z`:
 
 ### 8. Remaining Known Issues & Final Release Verdict
 1. **Unverified:** Real-browser interactive & visual QA across desktop and narrow viewports.
-2. **Unverified (Sandbox Limitation):** Local report updates in `/app/applet/docs/FINAL_RELEASE_VERIFICATION_REPORT.md` could not be committed/pushed from this non-git container; remote `main` remains at `1cda3068a8e08d3fa9e2accc0f927657492cae75` (CI run `#51565024020`: `success`).
+2. **Unverified (Sandbox Limitation):** Local report updates in `/app/applet/docs/FINAL_RELEASE_VERIFICATION_REPORT.md` could not be committed/pushed from this non-git container; remote `main` at inspection time is `b54e74af8d369046c28292056dec230887cede4a` (CI run `#51566012783`: `success`).
 3. **Non-Blocking Debt:** 450 Biome warnings / 59 infos (0 errors); imprecise comment at `src/engine/perfCache.ts:86`; `bench:cache` is manual-only and un-scoped heap fixtures inflate step-8 measurements / trigger `Mark-Compact` pauses during tight 100k cold loops.
 
 **Final Release Verdict: `PARTIALLY VERIFIED`**
