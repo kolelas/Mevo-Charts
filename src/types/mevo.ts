@@ -530,6 +530,9 @@ export interface ChartAppearancePrefs {
   watermarkText?: string;
   showTitle?: boolean;
   showStatusLine?: boolean;
+  showAlertLines?: boolean;
+  showAlertMarkers?: boolean;
+  showEconomicEvents?: boolean;
   sessionShadeOpacity?: number;
   marginTopPct?: number;
   marginBottomPct?: number;

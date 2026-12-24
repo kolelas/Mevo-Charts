@@ -197,6 +197,9 @@ function sanitizePartialAppearance(raw: unknown): Partial<ChartAppearancePrefs> 
   if (typeof obj.watermarkText === 'string') out.watermarkText = obj.watermarkText.slice(0, 64);
   if (typeof obj.showTitle === 'boolean') out.showTitle = obj.showTitle;
   if (typeof obj.showStatusLine === 'boolean') out.showStatusLine = obj.showStatusLine;
+  if (typeof obj.showAlertLines === 'boolean') out.showAlertLines = obj.showAlertLines;
+  if (typeof obj.showAlertMarkers === 'boolean') out.showAlertMarkers = obj.showAlertMarkers;
+  if (typeof obj.showEconomicEvents === 'boolean') out.showEconomicEvents = obj.showEconomicEvents;
   if (isFiniteNum(obj.sessionShadeOpacity)) out.sessionShadeOpacity = clamp(obj.sessionShadeOpacity, 0, 0.4);
   if (isFiniteNum(obj.marginTopPct)) out.marginTopPct = clamp(obj.marginTopPct, 0, 35);
   if (isFiniteNum(obj.marginBottomPct)) out.marginBottomPct = clamp(obj.marginBottomPct, 0, 35);

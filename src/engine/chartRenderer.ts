@@ -1151,6 +1151,7 @@ export function renderLayer1Data(
     showBidAskLines,
     showLastPriceLine,
     showLastPriceLabel,
+    showMarkers,
     scaleVisible,
     axisR,
     bars,
@@ -1897,7 +1898,7 @@ export function renderLayer1Data(
   }
 
   // Batch 7 Alert Overlay Layer (horizontal price thresholds + triggered historical markers)
-  if (options.alertLines && options.alertLines.length > 0) {
+  if (app.showAlertLines !== false && options.alertLines && options.alertLines.length > 0) {
     options.alertLines.forEach((al) => {
       if (!Number.isFinite(al.price) || al.price <= 0) return;
       const ay = yToPx(al.price);
@@ -1953,7 +1954,7 @@ export function renderLayer1Data(
     });
   }
 
-  if (options.alertMarkers && options.alertMarkers.length > 0) {
+  if (app.showAlertMarkers !== false && options.alertMarkers && options.alertMarkers.length > 0) {
     options.alertMarkers.forEach((am) => {
       const idx = findNearestBarIndexByTimestamp(bars, am.timeMs);
       if (!idx || idx.index < startIdx || idx.index >= endIdx) return;
@@ -2035,7 +2036,7 @@ export function renderLayer1Data(
   }
 
   // Batch 9 Replay Event & Journal Markers Layer
-  if (options.replayMarkers && options.replayMarkers.length > 0) {
+  if (showMarkers !== false && options.replayMarkers && options.replayMarkers.length > 0) {
     const toneColors: Record<ReplayEventMarker['tone'], string> = {
       gold: '#F59E0B',
       emerald: '#10B981',

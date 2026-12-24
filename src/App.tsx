@@ -33,7 +33,10 @@ import {
   type JournalTradeRecord,
 } from './engine/journal/types';
 
-import type { ChartSettingsCategory } from './components/settings/ChartSettingsPanel';
+import type {
+  ChartSettingsCategory,
+  ChartSettingsSnapshot,
+} from './components/settings/ChartSettingsPanel';
 
 const ChartSettingsPanel = lazy(() =>
   import('./components/settings/ChartSettingsPanel').then((m) => ({ default: m.ChartSettingsPanel }))
@@ -552,8 +555,9 @@ export default function App() {
   >('general');
   const [wsManagerOpen, setWsManagerOpen] = useState(false);
   const [chartConfigOpen, setChartConfigOpen] = useState(false);
-  const [chartConfigTab, setChartConfigTab] = useState<ChartSettingsCategory>('appearance');
+  const [chartConfigTab, setChartConfigTab] = useState<ChartSettingsCategory | null>(null);
   const [chartConfigIndicatorUid, setChartConfigIndicatorUid] = useState<string | null>(null);
+  const [chartConfigSettingId, setChartConfigSettingId] = useState<string | null>(null);
 
   const historyRef = useRef<ChartHistoryManager>(new ChartHistoryManager(60));
   const [, setHistoryNonce] = useState(0);
@@ -2875,7 +2879,9 @@ export default function App() {
         onToggleSync={(k) => setSync((prev) => ({ ...prev, [k]: !prev[k] }))}
         chartConfigOpen={chartConfigOpen}
         onOpenChartConfig={() => {
-          setChartConfigTab('appearance');
+          setChartConfigTab(null);
+          setChartConfigIndicatorUid(null);
+          setChartConfigSettingId(null);
           setChartConfigOpen((v) => !v);
         }}
         onToggleMaximize={() =>
@@ -2935,7 +2941,9 @@ export default function App() {
           }}
           onSnapshot={handleSnapshot}
           onOpenDrawingSettings={() => {
-            setChartConfigTab('drawings');
+            setChartConfigTab('canvas');
+            setChartConfigIndicatorUid(null);
+            setChartConfigSettingId('canvas.drawings');
             setChartConfigOpen(true);
           }}
         />
@@ -2974,7 +2982,9 @@ export default function App() {
             }}
             onOpenSettings={(idx) => {
               setFocusedIdx(idx);
-              setChartConfigTab('appearance');
+              setChartConfigTab(null);
+              setChartConfigIndicatorUid(null);
+              setChartConfigSettingId(null);
               setChartConfigOpen(true);
             }}
             onDuplicate={handleDuplicateChart}
@@ -3259,8 +3269,9 @@ export default function App() {
           onDeleteGroup={handleDeleteGroup}
           onToggleIndicator={handleToggleIndicator}
           onConfigureIndicator={(uid) => {
-            setChartConfigTab('indicators');
+            setChartConfigTab('statusLine');
             setChartConfigIndicatorUid(uid);
+            setChartConfigSettingId(null);
             setChartConfigOpen(true);
           }}
           onRemoveIndicator={handleRemoveIndicator}
@@ -3754,6 +3765,7 @@ export default function App() {
             templates={templates}
             initialCategory={chartConfigTab}
             initialIndicatorUid={chartConfigIndicatorUid}
+            initialSettingId={chartConfigSettingId}
             layout={layout}
             isMaximized={maximizedChartId === activeChart.id}
             sync={sync}
@@ -3764,6 +3776,22 @@ export default function App() {
             magnetMode={magnetMode}
             snapTargets={snapTargets}
             stayInDrawMode={stayInDrawMode}
+            paperTradesCount={paperTrades.length}
+            chartAlertsCount={
+              alertSnap.alerts.filter((al) => {
+                const sym = activeChart.symbol.toUpperCase();
+                if (al.target.mode === 'single') return al.target.symbol.toUpperCase() === sym;
+                if (al.target.mode === 'multi_symbol') {
+                  return Boolean(al.target.symbols?.some((s) => s.symbol.toUpperCase() === sym));
+                }
+                return false;
+              }).length
+            }
+            chartAlertHistoryCount={
+              alertSnap.history.filter(
+                (ev) => ev.symbol.toUpperCase() === activeChart.symbol.toUpperCase()
+              ).length
+            }
             onPatchChart={handlePatchChart}
             onPatchAppearance={handlePatchAppearance}
             onResetChartAppearance={() =>
@@ -3775,6 +3803,35 @@ export default function App() {
             onPatchTimeAxis={handlePatchTimeAxis}
             onPatchSessions={handlePatchSessions}
             onResetScale={handleResetScale}
+            onRestoreChartSnapshot={(snap: ChartSettingsSnapshot) =>
+              setCharts((prev) =>
+                prev.map((c) =>
+                  c.id === snap.chartId
+                    ? {
+                        ...c,
+                        type: snap.type,
+                        viewCount: snap.viewCount,
+                        logScale: snap.logScale,
+                        autoScale: snap.autoScale,
+                        scaleMult: snap.scaleMult,
+                        showStructure: snap.showStructure,
+                        showFootprint: snap.showFootprint,
+                        appearance: snap.appearance ? { ...snap.appearance } : undefined,
+                        scaleConfig: snap.scaleConfig ? { ...snap.scaleConfig } : undefined,
+                        timeAxisConfig: snap.timeAxisConfig ? { ...snap.timeAxisConfig } : undefined,
+                        sessionConfig: snap.sessionConfig
+                          ? {
+                              ...snap.sessionConfig,
+                              customSessions: snap.sessionConfig.customSessions
+                                ? snap.sessionConfig.customSessions.map((cs) => ({ ...cs }))
+                                : [],
+                            }
+                          : undefined,
+                      }
+                    : c
+                )
+              )
+            }
             onGoToDate={handleGoToDate}
             onReturnToLatest={handleReturnToLatest}
             onStepRange={handleStepRange}
@@ -3800,7 +3857,6 @@ export default function App() {
                 )
               )
             }
-            onToggleEconomicEvents={() => setShowEconomicEvents((v) => !v)}
             onToggleIndicator={handleToggleIndicator}
             onUpdateIndicator={handleUpdateIndicator}
             onRemoveIndicator={handleRemoveIndicator}
@@ -3876,17 +3932,41 @@ export default function App() {
             onOpenGlobalSettings={() => {
               setChartConfigOpen(false);
               setChartConfigIndicatorUid(null);
+              setChartConfigSettingId(null);
               setSettingsInitialTab('general');
               setSettingsOpen(true);
             }}
             onOpenShortcuts={() => {
               setChartConfigOpen(false);
               setChartConfigIndicatorUid(null);
+              setChartConfigSettingId(null);
               setShortcutsOpen(true);
+            }}
+            onOpenAlertsWorkspace={() => {
+              setBottomTab('alerts');
+              setBottomCollapsed(false);
+            }}
+            onCreateAlert={() => {
+              setEditingAlert(null);
+              setBuilderPresetPrice(null);
+              setAlertOpen(true);
+            }}
+            onOpenNotificationPrefs={() => {
+              setSettingsInitialTab('notifications');
+              setSettingsOpen(true);
+            }}
+            onOpenCalendar={() => {
+              setBottomTab('calendar');
+              setBottomCollapsed(false);
+            }}
+            onOpenJournal={() => {
+              setRightCollapsed(false);
+              setRightTab('journal');
             }}
             onClose={() => {
               setChartConfigOpen(false);
               setChartConfigIndicatorUid(null);
+              setChartConfigSettingId(null);
             }}
             onNotify={showToast}
           />

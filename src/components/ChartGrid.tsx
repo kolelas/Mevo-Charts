@@ -464,8 +464,11 @@ const ChartCell: React.FC<ChartCellProps> = React.memo(({
     return { chartAlertLines: lines, chartAlertMarkers: markers };
   }, [institutionalAlerts, alertHistory, chart.symbol, effMktForAlerts]);
 
+  const effectiveShowEconomicEvents =
+    effectiveAppearance?.showEconomicEvents ?? showEconomicEvents;
+
   const chartEconomicEvents = useMemo(() => {
-    if (!showEconomicEvents || !economicEvents || economicEvents.length === 0 || bars.length === 0) {
+    if (!effectiveShowEconomicEvents || !economicEvents || economicEvents.length === 0 || bars.length === 0) {
       return [];
     }
     const candleTimes = bars.map((b) => b.t);
@@ -486,7 +489,7 @@ const ChartCell: React.FC<ChartCellProps> = React.memo(({
         clusterCount: c.count,
       };
     });
-  }, [economicEvents, showEconomicEvents, chart.symbol, bars]);
+  }, [economicEvents, effectiveShowEconomicEvents, chart.symbol, bars]);
 
   useEffect(() => {
     if (!ctxMenu) return;
@@ -535,7 +538,7 @@ const ChartCell: React.FC<ChartCellProps> = React.memo(({
         alertLines: chartAlertLines,
         alertMarkers: chartAlertMarkers,
         economicEvents: chartEconomicEvents,
-        showEconomicEvents,
+        showEconomicEvents: effectiveShowEconomicEvents,
         isReplayActive,
         replayMarkers,
         transientHover,
@@ -633,7 +636,7 @@ const ChartCell: React.FC<ChartCellProps> = React.memo(({
     void chart.footprintSettings;
     void chart.compareSym;
     void economicEvents;
-    void showEconomicEvents;
+    void effectiveShowEconomicEvents;
     dirtyLayersRef.current.layer1 = true;
     dirtyLayersRef.current.layer2 = true;
     scheduleDraw();
@@ -654,7 +657,7 @@ const ChartCell: React.FC<ChartCellProps> = React.memo(({
     chart.footprintSettings,
     chart.compareSym,
     economicEvents,
-    showEconomicEvents,
+    effectiveShowEconomicEvents,
     scheduleDraw,
   ]);
 
@@ -1356,6 +1359,7 @@ const ChartCell: React.FC<ChartCellProps> = React.memo(({
     liveOrderBook.depthMode !== 'synthetic-demo' &&
     liveOrderBook.depthMode !== 'unavailable';
 
+  const titleVisible = effectiveAppearance?.showTitle !== false;
   const statusVisible = effectiveAppearance?.showStatusLine !== false;
 
   return (
@@ -1368,10 +1372,12 @@ const ChartCell: React.FC<ChartCellProps> = React.memo(({
     >
       <div className="chart-hdr">
         <div className="chart-hdr-left">
-          <span className="chart-hdr-sym">{chart.symbol}</span>
-          <span className="muted" style={{ fontSize: 10 }}>
-            {effMkt.toUpperCase()} · {chart.tf} · {tzLabel}
-          </span>
+          {titleVisible && <span className="chart-hdr-sym">{chart.symbol}</span>}
+          {titleVisible && (
+            <span className="muted" style={{ fontSize: 10 }}>
+              {effMkt.toUpperCase()} · {chart.tf} · {tzLabel}
+            </span>
+          )}
           {preferredResamplingLabel && isResampled && (
             <span className="na-badge" style={{ fontSize: 8.5, padding: '0 4px' }}>RESAMPLED</span>
           )}

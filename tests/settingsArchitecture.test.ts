@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 import {
+  CHART_SETTINGS_CATEGORY_ORDER,
   CHART_SETTINGS_INDEX,
   searchChartSettings,
 } from '../src/components/settings/chartSettingsIndex';
@@ -137,42 +138,73 @@ describe('Settings Architecture & Persistence Governance', () => {
     assert.equal(afterReset.behaviour.defaultViewCount, 300);
   });
 
-  it('indexes and searches individual chart settings with direct category metadata', () => {
+  it('indexes and searches individual chart settings across the 7 canonical categories', () => {
+    assert.deepEqual(CHART_SETTINGS_CATEGORY_ORDER, [
+      'symbol',
+      'statusLine',
+      'scales',
+      'canvas',
+      'trading',
+      'alerts',
+      'events',
+    ]);
+
+    const allowedScopes = new Set(['global', 'workspace', 'module', 'chart', 'object']);
+    for (const entry of CHART_SETTINGS_INDEX) {
+      assert.ok(allowedScopes.has(entry.scope), `Invalid scope "${entry.scope}" on ${entry.id}`);
+      assert.ok(
+        CHART_SETTINGS_CATEGORY_ORDER.includes(entry.category),
+        `Invalid category "${entry.category}" on ${entry.id}`
+      );
+    }
+
     assert.deepEqual(searchChartSettings(''), []);
     assert.deepEqual(searchChartSettings('   '), []);
     assert.deepEqual(searchChartSettings('nonexistent_setting_xyz'), []);
 
     const watermark = searchChartSettings('watermark');
     assert.ok(watermark.length > 0);
-    assert.equal(watermark[0].id, 'appearance.showWatermark');
-    assert.equal(watermark[0].category, 'appearance');
-    assert.equal(watermark[0].scope, 'object');
+    assert.equal(watermark[0].id, 'canvas.watermark');
+    assert.equal(watermark[0].category, 'canvas');
+    assert.equal(watermark[0].scope, 'chart');
 
     const pdhl = searchChartSettings('pdhl');
-    assert.ok(pdhl.some((e) => e.category === 'sessions' && e.id === 'sessions.keyLevels'));
+    assert.ok(pdhl.some((e) => e.category === 'events' && e.id === 'events.keyLevels'));
 
     const magnet = searchChartSettings('magnet');
-    assert.ok(magnet.some((e) => e.category === 'drawings' && e.scope === 'module'));
+    assert.ok(magnet.some((e) => e.category === 'canvas' && e.scope === 'module'));
 
     const decimals = searchChartSettings('decimals');
-    assert.ok(decimals.some((e) => e.category === 'display' && e.id === 'display.decimals'));
+    assert.ok(decimals.some((e) => e.category === 'symbol' && e.id === 'symbol.decimals'));
 
     const cache = searchChartSettings('cache');
-    assert.ok(cache.some((e) => e.category === 'performance'));
+    assert.ok(cache.some((e) => e.category === 'canvas' && e.id === 'canvas.performance'));
+
+    const bidAsk = searchChartSettings('bid ask');
+    assert.ok(bidAsk.some((e) => e.category === 'trading' && e.id === 'trading.bidAskLines'));
+
+    const alertLines = searchChartSettings('alert price lines');
+    assert.ok(alertLines.some((e) => e.category === 'alerts' && e.id === 'alerts.showLines'));
+
+    const wick = searchChartSettings('wick');
+    assert.ok(wick.some((e) => e.category === 'symbol' && e.id === 'symbol.wickColors'));
 
     const gridStyle = searchChartSettings('grid line style');
-    assert.ok(gridStyle.some((e) => e.id === 'appearance.gridStyle' && e.fallbackSettingId === 'appearance.showGrid'));
-
-    // Unimplemented wickColors was removed honestly instead of creating a dead target
-    assert.equal(CHART_SETTINGS_INDEX.some((e) => e.id === 'appearance.wickColors'), false);
+    assert.ok(gridStyle.some((e) => e.id === 'canvas.gridStyle' && e.fallbackSettingId === 'canvas.showGrid'));
   });
 
-  it('preserves per-chart footprint, appearance, scale, timeAxis, and session configs independently', () => {
+  it('preserves per-chart alert, event, footprint, appearance, scale, timeAxis, and session configs independently', () => {
     const chartA: ChartConfig = deserializeChartConfig({
       id: 'c_a',
       symbol: 'BTCUSDT',
       tf: '1h',
-      appearance: { bullColor: '#10B981', gridStyle: 'dashed' },
+      appearance: {
+        bullColor: '#10B981',
+        gridStyle: 'dashed',
+        showAlertLines: false,
+        showAlertMarkers: true,
+        showEconomicEvents: false,
+      },
       footprintSettings: {
         mode: 'delta',
         tickMultiplier: 10,
@@ -195,7 +227,13 @@ describe('Settings Architecture & Persistence Governance', () => {
       id: 'c_b',
       symbol: 'ETHUSDT',
       tf: '15m',
-      appearance: { bullColor: '#38BDF8', gridStyle: 'dotted' },
+      appearance: {
+        bullColor: '#38BDF8',
+        gridStyle: 'dotted',
+        showAlertLines: true,
+        showAlertMarkers: false,
+        showEconomicEvents: true,
+      },
       scaleConfig: { mode: 'percent', inverted: false },
     });
 
@@ -203,6 +241,9 @@ describe('Settings Architecture & Persistence Governance', () => {
     const rtB = deserializeChartConfig(serializeChartConfig(chartB));
 
     assert.equal(rtA.appearance?.gridStyle, 'dashed');
+    assert.equal(rtA.appearance?.showAlertLines, false);
+    assert.equal(rtA.appearance?.showAlertMarkers, true);
+    assert.equal(rtA.appearance?.showEconomicEvents, false);
     assert.equal(rtA.footprintSettings?.mode, 'delta');
     assert.equal(rtA.footprintSettings?.tickMultiplier, 10);
     assert.equal(rtA.scaleConfig?.mode, 'log');
@@ -211,6 +252,9 @@ describe('Settings Architecture & Persistence Governance', () => {
     assert.equal(rtA.sessionConfig?.showPDHL, true);
 
     assert.equal(rtB.appearance?.gridStyle, 'dotted');
+    assert.equal(rtB.appearance?.showAlertLines, true);
+    assert.equal(rtB.appearance?.showAlertMarkers, false);
+    assert.equal(rtB.appearance?.showEconomicEvents, true);
     assert.equal(rtB.footprintSettings, undefined);
     assert.equal(rtB.scaleConfig?.mode, 'percent');
     assert.equal(rtB.scaleConfig?.inverted, false);

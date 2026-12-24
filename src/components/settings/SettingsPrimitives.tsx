@@ -7,7 +7,7 @@
 import React from 'react';
 import { RotateCcw, Search, X } from 'lucide-react';
 
-export type SettingScope = 'global' | 'workspace' | 'module' | 'object';
+export type SettingScope = 'global' | 'workspace' | 'module' | 'chart' | 'object';
 
 const SCOPE_META: Record<SettingScope, { label: string; color: string; bg: string; border: string }> = {
   global: {
@@ -24,9 +24,15 @@ const SCOPE_META: Record<SettingScope, { label: string; color: string; bg: strin
   },
   module: {
     label: 'Module',
+    color: '#94A3B8',
+    bg: 'rgba(148, 163, 184, 0.1)',
+    border: 'rgba(148, 163, 184, 0.25)',
+  },
+  chart: {
+    label: 'Chart',
     color: '#C4B5FD',
-    bg: 'rgba(139, 92, 246, 0.12)',
-    border: 'rgba(167, 139, 250, 0.28)',
+    bg: 'rgba(139, 92, 246, 0.14)',
+    border: 'rgba(167, 139, 250, 0.32)',
   },
   object: {
     label: 'Object',
