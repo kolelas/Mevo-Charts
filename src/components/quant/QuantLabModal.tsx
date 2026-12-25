@@ -152,7 +152,7 @@ function provenanceBadge(p: CostProvenance) {
         ? 'border-blue-500/40 bg-blue-950/40 text-blue-300'
         : 'border-amber-500/40 bg-amber-950/40 text-amber-300';
   return (
-    <span className={`rounded border px-1 py-0.5 text-[9px] font-mono uppercase ${cls}`}>
+    <span className={`rounded border px-1.5 py-0.5 text-[11px] font-mono uppercase ${cls}`}>
       {p}
     </span>
   );
@@ -205,49 +205,49 @@ const KpiCard: React.FC<{ label: string; value: string; tone?: 'pos' | 'neg' | '
           ? 'text-amber-300'
           : 'text-slate-100';
   return (
-    <div className="rounded border border-[#1E293B] bg-[#080E1A] px-2.5 py-2">
-      <div className="text-[9px] font-mono uppercase tracking-wider text-slate-500">{label}</div>
-      <div className={`text-sm font-mono font-semibold mt-0.5 ${cls}`}>{value}</div>
-      {sub && <div className="text-[9px] font-mono text-slate-500 mt-0.5">{sub}</div>}
+    <div className="rounded border border-[#1E293B] bg-[#080E1A] px-3 py-2.5">
+      <div className="text-[11px] font-mono uppercase tracking-wider text-slate-400">{label}</div>
+      <div className={`text-[17px] font-mono tabular-nums font-semibold mt-1 leading-tight ${cls}`}>{value}</div>
+      {sub && <div className="text-[11px] font-mono tabular-nums text-slate-400 mt-1">{sub}</div>}
     </div>
   );
 };
 
 const BreakdownTable: React.FC<{ title: string; rows: BreakdownRow[] }> = ({ title, rows }) => (
-  <div className="rounded border border-[#1E293B] bg-[#060911] p-2 overflow-x-auto">
-    <div className="mb-1 text-[10px] font-mono uppercase tracking-wider text-slate-400">{title}</div>
+  <div className="rounded border border-[#1E293B] bg-[#060911] p-3 overflow-x-auto">
+    <div className="mb-1.5 text-[11px] font-mono uppercase tracking-wider text-slate-300">{title}</div>
     {rows.length === 0 ? (
-      <div className="text-[11px] text-slate-500">No entries.</div>
+      <div className="text-xs text-slate-400">No entries.</div>
     ) : (
-      <table className="w-full text-[10px] font-mono text-left">
-        <thead className="text-slate-500 border-b border-[#1E293B]">
+      <table className="w-full text-[11.5px] font-mono tabular-nums text-left">
+        <thead className="text-slate-400 border-b border-[#1E293B]">
           <tr>
-            <th className="py-1 pr-2">Bucket</th>
-            <th className="py-1 pr-2 text-right">Trades</th>
-            <th className="py-1 pr-2 text-right">Win%</th>
-            <th className="py-1 pr-2 text-right">Net PnL</th>
-            <th className="py-1 pr-2 text-right">PF</th>
-            <th className="py-1 text-right">Exp(R)</th>
+            <th className="py-1.5 pr-2">Bucket</th>
+            <th className="py-1.5 pr-2 text-right">Trades</th>
+            <th className="py-1.5 pr-2 text-right">Win%</th>
+            <th className="py-1.5 pr-2 text-right">Net PnL</th>
+            <th className="py-1.5 pr-2 text-right">PF</th>
+            <th className="py-1.5 text-right">Exp(R)</th>
           </tr>
         </thead>
         <tbody className="divide-y divide-[#1E293B]/50">
           {rows.map((r) => (
             <tr key={r.key} className={r.insufficientSample ? 'opacity-70' : ''}>
-              <td className="py-1 pr-2 text-slate-200">
+              <td className="py-1.5 pr-2 text-slate-200">
                 {r.label}
                 {r.insufficientSample && (
-                  <span className="ml-1 text-[9px] text-amber-400" title="Low sample size (< 10 trades)">
+                  <span className="ml-1 text-[11px] text-amber-400" title="Low sample size (< 10 trades)">
                     (low n)
                   </span>
                 )}
               </td>
-              <td className="py-1 pr-2 text-right text-slate-300">{r.trades}</td>
-              <td className="py-1 pr-2 text-right text-slate-300">{r.winRatePct.toFixed(1)}%</td>
-              <td className={`py-1 pr-2 text-right ${r.netPnl >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+              <td className="py-1.5 pr-2 text-right text-slate-300">{r.trades}</td>
+              <td className="py-1.5 pr-2 text-right text-slate-300">{r.winRatePct.toFixed(1)}%</td>
+              <td className={`py-1.5 pr-2 text-right ${r.netPnl >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
                 {fmtMoney(r.netPnl)}
               </td>
-              <td className="py-1 pr-2 text-right text-slate-300">{r.profitFactor != null ? r.profitFactor.toFixed(2) : '—'}</td>
-              <td className={`py-1 text-right ${r.expectancyR >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+              <td className="py-1.5 pr-2 text-right text-slate-300">{r.profitFactor != null ? r.profitFactor.toFixed(2) : '—'}</td>
+              <td className={`py-1.5 text-right ${r.expectancyR >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
                 {r.expectancyR.toFixed(2)}
               </td>
             </tr>
@@ -1060,26 +1060,26 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
   const compareCompatibility = evaluateComparisonCompatibility(compareItems);
 
   const numInputCls =
-    'w-full rounded border border-[#1E293B] bg-[#0B1120] px-2 py-1 text-xs font-mono text-slate-100 focus:border-[#2EC4B6] focus:outline-none';
-  const lblCls = 'block text-[10px] font-mono uppercase tracking-wider text-slate-400 mb-0.5';
+    'w-full rounded border border-[#1E293B] bg-[#0B1120] px-2.5 py-1.5 text-xs font-mono tabular-nums text-slate-100 focus:border-[#2EC4B6] focus:outline-none';
+  const lblCls = 'block text-[11px] font-mono uppercase tracking-wider text-slate-400 mb-1';
 
   return (
-    <div className="fixed inset-0 z-[1200] flex items-center justify-center bg-black/75 p-2 md:p-4">
+    <div className="mevo-module-overlay fixed inset-0 z-[1200] flex items-center justify-center bg-black/75 p-2 md:p-4">
       <div className="flex h-[94vh] w-full max-w-[1440px] flex-col overflow-hidden rounded-lg border border-[#1E293B] bg-[#070B14] text-slate-100 shadow-2xl">
         {/* Top Modal Header */}
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#1E293B] bg-[#090F1C] px-4 py-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#1E293B] bg-[#090F1C] px-4 py-3">
           <div className="flex items-center gap-3">
-            <div className="flex h-7 w-7 items-center justify-center rounded border border-[#2EC4B6]/40 bg-[#2EC4B6]/10 text-[#2EC4B6]">
+            <div className="flex h-8 w-8 items-center justify-center rounded border border-[#2EC4B6]/40 bg-[#2EC4B6]/10 text-[#2EC4B6]">
               <BarChart3 className="h-4 w-4" />
             </div>
             <div>
-              <div className="flex items-center gap-2 text-sm font-semibold text-slate-100">
+              <div className="flex items-center gap-2 text-base font-semibold tracking-tight text-slate-100">
                 MEVO Quant Research Lab
-                <span className="rounded border border-[#1E293B] bg-[#0B1120] px-1.5 py-0.5 text-[9px] font-mono text-[#2EC4B6]">
+                <span className="rounded border border-[#1E293B] bg-[#0B1120] px-2 py-0.5 text-[11px] font-mono tabular-nums text-[#2EC4B6]">
                   v{QUANT_ENGINE_VERSION}
                 </span>
               </div>
-              <div className="text-[10px] font-mono text-slate-400">
+              <div className="text-[11px] font-mono tabular-nums text-slate-400">
                 Active dataset: <span className="text-slate-200">{activeChart.symbol}</span> ·{' '}
                 {marketType.toUpperCase()} · {activeChart.tf} · {activeBars.length} bars loaded
                 {marketType === 'synthetic' && (
@@ -1129,12 +1129,12 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
               <Icon className="h-3.5 w-3.5" />
               {label}
               {id === 'compare' && compareItems.length > 0 && (
-                <span className="ml-0.5 rounded bg-[#2EC4B6]/20 px-1 text-[10px] font-mono text-[#2EC4B6]">
+                <span className="ml-0.5 rounded bg-[#2EC4B6]/20 px-1.5 text-[11px] font-mono tabular-nums text-[#2EC4B6]">
                   {compareItems.length}
                 </span>
               )}
               {id === 'history' && runs.length > 0 && (
-                <span className="ml-0.5 text-[10px] font-mono text-slate-500">({runs.length})</span>
+                <span className="ml-0.5 text-[11px] font-mono tabular-nums text-slate-400">({runs.length})</span>
               )}
             </button>
           ))}
@@ -1146,9 +1146,9 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
             {jobBusy && (
               <div className="flex items-center gap-3">
                 <div className="flex-1">
-                  <div className="mb-1 flex justify-between text-[10px] font-mono text-[#2EC4B6]">
+                  <div className="mb-1 flex justify-between text-[11px] font-mono tabular-nums text-[#2EC4B6]">
                     <span className="flex items-center gap-2">
-                      <span className="rounded border border-[#2EC4B6]/40 bg-[#2EC4B6]/10 px-1.5 py-0.5 text-[9px] uppercase">
+                      <span className="rounded border border-[#2EC4B6]/40 bg-[#2EC4B6]/10 px-1.5 py-0.5 text-[11px] uppercase">
                         {jobStatus}
                       </span>
                       {jobMessage || 'Running research job...'}
@@ -1245,18 +1245,18 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
                     >
                       <div className="flex items-start justify-between gap-2">
                         <div>
-                          <div className="text-xs font-semibold text-slate-100">{s.name}</div>
-                          <div className="mt-0.5 flex flex-wrap gap-1 text-[9px] font-mono uppercase">
+                          <div className="text-[13px] font-semibold text-slate-100">{s.name}</div>
+                          <div className="mt-1 flex flex-wrap gap-1 text-[11px] font-mono uppercase">
                             <span className="rounded bg-[#1E293B] px-1.5 py-0.5 text-slate-300">{s.category}</span>
-                            <span className="rounded bg-[#1E293B] px-1.5 py-0.5 text-slate-400">{s.directionMode}</span>
-                            <span className="rounded bg-[#1E293B] px-1.5 py-0.5 text-slate-400">v{s.version}</span>
+                            <span className="rounded bg-[#1E293B] px-1.5 py-0.5 text-slate-300">{s.directionMode}</span>
+                            <span className="rounded bg-[#1E293B] px-1.5 py-0.5 text-slate-300">v{s.version}</span>
                             {s.isPreset && (
                               <span className="rounded bg-[#2563EB]/20 px-1.5 py-0.5 text-blue-300">preset</span>
                             )}
                           </div>
                         </div>
                       </div>
-                      <p className="mt-2 text-[11px] text-slate-400 line-clamp-2">{s.description}</p>
+                      <p className="mt-2 text-xs text-slate-400 line-clamp-2">{s.description}</p>
                       <div className="mt-3 flex items-center gap-1.5">
                         <button
                           type="button"
@@ -1265,7 +1265,7 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
                             selectStrategy(s);
                             setTab('builder');
                           }}
-                          className="rounded border border-[#1E293B] bg-[#0F172A] px-2 py-1 text-[10px] text-slate-200 hover:border-[#2EC4B6]"
+                          className="rounded border border-[#1E293B] bg-[#0F172A] px-2.5 py-1 text-[11px] text-slate-200 hover:border-[#2EC4B6]"
                         >
                           Edit
                         </button>
@@ -1276,7 +1276,7 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
                             selectStrategy(s);
                             setTab('backtest');
                           }}
-                          className="rounded border border-[#2EC4B6]/40 bg-[#2EC4B6]/10 px-2 py-1 text-[10px] font-medium text-[#2EC4B6] hover:bg-[#2EC4B6]/20"
+                          className="rounded border border-[#2EC4B6]/40 bg-[#2EC4B6]/10 px-2.5 py-1 text-[11px] font-medium text-[#2EC4B6] hover:bg-[#2EC4B6]/20"
                         >
                           Backtest
                         </button>
@@ -1286,7 +1286,7 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
                             e.stopPropagation();
                             handleDuplicate(s);
                           }}
-                          className="rounded border border-[#1E293B] px-2 py-1 text-[10px] text-slate-400 hover:text-slate-200"
+                          className="rounded border border-[#1E293B] px-2.5 py-1 text-[11px] text-slate-300 hover:text-slate-100"
                         >
                           Copy
                         </button>
@@ -1365,10 +1365,10 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
               <div className="rounded border border-[#1E293B] bg-[#090F1C] p-3 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
-                    <div className="text-xs font-semibold text-slate-100">
-                      {draftStrategy.name} <span className="font-mono text-slate-500">v{draftStrategy.version}</span>
+                    <div className="text-[13px] font-semibold text-slate-100">
+                      {draftStrategy.name} <span className="font-mono text-slate-400">v{draftStrategy.version}</span>
                     </div>
-                    <div className="text-[10px] font-mono text-slate-400">
+                    <div className="text-[11px] font-mono tabular-nums text-slate-400">
                       Dataset: {activeChart.symbol} ({marketType}) · {activeChart.tf} · {activeBars.length} bars
                     </div>
                   </div>
@@ -1537,7 +1537,7 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
               ) : (
                 <>
                   {/* Provenance & Execution Realism Disclosures */}
-                  <div className="rounded border border-[#1E293B] bg-[#080E1A] px-3 py-2 text-[10px] font-mono text-slate-400 flex flex-wrap gap-x-4 gap-y-1">
+                  <div className="rounded border border-[#1E293B] bg-[#080E1A] px-3 py-2 text-[11px] font-mono tabular-nums text-slate-400 flex flex-wrap gap-x-4 gap-y-1">
                     <span>Provider: <strong className="text-slate-200">{btReport.datasetInfo.provider}</strong></span>
                     <span>Source: <strong className="text-slate-200">{btReport.datasetInfo.sourceKind || 'unknown'}</strong></span>
                     {btReport.datasetInfo.quoteAsset && (
@@ -1551,7 +1551,7 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
                     {btReport.datasetInfo.dataFingerprint && (
                       <span>FP: <strong className="text-[#2EC4B6]">{btReport.datasetInfo.dataFingerprint}</strong></span>
                     )}
-                    <span className="text-slate-500">Note: OHLC bar volume participation cap is NOT real order-book liquidity.</span>
+                    <span className="text-slate-400">Note: OHLC bar volume participation cap is NOT real order-book liquidity.</span>
                   </div>
 
                   {/* Warnings / Limitations / Cancellation */}
@@ -1664,8 +1664,8 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
                         <BarHistogramChart bins={btReport.returnHistogram} title="Trade Return Distribution (%)" />
                         <MonthlyMatrix monthly={btReport.monthlyReturns} yearly={btReport.yearlyReturns} />
                       </div>
-                      <div className="rounded border border-[#1E293B] bg-[#060911] p-2.5 text-[10px] font-mono text-slate-400 space-y-1">
-                        <div className="font-semibold text-slate-300">Disclosed Simulation Limitations</div>
+                      <div className="rounded border border-[#1E293B] bg-[#060911] p-3 text-[11.5px] font-mono text-slate-400 space-y-1">
+                        <div className="font-semibold text-slate-200">Disclosed Simulation Limitations</div>
                         {btReport.limitations.map((l) => (
                           <div key={l}>• {l}</div>
                         ))}
@@ -1689,44 +1689,44 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
 
                   {btSubView === 'trades' && (
                     <div className="rounded border border-[#1E293B] bg-[#060911] overflow-x-auto max-h-[360px]">
-                      <table className="w-full text-[10px] font-mono text-left">
+                      <table className="w-full text-[11.5px] font-mono tabular-nums text-left">
                         <thead className="sticky top-0 bg-[#0B1120] text-slate-400 border-b border-[#1E293B]">
                           <tr>
-                            <th className="p-1.5">#</th>
-                            <th className="p-1.5">Side</th>
-                            <th className="p-1.5">Entry UTC</th>
-                            <th className="p-1.5">Exit UTC</th>
-                            <th className="p-1.5 text-right">Entry</th>
-                            <th className="p-1.5 text-right">Exit</th>
-                            <th className="p-1.5 text-right">Qty</th>
-                            <th className="p-1.5 text-right">Net PnL</th>
-                            <th className="p-1.5 text-right">R</th>
-                            <th className="p-1.5 text-right">MAE/MFE%</th>
-                            <th className="p-1.5">Reason</th>
-                            <th className="p-1.5">Regime</th>
+                            <th className="p-2">#</th>
+                            <th className="p-2">Side</th>
+                            <th className="p-2">Entry UTC</th>
+                            <th className="p-2">Exit UTC</th>
+                            <th className="p-2 text-right">Entry</th>
+                            <th className="p-2 text-right">Exit</th>
+                            <th className="p-2 text-right">Qty</th>
+                            <th className="p-2 text-right">Net PnL</th>
+                            <th className="p-2 text-right">R</th>
+                            <th className="p-2 text-right">MAE/MFE%</th>
+                            <th className="p-2">Reason</th>
+                            <th className="p-2">Regime</th>
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-[#1E293B]/50">
                           {btReport.trades.map((t) => (
                             <tr key={t.id} className="hover:bg-[#0D1526]">
-                              <td className="p-1.5 text-slate-500">{t.id}</td>
-                              <td className={`p-1.5 font-semibold ${t.side === 'LONG' ? 'text-emerald-400' : 'text-rose-400'}`}>
+                              <td className="p-2 text-slate-400">{t.id}</td>
+                              <td className={`p-2 font-semibold ${t.side === 'LONG' ? 'text-emerald-400' : 'text-rose-400'}`}>
                                 {t.side}
                               </td>
-                              <td className="p-1.5 text-slate-300">{fmtDate(t.entryTs)}</td>
-                              <td className="p-1.5 text-slate-300">{fmtDate(t.exitTs)}</td>
-                              <td className="p-1.5 text-right text-slate-200">{t.entryPx.toFixed(2)}</td>
-                              <td className="p-1.5 text-right text-slate-200">{t.exitPx.toFixed(2)}</td>
-                              <td className="p-1.5 text-right text-slate-400">{t.qty.toFixed(4)}</td>
-                              <td className={`p-1.5 text-right font-semibold ${t.netPnl >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                              <td className="p-2 text-slate-300">{fmtDate(t.entryTs)}</td>
+                              <td className="p-2 text-slate-300">{fmtDate(t.exitTs)}</td>
+                              <td className="p-2 text-right text-slate-200">{t.entryPx.toFixed(2)}</td>
+                              <td className="p-2 text-right text-slate-200">{t.exitPx.toFixed(2)}</td>
+                              <td className="p-2 text-right text-slate-400">{t.qty.toFixed(4)}</td>
+                              <td className={`p-2 text-right font-semibold ${t.netPnl >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
                                 {fmtMoney(t.netPnl)}
                               </td>
-                              <td className="p-1.5 text-right text-slate-300">{t.rMultiple.toFixed(2)}</td>
-                              <td className="p-1.5 text-right text-slate-400">
+                              <td className="p-2 text-right text-slate-300">{t.rMultiple.toFixed(2)}</td>
+                              <td className="p-2 text-right text-slate-400">
                                 {t.maePct.toFixed(1)} / {t.mfePct.toFixed(1)}
                               </td>
-                              <td className="p-1.5 text-slate-300">{t.exitReason}</td>
-                              <td className="p-1.5 text-slate-400">{t.regimeAtEntry}</td>
+                              <td className="p-2 text-slate-300">{t.exitReason}</td>
+                              <td className="p-2 text-slate-400">{t.regimeAtEntry}</td>
                             </tr>
                           ))}
                         </tbody>
@@ -1736,28 +1736,28 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
 
                   {btSubView === 'risk' && (
                     <div className="rounded border border-[#1E293B] bg-[#060911] overflow-x-auto max-h-[320px]">
-                      <table className="w-full text-[10px] font-mono text-left">
+                      <table className="w-full text-[11.5px] font-mono tabular-nums text-left">
                         <thead className="sticky top-0 bg-[#0B1120] text-slate-400 border-b border-[#1E293B]">
                           <tr>
-                            <th className="p-1.5">Time UTC</th>
-                            <th className="p-1.5">Side</th>
-                            <th className="p-1.5">Status</th>
-                            <th className="p-1.5 text-right">Req Qty</th>
-                            <th className="p-1.5 text-right">Approved Qty</th>
-                            <th className="p-1.5">Reason</th>
+                            <th className="p-2">Time UTC</th>
+                            <th className="p-2">Side</th>
+                            <th className="p-2">Status</th>
+                            <th className="p-2 text-right">Req Qty</th>
+                            <th className="p-2 text-right">Approved Qty</th>
+                            <th className="p-2">Reason</th>
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-[#1E293B]/50">
                           {btReport.riskDecisions.map((d) => (
                             <tr key={`${d.ts}_${d.side}_${d.requestedQty}_${d.reason}`}>
-                              <td className="p-1.5 text-slate-400">{fmtDate(d.ts)}</td>
-                              <td className="p-1.5 text-slate-200">{d.side}</td>
-                              <td className={`p-1.5 font-semibold ${d.approved ? 'text-emerald-400' : 'text-rose-400'}`}>
+                              <td className="p-2 text-slate-400">{fmtDate(d.ts)}</td>
+                              <td className="p-2 text-slate-200">{d.side}</td>
+                              <td className={`p-2 font-semibold ${d.approved ? 'text-emerald-400' : 'text-rose-400'}`}>
                                 {d.approved ? 'APPROVED' : 'REJECTED'}
                               </td>
-                              <td className="p-1.5 text-right text-slate-400">{d.requestedQty.toFixed(4)}</td>
-                              <td className="p-1.5 text-right text-slate-200">{d.approvedQty.toFixed(4)}</td>
-                              <td className="p-1.5 text-slate-300">{d.reason}</td>
+                              <td className="p-2 text-right text-slate-400">{d.requestedQty.toFixed(4)}</td>
+                              <td className="p-2 text-right text-slate-200">{d.approvedQty.toFixed(4)}</td>
+                              <td className="p-2 text-slate-300">{d.reason}</td>
                             </tr>
                           ))}
                         </tbody>
@@ -1775,8 +1775,8 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
               <div className="rounded border border-[#1E293B] bg-[#090F1C] p-3 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
-                    <h3 className="text-xs font-semibold text-slate-100">Strategy Optimizer — {draftStrategy.name}</h3>
-                    <p className="text-[10px] text-slate-400">
+                    <h3 className="text-[13px] font-semibold text-slate-100">Strategy Optimizer — {draftStrategy.name}</h3>
+                    <p className="text-xs text-slate-400">
                       Optimizes solely on In-Sample segment; OOS holdout slice remains untouched for honesty check.
                     </p>
                   </div>
@@ -1952,46 +1952,46 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
                   {optReport.surface2D && <Heatmap2DChart surface={optReport.surface2D} />}
 
                   <div className="rounded border border-[#1E293B] bg-[#060911] overflow-x-auto max-h-[300px]">
-                    <table className="w-full text-[10px] font-mono text-left">
+                    <table className="w-full text-[11.5px] font-mono tabular-nums text-left">
                       <thead className="sticky top-0 bg-[#0B1120] text-slate-400 border-b border-[#1E293B]">
                         <tr>
-                          <th className="p-1.5">Rank</th>
-                          <th className="p-1.5">Parameters</th>
-                          <th className="p-1.5 text-right">Score</th>
-                          <th className="p-1.5 text-right">IS Ret%</th>
-                          <th className="p-1.5 text-right">IS Trades</th>
-                          <th className="p-1.5 text-right">IS DD%</th>
-                          <th className="p-1.5 text-right">OOS Ret%</th>
-                          <th className="p-1.5 text-right">Stability</th>
-                          <th className="p-1.5" />
+                          <th className="p-2">Rank</th>
+                          <th className="p-2">Parameters</th>
+                          <th className="p-2 text-right">Score</th>
+                          <th className="p-2 text-right">IS Ret%</th>
+                          <th className="p-2 text-right">IS Trades</th>
+                          <th className="p-2 text-right">IS DD%</th>
+                          <th className="p-2 text-right">OOS Ret%</th>
+                          <th className="p-2 text-right">Stability</th>
+                          <th className="p-2" />
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-[#1E293B]/50">
                         {optReport.candidates.slice(0, 30).map((c) => (
                           <tr key={c.rank} className="hover:bg-[#0D1526]">
-                            <td className="p-1.5 text-slate-400">#{c.rank}</td>
-                            <td className="p-1.5 text-slate-200">
+                            <td className="p-2 text-slate-400">#{c.rank}</td>
+                            <td className="p-2 text-slate-200">
                               {Object.entries(c.params)
                                 .map(([k, v]) => `${k}=${v}`)
                                 .join(', ')}
                             </td>
-                            <td className="p-1.5 text-right text-[#2EC4B6]">{c.objectiveScore.toFixed(3)}</td>
-                            <td className={`p-1.5 text-right ${c.inSampleReturnPct >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                            <td className="p-2 text-right text-[#2EC4B6]">{c.objectiveScore.toFixed(3)}</td>
+                            <td className={`p-2 text-right ${c.inSampleReturnPct >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
                               {fmtPct(c.inSampleReturnPct)}
                             </td>
-                            <td className="p-1.5 text-right text-slate-300">{c.inSampleTrades}</td>
-                            <td className="p-1.5 text-right text-rose-400">-{c.inSampleMaxDdPct.toFixed(1)}%</td>
-                            <td className={`p-1.5 text-right ${(c.oosReturnPct ?? 0) >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                            <td className="p-2 text-right text-slate-300">{c.inSampleTrades}</td>
+                            <td className="p-2 text-right text-rose-400">-{c.inSampleMaxDdPct.toFixed(1)}%</td>
+                            <td className={`p-2 text-right ${(c.oosReturnPct ?? 0) >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
                               {fmtPct(c.oosReturnPct)}
                             </td>
-                            <td className="p-1.5 text-right text-slate-300">
+                            <td className="p-2 text-right text-slate-300">
                               {c.stabilityScore != null ? c.stabilityScore.toFixed(2) : '—'}
                             </td>
-                            <td className="p-1.5 text-right">
+                            <td className="p-2 text-right">
                               <button
                                 type="button"
                                 onClick={() => handleApplyCandidateParams(c.params)}
-                                className="rounded border border-[#2EC4B6]/40 px-1.5 py-0.5 text-[9px] text-[#2EC4B6] hover:bg-[#2EC4B6]/20"
+                                className="rounded border border-[#2EC4B6]/40 px-2 py-0.5 text-[11px] text-[#2EC4B6] hover:bg-[#2EC4B6]/20"
                               >
                                 Apply
                               </button>
@@ -2012,8 +2012,8 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
               <div className="rounded border border-[#1E293B] bg-[#090F1C] p-3 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
-                    <h3 className="text-xs font-semibold text-slate-100">Chronological Walk-Forward Analysis</h3>
-                    <p className="text-[10px] text-slate-400">
+                    <h3 className="text-[13px] font-semibold text-slate-100">Chronological Walk-Forward Analysis</h3>
+                    <p className="text-xs text-slate-400">
                       {wfOptimizeIs
                         ? 'True IS-only parameter optimization per fold evaluated strictly on unseen OOS windows.'
                         : 'Fixed-parameter rolling/anchored stress check (honestly labeled as non-reoptimized).'}
@@ -2093,32 +2093,32 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
                   <EquityDrawdownChart curve={wfReport.combinedOosReport.equityCurve} startingCapital={startingCapital} height={210} />
 
                   <div className="rounded border border-[#1E293B] bg-[#060911] overflow-x-auto">
-                    <table className="w-full text-[10px] font-mono text-left">
+                    <table className="w-full text-[11.5px] font-mono tabular-nums text-left">
                       <thead className="bg-[#0B1120] text-slate-400 border-b border-[#1E293B]">
                         <tr>
-                          <th className="p-1.5">Fold</th>
-                          <th className="p-1.5">Test Window (UTC)</th>
-                          <th className="p-1.5 text-right">IS Ret%</th>
-                          <th className="p-1.5 text-right">Val Ret%</th>
-                          <th className="p-1.5 text-right">OOS Ret%</th>
-                          <th className="p-1.5 text-right">OOS Trades</th>
-                          <th className="p-1.5 text-right">OOS DD%</th>
-                          <th className="p-1.5">Selected Params</th>
+                          <th className="p-2">Fold</th>
+                          <th className="p-2">Test Window (UTC)</th>
+                          <th className="p-2 text-right">IS Ret%</th>
+                          <th className="p-2 text-right">Val Ret%</th>
+                          <th className="p-2 text-right">OOS Ret%</th>
+                          <th className="p-2 text-right">OOS Trades</th>
+                          <th className="p-2 text-right">OOS DD%</th>
+                          <th className="p-2">Selected Params</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-[#1E293B]/50">
                         {wfReport.folds.map((f) => (
                           <tr key={f.fold}>
-                            <td className="p-1.5 text-slate-300">#{f.fold}</td>
-                            <td className="p-1.5 text-slate-400">{fmtDate(f.testStartTs)} → {fmtDate(f.testEndTs)}</td>
-                            <td className="p-1.5 text-right text-slate-300">{fmtPct(f.trainReturnPct)}</td>
-                            <td className="p-1.5 text-right text-slate-400">{f.valReturnPct != null ? fmtPct(f.valReturnPct) : '—'}</td>
-                            <td className={`p-1.5 text-right font-semibold ${f.testReturnPct >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                            <td className="p-2 text-slate-300">#{f.fold}</td>
+                            <td className="p-2 text-slate-400">{fmtDate(f.testStartTs)} → {fmtDate(f.testEndTs)}</td>
+                            <td className="p-2 text-right text-slate-300">{fmtPct(f.trainReturnPct)}</td>
+                            <td className="p-2 text-right text-slate-400">{f.valReturnPct != null ? fmtPct(f.valReturnPct) : '—'}</td>
+                            <td className={`p-2 text-right font-semibold ${f.testReturnPct >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
                               {fmtPct(f.testReturnPct)}
                             </td>
-                            <td className="p-1.5 text-right text-slate-300">{f.testTrades}</td>
-                            <td className="p-1.5 text-right text-rose-400">-{f.testMaxDdPct.toFixed(1)}%</td>
-                            <td className="p-1.5 text-slate-400">
+                            <td className="p-2 text-right text-slate-300">{f.testTrades}</td>
+                            <td className="p-2 text-right text-rose-400">-{f.testMaxDdPct.toFixed(1)}%</td>
+                            <td className="p-2 text-slate-400">
                               {Object.entries(f.selectedParams).map(([k, v]) => `${k}=${v}`).join(', ') || 'fixed'}
                             </td>
                           </tr>
@@ -2128,7 +2128,7 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
                   </div>
 
                   {wfReport.parameterStability.length > 0 && (
-                    <div className="rounded border border-[#1E293B] bg-[#060911] p-2.5 text-[10px] font-mono">
+                    <div className="rounded border border-[#1E293B] bg-[#060911] p-3 text-[11px] font-mono tabular-nums">
                       <div className="mb-1 text-slate-400 uppercase">Parameter Stability Across Folds (CV)</div>
                       <div className="flex flex-wrap gap-3">
                         {wfReport.parameterStability.map((ps) => (
@@ -2150,8 +2150,8 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
               <div className="rounded border border-[#1E293B] bg-[#090F1C] p-3 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
-                    <h3 className="text-xs font-semibold text-slate-100">Monte Carlo & Robustness Stress Testing</h3>
-                    <p className="text-[10px] text-slate-400">
+                    <h3 className="text-[13px] font-semibold text-slate-100">Monte Carlo & Robustness Stress Testing</h3>
+                    <p className="text-xs text-slate-400">
                       Seeded PRNG simulation for reproducible risk-of-ruin, drawdown percentiles, and friction/parameter perturbation.
                     </p>
                   </div>
@@ -2245,8 +2245,8 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
               <div className="rounded border border-[#1E293B] bg-[#090F1C] p-3 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
-                    <h3 className="text-xs font-semibold text-slate-100">Portfolio & Multi-Instrument Research</h3>
-                    <p className="text-[10px] text-slate-400">
+                    <h3 className="text-[13px] font-semibold text-slate-100">Portfolio & Multi-Instrument Research</h3>
+                    <p className="text-xs text-slate-400">
                       Shared-account chronological simulation across observed closed-bar timestamps with live-equity sizing, risk limits, and strict causal FX (no fabricated OHLC or stale FX fallbacks).
                     </p>
                   </div>
@@ -2514,12 +2514,12 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
                         Combined Portfolio Totals Blocked ({portfolioReport.fxAffectedSymbols?.join(', ') || 'Cross-currency FX missing'})
                       </div>
                       {(portfolioReport.blockedReasons ?? []).map((r) => (
-                        <div key={r} className="text-[10px] font-mono opacity-90">• {r}</div>
+                        <div key={r} className="text-[11px] font-mono opacity-90">• {r}</div>
                       ))}
                     </div>
                   )}
                   {portfolioReport.currencyWarnings.length > 0 && portfolioReport.combinedTotalsValid !== false && (
-                    <div className="rounded border border-amber-500/50 bg-amber-950/30 px-3 py-2 text-[11px] text-amber-200">
+                    <div className="rounded border border-amber-500/50 bg-amber-950/30 px-3 py-2 text-xs text-amber-200">
                       {portfolioReport.currencyWarnings.join(' · ')}
                     </div>
                   )}
@@ -2563,7 +2563,7 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
                     );
                   })()}
                   {portfolioReport.fxNotes && portfolioReport.fxNotes.length > 0 && (
-                    <div className="rounded border border-[#1E293B] bg-[#080E1A] px-3 py-1.5 text-[10px] font-mono text-slate-400">
+                    <div className="rounded border border-[#1E293B] bg-[#080E1A] px-3 py-1.5 text-[11px] font-mono text-slate-400">
                       {portfolioReport.fxNotes.join(' · ')}
                     </div>
                   )}
@@ -2576,15 +2576,15 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
                   )}
                   {portfolioReport.members.length > 0 && (
                     <div className="rounded border border-[#1E293B] bg-[#060911] overflow-x-auto">
-                      <table className="w-full text-[10px] font-mono text-left">
+                      <table className="w-full text-[11.5px] font-mono tabular-nums text-left">
                         <thead className="bg-[#0B1120] text-slate-400 border-b border-[#1E293B]">
                           <tr>
-                            <th className="p-1.5">Sleeve</th>
-                            <th className="p-1.5">Quote / FX</th>
-                            <th className="p-1.5 text-right">Standalone Ret%</th>
-                            <th className="p-1.5 text-right">Portfolio Contrib%</th>
-                            <th className="p-1.5 text-right">Contrib $</th>
-                            <th className="p-1.5 text-right">Live-Sized / Blocked</th>
+                            <th className="p-2">Sleeve</th>
+                            <th className="p-2">Quote / FX</th>
+                            <th className="p-2 text-right">Standalone Ret%</th>
+                            <th className="p-2 text-right">Portfolio Contrib%</th>
+                            <th className="p-2 text-right">Contrib $</th>
+                            <th className="p-2 text-right">Live-Sized / Blocked</th>
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-[#1E293B]/50">
@@ -2592,29 +2592,29 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
                             const blocked = portfolioReport.combinedTotalsValid === false;
                             return (
                               <tr key={m.allocationId}>
-                                <td className="p-1.5 text-slate-200">{m.symbol} ({m.timeframe}) · {m.strategyName}</td>
-                                <td className="p-1.5 text-slate-400" title={m.fxDetail}>
+                                <td className="p-2 text-slate-200">{m.symbol} ({m.timeframe}) · {m.strategyName}</td>
+                                <td className="p-2 text-slate-400" title={m.fxDetail}>
                                   {m.quoteAsset}{' '}
                                   <span
-                                    className={`ml-1 rounded px-1 py-0.5 text-[9px] uppercase ${
+                                    className={`ml-1 rounded px-1.5 py-0.5 text-[11px] uppercase ${
                                       m.fxStatus === 'missing' || m.fxStatus === 'stale'
                                         ? 'bg-rose-950/60 text-rose-300'
                                         : m.fxStatus === 'aligned'
                                           ? 'bg-emerald-950/60 text-emerald-300'
-                                          : 'bg-[#1E293B] text-slate-400'
+                                          : 'bg-[#1E293B] text-slate-300'
                                     }`}
                                   >
                                     {m.fxStatus || 'base'}
                                   </span>
                                 </td>
-                                <td className={`p-1.5 text-right ${(m.standaloneReturnPct ?? m.report.netReturnPct) >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                                <td className={`p-2 text-right ${(m.standaloneReturnPct ?? m.report.netReturnPct) >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
                                   {fmtPct(m.standaloneReturnPct ?? m.report.netReturnPct)}
                                 </td>
-                                <td className={`p-1.5 text-right ${blocked ? 'text-slate-500' : m.contributionPct >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                                <td className={`p-2 text-right ${blocked ? 'text-slate-500' : m.contributionPct >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
                                   {blocked ? 'N/A' : fmtPct(m.contributionPct)}
                                 </td>
-                                <td className="p-1.5 text-right text-slate-300">{blocked ? 'N/A' : fmtMoney(m.contributionPnl)}</td>
-                                <td className="p-1.5 text-right text-amber-300">
+                                <td className="p-2 text-right text-slate-300">{blocked ? 'N/A' : fmtMoney(m.contributionPnl)}</td>
+                                <td className="p-2 text-right text-amber-300">
                                   {m.liveSizedTradesCount ?? 0} / {m.rejectedByPortfolioRisk ?? 0}
                                 </td>
                               </tr>
@@ -2625,7 +2625,7 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
                     </div>
                   )}
                   {portfolioReport.correlations.length > 0 && (
-                    <div className="rounded border border-[#1E293B] bg-[#060911] p-2.5 text-[10px] font-mono">
+                    <div className="rounded border border-[#1E293B] bg-[#060911] p-3 text-[11.5px] font-mono tabular-nums">
                       <div className="mb-1 uppercase text-slate-400">Pairwise Return Correlations (Overlapping Bars Only)</div>
                       <div className="space-y-1">
                         {portfolioReport.correlations.map((c) => (
@@ -2651,8 +2651,8 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
             <div className="space-y-3">
               <div className="flex items-center justify-between">
                 <div>
-                  <h3 className="text-xs font-semibold text-slate-100">Strategy Comparison Workspace</h3>
-                  <p className="text-[10px] text-slate-400">
+                  <h3 className="text-[13px] font-semibold text-slate-100">Strategy Comparison Workspace</h3>
+                  <p className="text-xs text-slate-400">
                     Overlay completed backtest runs and surface dataset or cost/capital assumption mismatches honestly.
                   </p>
                 </div>
@@ -2669,7 +2669,7 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
 
               {compareItems.length >= 2 && (
                 <div
-                  className={`rounded border px-3 py-2 text-[11px] space-y-1 ${
+                  className={`rounded border px-3 py-2 text-xs space-y-1 ${
                     compareCompatibility.verdict === 'not_directly_comparable'
                       ? 'border-rose-500/50 bg-rose-950/30 text-rose-200'
                       : compareCompatibility.verdict === 'comparable_with_warnings'
@@ -2677,18 +2677,18 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
                         : 'border-emerald-500/40 bg-emerald-950/20 text-emerald-200'
                   }`}
                 >
-                  <div className="flex items-center gap-2 font-mono text-[10px] uppercase">
+                  <div className="flex items-center gap-2 font-mono text-[11px] uppercase">
                     <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
                     <span className="font-semibold">{compareCompatibility.verdict.replace(/_/g, ' ')}</span>
                     <span className="normal-case font-sans opacity-90">— {compareCompatibility.summary}</span>
                   </div>
                   {compareCompatibility.materialDifferences.length > 0 && (
-                    <div className="text-[10px] pl-5">
+                    <div className="text-[11px] pl-5">
                       Material: {compareCompatibility.materialDifferences.join(' · ')}
                     </div>
                   )}
                   {compareCompatibility.minorDifferences.length > 0 && (
-                    <div className="text-[10px] pl-5 opacity-85">
+                    <div className="text-[11px] pl-5 opacity-85">
                       Minor: {compareCompatibility.minorDifferences.join(' · ')}
                     </div>
                   )}
@@ -2760,8 +2760,8 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
             <div className="space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
-                  <h3 className="text-xs font-semibold text-slate-100">Reproducible Research Run History</h3>
-                  <p className="text-[10px] text-slate-400">
+                  <h3 className="text-[13px] font-semibold text-slate-100">Reproducible Research Run History</h3>
+                  <p className="text-xs text-slate-400">
                     Immutable snapshots stored separately from edited strategy drafts (v{QUANT_ENGINE_VERSION} engine metadata, seeds, costs, and dataset provenance preserved).
                   </p>
                 </div>
@@ -2796,31 +2796,31 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
                   {runs.map((r) => (
                     <div
                       key={r.id}
-                      className="flex flex-wrap items-center justify-between gap-2 rounded border border-[#1E293B] bg-[#090F1C] p-2.5"
+                      className="flex flex-wrap items-center justify-between gap-2 rounded border border-[#1E293B] bg-[#090F1C] p-3"
                     >
                       <div>
-                        <div className="flex flex-wrap items-center gap-2 text-xs font-medium text-slate-100">
-                          <span className="rounded bg-[#1E293B] px-1.5 py-0.5 text-[9px] font-mono uppercase text-[#2EC4B6]">
+                        <div className="flex flex-wrap items-center gap-2 text-[12.5px] font-medium text-slate-100">
+                          <span className="rounded bg-[#1E293B] px-1.5 py-0.5 text-[11px] font-mono uppercase text-[#2EC4B6]">
                             {r.runType.replace('_', ' ')}
                           </span>
                           {(r.cancelled || r.status === 'cancelled') && (
-                            <span className="rounded border border-rose-500/40 bg-rose-950/50 px-1.5 py-0.5 text-[9px] font-mono uppercase text-rose-300">
+                            <span className="rounded border border-rose-500/40 bg-rose-950/50 px-1.5 py-0.5 text-[11px] font-mono uppercase text-rose-300">
                               CANCELLED
                             </span>
                           )}
                           {!(r.cancelled || r.status === 'cancelled') && (r.status === 'partially_completed' || r.isPartial) && (
-                            <span className="rounded border border-amber-500/40 bg-amber-950/50 px-1.5 py-0.5 text-[9px] font-mono uppercase text-amber-300">
+                            <span className="rounded border border-amber-500/40 bg-amber-950/50 px-1.5 py-0.5 text-[11px] font-mono uppercase text-amber-300">
                               PARTIAL
                             </span>
                           )}
                           {r.status === 'failed' && (
-                            <span className="rounded border border-rose-500/60 bg-rose-950/70 px-1.5 py-0.5 text-[9px] font-mono uppercase text-rose-200">
+                            <span className="rounded border border-rose-500/60 bg-rose-950/70 px-1.5 py-0.5 text-[11px] font-mono uppercase text-rose-200">
                               FAILED
                             </span>
                           )}
                           {r.label}
                         </div>
-                        <div className="mt-0.5 text-[10px] font-mono text-slate-500">
+                        <div className="mt-1 text-[11px] font-mono tabular-nums text-slate-400">
                           {r.runTimestamp.replace('T', ' ').slice(0, 19)} UTC · Engine v{r.engineVersion} · Policy: {r.intrabarPolicy}
                           {r.gapFillPolicy && ` · Gap: ${r.gapFillPolicy}`}
                           {(r.datasetFingerprint || r.datasetInfo?.dataFingerprint) && ` · FP: ${r.datasetFingerprint || r.datasetInfo?.dataFingerprint}`}
@@ -2829,7 +2829,7 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
                           {r.completenessSummary && ` · ${r.completenessSummary}`}
                         </div>
                         {r.isCompactedSummary && (
-                          <div className="mt-0.5 text-[9px] font-mono text-amber-300">
+                          <div className="mt-1 text-[11px] font-mono text-amber-300">
                             Compacted localStorage summary
                             {r.archivedCounts
                               ? ` (trades ${r.archivedCounts.storedTrades}/${r.archivedCounts.trades}, equity ${r.archivedCounts.storedEquityPoints}/${r.archivedCounts.equityPoints}, risk ${r.archivedCounts.storedRiskDecisions}/${r.archivedCounts.riskDecisions}${r.archivedCounts.folds != null ? `, folds ${r.archivedCounts.storedFolds ?? r.archivedCounts.folds}/${r.archivedCounts.folds}` : ''}${r.archivedCounts.candidates != null ? `, candidates ${r.archivedCounts.storedCandidates ?? r.archivedCounts.candidates}/${r.archivedCounts.candidates}` : ''}${r.archivedCounts.samplePaths != null ? `, paths ${r.archivedCounts.storedSamplePaths ?? r.archivedCounts.samplePaths}/${r.archivedCounts.samplePaths}` : ''}${r.archivedCounts.samplePathPoints != null ? `, path pts ${r.archivedCounts.storedSamplePathPoints ?? r.archivedCounts.samplePathPoints}/${r.archivedCounts.samplePathPoints}` : ''}${r.archivedCounts.memberEquityPoints != null ? `, member eq ${r.archivedCounts.storedMemberEquityPoints ?? r.archivedCounts.memberEquityPoints}/${r.archivedCounts.memberEquityPoints}` : ''})`
@@ -2842,7 +2842,7 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
                         <button
                           type="button"
                           onClick={() => handleRestoreSavedRun(r)}
-                          className="rounded border border-[#2EC4B6]/40 px-2 py-1 text-[10px] text-[#2EC4B6] hover:bg-[#2EC4B6]/15"
+                          className="rounded border border-[#2EC4B6]/40 px-2.5 py-1 text-[11px] text-[#2EC4B6] hover:bg-[#2EC4B6]/15"
                         >
                           View
                         </button>
@@ -2859,7 +2859,7 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
                               );
                               setTab('compare');
                             }}
-                            className="rounded border border-[#1E293B] px-2 py-1 text-[10px] text-slate-300 hover:border-[#2EC4B6]"
+                            className="rounded border border-[#1E293B] px-2.5 py-1 text-[11px] text-slate-300 hover:border-[#2EC4B6]"
                           >
                             + Compare
                           </button>
@@ -2867,7 +2867,7 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
                         <button
                           type="button"
                           onClick={() => onAskAi(buildAiResearchSummaryPrompt(r))}
-                          className="flex items-center gap-1 rounded border border-[#2563EB]/40 bg-[#2563EB]/10 px-2 py-1 text-[10px] text-blue-300 hover:bg-[#2563EB]/20"
+                          className="flex items-center gap-1 rounded border border-[#2563EB]/40 bg-[#2563EB]/10 px-2.5 py-1 text-[11px] text-blue-300 hover:bg-[#2563EB]/20"
                         >
                           <Sparkles className="h-3 w-3" /> Analyze
                         </button>
@@ -2876,7 +2876,7 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
                           onClick={() =>
                             triggerDownload(`mevo_run_${r.id}.json`, exportResearchRunJson(r), 'application/json')
                           }
-                          className="flex items-center gap-1 rounded border border-[#1E293B] px-2 py-1 text-[10px] text-slate-300 hover:border-slate-500"
+                          className="flex items-center gap-1 rounded border border-[#1E293B] px-2.5 py-1 text-[11px] text-slate-300 hover:border-slate-500"
                         >
                           <Download className="h-3 w-3" /> JSON
                         </button>
@@ -2886,7 +2886,7 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
                             onClick={() =>
                               triggerDownload(`mevo_trades_${r.id}.csv`, exportTradesCsv(r.report!), 'text/csv')
                             }
-                            className="flex items-center gap-1 rounded border border-[#1E293B] px-2 py-1 text-[10px] text-slate-300 hover:border-slate-500"
+                            className="flex items-center gap-1 rounded border border-[#1E293B] px-2.5 py-1 text-[11px] text-slate-300 hover:border-slate-500"
                           >
                             <Download className="h-3 w-3" /> CSV
                           </button>

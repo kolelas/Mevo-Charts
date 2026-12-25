@@ -119,6 +119,33 @@ import {
   type ReplayRuntimeState,
   type ReplaySessionRecord,
 } from './engine/replay';
+import {
+  Activity,
+  BarChart3,
+  Bell,
+  BookOpen,
+  CalendarDays,
+  Code2,
+  Crosshair,
+  FolderKanban,
+  GitCompare,
+  HelpCircle,
+  History,
+  Layers,
+  LayoutGrid,
+  Palette,
+  PanelBottom,
+  PanelRight,
+  PinOff,
+  Save,
+  Search,
+  Settings,
+  Sigma,
+  SlidersHorizontal,
+  Sparkles,
+  Upload,
+} from 'lucide-react';
+import { MobileModulesSheet, type MobileModuleItem } from './components/MobileModulesSheet';
 import { TopBar } from './components/TopBar';
 import {
   AlertEngineManager,
@@ -491,6 +518,7 @@ export default function App() {
   const [builderPresetPrice, setBuilderPresetPrice] = useState<number | null>(null);
 
   const [showEconomicEvents, setShowEconomicEvents] = useState<boolean>(true);
+  const [clearDrawingsConfirmOpen, setClearDrawingsConfirmOpen] = useState<boolean>(false);
   const [selectedCalendarEvent, setSelectedCalendarEvent] = useState<CalendarEvent | null>(null);
   const [isFundamentalModalOpen, setIsFundamentalModalOpen] = useState<boolean>(false);
   const [calendarEventsList, setCalendarEventsList] = useState<CalendarEvent[]>(() =>
@@ -574,9 +602,55 @@ export default function App() {
   const [aiMinimized, setAiMinimized] = useState(false);
   const [externalAiPrompt, setExternalAiPrompt] = useState<string | null>(null);
 
+  const [mobileModulesOpen, setMobileModulesOpen] = useState(false);
+  const [mobileChartOnTop, setMobileChartOnTop] = useState<boolean>(() => {
+    try {
+      const saved = window.localStorage.getItem('mevo.mobile.chartOnTop');
+      return saved === null ? true : saved === 'true';
+    } catch {
+      return true;
+    }
+  });
+  const [mobileChartHeightPct, setMobileChartHeightPct] = useState<30 | 38 | 48>(() => {
+    try {
+      const saved = Number(window.localStorage.getItem('mevo.mobile.chartHeightPct'));
+      return saved === 30 || saved === 48 ? saved : 38;
+    } catch {
+      return 38;
+    }
+  });
+  const [isMobileViewport, setIsMobileViewport] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.matchMedia('(max-width: 900px)').matches : false
+  );
+
+  useEffect(() => {
+    const mq = window.matchMedia('(max-width: 900px)');
+    const onChange = (e: MediaQueryListEvent) => setIsMobileViewport(e.matches);
+    setIsMobileViewport(mq.matches);
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem('mevo.mobile.chartOnTop', String(mobileChartOnTop));
+    } catch {
+      // ignore storage errors
+    }
+  }, [mobileChartOnTop]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem('mevo.mobile.chartHeightPct', String(mobileChartHeightPct));
+    } catch {
+      // ignore storage errors
+    }
+  }, [mobileChartHeightPct]);
+
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const toastTimerRef = useRef<number | null>(null);
   const insertBtnRef = useRef<HTMLButtonElement>(null);
+  const mobileCsvInputRef = useRef<HTMLInputElement>(null);
   const canvasRegistryRef = useRef<Map<string, ChartLayerCanvases | HTMLCanvasElement>>(new Map());
 
   const showToast = useCallback((msg: string) => {
@@ -2026,6 +2100,7 @@ export default function App() {
         setReplaySessionsOpen(false);
         setJournalOpen(false);
         setIntelligenceOpen(false);
+        setClearDrawingsConfirmOpen(false);
         setSelectedDrawingIdsByChart((prev) => ({ ...prev, [activeChart.id]: [] }));
         return;
       }
@@ -2645,6 +2720,124 @@ export default function App() {
     showToast(`Saved "${name}"`);
   };
 
+  const didMountAutoPersistRef = useRef(false);
+  const latestWorkspaceMetaRef = useRef({
+    savedWorkspaces,
+    activeWorkspaceId,
+    activeSymbol: activeChart.symbol,
+    persistWorkspaceStore,
+  });
+  latestWorkspaceMetaRef.current = {
+    savedWorkspaces,
+    activeWorkspaceId,
+    activeSymbol: activeChart.symbol,
+    persistWorkspaceStore,
+  };
+
+  type WorkspaceSnapshotBase = Omit<ReturnType<typeof buildCurrentSnapshot>, 'name'>;
+
+  const latestSnapshotBaseRef = useRef<WorkspaceSnapshotBase>({
+    layout,
+    focusedIdx: safeFocusedIdx,
+    feedMode,
+    charts,
+    sync,
+    display: { showDrawings, showVP, showSessions },
+    dock: {
+      rightCollapsed,
+      bottomCollapsed,
+      rightTab,
+      bottomTab,
+      rightWidth,
+      bottomHeight,
+    },
+  });
+
+  const commitWorkspaceSnapshot = useCallback((snapshotBase: WorkspaceSnapshotBase) => {
+    const {
+      savedWorkspaces: wsList,
+      activeWorkspaceId: activeId,
+      activeSymbol,
+      persistWorkspaceStore: persistFn,
+    } = latestWorkspaceMetaRef.current;
+    const activeExisting = wsList.find((w) => w.id === activeId) || wsList[0] || null;
+    if (!activeExisting) {
+      const name = `Workspace (${snapshotBase.layout}× ${activeSymbol})`;
+      const ws = createWorkspaceRecord({ ...snapshotBase, name });
+      const next = [ws];
+      setSavedWorkspaces(next);
+      setActiveWorkspaceId(ws.id);
+      persistFn(next, ws.id);
+      return;
+    }
+    const updated = updateWorkspaceRecord(activeExisting, {
+      ...snapshotBase,
+      name: activeExisting.name,
+    });
+    const next = wsList.map((w) => (w.id === updated.id ? updated : w));
+    setSavedWorkspaces(next);
+    if (activeId !== updated.id) {
+      setActiveWorkspaceId(updated.id);
+    }
+    persistFn(next, updated.id);
+  }, []);
+
+  useEffect(() => {
+    const snapshotBase: WorkspaceSnapshotBase = {
+      layout,
+      focusedIdx: safeFocusedIdx,
+      feedMode,
+      charts,
+      sync,
+      display: { showDrawings, showVP, showSessions },
+      dock: {
+        rightCollapsed,
+        bottomCollapsed,
+        rightTab,
+        bottomTab,
+        rightWidth,
+        bottomHeight,
+      },
+    };
+    latestSnapshotBaseRef.current = snapshotBase;
+    if (!didMountAutoPersistRef.current) {
+      didMountAutoPersistRef.current = true;
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      commitWorkspaceSnapshot(snapshotBase);
+    }, 16);
+    return () => window.clearTimeout(timer);
+  }, [
+    charts,
+    layout,
+    safeFocusedIdx,
+    feedMode,
+    sync,
+    showDrawings,
+    showVP,
+    showSessions,
+    rightCollapsed,
+    bottomCollapsed,
+    rightTab,
+    bottomTab,
+    rightWidth,
+    bottomHeight,
+    commitWorkspaceSnapshot,
+  ]);
+
+  useEffect(() => {
+    const flush = () => {
+      commitWorkspaceSnapshot(latestSnapshotBaseRef.current);
+    };
+    window.addEventListener('pagehide', flush);
+    window.addEventListener('beforeunload', flush);
+    return () => {
+      window.removeEventListener('pagehide', flush);
+      window.removeEventListener('beforeunload', flush);
+    };
+  }, [commitWorkspaceSnapshot]);
+
   const handleSaveAsWorkspace = (name: string) => {
     const ws = createWorkspaceRecord(buildCurrentSnapshot(name));
     const next = [ws, ...savedWorkspaces];
@@ -2747,8 +2940,420 @@ export default function App() {
     return loadWatchlists();
   }, [alertOpen, scannerOpen]);
 
+  const hasOverlayModuleOpen =
+    indOpen ||
+    scriptStudioOpen ||
+    quantLabOpen ||
+    scannerOpen ||
+    isFundamentalModalOpen ||
+    journalOpen ||
+    intelligenceOpen ||
+    chartConfigOpen ||
+    alertOpen ||
+    notifCentreOpen ||
+    wsManagerOpen ||
+    settingsOpen ||
+    replaySessionsOpen ||
+    symbolModalOpen ||
+    compareOpen ||
+    shortcutsOpen ||
+    Boolean(selectedCalendarEvent) ||
+    aiOpen ||
+    (isMobileViewport && (!rightCollapsed || !bottomCollapsed));
+
+  const mobileModules: MobileModuleItem[] = [
+    {
+      id: 'indicators',
+      label: 'Indicators',
+      shortDesc: `${activeChart.indicators.length} active`,
+      category: 'analysis',
+      icon: <Activity size={15} />,
+      isOpen: indOpen,
+      accent: '#818CF8',
+      onLaunch: () => setIndOpen(true),
+      onExit: () => setIndOpen(false),
+    },
+    {
+      id: 'script-studio',
+      label: 'Script Studio',
+      shortDesc: 'Custom scripts',
+      category: 'analysis',
+      icon: <Code2 size={15} />,
+      isOpen: scriptStudioOpen,
+      accent: '#2EC4B6',
+      onLaunch: () => handleOpenScriptStudio(undefined),
+      onExit: () => setScriptStudioOpen(false),
+    },
+    {
+      id: 'quant-lab',
+      label: 'Quant Lab',
+      shortDesc: 'Backtest & MC',
+      category: 'analysis',
+      icon: <Sigma size={15} />,
+      isOpen: quantLabOpen,
+      accent: '#60A5FA',
+      onLaunch: () => setQuantLabOpen(true),
+      onExit: () => setQuantLabOpen(false),
+    },
+    {
+      id: 'scanner',
+      label: 'Scanner',
+      shortDesc: 'Multi-market',
+      category: 'analysis',
+      icon: <Crosshair size={15} />,
+      isOpen: scannerOpen,
+      accent: '#F59E0B',
+      onLaunch: () => setScannerOpen(true),
+      onExit: () => setScannerOpen(false),
+    },
+    {
+      id: 'fundamentals',
+      label: 'Fundamentals',
+      shortDesc: 'Valuation',
+      category: 'analysis',
+      icon: <BarChart3 size={15} />,
+      isOpen: isFundamentalModalOpen,
+      accent: '#A78BFA',
+      onLaunch: () => setIsFundamentalModalOpen(true),
+      onExit: () => setIsFundamentalModalOpen(false),
+    },
+    {
+      id: 'journal',
+      label: 'Journal',
+      shortDesc: 'Trades & notes',
+      category: 'analysis',
+      icon: <BookOpen size={15} />,
+      isOpen: journalOpen,
+      accent: '#FBBF24',
+      onLaunch: () => setJournalOpen(true),
+      onExit: () => setJournalOpen(false),
+    },
+    {
+      id: 'replay',
+      label: 'Market Replay',
+      shortDesc: replay.active ? 'Running' : 'Historical',
+      category: 'analysis',
+      icon: <History size={15} />,
+      isOpen: replay.active,
+      accent: '#34D399',
+      onLaunch: () => {
+        if (!replay.active) {
+          const initIdx = Math.max(0, Math.min(activeFullBars.length - 1, Math.floor(activeFullBars.length * 0.7)));
+          const initTs = activeFullBars.length ? activeFullBars[initIdx].t : Date.now();
+          const startTs = activeFullBars.length ? activeFullBars[0].t : initTs;
+          setReplay((prev) => ({
+            ...prev,
+            active: true,
+            playing: false,
+            currentTimestampMs: initTs,
+            startTimestampMs: startTs,
+            timezone: activeChart.timeAxisConfig?.timezone || 'UTC',
+          }));
+          showToast('Historical Replay active');
+        }
+      },
+      onExit: () => {
+        setReplay((prev) => ({ ...prev, active: false, playing: false }));
+        showToast('Exited Historical Replay');
+      },
+    },
+    {
+      id: 'replay-sessions',
+      label: 'Replay Sessions',
+      shortDesc: `${replaySessions.length} saved`,
+      category: 'analysis',
+      icon: <FolderKanban size={15} />,
+      isOpen: replaySessionsOpen,
+      onLaunch: () => setReplaySessionsOpen(true),
+      onExit: () => setReplaySessionsOpen(false),
+    },
+    {
+      id: 'mevo-ai',
+      label: 'MEVO AI Chat',
+      shortDesc: 'Copilot drawer',
+      category: 'ai',
+      icon: <Sparkles size={15} />,
+      isOpen: aiOpen,
+      accent: '#A78BFA',
+      onLaunch: () => {
+        setAiOpen(true);
+        setAiMinimized(false);
+      },
+      onExit: () => {
+        setAiOpen(false);
+        setAiMinimized(false);
+      },
+    },
+    {
+      id: 'intelligence',
+      label: 'Intelligence Hub',
+      shortDesc: 'AI agents',
+      category: 'ai',
+      icon: <Layers size={15} />,
+      isOpen: intelligenceOpen,
+      accent: '#8B5CF6',
+      onLaunch: () => setIntelligenceOpen(true),
+      onExit: () => setIntelligenceOpen(false),
+    },
+    {
+      id: 'notifications',
+      label: 'Notifications',
+      shortDesc: 'Alert inbox',
+      category: 'ai',
+      icon: <Bell size={15} />,
+      isOpen: notifCentreOpen,
+      badge: alertSnap.unreadCount,
+      onLaunch: () => setNotifCentreOpen(true),
+      onExit: () => setNotifCentreOpen(false),
+    },
+    {
+      id: 'alert-builder',
+      label: 'Alert Builder',
+      shortDesc: 'Create alert',
+      category: 'ai',
+      icon: <Bell size={15} />,
+      isOpen: alertOpen,
+      accent: '#2EC4B6',
+      onLaunch: () => {
+        setEditingAlert(null);
+        setBuilderPresetPrice(activeBars[activeBars.length - 1]?.c ?? null);
+        setAlertOpen(true);
+      },
+      onExit: () => {
+        setAlertOpen(false);
+        setEditingAlert(null);
+        setBuilderPresetPrice(null);
+      },
+    },
+    {
+      id: 'bottom-dock',
+      label: 'Bottom Dock',
+      shortDesc: 'Book / Alerts / Quant',
+      category: 'panels',
+      icon: <PanelBottom size={15} />,
+      isOpen: !bottomCollapsed,
+      onLaunch: () => setBottomCollapsed(false),
+      onExit: () => setBottomCollapsed(true),
+    },
+    {
+      id: 'calendar',
+      label: 'Macro Calendar',
+      shortDesc: 'Events dock',
+      category: 'panels',
+      icon: <CalendarDays size={15} />,
+      isOpen: (!bottomCollapsed && bottomTab === 'calendar') || Boolean(selectedCalendarEvent),
+      accent: '#34D399',
+      onLaunch: () => {
+        setBottomTab('calendar');
+        setBottomCollapsed(false);
+      },
+      onExit: () => {
+        setSelectedCalendarEvent(null);
+        if (bottomTab === 'calendar') setBottomCollapsed(true);
+      },
+    },
+    {
+      id: 'right-dock',
+      label: 'Right Sidebar',
+      shortDesc: 'Watchlist / Flow / DOM',
+      category: 'panels',
+      icon: <PanelRight size={15} />,
+      isOpen: !rightCollapsed && !aiOpen,
+      onLaunch: () => {
+        if (aiOpen) {
+          setAiOpen(false);
+          setAiMinimized(true);
+        }
+        setRightCollapsed(false);
+      },
+      onExit: () => setRightCollapsed(true),
+    },
+    {
+      id: 'chart-settings',
+      label: 'Chart Settings',
+      shortDesc: 'Scales & canvas',
+      category: 'panels',
+      icon: <SlidersHorizontal size={15} />,
+      isOpen: chartConfigOpen,
+      onLaunch: () => {
+        setChartConfigTab(null);
+        setChartConfigIndicatorUid(null);
+        setChartConfigSettingId(null);
+        setChartConfigOpen(true);
+      },
+      onExit: () => setChartConfigOpen(false),
+    },
+    {
+      id: 'symbol-search',
+      label: 'Symbol Search',
+      shortDesc: activeChart.symbol,
+      category: 'workspace',
+      icon: <Search size={15} />,
+      isOpen: symbolModalOpen,
+      onLaunch: () => setSymbolModalOpen(true),
+      onExit: () => setSymbolModalOpen(false),
+    },
+    {
+      id: 'insert-layout',
+      label: 'Insert / Layout',
+      shortDesc: `${layout} chart${layout === 1 ? '' : 's'}`,
+      category: 'workspace',
+      icon: <LayoutGrid size={15} />,
+      isOpen: insertOpen,
+      onLaunch: () => setInsertOpen(true),
+      onExit: () => setInsertOpen(false),
+    },
+    {
+      id: 'compare',
+      label: 'Compare Symbol',
+      shortDesc: activeChart.compareSym || 'Overlay',
+      category: 'workspace',
+      icon: <GitCompare size={15} />,
+      isOpen: compareOpen,
+      onLaunch: () => setCompareOpen(true),
+      onExit: () => setCompareOpen(false),
+    },
+    {
+      id: 'workspaces',
+      label: 'Workspaces',
+      shortDesc: `${savedWorkspaces.length} saved`,
+      category: 'workspace',
+      icon: <FolderKanban size={15} />,
+      isOpen: wsManagerOpen,
+      onLaunch: () => setWsManagerOpen(true),
+      onExit: () => setWsManagerOpen(false),
+    },
+    {
+      id: 'save-ws',
+      label: 'Save Workspace',
+      shortDesc: 'Persist state',
+      category: 'workspace',
+      icon: <Save size={15} />,
+      isOpen: false,
+      onLaunch: handleSaveWorkspace,
+    },
+    {
+      id: 'import-csv',
+      label: 'Import CSV',
+      shortDesc: 'OHLCV / archive',
+      category: 'workspace',
+      icon: <Upload size={15} />,
+      isOpen: false,
+      onLaunch: () => mobileCsvInputRef.current?.click(),
+    },
+    {
+      id: 'theme',
+      label: uiTheme === 'legacy' ? 'Switch to Modern' : 'Switch to Legacy',
+      shortDesc: `Current: ${uiTheme}`,
+      category: 'workspace',
+      icon: <Palette size={15} />,
+      isOpen: false,
+      onLaunch: handleToggleTheme,
+    },
+    {
+      id: 'settings',
+      label: 'Global Settings',
+      shortDesc: 'App preferences',
+      category: 'workspace',
+      icon: <Settings size={15} />,
+      isOpen: settingsOpen,
+      onLaunch: () => {
+        setSettingsInitialTab('general');
+        setSettingsOpen(true);
+      },
+      onExit: () => setSettingsOpen(false),
+    },
+    {
+      id: 'shortcuts',
+      label: 'Shortcuts',
+      shortDesc: 'Hotkeys',
+      category: 'workspace',
+      icon: <HelpCircle size={15} />,
+      isOpen: shortcutsOpen,
+      onLaunch: () => setShortcutsOpen(true),
+      onExit: () => setShortcutsOpen(false),
+    },
+  ];
+
+  const activeMobileModuleCount = mobileModules.filter((m) => m.isOpen && m.id !== 'calendar').length;
+
+  const exitAllModules = () => {
+    setIndOpen(false);
+    setScriptStudioOpen(false);
+    setQuantLabOpen(false);
+    setScannerOpen(false);
+    setIsFundamentalModalOpen(false);
+    setJournalOpen(false);
+    setIntelligenceOpen(false);
+    setChartConfigOpen(false);
+    setAlertOpen(false);
+    setEditingAlert(null);
+    setBuilderPresetPrice(null);
+    setNotifCentreOpen(false);
+    setWsManagerOpen(false);
+    setSettingsOpen(false);
+    setReplaySessionsOpen(false);
+    setSymbolModalOpen(false);
+    setCompareOpen(false);
+    setShortcutsOpen(false);
+    setInsertOpen(false);
+    setSelectedCalendarEvent(null);
+    setAiOpen(false);
+    setAiMinimized(false);
+    setRightCollapsed(true);
+    setBottomCollapsed(true);
+    setReplay((prev) => ({ ...prev, active: false, playing: false }));
+    showToast('Exited all open modules');
+  };
+
+  const exitTopActiveModule = () => {
+    if (shortcutsOpen) return setShortcutsOpen(false);
+    if (settingsOpen) return setSettingsOpen(false);
+    if (wsManagerOpen) return setWsManagerOpen(false);
+    if (selectedCalendarEvent) return setSelectedCalendarEvent(null);
+    if (notifCentreOpen) return setNotifCentreOpen(false);
+    if (alertOpen) {
+      setAlertOpen(false);
+      setEditingAlert(null);
+      setBuilderPresetPrice(null);
+      return;
+    }
+    if (symbolModalOpen) return setSymbolModalOpen(false);
+    if (compareOpen) return setCompareOpen(false);
+    if (replaySessionsOpen) return setReplaySessionsOpen(false);
+    if (intelligenceOpen) return setIntelligenceOpen(false);
+    if (journalOpen) return setJournalOpen(false);
+    if (isFundamentalModalOpen) return setIsFundamentalModalOpen(false);
+    if (scannerOpen) return setScannerOpen(false);
+    if (quantLabOpen) return setQuantLabOpen(false);
+    if (scriptStudioOpen) return setScriptStudioOpen(false);
+    if (indOpen) return setIndOpen(false);
+    if (chartConfigOpen) return setChartConfigOpen(false);
+    if (aiOpen) {
+      setAiOpen(false);
+      setAiMinimized(false);
+      return;
+    }
+    if (!rightCollapsed) return setRightCollapsed(true);
+    if (!bottomCollapsed) return setBottomCollapsed(true);
+    if (insertOpen) return setInsertOpen(false);
+    if (replay.active) return setReplay((prev) => ({ ...prev, active: false, playing: false }));
+  };
+
+  const toggleMobileChartOnTop = () => {
+    setMobileChartOnTop((prev) => {
+      const next = !prev;
+      showToast(next ? 'Chart on top enabled on mobile' : 'Chart on top disabled on mobile');
+      return next;
+    });
+  };
+
   return (
-    <div className={`mevo-app ${indOpen && aiOpen ? 'ind-with-ai' : ''}`}>
+    <div
+      className={`mevo-app ${indOpen && aiOpen ? 'ind-with-ai' : ''} ${
+        mobileChartOnTop ? 'mobile-chart-on-top' : ''
+      } ${hasOverlayModuleOpen ? 'has-active-module' : ''} chart-h-${mobileChartHeightPct}`}
+    >
       <TopBar
         activeSymbol={activeChart.symbol}
         activeMarket={activeMarket}
@@ -2811,6 +3416,7 @@ export default function App() {
         onOpenShortcuts={() => setShortcutsOpen(true)}
         onToggleBottom={() => setBottomCollapsed((v) => !v)}
         onToggleAi={() => {
+          setMobileModulesOpen(false);
           setAiOpen((v) => !v);
           setAiMinimized(false);
         }}
@@ -2822,6 +3428,24 @@ export default function App() {
           } else {
             setRightCollapsed((v) => !v);
           }
+        }}
+        mobileModulesOpen={mobileModulesOpen}
+        activeModuleCount={activeMobileModuleCount}
+        mobileChartOnTop={mobileChartOnTop}
+        onToggleMobileModules={() => setMobileModulesOpen((v) => !v)}
+        onToggleMobileChartOnTop={toggleMobileChartOnTop}
+        onExitActiveModule={exitTopActiveModule}
+      />
+
+      <input
+        ref={mobileCsvInputRef}
+        type="file"
+        accept=".csv,.json"
+        style={{ display: 'none' }}
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          if (f) handleImportFile(f);
+          e.target.value = '';
         }}
       />
 
@@ -2919,12 +3543,22 @@ export default function App() {
           }
           onUndoDraw={handleUndoDraw}
           onRedoDraw={handleRedoDraw}
+          drawingCount={activeChart.drawings.length}
           onClearDraw={() => {
-            const target = charts[safeFocusedIdx];
-            if (target) {
-              historyRef.current.pushBeforeChange(target.id, target.drawings, target.drawingGroups || [], 'Clear');
-              bumpHistory();
+            if (activeChart.drawings.length === 0) {
+              showToast('No drawings on active chart');
+              return;
             }
+            setClearDrawingsConfirmOpen(true);
+          }}
+          onClearDrawDirect={() => {
+            const target = charts[safeFocusedIdx];
+            if (!target || target.drawings.length === 0) {
+              showToast('No drawings on active chart');
+              return;
+            }
+            historyRef.current.pushBeforeChange(target.id, target.drawings, target.drawingGroups || [], 'Clear');
+            bumpHistory();
             setCharts((prev) => {
               const targetSym = prev[safeFocusedIdx]?.symbol;
               return prev.map((c, i) =>
@@ -2963,11 +3597,12 @@ export default function App() {
         />
 
         <div className="mevo-center-col">
-          <ChartGrid
-            layout={layout}
-            charts={charts}
-            focusedIdx={safeFocusedIdx}
-            maximizedChartId={maximizedChartId}
+          <div className="mevo-chart-stage">
+            <ChartGrid
+              layout={layout}
+              charts={charts}
+              focusedIdx={safeFocusedIdx}
+              maximizedChartId={maximizedChartId}
             adapter={adapter}
             getDisplayBars={getDisplayBars}
             tool={tool}
@@ -3081,6 +3716,35 @@ export default function App() {
               }
             }}
           />
+            <div className="mobile-pinned-chart-bar">
+              <span className="mpcb-left mono">
+                <span className="mpcb-dot" />
+                {activeChart.symbol} · {activeChart.tf}
+              </span>
+              <div className="mpcb-right">
+                {([30, 38, 48] as const).map((pct) => (
+                  <button
+                    type="button"
+                    key={pct}
+                    className={`mpcb-btn mono ${mobileChartHeightPct === pct ? 'active' : ''}`}
+                    onClick={() => setMobileChartHeightPct(pct)}
+                  >
+                    {pct}%
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  className="mpcb-btn mpcb-unpin"
+                  onClick={toggleMobileChartOnTop}
+                  title="Disable chart on top"
+                  aria-label="Disable chart on top"
+                >
+                  <PinOff size={11} />
+                  <span>Unpin</span>
+                </button>
+              </div>
+            </div>
+          </div>
 
           {replay.active && (
             <LazyModuleBoundary label="Replay Controls" fallbackMode="none">
@@ -3216,6 +3880,7 @@ export default function App() {
               setSettingsOpen(true);
             }}
             onToast={showToast}
+            onClose={() => setBottomCollapsed(true)}
           />
         </div>
 
@@ -3341,6 +4006,7 @@ export default function App() {
           onLogPaperTradeToJournal={(side, qty, note) =>
             handleQuickLogReplayTrade(side === 'SHORT' ? 'short' : 'long', note, qty)
           }
+          onClose={() => setRightCollapsed(true)}
         />
 
         <OpenedOnceGate open={aiOpen || aiMinimized}>
@@ -4202,6 +4868,71 @@ export default function App() {
           />
         </LazyModuleBoundary>
       )}
+
+      {clearDrawingsConfirmOpen && (
+        <div className="modal-bg" role="dialog" aria-modal="true" aria-label="Confirm Remove All Drawings">
+          <div className="modal" style={{ maxWidth: 380 }}>
+            <div className="modal-hdr">
+              <h3>Remove All Drawings</h3>
+              <button
+                type="button"
+                onClick={() => setClearDrawingsConfirmOpen(false)}
+                aria-label="Cancel remove all drawings"
+              >
+                ✕
+              </button>
+            </div>
+            <div className="modal-body space-y-3">
+              <p className="text-[11.5px] text-slate-300 leading-relaxed">
+                Remove all {activeChart.drawings.length} drawing{activeChart.drawings.length === 1 ? '' : 's'}{' '}
+                {sync.drawings ? `across synced ${activeChart.symbol} charts` : `on ${activeChart.symbol}`}? You can still undo with Ctrl+Z.
+              </p>
+              <div className="flex items-center justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setClearDrawingsConfirmOpen(false)}
+                  className="px-3 py-1.5 rounded border border-white/15 text-slate-200 hover:bg-white/10"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const target = charts[safeFocusedIdx];
+                    if (target && target.drawings.length > 0) {
+                      historyRef.current.pushBeforeChange(target.id, target.drawings, target.drawingGroups || [], 'Clear');
+                      bumpHistory();
+                    }
+                    setCharts((prev) => {
+                      const targetSym = prev[safeFocusedIdx]?.symbol;
+                      return prev.map((c, i) =>
+                        sync.drawings ? (c.symbol === targetSym ? { ...c, drawings: [] } : c) : i === safeFocusedIdx ? { ...c, drawings: [] } : c
+                      );
+                    });
+                    setSelectedDrawingIdsByChart((prev) => ({ ...prev, [activeChart.id]: [] }));
+                    setClearDrawingsConfirmOpen(false);
+                    showToast(sync.drawings ? 'Cleared drawings on synced charts' : 'Cleared drawings on active chart');
+                  }}
+                  className="px-3 py-1.5 rounded bg-rose-600 text-white hover:bg-rose-500 font-semibold"
+                >
+                  Remove All
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      <MobileModulesSheet
+        open={mobileModulesOpen}
+        modules={mobileModules}
+        chartOnTop={mobileChartOnTop}
+        chartHeightPct={mobileChartHeightPct}
+        onToggleChartOnTop={toggleMobileChartOnTop}
+        onChangeChartHeightPct={setMobileChartHeightPct}
+        onExitAll={exitAllModules}
+        onClose={() => setMobileModulesOpen(false)}
+      />
 
       {toastMsg && <div className="mevo-toast">{toastMsg}</div>}
     </div>

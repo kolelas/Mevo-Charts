@@ -261,13 +261,13 @@ const OperandEditor: React.FC<OperandEditorProps> = ({ operand, params, scripts,
             type="number"
             min={0}
             max={50}
-            className="w-12 rounded border border-[#1E293B] bg-[#070B14] px-1 py-1 text-[10px] font-mono text-slate-400"
+            className="w-12 rounded border border-[#1E293B] bg-[#070B14] px-1.5 py-1 text-[11px] font-mono tabular-nums text-slate-300"
             title="Bar lag offset (0 = closed bar, 1 = prior bar)"
             value={operand.offset ?? 0}
             onChange={(e) => onChange({ ...operand, offset: Math.max(0, Math.floor(Number(e.target.value) || 0)) })}
           />
           <select
-            className="rounded border border-[#1E293B] bg-[#070B14] px-1 py-1 text-[10px] font-mono text-slate-400"
+            className="rounded border border-[#1E293B] bg-[#070B14] px-1.5 py-1 text-[11px] font-mono text-slate-300"
             title="Higher timeframe (causal closed-bar aligned)"
             value={operand.timeframe || ''}
             onChange={(e) => onChange({ ...operand, timeframe: (e.target.value || undefined) as Timeframe | undefined })}
@@ -283,7 +283,7 @@ const OperandEditor: React.FC<OperandEditorProps> = ({ operand, params, scripts,
             type="text"
             placeholder="Sym"
             title="Optional secondary instrument symbol (causal as-of aligned)"
-            className="w-16 rounded border border-[#1E293B] bg-[#070B14] px-1 py-1 text-[10px] font-mono text-slate-400 uppercase"
+            className="w-16 rounded border border-[#1E293B] bg-[#070B14] px-1.5 py-1 text-[11px] font-mono text-slate-300 uppercase"
             value={operand.symbol || ''}
             onChange={(e) => onChange({ ...operand, symbol: e.target.value.trim().toUpperCase() || undefined })}
           />
@@ -330,7 +330,7 @@ const ConditionGroupEditor: React.FC<ConditionGroupEditorProps> = ({
           <button
             type="button"
             onClick={() => onChange({ ...group, logic: group.logic === 'AND' ? 'OR' : 'AND' })}
-            className={`rounded px-2 py-0.5 text-[10px] font-mono font-semibold border ${
+            className={`rounded px-2 py-0.5 text-[11px] font-mono font-semibold border ${
               group.logic === 'AND'
                 ? 'border-[#2563EB]/60 bg-[#2563EB]/20 text-blue-300'
                 : 'border-amber-500/50 bg-amber-500/15 text-amber-300'
@@ -338,7 +338,7 @@ const ConditionGroupEditor: React.FC<ConditionGroupEditorProps> = ({
           >
             {group.logic}
           </button>
-          <label className="flex items-center gap-1 text-[10px] font-mono text-slate-400 cursor-pointer">
+          <label className="flex items-center gap-1 text-[11px] font-mono text-slate-300 cursor-pointer">
             <input
               type="checkbox"
               checked={Boolean(group.negate)}
@@ -346,13 +346,13 @@ const ConditionGroupEditor: React.FC<ConditionGroupEditorProps> = ({
             />
             NOT
           </label>
-          <span className="text-[10px] text-slate-500">({group.items.length} item{group.items.length === 1 ? '' : 's'})</span>
+          <span className="text-[11px] text-slate-400">({group.items.length} item{group.items.length === 1 ? '' : 's'})</span>
         </div>
         <div className="flex items-center gap-1">
           <button
             type="button"
             onClick={() => onChange({ ...group, items: [...group.items, createDefaultRule()] })}
-            className="flex items-center gap-1 rounded border border-[#1E293B] bg-[#0F172A] px-2 py-0.5 text-[10px] text-slate-200 hover:border-[#2EC4B6]"
+            className="flex items-center gap-1 rounded border border-[#1E293B] bg-[#0F172A] px-2 py-0.5 text-[11px] text-slate-200 hover:border-[#2EC4B6]"
           >
             <Plus className="h-3 w-3" /> Rule
           </button>
@@ -365,7 +365,7 @@ const ConditionGroupEditor: React.FC<ConditionGroupEditorProps> = ({
                   items: [...group.items, createEmptyConditionGroup(group.logic === 'AND' ? 'OR' : 'AND')],
                 })
               }
-              className="flex items-center gap-1 rounded border border-[#1E293B] bg-[#0F172A] px-2 py-0.5 text-[10px] text-slate-300 hover:border-[#2EC4B6]"
+              className="flex items-center gap-1 rounded border border-[#1E293B] bg-[#0F172A] px-2 py-0.5 text-[11px] text-slate-300 hover:border-[#2EC4B6]"
             >
               <Plus className="h-3 w-3" /> Group
             </button>
@@ -478,8 +478,8 @@ export const StrategyBuilderPanel: React.FC<StrategyBuilderPanelProps> = ({
   const validation = useMemo(() => validateStrategyDefinition(strategy), [strategy]);
 
   const inputCls =
-    'w-full rounded border border-[#1E293B] bg-[#0B1120] px-2 py-1 text-xs font-mono text-slate-100 focus:border-[#2EC4B6] focus:outline-none';
-  const labelCls = 'block text-[10px] font-mono uppercase tracking-wider text-slate-400 mb-1';
+    'w-full rounded border border-[#1E293B] bg-[#0B1120] px-2.5 py-1.5 text-xs font-mono tabular-nums text-slate-100 focus:border-[#2EC4B6] focus:outline-none';
+  const labelCls = 'block text-[11px] font-mono uppercase tracking-wider text-slate-400 mb-1';
 
   const updatePartial = (idx: number, patch: Partial<PartialExitLevel>) => {
     const next = strategy.exits.partialExits.slice();
@@ -652,7 +652,7 @@ export const StrategyBuilderPanel: React.FC<StrategyBuilderPanelProps> = ({
             <div>
               <div className="mb-1 flex items-center justify-between">
                 <span className="text-[11px] font-mono font-semibold text-emerald-400">ENTRY LONG</span>
-                <span className="text-[10px] font-mono text-slate-500 truncate max-w-[65%]">
+                <span className="text-[11px] font-mono text-slate-400 truncate max-w-[65%]">
                   {describeConditionGroup(strategy.entryLong)}
                 </span>
               </div>
@@ -669,7 +669,7 @@ export const StrategyBuilderPanel: React.FC<StrategyBuilderPanelProps> = ({
             <div>
               <div className="mb-1 flex items-center justify-between">
                 <span className="text-[11px] font-mono font-semibold text-rose-400">ENTRY SHORT</span>
-                <span className="text-[10px] font-mono text-slate-500 truncate max-w-[65%]">
+                <span className="text-[11px] font-mono text-slate-400 truncate max-w-[65%]">
                   {describeConditionGroup(strategy.entryShort)}
                 </span>
               </div>
@@ -707,7 +707,7 @@ export const StrategyBuilderPanel: React.FC<StrategyBuilderPanelProps> = ({
             </div>
           </div>
 
-          <div className="text-[10px] text-slate-500 font-mono">
+          <div className="text-[11px] text-slate-400 font-mono">
             Tip: Set bar lag offset ≥ 1 to reference prior closed bars. Higher timeframes (@4h) expose only previously completed HTF bars to prevent repainting/look-ahead. Secondary symbols (e.g. ETHUSDT) align causally as-of bar timestamp.
           </div>
         </div>
@@ -966,7 +966,7 @@ export const StrategyBuilderPanel: React.FC<StrategyBuilderPanelProps> = ({
                   onChange({ ...strategy, exits: { ...strategy.exits, breakEvenTriggerR: Number(e.target.value) } })
                 }
               />
-              <span className="text-[10px] text-slate-500">R /</span>
+              <span className="text-[11px] text-slate-400">R /</span>
               <input
                 type="number"
                 step="1"
@@ -977,7 +977,7 @@ export const StrategyBuilderPanel: React.FC<StrategyBuilderPanelProps> = ({
                   onChange({ ...strategy, exits: { ...strategy.exits, breakEvenOffsetBps: Number(e.target.value) } })
                 }
               />
-              <span className="text-[10px] text-slate-500">bps</span>
+              <span className="text-[11px] text-slate-400">bps</span>
             </div>
           </div>
 
@@ -998,7 +998,7 @@ export const StrategyBuilderPanel: React.FC<StrategyBuilderPanelProps> = ({
                     },
                   })
                 }
-                className="flex items-center gap-1 rounded border border-[#1E293B] bg-[#0F172A] px-2 py-0.5 text-[10px] text-slate-200 hover:border-[#2EC4B6]"
+                className="flex items-center gap-1 rounded border border-[#1E293B] bg-[#0F172A] px-2 py-0.5 text-[11px] text-slate-200 hover:border-[#2EC4B6]"
               >
                 <Plus className="h-3 w-3" /> Add Level
               </button>
@@ -1226,10 +1226,10 @@ export const StrategyBuilderPanel: React.FC<StrategyBuilderPanelProps> = ({
                         : [...strategy.sessionFilter.allowedSessions, ses];
                       onChange({ ...strategy, sessionFilter: { ...strategy.sessionFilter, allowedSessions: next } });
                     }}
-                    className={`rounded px-2 py-0.5 text-[10px] font-mono uppercase border ${
+                    className={`rounded px-2 py-0.5 text-[11px] font-mono uppercase border ${
                       active
                         ? 'border-[#2EC4B6] bg-[#2EC4B6]/20 text-[#2EC4B6]'
-                        : 'border-[#1E293B] text-slate-500'
+                        : 'border-[#1E293B] text-slate-400'
                     }`}
                   >
                     {ses.replace('_', ' ')}
@@ -1250,10 +1250,10 @@ export const StrategyBuilderPanel: React.FC<StrategyBuilderPanelProps> = ({
                         : [...strategy.sessionFilter.allowedDaysUtc, d];
                       onChange({ ...strategy, sessionFilter: { ...strategy.sessionFilter, allowedDaysUtc: next } });
                     }}
-                    className={`rounded px-2 py-0.5 text-[10px] font-mono border ${
+                    className={`rounded px-2 py-0.5 text-[11px] font-mono border ${
                       active
                         ? 'border-[#2563EB] bg-[#2563EB]/20 text-blue-300'
-                        : 'border-[#1E293B] text-slate-500'
+                        : 'border-[#1E293B] text-slate-400'
                     }`}
                   >
                     {label}
@@ -1321,10 +1321,10 @@ export const StrategyBuilderPanel: React.FC<StrategyBuilderPanelProps> = ({
                         : [...strategy.regimeFilter.allowedRegimes, rg];
                       onChange({ ...strategy, regimeFilter: { ...strategy.regimeFilter, allowedRegimes: next } });
                     }}
-                    className={`rounded px-2 py-0.5 text-[10px] font-mono uppercase border ${
+                    className={`rounded px-2 py-0.5 text-[11px] font-mono uppercase border ${
                       active
                         ? 'border-amber-400 bg-amber-500/20 text-amber-200'
-                        : 'border-[#1E293B] text-slate-500'
+                        : 'border-[#1E293B] text-slate-400'
                     }`}
                   >
                     {rg.replace('_', ' ')}
@@ -1332,7 +1332,7 @@ export const StrategyBuilderPanel: React.FC<StrategyBuilderPanelProps> = ({
                 );
               })}
             </div>
-            <p className="text-[11px] text-slate-500">
+            <p className="text-[11.5px] text-slate-400">
               Regimes are classified causally on each closed bar from Kaufman efficiency ratio and trailing ATR ratio relative to prior bars.
             </p>
           </div>
@@ -1357,7 +1357,7 @@ export const StrategyBuilderPanel: React.FC<StrategyBuilderPanelProps> = ({
                   ],
                 });
               }}
-              className="flex items-center gap-1 rounded border border-[#1E293B] bg-[#0F172A] px-2 py-0.5 text-[10px] text-slate-200 hover:border-[#2EC4B6]"
+              className="flex items-center gap-1 rounded border border-[#1E293B] bg-[#0F172A] px-2 py-0.5 text-[11px] text-slate-200 hover:border-[#2EC4B6]"
             >
               <Plus className="h-3 w-3" /> Add Parameter
             </button>

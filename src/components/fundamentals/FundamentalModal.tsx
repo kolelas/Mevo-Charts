@@ -117,7 +117,7 @@ export const FundamentalModal: React.FC<FundamentalModalProps> = ({
             : 'Sample';
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in duration-150">
+    <div className="mevo-module-overlay fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in duration-150">
       {/* biome-ignore lint/a11y/noStaticElementInteractions: isolates dialog content clicks from backdrop dismissal */}
       <div
         role="presentation"
@@ -132,15 +132,15 @@ export const FundamentalModal: React.FC<FundamentalModalProps> = ({
             </div>
             <div>
               <div className="flex items-center gap-2 flex-wrap">
-                <h2 className="text-base font-bold text-white tracking-tight">
-                  Fundamental Intelligence & Macro Terminal
+                <h2 className="text-[18px] font-semibold text-white tracking-tight">
+                  Fundamental Intelligence &amp; Macro Terminal
                 </h2>
-                <span className="px-2 py-0.5 text-[10px] font-mono uppercase rounded bg-white/5 border border-white/10 text-white/60">
+                <span className="px-2 py-0.5 text-[11px] font-mono uppercase rounded bg-white/5 border border-white/10 text-white/70">
                   {record ? record.assetClass.toUpperCase() : 'MULTI-ASSET'}
                 </span>
                 {record && (
                   <span
-                    className={`px-2 py-0.5 text-[10px] font-mono rounded border ${
+                    className={`px-2 py-0.5 text-[11px] font-mono rounded border ${
                       record.provenance === 'synthetic'
                         ? 'bg-amber-500/10 border-amber-500/20 text-amber-300'
                         : 'bg-white/5 border-white/10 text-white/75'
@@ -151,7 +151,7 @@ export const FundamentalModal: React.FC<FundamentalModalProps> = ({
                 )}
                 {record?.crypto && fundingDisplay && (
                   <span
-                    className={`px-2 py-0.5 text-[10px] font-mono rounded border ${
+                    className={`px-2 py-0.5 text-[11px] font-mono rounded border ${
                       fundingDisplay.state === 'live_verified'
                         ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-300'
                         : fundingDisplay.state === 'cached_fresh'
@@ -167,7 +167,7 @@ export const FundamentalModal: React.FC<FundamentalModalProps> = ({
                   </span>
                 )}
               </div>
-              <p className="text-xs text-white/50">
+              <p className="text-[12.5px] text-white/55 mt-0.5">
                 Institutional balance sheet, supply dynamics, monetary rates, and valuation metrics
               </p>
             </div>
@@ -182,7 +182,7 @@ export const FundamentalModal: React.FC<FundamentalModalProps> = ({
 
         {/* Quick Symbol Selector Bar */}
         <div className="flex items-center gap-1.5 px-4 py-2 border-b border-white/5 bg-[#10111B] overflow-x-auto custom-scrollbar">
-          <span className="text-[11px] font-semibold text-white/40 mr-1 shrink-0">Instrument:</span>
+          <span className="text-[11.5px] font-semibold text-white/45 mr-1 shrink-0">Instrument:</span>
           {QUICK_SYMBOLS.map(item => (
             <button type="button"
               key={item.sym}
@@ -190,7 +190,7 @@ export const FundamentalModal: React.FC<FundamentalModalProps> = ({
                 setCurrentSymbol(item.sym);
                 onSelectSymbol?.(item.sym);
               }}
-              className={`px-2.5 py-1 text-xs font-mono font-medium rounded shrink-0 transition-all ${
+              className={`px-2.5 py-1 text-[12px] font-mono font-medium rounded shrink-0 transition-all ${
                 currentSymbol.toUpperCase() === item.sym.toUpperCase()
                   ? 'bg-indigo-600/80 text-white shadow-sm'
                   : 'bg-white/5 hover:bg-white/10 text-white/70 hover:text-white border border-white/10'
@@ -202,12 +202,12 @@ export const FundamentalModal: React.FC<FundamentalModalProps> = ({
         </div>
 
         {/* Scrollable Content */}
-        <div className="p-5 overflow-y-auto space-y-5 text-sm custom-scrollbar flex-1">
+        <div className="p-5 overflow-y-auto space-y-5 text-[13.5px] custom-scrollbar flex-1">
           {fxPair && (
-            <div className="p-3 rounded-lg bg-white/[0.03] border border-white/10 text-xs text-white/75 flex items-center justify-between gap-3 flex-wrap">
+            <div className="p-3 rounded-lg bg-white/[0.03] border border-white/10 text-[12.5px] text-white/75 flex items-center justify-between gap-3 flex-wrap">
               <span>{fxPair.note}</span>
               {fxPair.rateDifferentialBps != null && (
-                <span className="font-mono text-amber-300">
+                <span className="font-mono tabular-nums text-amber-300">
                   Policy Spread ({fxPair.baseCurrency}-{fxPair.quoteCurrency}): {fxPair.rateDifferentialBps >= 0 ? '+' : ''}
                   {fxPair.rateDifferentialBps} bps
                 </span>
@@ -218,8 +218,8 @@ export const FundamentalModal: React.FC<FundamentalModalProps> = ({
           {!record ? (
             <div className="flex flex-col items-center justify-center py-12 text-white/40 space-y-2">
               <Database className="w-10 h-10 opacity-30" />
-              <div className="text-sm font-medium">No fundamental profile found for {currentSymbol}</div>
-              <div className="text-xs text-white/30">
+              <div className="text-[14px] font-medium">No fundamental profile found for {currentSymbol}</div>
+              <div className="text-[12px] text-white/40">
                 Select one of the benchmark instruments above (BTC, ETH, SOL, USD, EUR, ZAR, SPX500, USOIL, XAUUSD).
               </div>
             </div>
@@ -231,37 +231,37 @@ export const FundamentalModal: React.FC<FundamentalModalProps> = ({
                   {/* Top Stats Cards */}
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                     <div className="p-3 rounded-lg bg-white/[0.02] border border-white/5">
-                      <div className="text-[10px] text-white/40 uppercase font-semibold">Market Cap (Snapshot)</div>
-                      <div className="text-base font-bold font-mono text-white mt-0.5">
+                      <div className="text-[11px] text-white/45 uppercase font-semibold tracking-wider">Market Cap (Snapshot)</div>
+                      <div className="text-[18px] font-bold font-mono tabular-nums text-white mt-1">
                         ${(record.crypto.marketCapUsd / 1e9).toFixed(1)}B
                       </div>
-                      <div className="text-[10px] text-white/40">{record.observationDate || 'Snapshot'}</div>
+                      <div className="text-[11px] text-white/45 mt-0.5">{record.observationDate || 'Snapshot'}</div>
                     </div>
 
                     <div className="p-3 rounded-lg bg-white/[0.02] border border-white/5">
-                      <div className="text-[10px] text-white/40 uppercase font-semibold">Fully Diluted (FDV)</div>
-                      <div className="text-base font-bold font-mono text-cyan-400 mt-0.5">
+                      <div className="text-[11px] text-white/45 uppercase font-semibold tracking-wider">Fully Diluted (FDV)</div>
+                      <div className="text-[18px] font-bold font-mono tabular-nums text-cyan-400 mt-1">
                         ${(record.crypto.fullyDilutedValuationUsd / 1e9).toFixed(1)}B
                       </div>
-                      <div className="text-[10px] text-white/40">Total potential cap</div>
+                      <div className="text-[11px] text-white/45 mt-0.5">Total potential cap</div>
                     </div>
 
                     <div className="p-3 rounded-lg bg-white/[0.02] border border-white/5">
-                      <div className="text-[10px] text-white/40 uppercase font-semibold">FDV / MCap Multiple</div>
-                      <div className="text-base font-bold font-mono text-white mt-0.5">
+                      <div className="text-[11px] text-white/45 uppercase font-semibold tracking-wider">FDV / MCap Multiple</div>
+                      <div className="text-[18px] font-bold font-mono tabular-nums text-white mt-1">
                         {record.crypto.fdvToMarketCapRatio.toFixed(2)}x
                       </div>
-                      <div className="text-[10px] text-emerald-400">
+                      <div className="text-[11px] text-emerald-400 mt-0.5">
                         {evaluateSupplyOverhang(record.crypto).riskScore.toUpperCase()} RISK
                       </div>
                     </div>
 
                     <div className="p-3 rounded-lg bg-white/[0.02] border border-white/5">
-                      <div className="text-[10px] text-white/40 uppercase font-semibold">
+                      <div className="text-[11px] text-white/45 uppercase font-semibold tracking-wider">
                         {fundingDisplay?.cardTitle || 'Baseline Funding (Annualized)'}
                       </div>
                       <div
-                        className={`text-base font-bold font-mono mt-0.5 ${
+                        className={`text-[18px] font-bold font-mono tabular-nums mt-1 ${
                           fundingDisplay?.state === 'live_verified'
                             ? 'text-emerald-400'
                             : fundingDisplay?.state === 'cached_fresh'
@@ -277,7 +277,7 @@ export const FundamentalModal: React.FC<FundamentalModalProps> = ({
                           ? `${record.crypto.fundingRateAnnualizedPct.toFixed(2)}%`
                           : '—'}
                       </div>
-                      <div className="text-[10px] text-white/40">
+                      <div className="text-[11px] text-white/45 mt-0.5">
                         {fundingDisplay?.subText}
                       </div>
                     </div>
@@ -304,15 +304,15 @@ export const FundamentalModal: React.FC<FundamentalModalProps> = ({
                     </div>
                   )}
 
-                  <div className="text-[11px] text-white/50 flex flex-wrap items-center justify-between gap-2 px-1">
+                  <div className="text-[12px] text-white/55 flex flex-wrap items-center justify-between gap-2 px-1">
                     <span>
                       Static protocol &amp; supply metrics reflect snapshot date{' '}
-                      <strong className="text-white/75">{record.observationDate || '2024-12-20'}</strong>; only perpetual funding updates from the upstream feed.
+                      <strong className="text-white/80">{record.observationDate || '2024-12-20'}</strong>; only perpetual funding updates from the upstream feed.
                     </span>
                     <div className="flex items-center gap-2 flex-wrap">
                       {fundingDisplay?.syncNotice && (
                         <span
-                          className={`font-mono ${
+                          className={`font-mono tabular-nums ${
                             fundingDisplay.state === 'live_verified'
                               ? 'text-emerald-300/90'
                               : fundingDisplay.state === 'cached_fresh'
@@ -329,10 +329,10 @@ export const FundamentalModal: React.FC<FundamentalModalProps> = ({
                         type="button"
                         onClick={() => void handleRefreshFunding()}
                         disabled={isRefreshingFunding}
-                        className="px-2 py-0.5 rounded bg-white/5 hover:bg-white/10 border border-white/10 text-white/70 hover:text-white text-[10px] flex items-center gap-1 disabled:opacity-50"
+                        className="px-2.5 py-1 rounded bg-white/5 hover:bg-white/10 border border-white/10 text-white/75 hover:text-white text-[11px] flex items-center gap-1 disabled:opacity-50"
                         title="Refresh perpetual funding rates"
                       >
-                        <RefreshCw className={`w-2.5 h-2.5 ${isRefreshingFunding ? 'animate-spin' : ''}`} />
+                        <RefreshCw className={`w-3 h-3 ${isRefreshingFunding ? 'animate-spin' : ''}`} />
                         Refresh Funding
                       </button>
                     </div>
@@ -340,56 +340,56 @@ export const FundamentalModal: React.FC<FundamentalModalProps> = ({
 
                   {/* Supply & Protocol Mechanics */}
                   <div className="p-4 rounded-lg bg-white/[0.02] border border-white/5 space-y-3">
-                    <h3 className="text-xs font-semibold text-white/70 uppercase tracking-wider flex items-center gap-2">
+                    <h3 className="text-[12px] font-semibold text-white/75 uppercase tracking-wider flex items-center gap-2">
                       <Coins className="w-4 h-4 text-amber-400" />
-                      Supply Economics & Network Issuance
+                      Supply Economics &amp; Network Issuance
                     </h3>
-                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 text-xs">
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 text-[12.5px]">
                       <div>
-                        <div className="text-white/40">Circulating Supply:</div>
-                        <div className="font-mono text-white font-medium">
+                        <div className="text-white/45 text-[11.5px]">Circulating Supply:</div>
+                        <div className="font-mono tabular-nums text-white font-medium mt-0.5">
                           {record.crypto.circulatingSupply.toLocaleString()}
                         </div>
                       </div>
                       <div>
-                        <div className="text-white/40">Max Total Supply:</div>
-                        <div className="font-mono text-white font-medium">
+                        <div className="text-white/45 text-[11.5px]">Max Total Supply:</div>
+                        <div className="font-mono tabular-nums text-white font-medium mt-0.5">
                           {record.crypto.maxSupply ? record.crypto.maxSupply.toLocaleString() : 'Uncapped / Dynamic'}
                         </div>
                       </div>
                       <div>
-                        <div className="text-white/40">Consensus Engine:</div>
-                        <div className="text-white font-medium">{record.crypto.consensusMechanism}</div>
+                        <div className="text-white/45 text-[11.5px]">Consensus Engine:</div>
+                        <div className="text-white font-medium mt-0.5">{record.crypto.consensusMechanism}</div>
                       </div>
                       {record.crypto.issuanceInflationRatePct !== undefined && (
                         <div>
-                          <div className="text-white/40">Annual Issuance / Inflation:</div>
-                          <div className="font-mono text-white font-medium">
+                          <div className="text-white/45 text-[11.5px]">Annual Issuance / Inflation:</div>
+                          <div className="font-mono tabular-nums text-white font-medium mt-0.5">
                             {record.crypto.issuanceInflationRatePct.toFixed(2)}%
                           </div>
                         </div>
                       )}
                       {record.crypto.stakingYieldPct !== undefined && (
                         <div>
-                          <div className="text-white/40">Staking APR Yield:</div>
-                          <div className="font-mono text-emerald-400 font-medium">
+                          <div className="text-white/45 text-[11.5px]">Staking APR Yield:</div>
+                          <div className="font-mono tabular-nums text-emerald-400 font-medium mt-0.5">
                             {record.crypto.stakingYieldPct.toFixed(2)}%
                           </div>
                         </div>
                       )}
                       {record.crypto.nextMajorEvent && (
                         <div className="col-span-2">
-                          <div className="text-white/40">Upcoming Protocol Catalyst:</div>
-                          <div className="text-blue-400 font-medium">{record.crypto.nextMajorEvent}</div>
+                          <div className="text-white/45 text-[11.5px]">Upcoming Protocol Catalyst:</div>
+                          <div className="text-blue-400 font-medium mt-0.5">{record.crypto.nextMajorEvent}</div>
                         </div>
                       )}
                     </div>
                   </div>
 
                   {/* Supply Overhang Assessment */}
-                  <div className="p-3.5 rounded-lg bg-blue-950/20 border border-blue-500/20 text-xs">
-                    <div className="font-semibold text-white mb-1">Institutional Float & Dilution Assessment:</div>
-                    <p className="text-white/70">{evaluateSupplyOverhang(record.crypto).explanation}</p>
+                  <div className="p-3.5 rounded-lg bg-blue-950/20 border border-blue-500/20 text-[12.5px] leading-relaxed">
+                    <div className="font-semibold text-white mb-1">Institutional Float &amp; Dilution Assessment:</div>
+                    <p className="text-white/75">{evaluateSupplyOverhang(record.crypto).explanation}</p>
                   </div>
                 </div>
               )}
@@ -410,37 +410,37 @@ export const FundamentalModal: React.FC<FundamentalModalProps> = ({
                   {/* Top Macro Metric Cards */}
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                     <div className="p-3 rounded-lg bg-white/[0.02] border border-white/5">
-                      <div className="text-[10px] text-white/40 uppercase font-semibold">Central Bank Policy Rate</div>
-                      <div className="text-base font-bold font-mono text-white mt-0.5">
+                      <div className="text-[11px] text-white/45 uppercase font-semibold tracking-wider">Central Bank Policy Rate</div>
+                      <div className="text-[18px] font-bold font-mono tabular-nums text-white mt-1">
                         {record.forexMacro.policyRatePct.toFixed(2)}%
                       </div>
-                      <div className="text-[10px] text-white/40">{record.forexMacro.centralBankName}</div>
+                      <div className="text-[11px] text-white/45 mt-0.5">{record.forexMacro.centralBankName}</div>
                     </div>
 
                     <div className="p-3 rounded-lg bg-white/[0.02] border border-white/5">
-                      <div className="text-[10px] text-white/40 uppercase font-semibold">Real Policy Rate</div>
-                      <div className="text-base font-bold font-mono text-emerald-400 mt-0.5">
+                      <div className="text-[11px] text-white/45 uppercase font-semibold tracking-wider">Real Policy Rate</div>
+                      <div className="text-[18px] font-bold font-mono tabular-nums text-emerald-400 mt-1">
                         {record.forexMacro.realInterestRatePct > 0 ? '+' : ''}
                         {record.forexMacro.realInterestRatePct.toFixed(2)}%
                       </div>
-                      <div className="text-[10px] text-white/40">Policy minus CPI YoY</div>
+                      <div className="text-[11px] text-white/45 mt-0.5">Policy minus CPI YoY</div>
                     </div>
 
                     <div className="p-3 rounded-lg bg-white/[0.02] border border-white/5">
-                      <div className="text-[10px] text-white/40 uppercase font-semibold">10Y Sovereign Yield</div>
-                      <div className="text-base font-bold font-mono text-cyan-400 mt-0.5">
+                      <div className="text-[11px] text-white/45 uppercase font-semibold tracking-wider">10Y Sovereign Yield</div>
+                      <div className="text-[18px] font-bold font-mono tabular-nums text-cyan-400 mt-1">
                         {record.forexMacro.sovereignYield10yPct.toFixed(2)}%
                       </div>
-                      <div className="text-[10px] text-white/40">Benchmark sovereign</div>
+                      <div className="text-[11px] text-white/45 mt-0.5">Benchmark sovereign</div>
                     </div>
 
                     <div className="p-3 rounded-lg bg-white/[0.02] border border-white/5">
-                      <div className="text-[10px] text-white/40 uppercase font-semibold">Yield Spread (10Y - 2Y)</div>
-                      <div className="text-base font-bold font-mono text-white mt-0.5">
+                      <div className="text-[11px] text-white/45 uppercase font-semibold tracking-wider">Yield Spread (10Y - 2Y)</div>
+                      <div className="text-[18px] font-bold font-mono tabular-nums text-white mt-1">
                         {record.forexMacro.yieldSpread10y2yBps > 0 ? '+' : ''}
                         {record.forexMacro.yieldSpread10y2yBps} bps
                       </div>
-                      <div className="text-[10px] text-white/40">
+                      <div className="text-[11px] text-white/45 mt-0.5">
                         {record.forexMacro.yieldSpread10y2yBps >= 0 ? 'Normal / Steepening' : 'Inverted Curve'}
                       </div>
                     </div>
@@ -448,41 +448,41 @@ export const FundamentalModal: React.FC<FundamentalModalProps> = ({
 
                   {/* Macro Fundamentals Table */}
                   <div className="p-4 rounded-lg bg-white/[0.02] border border-white/5 space-y-3">
-                    <h3 className="text-xs font-semibold text-white/70 uppercase tracking-wider flex items-center gap-2">
+                    <h3 className="text-[12px] font-semibold text-white/75 uppercase tracking-wider flex items-center gap-2">
                       <Globe className="w-4 h-4 text-blue-400" />
-                      Economic Activity & Sovereign Solvency Indicators
+                      Economic Activity &amp; Sovereign Solvency Indicators
                     </h3>
-                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 text-xs">
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 text-[12.5px]">
                       <div>
-                        <div className="text-white/40">Headline CPI YoY:</div>
-                        <div className="font-mono text-white font-medium">{record.forexMacro.cpiYoYPct.toFixed(2)}%</div>
+                        <div className="text-white/45 text-[11.5px]">Headline CPI YoY:</div>
+                        <div className="font-mono tabular-nums text-white font-medium mt-0.5">{record.forexMacro.cpiYoYPct.toFixed(2)}%</div>
                       </div>
                       <div>
-                        <div className="text-white/40">GDP Growth YoY:</div>
-                        <div className="font-mono text-white font-medium">{record.forexMacro.gdpGrowthYoYPct.toFixed(2)}%</div>
+                        <div className="text-white/45 text-[11.5px]">GDP Growth YoY:</div>
+                        <div className="font-mono tabular-nums text-white font-medium mt-0.5">{record.forexMacro.gdpGrowthYoYPct.toFixed(2)}%</div>
                       </div>
                       <div>
-                        <div className="text-white/40">Unemployment Rate:</div>
-                        <div className="font-mono text-white font-medium">{record.forexMacro.unemploymentRatePct.toFixed(2)}%</div>
+                        <div className="text-white/45 text-[11.5px]">Unemployment Rate:</div>
+                        <div className="font-mono tabular-nums text-white font-medium mt-0.5">{record.forexMacro.unemploymentRatePct.toFixed(2)}%</div>
                       </div>
                       {record.forexMacro.debtToGdpPct !== undefined && (
                         <div>
-                          <div className="text-white/40">Sovereign Debt-to-GDP:</div>
-                          <div className="font-mono text-white font-medium">{record.forexMacro.debtToGdpPct.toFixed(1)}%</div>
+                          <div className="text-white/45 text-[11.5px]">Sovereign Debt-to-GDP:</div>
+                          <div className="font-mono tabular-nums text-white font-medium mt-0.5">{record.forexMacro.debtToGdpPct.toFixed(1)}%</div>
                         </div>
                       )}
                       <div>
-                        <div className="text-white/40">Sovereign Credit Rating:</div>
-                        <div className="text-white font-medium">{record.forexMacro.creditRating}</div>
+                        <div className="text-white/45 text-[11.5px]">Sovereign Credit Rating:</div>
+                        <div className="text-white font-medium mt-0.5">{record.forexMacro.creditRating}</div>
                       </div>
                       {record.forexMacro.nextRateDecisionDate && (() => {
                         const isPast = isSnapshotDatePast(record.forexMacro.nextRateDecisionDate);
                         return (
                           <div>
-                            <div className="text-white/40">
+                            <div className="text-white/45 text-[11.5px]">
                               {isPast ? 'Scheduled MPC (Past Snapshot):' : 'Next Central Bank MPC:'}
                             </div>
-                            <div className={`font-medium ${isPast ? 'text-amber-300/85' : 'text-blue-400'}`}>
+                            <div className={`font-medium mt-0.5 ${isPast ? 'text-amber-300/85' : 'text-blue-400'}`}>
                               {record.forexMacro.nextRateDecisionDate}
                               {isPast ? ' (past)' : ''}
                             </div>
@@ -498,7 +498,7 @@ export const FundamentalModal: React.FC<FundamentalModalProps> = ({
               {record.equity && (
                 <div className="space-y-4">
                   {record.provenance === 'baseline_snapshot' && (
-                    <div className="p-2.5 rounded-lg bg-amber-500/10 border border-amber-500/30 text-xs flex items-start gap-2 text-amber-200/95">
+                    <div className="p-2.5 rounded-lg bg-amber-500/10 border border-amber-500/30 text-[12px] flex items-start gap-2 text-amber-200/95">
                       <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
                       <span>
                         <strong>Historical equity snapshot ({record.observationDate || 'unverified date'}):</strong>{' '}
@@ -508,37 +508,37 @@ export const FundamentalModal: React.FC<FundamentalModalProps> = ({
                   )}
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                     <div className="p-3 rounded-lg bg-white/[0.02] border border-white/5">
-                      <div className="text-[10px] text-white/40 uppercase font-semibold">P/E Ratio (TTM)</div>
-                      <div className="text-base font-bold font-mono text-white mt-0.5">
+                      <div className="text-[11px] text-white/45 uppercase font-semibold tracking-wider">P/E Ratio (TTM)</div>
+                      <div className="text-[18px] font-bold font-mono tabular-nums text-white mt-1">
                         {record.equity.peRatioTtm ? record.equity.peRatioTtm.toFixed(1) : '—'}
                       </div>
-                      <div className="text-[10px] text-white/40">Trailing 12-Month</div>
+                      <div className="text-[11px] text-white/45 mt-0.5">Trailing 12-Month</div>
                     </div>
                     <div className="p-3 rounded-lg bg-white/[0.02] border border-white/5">
-                      <div className="text-[10px] text-white/40 uppercase font-semibold">Forward P/E</div>
-                      <div className="text-base font-bold font-mono text-cyan-400 mt-0.5">
+                      <div className="text-[11px] text-white/45 uppercase font-semibold tracking-wider">Forward P/E</div>
+                      <div className="text-[18px] font-bold font-mono tabular-nums text-cyan-400 mt-1">
                         {record.equity.forwardPe ? record.equity.forwardPe.toFixed(1) : '—'}
                       </div>
-                      <div className="text-[10px] text-white/40">Consensus Next 12M</div>
+                      <div className="text-[11px] text-white/45 mt-0.5">Consensus Next 12M</div>
                     </div>
                     <div className="p-3 rounded-lg bg-white/[0.02] border border-white/5">
-                      <div className="text-[10px] text-white/40 uppercase font-semibold">PEG Ratio</div>
-                      <div className="text-base font-bold font-mono text-emerald-400 mt-0.5">
+                      <div className="text-[11px] text-white/45 uppercase font-semibold tracking-wider">PEG Ratio</div>
+                      <div className="text-[18px] font-bold font-mono tabular-nums text-emerald-400 mt-1">
                         {record.equity.pegRatio ? record.equity.pegRatio.toFixed(2) : '—'}
                       </div>
-                      <div className="text-[10px] text-white/40">Price / Earnings-to-Growth</div>
+                      <div className="text-[11px] text-white/45 mt-0.5">Price / Earnings-to-Growth</div>
                     </div>
                     <div className="p-3 rounded-lg bg-white/[0.02] border border-white/5">
-                      <div className="text-[10px] text-white/40 uppercase font-semibold">Dividend Yield</div>
-                      <div className="text-base font-bold font-mono text-white mt-0.5">
+                      <div className="text-[11px] text-white/45 uppercase font-semibold tracking-wider">Dividend Yield</div>
+                      <div className="text-[18px] font-bold font-mono tabular-nums text-white mt-1">
                         {record.equity.dividendYieldPct ? `${record.equity.dividendYieldPct.toFixed(2)}%` : '—'}
                       </div>
-                      <div className="text-[10px] text-white/40">Annual Distribution</div>
+                      <div className="text-[11px] text-white/45 mt-0.5">Annual Distribution</div>
                     </div>
                   </div>
-                  <div className="p-3.5 rounded-lg bg-blue-950/20 border border-blue-500/20 text-xs">
+                  <div className="p-3.5 rounded-lg bg-blue-950/20 border border-blue-500/20 text-[12.5px] leading-relaxed">
                     <div className="font-semibold text-white mb-1">Valuation Multiple Analysis:</div>
-                    <p className="text-white/70">{evaluateEquityValuation(record.equity).summary}</p>
+                    <p className="text-white/75">{evaluateEquityValuation(record.equity).summary}</p>
                   </div>
                 </div>
               )}
@@ -547,7 +547,7 @@ export const FundamentalModal: React.FC<FundamentalModalProps> = ({
               {record.commodity && (
                 <div className="space-y-4">
                   {record.provenance === 'baseline_snapshot' && (
-                    <div className="p-2.5 rounded-lg bg-amber-500/10 border border-amber-500/30 text-xs flex items-start gap-2 text-amber-200/95">
+                    <div className="p-2.5 rounded-lg bg-amber-500/10 border border-amber-500/30 text-[12px] flex items-start gap-2 text-amber-200/95">
                       <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
                       <span>
                         <strong>Historical commodity snapshot ({record.observationDate || 'unverified date'}):</strong>{' '}
@@ -557,32 +557,32 @@ export const FundamentalModal: React.FC<FundamentalModalProps> = ({
                   )}
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                     <div className="p-3 rounded-lg bg-white/[0.02] border border-white/5">
-                      <div className="text-[10px] text-white/40 uppercase font-semibold">Prompt Futures Price</div>
-                      <div className="text-base font-bold font-mono text-white mt-0.5">
+                      <div className="text-[11px] text-white/45 uppercase font-semibold tracking-wider">Prompt Futures Price</div>
+                      <div className="text-[18px] font-bold font-mono tabular-nums text-white mt-1">
                         ${record.commodity.promptFuturesPrice.toFixed(2)}
                       </div>
-                      <div className="text-[10px] text-white/40">{record.commodity.promptContractCode}</div>
+                      <div className="text-[11px] text-white/45 mt-0.5">{record.commodity.promptContractCode}</div>
                     </div>
                     <div className="p-3 rounded-lg bg-white/[0.02] border border-white/5">
-                      <div className="text-[10px] text-white/40 uppercase font-semibold">Basis (Spot - Futures)</div>
-                      <div className="text-base font-bold font-mono text-cyan-400 mt-0.5">
+                      <div className="text-[11px] text-white/45 uppercase font-semibold tracking-wider">Basis (Spot - Futures)</div>
+                      <div className="text-[18px] font-bold font-mono tabular-nums text-cyan-400 mt-1">
                         {record.commodity.basis > 0 ? '+' : ''}${record.commodity.basis.toFixed(2)}
                       </div>
-                      <div className="text-[10px] text-white/40">Physical Spread</div>
+                      <div className="text-[11px] text-white/45 mt-0.5">Physical Spread</div>
                     </div>
                     <div className="p-3 rounded-lg bg-white/[0.02] border border-white/5">
-                      <div className="text-[10px] text-white/40 uppercase font-semibold">Term Structure</div>
-                      <div className="text-base font-bold uppercase font-mono text-emerald-400 mt-0.5">
+                      <div className="text-[11px] text-white/45 uppercase font-semibold tracking-wider">Term Structure</div>
+                      <div className="text-[16px] font-bold uppercase font-mono text-emerald-400 mt-1">
                         {record.commodity.termStructure}
                       </div>
-                      <div className="text-[10px] text-white/40">Curve slope</div>
+                      <div className="text-[11px] text-white/45 mt-0.5">Curve slope</div>
                     </div>
                     <div className="p-3 rounded-lg bg-white/[0.02] border border-white/5">
-                      <div className="text-[10px] text-white/40 uppercase font-semibold">Storage / Reserves</div>
-                      <div className="text-xs font-bold font-mono text-white mt-0.5 truncate">
+                      <div className="text-[11px] text-white/45 uppercase font-semibold tracking-wider">Storage / Reserves</div>
+                      <div className="text-[13px] font-bold font-mono tabular-nums text-white mt-1 truncate">
                         {record.commodity.storageInventoryLevel || '—'}
                       </div>
-                      <div className="text-[10px] text-white/40">Inventory report</div>
+                      <div className="text-[11px] text-white/45 mt-0.5">Inventory report</div>
                     </div>
                   </div>
                 </div>
@@ -591,13 +591,13 @@ export const FundamentalModal: React.FC<FundamentalModalProps> = ({
               {/* Desk Thesis / Analyst Notes */}
               <div className="space-y-2 pt-2 border-t border-white/5">
                 <div className="flex items-center justify-between">
-                  <label htmlFor="fundamental-analyst-notes" className="text-xs font-semibold text-white/50 uppercase tracking-wider flex items-center gap-1.5">
+                  <label htmlFor="fundamental-analyst-notes" className="text-[12px] font-semibold text-white/60 uppercase tracking-wider flex items-center gap-1.5">
                     <FileText className="w-3.5 h-3.5" />
-                    Analyst Fundamental Thesis & Notes ({currentSymbol})
+                    Analyst Fundamental Thesis &amp; Notes ({currentSymbol})
                   </label>
                   {noteSaved && (
-                    <span className="text-[11px] text-emerald-400 flex items-center gap-1">
-                      <CheckCircle2 className="w-3 h-3" /> Saved to Local Storage
+                    <span className="text-[11.5px] text-emerald-400 flex items-center gap-1">
+                      <CheckCircle2 className="w-3.5 h-3.5" /> Saved to Local Storage
                     </span>
                   )}
                 </div>
@@ -607,12 +607,12 @@ export const FundamentalModal: React.FC<FundamentalModalProps> = ({
                   value={userNote}
                   onChange={e => setUserNote(e.target.value)}
                   placeholder="Record fundamental thesis, valuation target, or structural catalyst notes..."
-                  className="w-full bg-[#16181f] border border-white/10 rounded-lg p-2.5 text-xs text-white placeholder-white/30 focus:outline-none focus:border-blue-500 resize-none"
+                  className="w-full bg-[#16181f] border border-white/10 rounded-lg p-3 text-[12.5px] leading-relaxed text-white placeholder-white/30 focus:outline-none focus:border-blue-500 resize-none"
                 />
                 <div className="flex justify-end">
                   <button type="button"
                     onClick={handleSaveNote}
-                    className="px-3 py-1 bg-white/10 hover:bg-white/15 text-white/90 text-xs font-medium rounded transition-colors"
+                    className="px-3.5 py-1.5 bg-white/10 hover:bg-white/15 text-white/90 text-[12px] font-medium rounded transition-colors"
                   >
                     Save Notes
                   </button>

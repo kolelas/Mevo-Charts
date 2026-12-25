@@ -45,13 +45,14 @@ class ModuleErrorBoundary extends Component<BoundaryProps, BoundaryState> {
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'space-between',
-              gap: 10,
-              padding: '10px 12px',
+              gap: 12,
+              padding: '12px 16px',
               background: '#0A0D12',
               border: '1px solid #262E3D',
               borderRadius: 6,
-              color: '#D8DEE9',
-              fontSize: 12,
+              color: '#F0F3F8',
+              fontFamily: 'var(--font-sans)',
+              fontSize: 13,
             }}
           >
             <span>
@@ -61,13 +62,14 @@ class ModuleErrorBoundary extends Component<BoundaryProps, BoundaryState> {
               type="button"
               onClick={this.handleRetry}
               style={{
-                padding: '4px 10px',
+                padding: '6px 12px',
                 borderRadius: 4,
                 background: '#1E2532',
                 border: '1px solid #3A4559',
-                color: '#E5E9F0',
+                color: '#F0F3F8',
                 cursor: 'pointer',
-                fontSize: 11,
+                fontSize: 12,
+                fontWeight: 500,
               }}
             >
               Retry
@@ -92,18 +94,19 @@ class ModuleErrorBoundary extends Component<BoundaryProps, BoundaryState> {
           <div
             style={{
               width: 'min(420px, 92vw)',
-              padding: 18,
+              padding: 20,
               borderRadius: 8,
               background: '#0B0F17',
               border: '1px solid #283044',
-              color: '#E5E9F0',
+              color: '#F0F3F8',
+              fontFamily: 'var(--font-sans)',
               boxShadow: '0 18px 48px rgba(0,0,0,0.65)',
             }}
           >
-            <div style={{ fontSize: 14, fontWeight: 600, marginBottom: 6 }}>
+            <div style={{ fontSize: 16, fontWeight: 600, marginBottom: 8, lineHeight: 1.3 }}>
               {label} could not be loaded
             </div>
-            <div style={{ fontSize: 12, color: '#94A3B8', marginBottom: 14 }}>
+            <div style={{ fontSize: 13, color: '#A9B2C3', marginBottom: 16, lineHeight: 1.5 }}>
               {this.state.errorMessage}
             </div>
             <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
@@ -118,7 +121,7 @@ class ModuleErrorBoundary extends Component<BoundaryProps, BoundaryState> {
                     border: '1px solid #334155',
                     color: '#CBD5E1',
                     cursor: 'pointer',
-                    fontSize: 12,
+                    fontSize: 12.5,
                   }}
                 >
                   Close
@@ -128,13 +131,13 @@ class ModuleErrorBoundary extends Component<BoundaryProps, BoundaryState> {
                 type="button"
                 onClick={this.handleRetry}
                 style={{
-                  padding: '6px 14px',
+                  padding: '6px 16px',
                   borderRadius: 5,
                   background: '#6D28D9',
                   border: '1px solid #7C3AED',
                   color: '#FFFFFF',
                   cursor: 'pointer',
-                  fontSize: 12,
+                  fontSize: 12.5,
                   fontWeight: 600,
                 }}
               >
@@ -165,9 +168,10 @@ export const LazyModuleBoundary: React.FC<BoundaryProps> = ({
           justifyContent: 'center',
           height: '100%',
           minHeight: 72,
-          color: '#94A3B8',
-          fontSize: 11,
-          letterSpacing: '0.04em',
+          color: '#A9B2C3',
+          fontFamily: 'var(--font-sans)',
+          fontSize: 12.5,
+          letterSpacing: '0.02em',
         }}
       >
         Loading {label}…
@@ -179,12 +183,13 @@ export const LazyModuleBoundary: React.FC<BoundaryProps> = ({
           top: 48,
           right: 16,
           zIndex: 9998,
-          padding: '8px 14px',
+          padding: '8px 16px',
           borderRadius: 6,
           background: '#0C1018',
           border: '1px solid #2A3144',
-          color: '#CBD5E1',
-          fontSize: 12,
+          color: '#E2E8F0',
+          fontFamily: 'var(--font-sans)',
+          fontSize: 12.5,
           boxShadow: '0 8px 24px rgba(0,0,0,0.45)',
         }}
       >

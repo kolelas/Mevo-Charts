@@ -186,7 +186,7 @@ export const DrawingPropertiesPanel: React.FC<DrawingPropertiesPanelProps> = ({
 
   return (
     <div
-      className="fixed bottom-4 left-12 z-40 w-[290px] max-h-[70vh] flex flex-col rounded border shadow-2xl overflow-hidden text-[11px]"
+      className="mevo-drawing-props-panel fixed bottom-4 left-12 z-40 w-[304px] max-h-[70vh] flex flex-col rounded-md border shadow-2xl overflow-hidden text-[12px]"
       style={{
         backgroundColor: 'var(--bg-panel)',
         borderColor: 'var(--border-strong)',
@@ -195,18 +195,18 @@ export const DrawingPropertiesPanel: React.FC<DrawingPropertiesPanelProps> = ({
     >
       {/* Header */}
       <div
-        className="flex items-center justify-between px-2.5 py-2 border-b"
+        className="flex items-center justify-between px-3 py-2 border-b"
         style={{ borderColor: 'var(--border)', backgroundColor: 'var(--bg-elevated)' }}
       >
         <div className="min-w-0">
-          <div className="flex items-center gap-1.5 min-w-0">
-            <span className="font-semibold truncate text-[11px]">
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="font-semibold truncate text-[12.5px]">
               {multiCount > 1 ? `${multiCount} Drawings Selected` : drawing.name || meta?.name || drawing.tool}
             </span>
             <ScopeBadge scope="object" label="Object" />
           </div>
           {drawing.usesInterpolatedTime && (
-            <div className="text-[9px] font-mono text-[var(--warn)]">EXTRAPOLATED FUTURE TIME</div>
+            <div className="text-[12px] font-mono text-[var(--warn)]">EXTRAPOLATED FUTURE TIME</div>
           )}
         </div>
         <div className="flex items-center gap-0.5 shrink-0">
@@ -247,7 +247,7 @@ export const DrawingPropertiesPanel: React.FC<DrawingPropertiesPanelProps> = ({
       </div>
 
       {/* Tabs */}
-      <div className="flex border-b text-[10px] font-semibold" style={{ borderColor: 'var(--border)' }}>
+      <div className="flex border-b text-[11.5px] font-semibold" style={{ borderColor: 'var(--border)' }}>
         <button type="button"
           className={`flex-1 py-1.5 ${tab === 'style' ? 'text-[var(--brass-bright)] border-b-2 border-[var(--brass)]' : 'text-[var(--text-muted)]'}`}
           onClick={() => setTab('style')}
@@ -275,7 +275,7 @@ export const DrawingPropertiesPanel: React.FC<DrawingPropertiesPanelProps> = ({
         {tab === 'style' && (
           <>
             <label className="block">
-              <span className="text-[9.5px] text-[var(--text-muted)]">Name / Label</span>
+              <span className="text-[11px] text-[var(--text-muted)]">Name / Label</span>
               <input
                 type="text"
                 value={drawing.name || ''}
@@ -288,7 +288,7 @@ export const DrawingPropertiesPanel: React.FC<DrawingPropertiesPanelProps> = ({
 
             {(meta?.hasText || drawing.tool === 'rect' || drawing.tool === 'callout') && (
               <label className="block">
-                <span className="text-[9.5px] text-[var(--text-muted)]">Annotation Text</span>
+                <span className="text-[11px] text-[var(--text-muted)]">Annotation Text</span>
                 <input
                   type="text"
                   value={drawing.text || ''}
@@ -300,7 +300,7 @@ export const DrawingPropertiesPanel: React.FC<DrawingPropertiesPanelProps> = ({
             )}
 
             {drawing.tool === 'fib_spiral' && (
-              <label className="flex items-center gap-1.5 text-[10px] cursor-pointer">
+              <label className="flex items-center gap-1.5 text-[11px] cursor-pointer">
                 <input
                   type="checkbox"
                   checked={Boolean(drawing.spiralReverse)}
@@ -313,7 +313,7 @@ export const DrawingPropertiesPanel: React.FC<DrawingPropertiesPanelProps> = ({
             {(drawing.tool === 'fixed_range_vp' || drawing.tool === 'anchored_vp') && (
               <div className="grid grid-cols-2 gap-2 p-2 rounded border bg-black/20" style={{ borderColor: 'var(--border)' }}>
                 <label className="block">
-                  <span className="text-[9.5px] text-[var(--text-muted)]">Rows ({drawing.vpRows ?? 24})</span>
+                  <span className="text-[11px] text-[var(--text-muted)]">Rows ({drawing.vpRows ?? 24})</span>
                   <input
                     type="range"
                     min={8}
@@ -325,7 +325,7 @@ export const DrawingPropertiesPanel: React.FC<DrawingPropertiesPanelProps> = ({
                   />
                 </label>
                 <label className="block">
-                  <span className="text-[9.5px] text-[var(--text-muted)]">VA % ({Math.round((drawing.vpValueAreaPct ?? 0.7) * 100)}%)</span>
+                  <span className="text-[11px] text-[var(--text-muted)]">VA % ({Math.round((drawing.vpValueAreaPct ?? 0.7) * 100)}%)</span>
                   <input
                     type="range"
                     min={40}
@@ -341,11 +341,11 @@ export const DrawingPropertiesPanel: React.FC<DrawingPropertiesPanelProps> = ({
 
             {drawing.tool === 'ghost_feed' && (
               <div className="space-y-1.5 p-2 rounded border bg-black/20" style={{ borderColor: 'var(--border)' }}>
-                <div className="flex items-center justify-between text-[9.5px] text-[var(--text-muted)]">
+                <div className="flex items-center justify-between text-[11px] text-[var(--text-muted)]">
                   <span>Ghost Projection (Isolated)</span>
                   <button
                     type="button"
-                    className="px-1.5 py-0.5 rounded border text-[9px] text-[#A78BFA] hover:bg-white/10"
+                    className="px-1.5 py-0.5 rounded border text-[11px] text-[#A78BFA] hover:bg-white/10"
                     style={{ borderColor: 'var(--border-strong)' }}
                     onClick={() => {
                       const cnt = drawing.ghostConfig?.count ?? 16;
@@ -362,7 +362,7 @@ export const DrawingPropertiesPanel: React.FC<DrawingPropertiesPanelProps> = ({
                 </div>
                 <div className="grid grid-cols-2 gap-2">
                   <label className="block">
-                    <span className="text-[9px] text-[var(--text-muted)]">Bars ({drawing.ghostConfig?.count ?? 16})</span>
+                    <span className="text-[11px] text-[var(--text-muted)]">Bars ({drawing.ghostConfig?.count ?? 16})</span>
                     <input
                       type="range"
                       min={6}
@@ -382,7 +382,7 @@ export const DrawingPropertiesPanel: React.FC<DrawingPropertiesPanelProps> = ({
                     />
                   </label>
                   <label className="block">
-                    <span className="text-[9px] text-[var(--text-muted)]">Volatility ({((drawing.ghostConfig?.volatility ?? 0.012) * 100).toFixed(1)}%)</span>
+                    <span className="text-[11px] text-[var(--text-muted)]">Volatility ({((drawing.ghostConfig?.volatility ?? 0.012) * 100).toFixed(1)}%)</span>
                     <input
                       type="range"
                       min={2}
@@ -438,7 +438,7 @@ export const DrawingPropertiesPanel: React.FC<DrawingPropertiesPanelProps> = ({
               };
               return (
                 <div className="space-y-1.5 p-2 rounded border bg-black/20" style={{ borderColor: 'var(--border)' }}>
-                  <div className="flex items-center justify-between text-[9.5px] text-[var(--text-muted)]">
+                  <div className="flex items-center justify-between text-[11px] text-[var(--text-muted)]">
                     <span>Table ({rows.length}×{cols})</span>
                     <label className="flex items-center gap-1 cursor-pointer">
                       <input
@@ -449,7 +449,7 @@ export const DrawingPropertiesPanel: React.FC<DrawingPropertiesPanelProps> = ({
                       Header
                     </label>
                   </div>
-                  <div className="flex gap-1 text-[9.5px]">
+                  <div className="flex gap-1 text-[11px]">
                     <button type="button" className="px-1.5 py-0.5 rounded border hover:bg-white/10" style={{ borderColor: 'var(--border)' }} onClick={addRow}>+Row</button>
                     <button type="button" className="px-1.5 py-0.5 rounded border hover:bg-white/10" style={{ borderColor: 'var(--border)' }} onClick={removeRow}>-Row</button>
                     <button type="button" className="px-1.5 py-0.5 rounded border hover:bg-white/10" style={{ borderColor: 'var(--border)' }} onClick={addCol}>+Col</button>
@@ -457,7 +457,7 @@ export const DrawingPropertiesPanel: React.FC<DrawingPropertiesPanelProps> = ({
                   </div>
                   <div className="grid grid-cols-2 gap-2">
                     <label className="block">
-                      <span className="text-[9px] text-[var(--text-muted)]">Width ({td.widthPx ?? 228}px)</span>
+                      <span className="text-[11px] text-[var(--text-muted)]">Width ({td.widthPx ?? 228}px)</span>
                       <input
                         type="range"
                         min={140}
@@ -469,7 +469,7 @@ export const DrawingPropertiesPanel: React.FC<DrawingPropertiesPanelProps> = ({
                       />
                     </label>
                     <label className="block">
-                      <span className="text-[9px] text-[var(--text-muted)]">Row H ({td.rowHeightPx ?? 22}px)</span>
+                      <span className="text-[11px] text-[var(--text-muted)]">Row H ({td.rowHeightPx ?? 22}px)</span>
                       <input
                         type="range"
                         min={18}
@@ -496,7 +496,7 @@ export const DrawingPropertiesPanel: React.FC<DrawingPropertiesPanelProps> = ({
                               type="text"
                               value={row[colIdx]}
                               onChange={(e) => updateCell(rowIdx, colIdx, e.target.value)}
-                              className={`px-1 py-0.5 rounded border bg-black/30 text-[9.5px] font-mono min-w-0 ${rowIdx === 0 && td.hasHeader !== false ? 'font-semibold text-white' : ''}`}
+                              className={`px-1 py-0.5 rounded border bg-black/30 text-[11px] font-mono min-w-0 ${rowIdx === 0 && td.hasHeader !== false ? 'font-semibold text-white' : ''}`}
                               style={{ borderColor: 'var(--border)' }}
                             />,
                           );
@@ -520,7 +520,7 @@ export const DrawingPropertiesPanel: React.FC<DrawingPropertiesPanelProps> = ({
 
             {drawing.tool === 'image' && (
               <div className="space-y-1.5 p-2 rounded border bg-black/20" style={{ borderColor: 'var(--border)' }}>
-                <div className="text-[9.5px] text-[var(--text-muted)]">Local Image Overlay (PNG/JPG/WebP/GIF)</div>
+                <div className="text-[11px] text-[var(--text-muted)]">Local Image Overlay (PNG/JPG/WebP/GIF)</div>
                 <input
                   type="file"
                   accept="image/png,image/jpeg,image/webp,image/gif"
@@ -542,10 +542,10 @@ export const DrawingPropertiesPanel: React.FC<DrawingPropertiesPanelProps> = ({
                     };
                     reader.readAsDataURL(file);
                   }}
-                  className="w-full text-[9.5px] text-[var(--text-muted)]"
+                  className="w-full text-[11px] text-[var(--text-muted)]"
                 />
                 <label className="block">
-                  <span className="text-[9px] text-[var(--text-muted)]">Image Opacity ({Math.round((drawing.imageOpacity ?? 0.85) * 100)}%)</span>
+                  <span className="text-[11px] text-[var(--text-muted)]">Image Opacity ({Math.round((drawing.imageOpacity ?? 0.85) * 100)}%)</span>
                   <input
                     type="range"
                     min={10}
@@ -559,7 +559,7 @@ export const DrawingPropertiesPanel: React.FC<DrawingPropertiesPanelProps> = ({
                 {drawing.imageDataUrl && (
                   <button
                     type="button"
-                    className="w-full py-1 rounded border text-[9.5px] text-[var(--bear)] hover:bg-[var(--bear)]/10"
+                    className="w-full py-1 rounded border text-[11px] text-[var(--bear)] hover:bg-[var(--bear)]/10"
                     style={{ borderColor: 'var(--border)' }}
                     onClick={() => onUpdate({ imageDataUrl: undefined })}
                   >
@@ -570,7 +570,7 @@ export const DrawingPropertiesPanel: React.FC<DrawingPropertiesPanelProps> = ({
             )}
 
             <div>
-              <div className="text-[9.5px] text-[var(--text-muted)] mb-1">Line Color</div>
+              <div className="text-[11px] text-[var(--text-muted)] mb-1">Line Color</div>
               <div className="flex items-center gap-1 flex-wrap">
                 {COLOR_SWATCHES.map((c) => (
                   <button type="button"
@@ -591,7 +591,7 @@ export const DrawingPropertiesPanel: React.FC<DrawingPropertiesPanelProps> = ({
 
             <div className="grid grid-cols-2 gap-2">
               <label className="block">
-                <span className="text-[9.5px] text-[var(--text-muted)]">Width ({(drawing.lineWidth ?? 1.5).toFixed(1)}px)</span>
+                <span className="text-[11px] text-[var(--text-muted)]">Width ({(drawing.lineWidth ?? 1.5).toFixed(1)}px)</span>
                 <input
                   type="range"
                   min={0.5}
@@ -603,11 +603,11 @@ export const DrawingPropertiesPanel: React.FC<DrawingPropertiesPanelProps> = ({
                 />
               </label>
               <label className="block">
-                <span className="text-[9.5px] text-[var(--text-muted)]">Line Style</span>
+                <span className="text-[11px] text-[var(--text-muted)]">Line Style</span>
                 <select
                   value={drawing.lineStyle || 'solid'}
                   onChange={(e) => onUpdate({ lineStyle: e.target.value as DrawingLineStyle })}
-                  className="mt-0.5 w-full px-1.5 py-1 rounded border bg-black/30 text-[10.5px]"
+                  className="mt-0.5 w-full px-1.5 py-1 rounded border bg-black/30 text-[11px]"
                   style={{ borderColor: 'var(--border)' }}
                 >
                   <option value="solid">Solid</option>
@@ -619,7 +619,7 @@ export const DrawingPropertiesPanel: React.FC<DrawingPropertiesPanelProps> = ({
 
             <div className="grid grid-cols-2 gap-2">
               <label className="block">
-                <span className="text-[9.5px] text-[var(--text-muted)]">Fill Opacity ({Math.round((drawing.fillOpacity ?? 0.14) * 100)}%)</span>
+                <span className="text-[11px] text-[var(--text-muted)]">Fill Opacity ({Math.round((drawing.fillOpacity ?? 0.14) * 100)}%)</span>
                 <input
                   type="range"
                   min={0}
@@ -631,7 +631,7 @@ export const DrawingPropertiesPanel: React.FC<DrawingPropertiesPanelProps> = ({
                 />
               </label>
               <label className="block">
-                <span className="text-[9.5px] text-[var(--text-muted)]">Text Size / Align</span>
+                <span className="text-[11px] text-[var(--text-muted)]">Text Size / Align</span>
                 <div className="flex gap-1 mt-0.5">
                   <input
                     type="number"
@@ -639,13 +639,13 @@ export const DrawingPropertiesPanel: React.FC<DrawingPropertiesPanelProps> = ({
                     max={24}
                     value={drawing.textSize ?? 11}
                     onChange={(e) => onUpdate({ textSize: Number(e.target.value) || 11 })}
-                    className="w-12 px-1 py-0.5 rounded border bg-black/30 text-[10.5px]"
+                    className="w-[54px] shrink-0 px-1.5 py-0.5 rounded border bg-black/30 text-[11px]"
                     style={{ borderColor: 'var(--border)' }}
                   />
                   <select
                     value={drawing.textAlign || 'left'}
                     onChange={(e) => onUpdate({ textAlign: e.target.value as DrawingTextAlign })}
-                    className="flex-1 px-1 py-0.5 rounded border bg-black/30 text-[10px]"
+                    className="flex-1 px-1 py-0.5 rounded border bg-black/30 text-[11px]"
                     style={{ borderColor: 'var(--border)' }}
                   >
                     <option value="left">Left</option>
@@ -656,7 +656,7 @@ export const DrawingPropertiesPanel: React.FC<DrawingPropertiesPanelProps> = ({
               </label>
             </div>
 
-            <div className="grid grid-cols-2 gap-x-2 gap-y-1 text-[10px]">
+            <div className="grid grid-cols-2 gap-x-2 gap-y-1 text-[11px]">
               <label className="flex items-center gap-1.5 cursor-pointer">
                 <input
                   type="checkbox"
@@ -708,11 +708,11 @@ export const DrawingPropertiesPanel: React.FC<DrawingPropertiesPanelProps> = ({
             </div>
 
             <label className="block">
-              <span className="text-[9.5px] text-[var(--text-muted)]">Group</span>
+              <span className="text-[11px] text-[var(--text-muted)]">Group</span>
               <select
                 value={drawing.groupId || ''}
                 onChange={(e) => onUpdate({ groupId: e.target.value || null })}
-                className="mt-0.5 w-full px-1.5 py-1 rounded border bg-black/30 text-[10.5px]"
+                className="mt-0.5 w-full px-1.5 py-1 rounded border bg-black/30 text-[11px]"
                 style={{ borderColor: 'var(--border)' }}
               >
                 <option value="">Ungrouped</option>
@@ -725,7 +725,7 @@ export const DrawingPropertiesPanel: React.FC<DrawingPropertiesPanelProps> = ({
             </label>
 
             <label className="block">
-              <span className="text-[9.5px] text-[var(--text-muted)]">Timeframe Visibility</span>
+              <span className="text-[11px] text-[var(--text-muted)]">Timeframe Visibility</span>
               <select
                 value={tfOnlyCurrent ? 'current' : 'all'}
                 onChange={(e) =>
@@ -736,7 +736,7 @@ export const DrawingPropertiesPanel: React.FC<DrawingPropertiesPanelProps> = ({
                     },
                   })
                 }
-                className="mt-0.5 w-full px-1.5 py-1 rounded border bg-black/30 text-[10.5px]"
+                className="mt-0.5 w-full px-1.5 py-1 rounded border bg-black/30 text-[11px]"
                 style={{ borderColor: 'var(--border)' }}
               >
                 <option value="all">All Timeframes</option>
@@ -745,7 +745,7 @@ export const DrawingPropertiesPanel: React.FC<DrawingPropertiesPanelProps> = ({
             </label>
 
             <button type="button"
-              className="w-full py-1.5 rounded border text-[10px] font-semibold flex items-center justify-center gap-1.5 hover:bg-white/5"
+              className="w-full py-1.5 rounded border text-[11px] font-semibold flex items-center justify-center gap-1.5 hover:bg-white/5"
               style={{ borderColor: 'var(--border-strong)' }}
               title="Saves this style as the Module default for future drawings of this tool"
               onClick={saveAsToolDefault}
@@ -756,7 +756,7 @@ export const DrawingPropertiesPanel: React.FC<DrawingPropertiesPanelProps> = ({
         )}
 
         {tab === 'coords' && (
-          <div className="space-y-2 text-[10px]">
+          <div className="space-y-2 text-[11px]">
             <label className="block">
               <span className="text-[var(--text-muted)]">Anchor 1 Price</span>
               <input
@@ -841,12 +841,12 @@ export const DrawingPropertiesPanel: React.FC<DrawingPropertiesPanelProps> = ({
         {tab === 'fib' && isFib && (
           <div className="space-y-2">
             <div>
-              <div className="text-[9.5px] text-[var(--text-muted)] mb-1">Templates</div>
+              <div className="text-[11px] text-[var(--text-muted)] mb-1">Templates</div>
               <div className="space-y-1">
                 {fibTemplates.map((tpl) => (
                   <div key={tpl.id} className="flex items-center gap-1">
                     <button type="button"
-                      className="flex-1 text-left px-2 py-1 rounded border text-[10px] hover:bg-white/5 truncate"
+                      className="flex-1 text-left px-2 py-1 rounded border text-[11px] hover:bg-white/5 truncate"
                       style={{ borderColor: drawing.fibTemplateId === tpl.id ? 'var(--brass)' : 'var(--border)' }}
                       onClick={() => applyFibTemplate(tpl)}
                     >
@@ -870,11 +870,11 @@ export const DrawingPropertiesPanel: React.FC<DrawingPropertiesPanelProps> = ({
                   value={newTplName}
                   onChange={(e) => setNewTplName(e.target.value)}
                   placeholder="Save levels as..."
-                  className="flex-1 px-1.5 py-1 rounded border bg-black/25 text-[10px]"
+                  className="flex-1 px-1.5 py-1 rounded border bg-black/25 text-[11px]"
                   style={{ borderColor: 'var(--border)' }}
                 />
                 <button type="button"
-                  className="px-2 py-1 rounded border text-[10px] font-semibold hover:bg-white/10"
+                  className="px-2 py-1 rounded border text-[11px] font-semibold hover:bg-white/10"
                   style={{ borderColor: 'var(--border-strong)' }}
                   onClick={saveCurrentFibTemplate}
                 >
@@ -884,7 +884,7 @@ export const DrawingPropertiesPanel: React.FC<DrawingPropertiesPanelProps> = ({
             </div>
 
             <div className="pt-1 border-t space-y-1" style={{ borderColor: 'var(--border)' }}>
-              <div className="flex items-center justify-between text-[9.5px] text-[var(--text-muted)]">
+              <div className="flex items-center justify-between text-[11px] text-[var(--text-muted)]">
                 <span>Levels</span>
                 <button type="button"
                   className="flex items-center gap-0.5 text-[var(--brass-bright)] hover:underline"
@@ -894,7 +894,7 @@ export const DrawingPropertiesPanel: React.FC<DrawingPropertiesPanelProps> = ({
                 </button>
               </div>
               {fibLevels.map((lv, idx) => (
-                <div key={lv.id} className="flex items-center gap-1 text-[10px]">
+                <div key={lv.id} className="flex items-center gap-1 text-[11px]">
                   <input
                     type="checkbox"
                     checked={lv.visible}

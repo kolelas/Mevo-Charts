@@ -265,9 +265,9 @@ export const AlertBuilderModal: React.FC<AlertBuilderModalProps> = ({
             gap: 6,
           }}
         >
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-              <span className="muted mono" style={{ fontSize: 10 }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <span className="muted mono" style={{ fontSize: 11 }}>
                 {depth === 0 ? 'ROOT LOGIC' : 'SUB-GROUP'}
               </span>
               <select
@@ -280,7 +280,7 @@ export const AlertBuilderModal: React.FC<AlertBuilderModalProps> = ({
                     )
                   );
                 }}
-                style={{ fontSize: 10.5, fontWeight: 700, padding: '2px 6px' }}
+                style={{ fontSize: 12, fontWeight: 600, padding: '4px 8px' }}
               >
                 <option value="AND">ALL (AND)</option>
                 <option value="OR">ANY (OR)</option>
@@ -305,7 +305,7 @@ export const AlertBuilderModal: React.FC<AlertBuilderModalProps> = ({
                     )
                   )
                 }
-                style={{ fontSize: 10, padding: '2px 7px', color: 'var(--bull)' }}
+                style={{ fontSize: 11.5, padding: '4px 8px', color: 'var(--bull)' }}
               >
                 + Condition
               </button>
@@ -329,7 +329,7 @@ export const AlertBuilderModal: React.FC<AlertBuilderModalProps> = ({
                       )
                     )
                   }
-                  style={{ fontSize: 10, padding: '2px 7px', color: 'var(--brass-bright)' }}
+                  style={{ fontSize: 11.5, padding: '4px 8px', color: 'var(--brass-bright)' }}
                 >
                   + Group
                 </button>
@@ -338,7 +338,7 @@ export const AlertBuilderModal: React.FC<AlertBuilderModalProps> = ({
                 <button
                   type="button"
                   onClick={() => setRootGroup((prev) => updateNodeAtPath(prev, path, () => null))}
-                  style={{ fontSize: 10, padding: '2px 6px', color: 'var(--bear)' }}
+                  style={{ fontSize: 11.5, padding: '4px 8px', color: 'var(--bear)' }}
                 >
                   ✕
                 </button>
@@ -347,11 +347,11 @@ export const AlertBuilderModal: React.FC<AlertBuilderModalProps> = ({
           </div>
 
           {node.children.length === 0 ? (
-            <div className="muted" style={{ fontSize: 10, padding: 4 }}>
+            <div className="muted" style={{ fontSize: 12, padding: 4 }}>
               Empty group — add at least one condition.
             </div>
           ) : (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
               {node.children.map((ch) => renderConditionNode(ch, [...path, ch.id], depth + 1))}
             </div>
           )}
@@ -380,14 +380,14 @@ export const AlertBuilderModal: React.FC<AlertBuilderModalProps> = ({
         style={{
           border: '1px solid var(--border)',
           borderRadius: 4,
-          padding: 7,
+          padding: 8,
           background: 'rgba(13, 19, 32, 0.85)',
           display: 'flex',
           flexDirection: 'column',
-          gap: 6,
+          gap: 8,
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
           <select
             value={node.category}
             onChange={(e) => {
@@ -405,7 +405,7 @@ export const AlertBuilderModal: React.FC<AlertBuilderModalProps> = ({
                 lookback: fresh.lookback,
               });
             }}
-            style={{ fontSize: 10.5, width: 92 }}
+            style={{ fontSize: 12, width: 96 }}
           >
             {cats.map((c) => (
               <option key={c.id} value={c.id}>
@@ -433,7 +433,7 @@ export const AlertBuilderModal: React.FC<AlertBuilderModalProps> = ({
                 lookback: fresh.lookback,
               });
             }}
-            style={{ fontSize: 10.5, flex: 1, minWidth: 180 }}
+            style={{ fontSize: 12, flex: 1, minWidth: 180 }}
           >
             {filteredConds.map((c) => (
               <option key={c.id} value={c.id}>
@@ -446,7 +446,7 @@ export const AlertBuilderModal: React.FC<AlertBuilderModalProps> = ({
             value={node.timeframe}
             onChange={(e) => updateLeaf({ timeframe: e.target.value as Timeframe })}
             title="Per-condition Timeframe (supports multi-timeframe confluence)"
-            style={{ fontSize: 10.5, width: 66 }}
+            style={{ fontSize: 12, width: 68 }}
           >
             {Array.from(new Set([...PRIMARY_UI_TIMEFRAMES, ...ALL_TIMEFRAMES])).map((tf) => (
               <option key={tf} value={tf}>
@@ -460,7 +460,7 @@ export const AlertBuilderModal: React.FC<AlertBuilderModalProps> = ({
             disabled={meta.category === 'structure'}
             onChange={(e) => updateLeaf({ evalTiming: e.target.value as AlertEvalTiming })}
             title="Closed Bar (non-repainting) vs Intrabar live evaluation"
-            style={{ fontSize: 10, width: 92 }}
+            style={{ fontSize: 11.5, width: 100 }}
           >
             <option value="closed_bar">Closed Bar</option>
             <option value="intrabar">Intrabar Live</option>
@@ -470,13 +470,13 @@ export const AlertBuilderModal: React.FC<AlertBuilderModalProps> = ({
             type="button"
             onClick={() => setRootGroup((prev) => updateNodeAtPath(prev, path, () => null))}
             title="Remove condition"
-            style={{ padding: '2px 6px', color: 'var(--bear)' }}
+            style={{ padding: '4px 8px', color: 'var(--bear)', fontSize: 12 }}
           >
             ✕
           </button>
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', fontSize: 10.5 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', fontSize: 12 }}>
           {meta.needsThreshold && (
             <label style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
               <span className="muted">{meta.thresholdLabel || 'Value'}:</span>
@@ -485,7 +485,7 @@ export const AlertBuilderModal: React.FC<AlertBuilderModalProps> = ({
                 step="any"
                 value={node.threshold ?? ''}
                 onChange={(e) => updateLeaf({ threshold: Number(e.target.value) })}
-                style={{ width: 98, fontFamily: 'var(--font-mono)' }}
+                style={{ width: 98, fontFamily: 'var(--font-mono)', fontVariantNumeric: 'tabular-nums' }}
               />
             </label>
           )}
@@ -559,11 +559,11 @@ export const AlertBuilderModal: React.FC<AlertBuilderModalProps> = ({
               placeholder="Target Default"
               value={node.symbol || ''}
               onChange={(e) => updateLeaf({ symbol: e.target.value ? e.target.value.toUpperCase() : undefined })}
-              style={{ width: 96, fontFamily: 'var(--font-mono)', fontSize: 10 }}
+              style={{ width: 104, fontFamily: 'var(--font-mono)', fontSize: 11.5 }}
             />
           </label>
         </div>
-        <div className="muted" style={{ fontSize: 9.5 }}>
+        <div className="muted" style={{ fontSize: 11.5 }}>
           {meta.description}
         </div>
       </div>
@@ -590,7 +590,7 @@ export const AlertBuilderModal: React.FC<AlertBuilderModalProps> = ({
           </button>
         </div>
 
-        <div className="modal-body" style={{ overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 10 }}>
+        <div className="modal-body" style={{ overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 12 }}>
           {/* Row 1: Identity & Priority */}
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 140px', gap: 8 }}>
             <label>
@@ -599,7 +599,7 @@ export const AlertBuilderModal: React.FC<AlertBuilderModalProps> = ({
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 placeholder="e.g. BTC 15m BOS + 1h RSI Momentum"
-                style={{ width: '100%', marginTop: 3 }}
+                style={{ width: '100%', marginTop: 4 }}
               />
             </label>
             <label>
@@ -607,7 +607,7 @@ export const AlertBuilderModal: React.FC<AlertBuilderModalProps> = ({
               <select
                 value={priority}
                 onChange={(e) => setPriority(e.target.value as AlertPriority)}
-                style={{ width: '100%', marginTop: 3 }}
+                style={{ width: '100%', marginTop: 4 }}
               >
                 <option value="low">Low</option>
                 <option value="medium">Medium</option>
@@ -626,11 +626,11 @@ export const AlertBuilderModal: React.FC<AlertBuilderModalProps> = ({
               background: 'rgba(9, 13, 22, 0.55)',
               display: 'flex',
               flexDirection: 'column',
-              gap: 6,
+              gap: 8,
             }}
           >
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 6 }}>
-              <span className="muted mono" style={{ fontSize: 10 }}>TARGET UNIVERSE</span>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
+              <span className="muted mono" style={{ fontSize: 11 }}>TARGET UNIVERSE</span>
               <div style={{ display: 'flex', gap: 4 }}>
                 {(['single', 'multi_symbol', 'watchlist'] as AlertTargetMode[]).map((m) => (
                   <button
@@ -638,7 +638,7 @@ export const AlertBuilderModal: React.FC<AlertBuilderModalProps> = ({
                     type="button"
                     className={targetMode === m ? 'active' : ''}
                     onClick={() => setTargetMode(m)}
-                    style={{ fontSize: 10, padding: '2px 8px' }}
+                    style={{ fontSize: 11.5, padding: '4px 8px' }}
                   >
                     {m === 'single' ? 'Single Symbol' : m === 'multi_symbol' ? 'Multi-Symbol List' : 'Watchlist Alert'}
                   </button>
@@ -725,14 +725,14 @@ export const AlertBuilderModal: React.FC<AlertBuilderModalProps> = ({
           {/* Readable Rule Preview */}
           <div
             style={{
-              padding: '6px 8px',
+              padding: '8px 12px',
               borderRadius: 4,
               background: 'rgba(37, 99, 235, 0.08)',
               border: '1px solid rgba(96, 165, 250, 0.25)',
-              fontSize: 10.5,
+              fontSize: 12,
             }}
           >
-            <span className="muted mono" style={{ marginRight: 6 }}>LOGIC SUMMARY:</span>
+            <span className="muted mono" style={{ marginRight: 8 }}>LOGIC SUMMARY:</span>
             <span className="mono" style={{ color: 'var(--text-primary)' }}>
               {formatConditionTree(rootGroup, symbol)}
             </span>
@@ -745,7 +745,7 @@ export const AlertBuilderModal: React.FC<AlertBuilderModalProps> = ({
               <select
                 value={frequency}
                 onChange={(e) => setFrequency(e.target.value as AlertFrequencyMode)}
-                style={{ width: '100%', marginTop: 3 }}
+                style={{ width: '100%', marginTop: 4 }}
               >
                 <option value="once">Trigger Once</option>
                 <option value="every_bar_close">Every Matching Bar</option>
@@ -761,7 +761,7 @@ export const AlertBuilderModal: React.FC<AlertBuilderModalProps> = ({
                 disabled={frequency === 'once' || frequency === 'every_bar_close'}
                 value={cooldownSeconds}
                 onChange={(e) => setCooldownSeconds(Number(e.target.value))}
-                style={{ width: '100%', marginTop: 3, fontFamily: 'var(--font-mono)' }}
+                style={{ width: '100%', marginTop: 4, fontFamily: 'var(--font-mono)', fontVariantNumeric: 'tabular-nums' }}
               />
             </label>
             <label>
@@ -773,7 +773,7 @@ export const AlertBuilderModal: React.FC<AlertBuilderModalProps> = ({
                 placeholder="Unlimited"
                 value={frequency === 'once' ? '1' : maxTriggers}
                 onChange={(e) => setMaxTriggers(e.target.value)}
-                style={{ width: '100%', marginTop: 3, fontFamily: 'var(--font-mono)' }}
+                style={{ width: '100%', marginTop: 4, fontFamily: 'var(--font-mono)', fontVariantNumeric: 'tabular-nums' }}
               />
             </label>
             <label>
@@ -781,7 +781,7 @@ export const AlertBuilderModal: React.FC<AlertBuilderModalProps> = ({
               <select
                 value={expiresHours}
                 onChange={(e) => setExpiresHours(e.target.value)}
-                style={{ width: '100%', marginTop: 3 }}
+                style={{ width: '100%', marginTop: 4 }}
               >
                 <option value="0">Never Expires</option>
                 <option value="1">1 Hour</option>
@@ -795,24 +795,24 @@ export const AlertBuilderModal: React.FC<AlertBuilderModalProps> = ({
 
           {/* Row 5: Delivery Channels + Note */}
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
-            <div style={{ border: '1px solid var(--border)', borderRadius: 4, padding: 7 }}>
-              <div className="muted mono" style={{ fontSize: 10, marginBottom: 4 }}>
+            <div style={{ border: '1px solid var(--border)', borderRadius: 4, padding: 8 }}>
+              <div className="muted mono" style={{ fontSize: 11, marginBottom: 4 }}>
                 NOTIFICATION CHANNELS
               </div>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 10.5 }}>
-                <label style={{ display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12 }}>
+                <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer' }}>
                   <input type="checkbox" checked={inApp} onChange={(e) => setInApp(e.target.checked)} />
-                  <span>In-App Toast & Notification Centre</span>
+                  <span>In-App Toast &amp; Notification Centre</span>
                 </label>
-                <label style={{ display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}>
+                <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer' }}>
                   <input type="checkbox" checked={soundChime} onChange={(e) => setSoundChime(e.target.checked)} />
                   <span>WebAudio Alert Chime</span>
                 </label>
-                <label style={{ display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}>
+                <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer' }}>
                   <input type="checkbox" checked={browserDesktop} onChange={(e) => setBrowserDesktop(e.target.checked)} />
                   <span>Browser Desktop Popup ({DELIVERY_PROVIDERS.find((p) => p.id === 'browser_desktop')?.statusLabel})</span>
                 </label>
-                <div className="muted" style={{ fontSize: 9.5, marginTop: 2 }}>
+                <div className="muted" style={{ fontSize: 11, marginTop: 4 }}>
                   Email / Telegram / Webhook: Unconfigured (requires server-side relay).
                 </div>
               </div>
@@ -825,7 +825,7 @@ export const AlertBuilderModal: React.FC<AlertBuilderModalProps> = ({
                 value={note}
                 onChange={(e) => setNote(e.target.value)}
                 placeholder="Reminder, invalidation notes, or confluence checklist..."
-                style={{ width: '100%', marginTop: 3, resize: 'vertical' }}
+                style={{ width: '100%', marginTop: 4, resize: 'vertical' }}
               />
             </label>
           </div>
@@ -834,12 +834,12 @@ export const AlertBuilderModal: React.FC<AlertBuilderModalProps> = ({
           {validation.errors.length > 0 && (
             <div
               style={{
-                padding: '6px 9px',
+                padding: '8px 12px',
                 borderRadius: 4,
                 background: 'var(--bear-soft)',
                 border: '1px solid rgba(224,90,90,0.45)',
                 color: '#FCA5A5',
-                fontSize: 10.5,
+                fontSize: 12,
               }}
             >
               {validation.errors.map((err) => (
@@ -851,12 +851,12 @@ export const AlertBuilderModal: React.FC<AlertBuilderModalProps> = ({
           {validation.warnings.length > 0 && (
             <div
               style={{
-                padding: '6px 9px',
+                padding: '8px 12px',
                 borderRadius: 4,
                 background: 'rgba(226,168,86,0.12)',
                 border: '1px solid rgba(226,168,86,0.35)',
                 color: '#FDE68A',
-                fontSize: 10.5,
+                fontSize: 12,
               }}
             >
               {validation.warnings.map((w) => (
@@ -871,7 +871,7 @@ export const AlertBuilderModal: React.FC<AlertBuilderModalProps> = ({
             display: 'flex',
             justifyContent: 'flex-end',
             gap: 8,
-            padding: '10px 14px',
+            padding: '12px 16px',
             borderTop: '1px solid var(--border)',
           }}
         >

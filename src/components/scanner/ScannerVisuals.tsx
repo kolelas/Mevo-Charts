@@ -8,6 +8,7 @@
 import React from 'react';
 import { REGIME_LABELS } from '../../engine/scanner';
 import type { BreadthSummary, MarketRegimeId, ScannerResultRow } from '../../engine/scanner';
+import { FONT_MONO } from '../../engine/typography';
 
 const REGIME_COLORS: Record<MarketRegimeId, string> = {
   trending_up: '#10B981',
@@ -46,7 +47,7 @@ export const MarketHeatmap: React.FC<{
 
   return (
     <div className="rounded border border-[#1E293B] bg-[#060911] p-2.5">
-      <div className="mb-2 flex items-center justify-between text-[10px] font-mono uppercase tracking-wider text-slate-400">
+      <div className="mb-2 flex items-center justify-between text-[11px] font-mono tabular-nums uppercase tracking-wider text-slate-400">
         <span>Market Heatmap (24h / Bar Change %)</span>
         <span>Showing {usable.length} of {validRows.length} resolved</span>
       </div>
@@ -61,13 +62,13 @@ export const MarketHeatmap: React.FC<{
               title={`${r.metrics.symbol} (${r.metrics.marketType}) · Score ${r.score.overallScore} · ${r.regimeAssessment.label}`}
               className={`rounded border px-1.5 py-2 text-center font-mono transition-transform hover:scale-[1.03] ${colorFor(chg)}`}
             >
-              <div className="truncate text-[10px] font-semibold">
+              <div className="truncate text-[11px] font-semibold">
                 {r.metrics.symbol.replace('USDT', '').replace('SYNTH-', '')}
               </div>
-              <div className="text-[10px]">
+              <div className="text-[11px] tabular-nums">
                 {chg != null ? `${chg >= 0 ? '+' : ''}${chg.toFixed(1)}%` : '—'}
               </div>
-              <div className="text-[8px] opacity-75">S:{r.score.overallScore}</div>
+              <div className="text-[11px] opacity-85 tabular-nums">S:{r.score.overallScore}</div>
             </button>
           );
         })}
@@ -111,7 +112,7 @@ export const MomentumVolatilityScatter: React.FC<{
 
   return (
     <div className="rounded border border-[#1E293B] bg-[#060911] p-2">
-      <div className="mb-1 flex items-center justify-between text-[10px] font-mono uppercase tracking-wider text-slate-400">
+      <div className="mb-1 flex items-center justify-between text-[11px] font-mono uppercase tracking-wider text-slate-400">
         <span>Momentum (ROC10%) vs Volatility (ATR%)</span>
         <span>n={pts.length}</span>
       </div>
@@ -120,16 +121,16 @@ export const MomentumVolatilityScatter: React.FC<{
         <line x1={padL} x2={W - padR} y1={yOf(0)} y2={yOf(0)} stroke="#334155" strokeDasharray="3 3" strokeWidth="1" />
         <line x1={padL} x2={padL} y1={padT} y2={padT + plotH} stroke="#334155" strokeWidth="1" />
         <line x1={padL} x2={W - padR} y1={padT + plotH} y2={padT + plotH} stroke="#334155" strokeWidth="1" />
-        <text x={padL - 4} y={padT + 8} textAnchor="end" fill="#64748B" fontSize="9" fontFamily="monospace">
+        <text x={padL - 4} y={padT + 8} textAnchor="end" fill="#64748B" fontSize="10" fontFamily={FONT_MONO}>
           {yMax.toFixed(1)}%
         </text>
-        <text x={padL - 4} y={yOf(0) + 3} textAnchor="end" fill="#64748B" fontSize="9" fontFamily="monospace">
+        <text x={padL - 4} y={yOf(0) + 3} textAnchor="end" fill="#64748B" fontSize="10" fontFamily={FONT_MONO}>
           0%
         </text>
-        <text x={padL - 4} y={padT + plotH} textAnchor="end" fill="#64748B" fontSize="9" fontFamily="monospace">
+        <text x={padL - 4} y={padT + plotH} textAnchor="end" fill="#64748B" fontSize="10" fontFamily={FONT_MONO}>
           {yMin.toFixed(1)}%
         </text>
-        <text x={padL + plotW / 2} y={H - 5} textAnchor="middle" fill="#64748B" fontSize="9" fontFamily="monospace">
+        <text x={padL + plotW / 2} y={H - 5} textAnchor="middle" fill="#64748B" fontSize="10" fontFamily={FONT_MONO}>
           ATR % ({xMin.toFixed(2)}% → {xMax.toFixed(2)}%)
         </text>
         {pts.map((r) => {
@@ -157,7 +158,7 @@ export const MomentumVolatilityScatter: React.FC<{
                 </title>
               </circle>
               {pts.length <= 20 && (
-                <text x={cx + 6} y={cy + 3} fill="#CBD5E1" fontSize="7.5" fontFamily="monospace">
+                <text x={cx + 6} y={cy + 3} fill="#CBD5E1" fontSize="9" fontFamily={FONT_MONO}>
                   {r.metrics.symbol.replace('USDT', '').replace('SYNTH-', '')}
                 </text>
               )}
@@ -179,7 +180,7 @@ export const RegimeDistributionBars: React.FC<{ breadth: BreadthSummary }> = ({ 
 
   return (
     <div className="rounded border border-[#1E293B] bg-[#060911] p-2.5 space-y-2">
-      <div className="flex items-center justify-between text-[10px] font-mono uppercase tracking-wider text-slate-400">
+      <div className="flex items-center justify-between text-[11px] font-mono uppercase tracking-wider text-slate-400">
         <span>Regime Distribution</span>
         <span>n={denom} resolved</span>
       </div>
@@ -191,7 +192,7 @@ export const RegimeDistributionBars: React.FC<{ breadth: BreadthSummary }> = ({ 
             const pct = (e.count / total) * 100;
             return (
               <div key={e.id} className="space-y-0.5">
-                <div className="flex justify-between text-[10px] font-mono">
+                <div className="flex justify-between text-[11px] font-mono">
                   <span className="text-slate-300">{e.label}</span>
                   <span className="text-slate-400">
                     {e.count} ({pct.toFixed(0)}%)
@@ -237,7 +238,7 @@ export const RelativeStrengthChart: React.FC<{
 
   return (
     <div className="rounded border border-[#1E293B] bg-[#060911] p-2.5 space-y-1.5">
-      <div className="text-[10px] font-mono uppercase tracking-wider text-slate-400">
+      <div className="text-[11px] font-mono uppercase tracking-wider text-slate-400">
         Relative Strength Leaders &amp; Laggards vs {benchmark}
       </div>
       {display.map((r) => {
@@ -245,7 +246,7 @@ export const RelativeStrengthChart: React.FC<{
         const w = Math.min(100, (Math.abs(rs) / maxAbs) * 100);
         const pos = rs >= 0;
         return (
-          <div key={r.key} className="grid grid-cols-[90px_1fr_64px] items-center gap-2 text-[10px] font-mono">
+          <div key={r.key} className="grid grid-cols-[90px_1fr_64px] items-center gap-2 text-[11px] font-mono">
             <span className="truncate text-slate-200">{r.metrics.symbol}</span>
             <div className="relative h-2.5 overflow-hidden rounded bg-[#1E293B]">
               <div

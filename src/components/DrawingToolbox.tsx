@@ -21,6 +21,8 @@ import {
   BarChart3,
   BoxSelect,
   Brush,
+  ChevronLeft,
+  ChevronRight,
   Circle,
   Compass,
   Crosshair,
@@ -103,6 +105,7 @@ interface DrawingToolboxProps {
   magnetMode: MagnetMode;
   snapTargets: SnapTarget[];
   canUndo: boolean;
+  drawingCount?: number;
   onSelectTool: (t: DrawingTool) => void;
   onToggleDrawVis: () => void;
   onToggleLockAll: () => void;
@@ -307,6 +310,7 @@ export const DrawingToolbox: React.FC<DrawingToolboxProps> = ({
   magnetMode,
   snapTargets,
   canUndo,
+  drawingCount = 0,
   onSelectTool,
   onToggleDrawVis,
   onToggleLockAll,
@@ -324,27 +328,34 @@ export const DrawingToolbox: React.FC<DrawingToolboxProps> = ({
   const [query, setQuery] = useState('');
   const [favorites, setFavorites] = useState<string[]>(() => loadDrawingFavorites());
   const [overflowId, setOverflowId] = useState<string | null>(null);
-  const [unsupportedNotice, setUnsupportedNotice] = useState<ToolboxEntry | null>(null);
+  const [confirmClearOpen, setConfirmClearOpen] = useState(false);
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const tabsRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         if (overflowId) {
+          e.stopPropagation();
           setOverflowId(null);
+        } else if (confirmClearOpen) {
+          e.stopPropagation();
+          setConfirmClearOpen(false);
         } else {
           onClose();
         }
       }
     };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [open, overflowId, onClose]);
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [open, overflowId, confirmClearOpen, onClose]);
 
   useEffect(() => {
     if (!open) {
+      setQuery('');
       setOverflowId(null);
+      setConfirmClearOpen(false);
     }
   }, [open]);
 
@@ -380,6 +391,14 @@ export const DrawingToolbox: React.FC<DrawingToolboxProps> = ({
     });
   }, []);
 
+  const requestClearDrawings = useCallback(() => {
+    if (drawingCount > 0) {
+      setConfirmClearOpen(true);
+    } else {
+      onClearDraw();
+    }
+  }, [drawingCount, onClearDraw]);
+
   const handleAction = useCallback(
     (actionId: ToolboxActionId) => {
       switch (actionId) {
@@ -399,7 +418,7 @@ export const DrawingToolbox: React.FC<DrawingToolboxProps> = ({
           break;
         }
         case 'remove_all':
-          onClearDraw();
+          requestClearDrawings();
           break;
         case 'zoom_in':
           onZoomIn();
@@ -412,7 +431,7 @@ export const DrawingToolbox: React.FC<DrawingToolboxProps> = ({
     [
       magnetMode,
       onChangeMagnetMode,
-      onClearDraw,
+      requestClearDrawings,
       onToggleDrawVis,
       onToggleLockAll,
       onToggleStayInDraw,
@@ -451,14 +470,14 @@ export const DrawingToolbox: React.FC<DrawingToolboxProps> = ({
 
   return (
     <div
-      className="fixed left-[48px] top-[52px] z-50 w-[390px] max-w-[calc(100vw-60px)] max-h-[calc(100vh-76px)] flex flex-col rounded-lg border shadow-2xl overflow-hidden"
+      className="fixed left-[48px] top-[52px] z-50 w-[396px] max-w-[calc(100vw-58px)] max-h-[calc(100vh-68px)] flex flex-col rounded-lg border shadow-2xl overflow-hidden"
       role="dialog"
       aria-label="Drawing Toolbox"
       style={{
-        backgroundColor: '#11121B',
-        borderColor: 'rgba(255, 255, 255, 0.12)',
+        backgroundColor: '#0D0E14',
+        borderColor: 'rgba(255, 255, 255, 0.1)',
         color: '#E6EAF2',
-        boxShadow: '0 22px 54px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(129, 140, 248, 0.08)',
+        boxShadow: '0 22px 54px rgba(0, 0, 0, 0.72), 0 0 0 1px rgba(167, 139, 250, 0.12)',
       }}
     >
       {/* Header */}
@@ -467,11 +486,11 @@ export const DrawingToolbox: React.FC<DrawingToolboxProps> = ({
         style={{ borderColor: 'rgba(255, 255, 255, 0.07)' }}
       >
         <div className="min-w-0">
-          <div className="text-[14px] font-semibold tracking-tight text-slate-100 leading-none">
+          <div className="text-[15px] font-semibold tracking-tight text-slate-100 leading-none">
             Drawings
           </div>
-          <div className="mt-1 text-[10.5px] text-slate-400 truncate">
-            Active: <span className="text-slate-200">{activeToolMeta?.name || tool}</span>
+          <div className="mt-1.5 text-[11.5px] text-slate-400 truncate">
+            Active: <span className="text-purple-200 font-medium">{activeToolMeta?.name || tool}</span>
             {stayInDrawMode ? ' · Keep drawing on' : ''}
           </div>
         </div>
@@ -490,8 +509,8 @@ export const DrawingToolbox: React.FC<DrawingToolboxProps> = ({
         <div
           className="flex items-center gap-2 px-2.5 py-1.5 rounded-md border"
           style={{
-            backgroundColor: '#0A0B12',
-            borderColor: 'rgba(255, 255, 255, 0.09)',
+            backgroundColor: '#08090E',
+            borderColor: 'rgba(255, 255, 255, 0.08)',
           }}
         >
           <Search size={13} className="text-slate-500 shrink-0" />
@@ -501,11 +520,11 @@ export const DrawingToolbox: React.FC<DrawingToolboxProps> = ({
             value={query}
             onChange={(e) => {
               setQuery(e.target.value);
-              setUnsupportedNotice(null);
+              setOverflowId(null);
             }}
             placeholder="Search tools, aliases, or categories..."
             aria-label="Search drawing tools"
-            className="w-full bg-transparent border-0 p-0 text-[11.5px] text-slate-100 placeholder:text-slate-500 focus:outline-none"
+            className="w-full bg-transparent border-0 p-0 text-[12.5px] text-slate-100 placeholder:text-slate-500 focus:outline-none"
           />
           {query && (
             <button
@@ -526,49 +545,74 @@ export const DrawingToolbox: React.FC<DrawingToolboxProps> = ({
       {/* Category Tabs — switching never cancels active drawing */}
       {!trimmedQuery && (
         <div
-          className="flex items-center gap-1 px-4 pb-2.5 border-b overflow-x-auto shrink-0"
-          role="tablist"
-          aria-label="Drawing tool categories"
+          className="flex items-center gap-1 px-2.5 pb-2 border-b shrink-0"
           style={{ borderColor: 'rgba(255, 255, 255, 0.07)' }}
         >
-          {TOOLBOX_CATEGORIES.map((cat) => {
-            const isActive = activeCategory === cat.id;
-            return (
-              <button
-                key={cat.id}
-                type="button"
-                role="tab"
-                aria-selected={isActive}
-                onClick={() => {
-                  setActiveCategory(cat.id);
-                  setOverflowId(null);
-                  setUnsupportedNotice(null);
-                }}
-                className="px-2.5 py-1.5 rounded-md text-[11px] font-medium whitespace-nowrap shrink-0 transition-colors"
-                style={{
-                  backgroundColor: isActive ? 'rgba(129, 140, 248, 0.16)' : 'transparent',
-                  color: isActive ? '#E6EAF2' : '#9CA3B4',
-                  borderColor: isActive ? 'rgba(129, 140, 248, 0.42)' : 'transparent',
-                }}
-              >
-                {cat.id === 'favorites' ? (
-                  <span className="inline-flex items-center gap-1">
-                    <Star size={11} className={favorites.length > 0 ? 'text-amber-400' : ''} />
-                    {cat.label}
-                  </span>
-                ) : (
-                  cat.label
-                )}
-              </button>
-            );
-          })}
+          <button
+            type="button"
+            aria-label="Scroll categories left"
+            onClick={() => tabsRef.current?.scrollBy({ left: -140, behavior: 'smooth' })}
+            className="p-1 rounded text-slate-500 hover:text-slate-200 shrink-0"
+          >
+            <ChevronLeft size={12} />
+          </button>
+          <div
+            ref={tabsRef}
+            onWheel={(e) => {
+              if (Math.abs(e.deltaY) > Math.abs(e.deltaX) && tabsRef.current) {
+                tabsRef.current.scrollLeft += e.deltaY;
+              }
+            }}
+            className="flex items-center gap-1 overflow-x-auto flex-1 min-w-0 py-0.5"
+            role="tablist"
+            aria-label="Drawing tool categories"
+          >
+            {TOOLBOX_CATEGORIES.map((cat) => {
+              const isActive = activeCategory === cat.id;
+              return (
+                <button
+                  key={cat.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={isActive}
+                  onClick={() => {
+                    setActiveCategory(cat.id);
+                    setOverflowId(null);
+                  }}
+                  className="px-3 py-1.5 rounded-md text-[12px] font-medium whitespace-nowrap shrink-0 border transition-colors"
+                  style={{
+                    backgroundColor: isActive ? 'rgba(167, 139, 250, 0.16)' : 'transparent',
+                    color: isActive ? '#F3E8FF' : '#9CA3B4',
+                    borderColor: isActive ? 'rgba(167, 139, 250, 0.45)' : 'transparent',
+                  }}
+                >
+                  {cat.id === 'favorites' ? (
+                    <span className="inline-flex items-center gap-1">
+                      <Star size={11} className={favorites.length > 0 ? 'text-amber-400' : ''} />
+                      {cat.label}
+                    </span>
+                  ) : (
+                    cat.label
+                  )}
+                </button>
+              );
+            })}
+          </div>
+          <button
+            type="button"
+            aria-label="Scroll categories right"
+            onClick={() => tabsRef.current?.scrollBy({ left: 140, behavior: 'smooth' })}
+            className="p-1 rounded text-slate-500 hover:text-slate-200 shrink-0"
+          >
+            <ChevronRight size={12} />
+          </button>
         </div>
       )}
 
       {/* Body Grid */}
       <div className="flex-1 overflow-y-auto px-4 py-3 min-h-[260px]">
         {trimmedQuery && (
-          <div className="mb-2 text-[10.5px] text-slate-400">
+          <div className="mb-2 text-[11.5px] text-slate-400">
             {visibleEntries.length} result{visibleEntries.length === 1 ? '' : 's'} for{' '}
             <span className="text-slate-200">"{trimmedQuery}"</span>
           </div>
@@ -577,111 +621,90 @@ export const DrawingToolbox: React.FC<DrawingToolboxProps> = ({
         {!trimmedQuery && activeCategory === 'favorites' && visibleEntries.length === 0 ? (
           <div className="flex flex-col items-center justify-center text-center py-12 px-4">
             <Ghost size={42} strokeWidth={1.5} className="text-slate-400 mb-3 opacity-85" />
-            <div className="text-[13px] font-semibold text-slate-200">No favorites here yet</div>
-            <p className="mt-1.5 text-[11px] text-slate-400 max-w-[240px] leading-relaxed">
+            <div className="text-[14px] font-semibold text-slate-200">No favorites here yet</div>
+            <p className="mt-2 text-[12px] text-slate-400 max-w-[260px] leading-relaxed">
               Browse any category above and click the star icon on a tool to pin it here in your preferred order.
             </p>
           </div>
         ) : !trimmedQuery && activeCategory === 'visuals' ? (
           <div className="flex flex-col items-center justify-center text-center py-10 px-4">
             <Sparkles size={34} strokeWidth={1.4} className="text-slate-500 mb-3" />
-            <div className="text-[12.5px] font-semibold text-slate-200">No visual drawing tools available</div>
-            <p className="mt-1.5 text-[11px] text-slate-400 max-w-[270px] leading-relaxed">
-              Standalone visual stamps and stickers are not implemented in MEVO. Chart-level visual overlays (Volume Profile, Sessions, Footprint, and Market Structure) are managed in Chart Settings and the toolbar.
+            <div className="text-[13.5px] font-semibold text-slate-200">No standalone visual stamps</div>
+            <p className="mt-2 text-[12px] text-slate-400 max-w-[280px] leading-relaxed">
+              Chart-level visual overlays (Volume Profile, Sessions, Footprint, and Market Structure) live inside Chart Settings and the top toolbar.
             </p>
           </div>
         ) : visibleEntries.length === 0 ? (
-          <div className="text-center py-12 text-[11.5px] text-slate-400">
+          <div className="text-center py-12 text-[12.5px] text-slate-400">
             No matching drawing tools found.
           </div>
         ) : (
           <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
             {visibleEntries.map((entry, idx) => {
-              const isUnsupported = entry.kind === 'unsupported';
               const isActive = isEntryActive(entry);
               const isFav = favorites.includes(entry.id);
               const isKeepDrawActive = entry.actionId === 'keep_drawing' && stayInDrawMode;
               const tileLabel = getTileLabel(entry);
               const showFavReorder = !trimmedQuery && activeCategory === 'favorites' && favorites.length > 1;
+              const alignPopoverLeft = idx % 3 === 0;
 
               return (
                 <div key={entry.id} className="relative group">
                   <button
                     type="button"
-                    disabled={false}
-                    aria-disabled={isUnsupported}
+                    aria-pressed={isActive}
                     onClick={() => {
                       setOverflowId(null);
-                      if (isUnsupported) {
-                        setUnsupportedNotice(entry);
-                        return;
-                      }
-                      setUnsupportedNotice(null);
                       if (entry.kind === 'draw' && entry.toolId) {
                         onSelectTool(entry.toolId);
+                        onClose();
                       } else if (entry.actionId) {
                         handleAction(entry.actionId);
                       }
                     }}
-                    title={
-                      isUnsupported
-                        ? `${entry.name} — Unavailable: ${entry.unsupportedReason}`
-                        : `${entry.name}${entry.shortcut ? ` (${entry.shortcut})` : ''} — ${entry.description}`
-                    }
-                    className="w-full h-[76px] px-2 py-2 rounded-lg border flex flex-col items-center justify-center gap-1.5 text-center transition-colors whitespace-normal"
+                    title={`${entry.name}${entry.shortcut ? ` (${entry.shortcut})` : ''} — ${entry.description}`}
+                    className="w-full h-[74px] px-2 py-2 rounded-lg border flex flex-col items-center justify-center gap-1.5 text-center transition-colors whitespace-normal hover:bg-white/[0.06]"
                     style={{
                       backgroundColor: isKeepDrawActive
-                        ? '#F1F5F9'
+                        ? '#E9D5FF'
                         : isActive
-                          ? 'rgba(129, 140, 248, 0.16)'
-                          : isUnsupported
-                            ? 'rgba(255, 255, 255, 0.015)'
-                            : 'rgba(255, 255, 255, 0.04)',
+                          ? 'rgba(167, 139, 250, 0.16)'
+                          : '#15161F',
                       borderColor: isKeepDrawActive
-                        ? '#FFFFFF'
+                        ? '#C084FC'
                         : isActive
-                          ? 'rgba(129, 140, 248, 0.62)'
-                          : isUnsupported
-                            ? 'rgba(255, 255, 255, 0.06)'
-                            : 'rgba(255, 255, 255, 0.06)',
-                      borderStyle: isUnsupported ? 'dashed' : 'solid',
+                          ? 'rgba(167, 139, 250, 0.62)'
+                          : 'rgba(255, 255, 255, 0.07)',
                       color: isKeepDrawActive
-                        ? '#0F172A'
+                        ? '#0D0E14'
                         : isActive
                           ? '#F8FAFC'
-                          : isUnsupported
-                            ? '#646B7A'
-                            : '#CBD5E1',
+                          : '#B4BCCB',
                     }}
                   >
                     <span className="shrink-0">
                       {renderEntryIcon(entry, magnetMode, showDrawings, allLocked)}
                     </span>
-                    <span className="text-[10.5px] leading-tight font-medium line-clamp-2 w-full">
+                    <span className="text-[11px] leading-snug font-medium line-clamp-2 w-full">
                       {tileLabel}
                     </span>
-                    {isUnsupported && (
-                      <span className="text-[8.5px] text-slate-500 leading-none">Unavailable</span>
-                    )}
                   </button>
 
-                  {/* Favorite toggle star (supported entries only) */}
-                  {!isUnsupported && (
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        handleToggleFavorite(entry.id);
-                      }}
-                      aria-label={isFav ? `Remove ${entry.name} from favorites` : `Add ${entry.name} to favorites`}
-                      title={isFav ? 'Remove from Favorites' : 'Add to Favorites'}
-                      className={`absolute top-1 left-1 p-1 rounded transition-opacity ${
-                        isFav ? 'opacity-100 text-amber-400' : 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100 text-slate-500 hover:text-amber-300'
-                      }`}
-                    >
-                      <Star size={10} fill={isFav ? 'currentColor' : 'none'} />
-                    </button>
-                  )}
+                  {/* Favorite toggle star */}
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handleToggleFavorite(entry.id);
+                    }}
+                    aria-label={isFav ? `Remove ${entry.name} from favorites` : `Add ${entry.name} to favorites`}
+                    title={isFav ? 'Remove from Favorites' : 'Add to Favorites'}
+                    className={`absolute top-1 left-1 p-1 rounded transition-opacity ${
+                      isFav ? 'opacity-100 text-amber-400' : 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100 text-slate-500 hover:text-amber-300'
+                    }`}
+                  >
+                    <Star size={10} fill={isFav ? 'currentColor' : 'none'} />
+                  </button>
 
                   {/* Reorder arrows on Favorites tab */}
                   {showFavReorder && (
@@ -731,26 +754,26 @@ export const DrawingToolbox: React.FC<DrawingToolboxProps> = ({
                   {/* Overflow popover menu */}
                   {entry.hasOverflow && overflowId === entry.id && (
                     <div
-                      className="absolute right-0 top-7 z-50 w-[192px] rounded-md border p-2 shadow-2xl space-y-1.5 text-[10.5px]"
+                      className={`absolute ${alignPopoverLeft ? 'left-0' : 'right-0'} top-7 z-50 w-[204px] rounded-md border p-2.5 shadow-2xl space-y-2 text-[11.5px]`}
                       style={{
-                        backgroundColor: '#161826',
-                        borderColor: 'rgba(255, 255, 255, 0.14)',
+                        backgroundColor: '#151621',
+                        borderColor: 'rgba(167, 139, 250, 0.25)',
                         color: '#E6EAF2',
                       }}
                     >
                       {entry.actionId === 'magnet_mode' && (
                         <>
-                          <div className="text-[9.5px] font-semibold text-slate-400">Magnet strength</div>
+                          <div className="text-[11px] font-semibold text-slate-400">Magnet strength</div>
                           <div className="grid grid-cols-3 gap-1">
                             {(['off', 'weak', 'strong'] as MagnetMode[]).map((m) => (
                               <button
                                 key={m}
                                 type="button"
                                 onClick={() => onChangeMagnetMode(m)}
-                                className="py-1 rounded border text-[9.5px] capitalize font-medium justify-center"
+                                className="py-1 rounded border text-[11px] capitalize font-medium justify-center"
                                 style={{
-                                  borderColor: magnetMode === m ? 'rgba(129, 140, 248, 0.65)' : 'rgba(255,255,255,0.08)',
-                                  backgroundColor: magnetMode === m ? 'rgba(129, 140, 248, 0.18)' : 'transparent',
+                                  borderColor: magnetMode === m ? 'rgba(167, 139, 250, 0.65)' : 'rgba(255,255,255,0.08)',
+                                  backgroundColor: magnetMode === m ? 'rgba(167, 139, 250, 0.18)' : 'transparent',
                                   color: magnetMode === m ? '#F8FAFC' : '#9CA3B4',
                                 }}
                               >
@@ -758,12 +781,12 @@ export const DrawingToolbox: React.FC<DrawingToolboxProps> = ({
                               </button>
                             ))}
                           </div>
-                          <div className="pt-1 border-t border-white/10 text-[9.5px] font-semibold text-slate-400">
+                          <div className="pt-1.5 border-t border-white/10 text-[11px] font-semibold text-slate-400">
                             Snap targets
                           </div>
                           <div className="space-y-1">
                             {SNAP_TARGET_LABELS.map((st) => (
-                              <label key={st.id} className="flex items-center gap-1.5 cursor-pointer text-[10px]">
+                              <label key={st.id} className="flex items-center gap-2 cursor-pointer text-[11.5px]">
                                 <input
                                   type="checkbox"
                                   checked={snapTargets.includes(st.id)}
@@ -818,8 +841,8 @@ export const DrawingToolbox: React.FC<DrawingToolboxProps> = ({
                             type="button"
                             className="w-full justify-start px-2 py-1 rounded text-rose-400 hover:bg-rose-500/15"
                             onClick={() => {
-                              onClearDraw();
                               setOverflowId(null);
+                              requestClearDrawings();
                             }}
                           >
                             <Trash2 size={11} /> Clear active chart
@@ -846,34 +869,44 @@ export const DrawingToolbox: React.FC<DrawingToolboxProps> = ({
         )}
       </div>
 
-      {/* Inline honest disclosure when an unavailable tile is clicked */}
-      {unsupportedNotice && (
+      {/* Inline Remove All Confirmation */}
+      {confirmClearOpen && (
         <div
-          className="px-4 py-2.5 border-t text-[10.5px] leading-snug shrink-0 flex items-start justify-between gap-2"
+          className="px-4 py-3 border-t text-[12px] shrink-0 flex items-center justify-between gap-2"
           style={{
-            backgroundColor: 'rgba(245, 158, 11, 0.08)',
-            borderColor: 'rgba(245, 158, 11, 0.25)',
-            color: '#FDE68A',
+            backgroundColor: 'rgba(224, 90, 90, 0.1)',
+            borderColor: 'rgba(224, 90, 90, 0.3)',
+            color: '#FCA5A5',
           }}
         >
-          <div>
-            <span className="font-semibold">{unsupportedNotice.name}</span> is not yet supported:{' '}
-            <span className="text-slate-300">{unsupportedNotice.unsupportedReason}</span>
+          <span className="truncate">
+            Remove {drawingCount} drawing{drawingCount === 1 ? '' : 's'} on this chart?
+          </span>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setConfirmClearOpen(false)}
+              className="px-2.5 py-1 rounded border border-white/15 text-slate-200 hover:bg-white/10 text-[11.5px]"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setConfirmClearOpen(false);
+                onClearDraw();
+              }}
+              className="px-2.5 py-1 rounded bg-rose-600 text-white hover:bg-rose-500 font-semibold text-[11.5px]"
+            >
+              Remove All
+            </button>
           </div>
-          <button
-            type="button"
-            onClick={() => setUnsupportedNotice(null)}
-            aria-label="Dismiss notice"
-            className="p-0.5 text-slate-400 hover:text-white shrink-0"
-          >
-            <X size={11} />
-          </button>
         </div>
       )}
 
       {/* Footer metadata & settings link */}
       <div
-        className="flex items-center justify-between px-4 py-2 border-t text-[10px] text-slate-400 shrink-0"
+        className="flex items-center justify-between px-4 py-2.5 border-t text-[11px] text-slate-400 shrink-0"
         style={{
           borderColor: 'rgba(255, 255, 255, 0.07)',
           backgroundColor: '#0D0E16',
@@ -890,9 +923,9 @@ export const DrawingToolbox: React.FC<DrawingToolboxProps> = ({
               onOpenDrawingSettings();
               onClose();
             }}
-            className="inline-flex items-center gap-1 text-[10px] text-slate-300 hover:text-white"
+            className="inline-flex items-center gap-1.5 text-[11.5px] text-slate-300 hover:text-white"
           >
-            <Settings size={11} /> Settings
+            <Settings size={12} /> Settings
           </button>
         )}
       </div>

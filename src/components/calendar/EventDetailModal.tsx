@@ -118,7 +118,7 @@ export const EventDetailModal: React.FC<EventDetailModalProps> = ({
     : 'text-slate-400 bg-slate-500/10 border-slate-500/30';
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm animate-in fade-in duration-150">
+    <div className="mevo-module-overlay fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm animate-in fade-in duration-150">
       {/* biome-ignore lint/a11y/noStaticElementInteractions: isolates dialog content clicks from backdrop dismissal */}
       <div
         role="presentation"
@@ -188,38 +188,38 @@ export const EventDetailModal: React.FC<EventDetailModalProps> = ({
         <div className="p-5 overflow-y-auto space-y-5 text-sm custom-scrollbar">
           {/* Numbers Grid */}
           <div className="grid grid-cols-3 gap-3">
-            <div className="p-3 bg-white/[0.03] border border-white/5 rounded-lg">
+            <div className="p-3 rounded-lg bg-white/[0.03] border border-white/5">
               <div className="text-[11px] font-semibold text-white/50 uppercase tracking-wider mb-1">
                 Actual
               </div>
-              <div className={`text-xl font-bold font-mono ${event.actual ? 'text-white' : 'text-white/30'}`}>
+              <div className={`text-[20px] font-bold font-mono tabular-nums ${event.actual ? 'text-white' : 'text-white/30'}`}>
                 {event.actual || '—'}
               </div>
-              <div className="text-[10px] text-white/40 mt-1">
+              <div className="text-[11px] text-white/45 mt-1">
                 {event.actual ? (event.status === 'released' ? 'Reported print' : 'Preliminary') : 'Awaiting release'}
               </div>
             </div>
 
-            <div className="p-3 bg-white/[0.03] border border-white/5 rounded-lg">
+            <div className="p-3 rounded-lg bg-white/[0.03] border border-white/5">
               <div className="text-[11px] font-semibold text-white/50 uppercase tracking-wider mb-1">
                 Forecast Consensus
               </div>
-              <div className="text-xl font-bold font-mono text-cyan-400">
+              <div className="text-[20px] font-bold font-mono tabular-nums text-cyan-400">
                 {event.forecast || '—'}
               </div>
-              <div className="text-[10px] text-white/40 mt-1">
+              <div className="text-[11px] text-white/45 mt-1">
                 Market median expectation
               </div>
             </div>
 
-            <div className="p-3 bg-white/[0.03] border border-white/5 rounded-lg">
+            <div className="p-3 rounded-lg bg-white/[0.03] border border-white/5">
               <div className="text-[11px] font-semibold text-white/50 uppercase tracking-wider mb-1">
                 Previous
               </div>
-              <div className="text-xl font-bold font-mono text-white/70">
+              <div className="text-[20px] font-bold font-mono tabular-nums text-white/75">
                 {event.previous || '—'}
               </div>
-              <div className="text-[10px] text-white/40 mt-1">
+              <div className="text-[11px] text-white/45 mt-1">
                 Prior release baseline
               </div>
             </div>

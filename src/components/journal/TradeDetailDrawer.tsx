@@ -164,10 +164,10 @@ export const TradeDetailDrawer: React.FC<TradeDetailDrawerProps> = ({
         {/* Header */}
         <div className="px-4 py-3 border-b border-white/[0.08] bg-[#0C0D13] flex items-center justify-between gap-2">
           <div>
-            <div className="flex items-center gap-2">
-              <span className="mono font-bold text-sm text-white">{computed.symbol}</span>
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className="mono font-bold text-[15px] text-white">{computed.symbol}</span>
               <span
-                className={`mono text-[9.5px] font-bold px-1.5 py-0.5 rounded uppercase ${
+                className={`mono text-[11px] font-semibold px-2 py-0.5 rounded uppercase ${
                   computed.direction === 'long'
                     ? 'bg-emerald-500/20 text-emerald-300'
                     : 'bg-rose-500/20 text-rose-300'
@@ -175,23 +175,23 @@ export const TradeDetailDrawer: React.FC<TradeDetailDrawerProps> = ({
               >
                 {computed.direction}
               </span>
-              <span className="mono text-[9.5px] px-1.5 py-0.5 rounded bg-purple-500/15 text-purple-200">
+              <span className="mono text-[11px] px-2 py-0.5 rounded bg-purple-500/15 text-purple-200">
                 {CLASSIFICATION_LABELS[computed.classification]}
               </span>
-              <span className="mono text-[9.5px] px-1.5 py-0.5 rounded bg-white/[0.06] text-slate-300 uppercase">
+              <span className="mono text-[11px] px-2 py-0.5 rounded bg-white/[0.06] text-slate-300 uppercase">
                 {computed.status}
               </span>
             </div>
-            <div className="mono text-[9.5px] text-slate-400 mt-0.5">
+            <div className="mono tabular-nums text-[11px] text-slate-400 mt-1">
               ID: {computed.id} · Hold: {formatDurationCompact(computed.holdingTimeMs)} · Revisions: {draft.revisionHistory.length}
             </div>
           </div>
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-2">
             {onJumpToReplay && (
               <button
                 type="button"
                 onClick={() => onJumpToReplay(computed.entryTimestampMs, computed.symbol, computed.timeframe)}
-                className="px-2 py-1 rounded bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/40 text-amber-200 text-[10px]"
+                className="px-2.5 py-1 rounded bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/40 text-amber-200 text-[12px] font-medium"
               >
                 Replay Bar
               </button>
@@ -200,7 +200,7 @@ export const TradeDetailDrawer: React.FC<TradeDetailDrawerProps> = ({
               <button
                 type="button"
                 onClick={() => onAskAiDraft(computed)}
-                className="px-2 py-1 rounded bg-purple-500/15 hover:bg-purple-500/25 border border-purple-400/40 text-purple-200 text-[10px]"
+                className="px-2.5 py-1 rounded bg-purple-500/15 hover:bg-purple-500/25 border border-purple-400/40 text-purple-200 text-[12px] font-medium"
               >
                 ✦ Draft Review
               </button>
@@ -216,51 +216,51 @@ export const TradeDetailDrawer: React.FC<TradeDetailDrawerProps> = ({
         </div>
 
         {/* Live Calculated Metrics Strip */}
-        <div className="grid grid-cols-5 divide-x divide-white/[0.07] border-b border-white/[0.08] bg-[#0A0B10] px-2 py-2 text-center">
+        <div className="grid grid-cols-5 divide-x divide-white/[0.07] border-b border-white/[0.08] bg-[#0A0B10] px-2 py-2.5 text-center">
           <div>
-            <div className="text-[9px] text-slate-500 uppercase">Net Realized</div>
-            <div className={`mono text-xs font-bold ${computed.realizedPnl >= 0 ? 'text-emerald-300' : 'text-rose-300'}`}>
+            <div className="text-[11px] text-slate-400 uppercase tracking-wider">Net Realized</div>
+            <div className={`mono tabular-nums text-[15px] font-bold mt-0.5 ${computed.realizedPnl >= 0 ? 'text-emerald-300' : 'text-rose-300'}`}>
               {computed.realizedPnl >= 0 ? '+' : ''}${computed.realizedPnl.toFixed(2)}
             </div>
           </div>
           <div>
-            <div className="text-[9px] text-slate-500 uppercase">Avg Entry</div>
-            <div className="mono text-xs text-slate-200">{computed.entryPrice.toPrecision(6)}</div>
+            <div className="text-[11px] text-slate-400 uppercase tracking-wider">Avg Entry</div>
+            <div className="mono tabular-nums text-[15px] font-semibold text-slate-200 mt-0.5">{computed.entryPrice.toPrecision(6)}</div>
           </div>
           <div>
-            <div className="text-[9px] text-slate-500 uppercase">Remaining</div>
-            <div className="mono text-xs text-slate-200">{computed.remainingSize.toFixed(4)}</div>
+            <div className="text-[11px] text-slate-400 uppercase tracking-wider">Remaining</div>
+            <div className="mono tabular-nums text-[15px] font-semibold text-slate-200 mt-0.5">{computed.remainingSize.toFixed(4)}</div>
           </div>
           <div>
-            <div className="text-[9px] text-slate-500 uppercase">Planned R:R</div>
-            <div className="mono text-xs text-amber-200">
+            <div className="text-[11px] text-slate-400 uppercase tracking-wider">Planned R:R</div>
+            <div className="mono tabular-nums text-[15px] font-semibold text-amber-200 mt-0.5">
               {computed.plannedRR != null ? `${computed.plannedRR.toFixed(2)}R` : '—'}
             </div>
           </div>
           <div>
-            <div className="text-[9px] text-slate-500 uppercase">Realized R</div>
-            <div className={`mono text-xs font-semibold ${(computed.realizedRMultiple ?? 0) >= 0 ? 'text-emerald-300' : 'text-rose-300'}`}>
+            <div className="text-[11px] text-slate-400 uppercase tracking-wider">Realized R</div>
+            <div className={`mono tabular-nums text-[15px] font-bold mt-0.5 ${(computed.realizedRMultiple ?? 0) >= 0 ? 'text-emerald-300' : 'text-rose-300'}`}>
               {computed.realizedRMultiple != null ? `${computed.realizedRMultiple.toFixed(2)}R` : '—'}
             </div>
           </div>
         </div>
 
         {/* Scrollable Body */}
-        <div className="flex-1 overflow-y-auto p-4 space-y-4 text-[11px]">
+        <div className="flex-1 overflow-y-auto p-4 space-y-4 text-[12.5px]">
           {computed.classification === 'hypothetical_replay' && (
-            <div className="px-3 py-1.5 rounded bg-amber-500/10 border border-amber-500/30 text-amber-200 text-[10px]">
+            <div className="px-3 py-2 rounded bg-amber-500/10 border border-amber-500/30 text-amber-200 text-[12px]">
               Hypothetical Replay record — strictly excluded from live/actual performance claims.
             </div>
           )}
 
           {/* Core Identification */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
             <label className="space-y-1">
-              <span className="text-[9.5px] text-slate-400 uppercase">Classification</span>
+              <span className="text-[11px] text-slate-400 uppercase tracking-wider block">Classification</span>
               <select
                 value={draft.classification}
                 onChange={(e) => updateField('classification', e.target.value as TradeClassification)}
-                className="w-full px-2 py-1 rounded bg-[#12131A] border border-white/10 text-[10.5px]"
+                className="w-full px-2.5 py-1.5 rounded bg-[#12131A] border border-white/10 text-[12px]"
               >
                 <option value="hypothetical_replay">Hypothetical Replay</option>
                 <option value="manual_historical">Manual Historical</option>
@@ -269,11 +269,11 @@ export const TradeDetailDrawer: React.FC<TradeDetailDrawerProps> = ({
               </select>
             </label>
             <label className="space-y-1">
-              <span className="text-[9.5px] text-slate-400 uppercase">Lifecycle</span>
+              <span className="text-[11px] text-slate-400 uppercase tracking-wider block">Lifecycle</span>
               <select
                 value={draft.status}
                 onChange={(e) => updateField('status', e.target.value as TradeLifecycleStatus)}
-                className="w-full px-2 py-1 rounded bg-[#12131A] border border-white/10 text-[10.5px]"
+                className="w-full px-2.5 py-1.5 rounded bg-[#12131A] border border-white/10 text-[12px]"
               >
                 <option value="planned">Planned</option>
                 <option value="open">Open</option>
@@ -283,22 +283,22 @@ export const TradeDetailDrawer: React.FC<TradeDetailDrawerProps> = ({
               </select>
             </label>
             <label className="space-y-1">
-              <span className="text-[9.5px] text-slate-400 uppercase">Direction</span>
+              <span className="text-[11px] text-slate-400 uppercase tracking-wider block">Direction</span>
               <select
                 value={draft.direction}
                 onChange={(e) => updateField('direction', e.target.value as TradeDirection)}
-                className="w-full px-2 py-1 rounded bg-[#12131A] border border-white/10 text-[10.5px]"
+                className="w-full px-2.5 py-1.5 rounded bg-[#12131A] border border-white/10 text-[12px]"
               >
                 <option value="long">Long</option>
                 <option value="short">Short</option>
               </select>
             </label>
             <label className="space-y-1">
-              <span className="text-[9.5px] text-slate-400 uppercase">Market</span>
+              <span className="text-[11px] text-slate-400 uppercase tracking-wider block">Market</span>
               <select
                 value={draft.marketType}
                 onChange={(e) => updateField('marketType', e.target.value as MarketType)}
-                className="w-full px-2 py-1 rounded bg-[#12131A] border border-white/10 text-[10.5px]"
+                className="w-full px-2.5 py-1.5 rounded bg-[#12131A] border border-white/10 text-[12px]"
               >
                 <option value="spot">SPOT</option>
                 <option value="usdm">USD-M</option>
@@ -308,19 +308,19 @@ export const TradeDetailDrawer: React.FC<TradeDetailDrawerProps> = ({
               </select>
             </label>
             <label className="space-y-1">
-              <span className="text-[9.5px] text-slate-400 uppercase">Symbol</span>
+              <span className="text-[11px] text-slate-400 uppercase tracking-wider block">Symbol</span>
               <input
                 value={draft.symbol}
                 onChange={(e) => updateField('symbol', e.target.value.toUpperCase())}
-                className="w-full px-2 py-1 rounded bg-[#12131A] border border-white/10 mono text-[10.5px]"
+                className="w-full px-2.5 py-1.5 rounded bg-[#12131A] border border-white/10 mono text-[12px]"
               />
             </label>
             <label className="space-y-1">
-              <span className="text-[9.5px] text-slate-400 uppercase">Timeframe</span>
+              <span className="text-[11px] text-slate-400 uppercase tracking-wider block">Timeframe</span>
               <select
                 value={draft.timeframe}
                 onChange={(e) => updateField('timeframe', e.target.value as Timeframe)}
-                className="w-full px-2 py-1 rounded bg-[#12131A] border border-white/10 mono text-[10.5px]"
+                className="w-full px-2.5 py-1.5 rounded bg-[#12131A] border border-white/10 mono text-[12px]"
               >
                 {(['1m', '5m', '15m', '30m', '1h', '4h', '1d', '1w'] as Timeframe[]).map((tf) => (
                   <option key={tf} value={tf}>{tf}</option>
@@ -328,7 +328,7 @@ export const TradeDetailDrawer: React.FC<TradeDetailDrawerProps> = ({
               </select>
             </label>
             <label className="space-y-1">
-              <span className="text-[9.5px] text-slate-400 uppercase">Entry Time (UTC)</span>
+              <span className="text-[11px] text-slate-400 uppercase tracking-wider block">Entry Time (UTC)</span>
               <input
                 type="datetime-local"
                 value={toDatetimeLocal(draft.entryTimestampMs)}
@@ -336,34 +336,34 @@ export const TradeDetailDrawer: React.FC<TradeDetailDrawerProps> = ({
                   const ts = fromDatetimeLocalUtc(e.target.value);
                   if (ts) updateField('entryTimestampMs', ts);
                 }}
-                className="w-full px-2 py-1 rounded bg-[#12131A] border border-white/10 mono text-[10px]"
+                className="w-full px-2 py-1.5 rounded bg-[#12131A] border border-white/10 mono tabular-nums text-[11.5px]"
               />
             </label>
             <label className="space-y-1">
-              <span className="text-[9.5px] text-slate-400 uppercase">Exit Time (UTC)</span>
+              <span className="text-[11px] text-slate-400 uppercase tracking-wider block">Exit Time (UTC)</span>
               <input
                 type="datetime-local"
                 value={toDatetimeLocal(draft.exitTimestampMs)}
                 onChange={(e) => updateField('exitTimestampMs', fromDatetimeLocalUtc(e.target.value))}
-                className="w-full px-2 py-1 rounded bg-[#12131A] border border-white/10 mono text-[10px]"
+                className="w-full px-2 py-1.5 rounded bg-[#12131A] border border-white/10 mono tabular-nums text-[11.5px]"
               />
             </label>
           </div>
 
           {/* Pricing, Risk & Strategy */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
             <label className="space-y-1">
-              <span className="text-[9.5px] text-slate-400 uppercase">Entry Price</span>
+              <span className="text-[11px] text-slate-400 uppercase tracking-wider block">Entry Price</span>
               <input
                 type="number"
                 step="any"
                 value={draft.entryPrice}
                 onChange={(e) => updateField('entryPrice', Number(e.target.value) || 0)}
-                className="w-full px-2 py-1 rounded bg-[#12131A] border border-white/10 mono text-[10.5px]"
+                className="w-full px-2.5 py-1.5 rounded bg-[#12131A] border border-white/10 mono tabular-nums text-[12px]"
               />
             </label>
             <label className="space-y-1">
-              <span className="text-[9.5px] text-slate-400 uppercase">Exit Price</span>
+              <span className="text-[11px] text-slate-400 uppercase tracking-wider block">Exit Price</span>
               <input
                 type="number"
                 step="any"
@@ -371,11 +371,11 @@ export const TradeDetailDrawer: React.FC<TradeDetailDrawerProps> = ({
                 onChange={(e) =>
                   updateField('exitPrice', e.target.value === '' ? undefined : Number(e.target.value))
                 }
-                className="w-full px-2 py-1 rounded bg-[#12131A] border border-white/10 mono text-[10.5px]"
+                className="w-full px-2.5 py-1.5 rounded bg-[#12131A] border border-white/10 mono tabular-nums text-[12px]"
               />
             </label>
             <label className="space-y-1">
-              <span className="text-[9.5px] text-slate-400 uppercase">Stop Loss</span>
+              <span className="text-[11px] text-slate-400 uppercase tracking-wider block">Stop Loss</span>
               <input
                 type="number"
                 step="any"
@@ -383,11 +383,11 @@ export const TradeDetailDrawer: React.FC<TradeDetailDrawerProps> = ({
                 onChange={(e) =>
                   updateField('stopLoss', e.target.value === '' ? undefined : Number(e.target.value))
                 }
-                className="w-full px-2 py-1 rounded bg-[#12131A] border border-white/10 mono text-[10.5px]"
+                className="w-full px-2.5 py-1.5 rounded bg-[#12131A] border border-white/10 mono tabular-nums text-[12px]"
               />
             </label>
             <label className="space-y-1">
-              <span className="text-[9.5px] text-slate-400 uppercase">Take Profit</span>
+              <span className="text-[11px] text-slate-400 uppercase tracking-wider block">Take Profit</span>
               <input
                 type="number"
                 step="any"
@@ -395,114 +395,114 @@ export const TradeDetailDrawer: React.FC<TradeDetailDrawerProps> = ({
                 onChange={(e) =>
                   updateField('takeProfit', e.target.value === '' ? undefined : Number(e.target.value))
                 }
-                className="w-full px-2 py-1 rounded bg-[#12131A] border border-white/10 mono text-[10.5px]"
+                className="w-full px-2.5 py-1.5 rounded bg-[#12131A] border border-white/10 mono tabular-nums text-[12px]"
               />
             </label>
             <label className="space-y-1">
-              <span className="text-[9.5px] text-slate-400 uppercase">Position Size</span>
+              <span className="text-[11px] text-slate-400 uppercase tracking-wider block">Position Size</span>
               <input
                 type="number"
                 step="any"
                 value={draft.positionSize}
                 onChange={(e) => updateField('positionSize', Number(e.target.value) || 0)}
-                className="w-full px-2 py-1 rounded bg-[#12131A] border border-white/10 mono text-[10.5px]"
+                className="w-full px-2.5 py-1.5 rounded bg-[#12131A] border border-white/10 mono tabular-nums text-[12px]"
               />
             </label>
             <label className="space-y-1">
-              <span className="text-[9.5px] text-slate-400 uppercase">Fees ($)</span>
+              <span className="text-[11px] text-slate-400 uppercase tracking-wider block">Fees ($)</span>
               <input
                 type="number"
                 step="any"
                 value={draft.fees}
                 onChange={(e) => updateField('fees', Number(e.target.value) || 0)}
-                className="w-full px-2 py-1 rounded bg-[#12131A] border border-white/10 mono text-[10.5px]"
+                className="w-full px-2.5 py-1.5 rounded bg-[#12131A] border border-white/10 mono tabular-nums text-[12px]"
               />
             </label>
             <label className="space-y-1">
-              <span className="text-[9.5px] text-slate-400 uppercase">Funding ($)</span>
+              <span className="text-[11px] text-slate-400 uppercase tracking-wider block">Funding ($)</span>
               <input
                 type="number"
                 step="any"
                 value={draft.fundingCost}
                 onChange={(e) => updateField('fundingCost', Number(e.target.value) || 0)}
-                className="w-full px-2 py-1 rounded bg-[#12131A] border border-white/10 mono text-[10.5px]"
+                className="w-full px-2.5 py-1.5 rounded bg-[#12131A] border border-white/10 mono tabular-nums text-[12px]"
               />
             </label>
             <label className="space-y-1">
-              <span className="text-[9.5px] text-slate-400 uppercase">Exchange</span>
+              <span className="text-[11px] text-slate-400 uppercase tracking-wider block">Exchange</span>
               <input
                 value={draft.exchange}
                 onChange={(e) => updateField('exchange', e.target.value)}
-                className="w-full px-2 py-1 rounded bg-[#12131A] border border-white/10 text-[10.5px]"
+                className="w-full px-2.5 py-1.5 rounded bg-[#12131A] border border-white/10 text-[12px]"
               />
             </label>
           </div>
 
           {/* Classification / Metadata */}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <label className="space-y-1">
-              <span className="text-[9.5px] text-slate-400 uppercase">Strategy</span>
+              <span className="text-[11px] text-slate-400 uppercase tracking-wider block">Strategy</span>
               <input
                 value={draft.strategyName}
                 onChange={(e) => updateField('strategyName', e.target.value)}
                 placeholder="e.g. VWAP Reclaim"
-                className="w-full px-2 py-1 rounded bg-[#12131A] border border-white/10 text-[10.5px]"
+                className="w-full px-2.5 py-1.5 rounded bg-[#12131A] border border-white/10 text-[12px]"
               />
             </label>
             <label className="space-y-1">
-              <span className="text-[9.5px] text-slate-400 uppercase">Setup Category</span>
+              <span className="text-[11px] text-slate-400 uppercase tracking-wider block">Setup Category</span>
               <input
                 value={draft.setupCategory}
                 onChange={(e) => updateField('setupCategory', e.target.value)}
                 placeholder="e.g. Pullback / Breakout"
-                className="w-full px-2 py-1 rounded bg-[#12131A] border border-white/10 text-[10.5px]"
+                className="w-full px-2.5 py-1.5 rounded bg-[#12131A] border border-white/10 text-[12px]"
               />
             </label>
             <label className="space-y-1">
-              <span className="text-[9.5px] text-slate-400 uppercase">Market Regime</span>
+              <span className="text-[11px] text-slate-400 uppercase tracking-wider block">Market Regime</span>
               <input
                 value={draft.marketRegime}
                 onChange={(e) => updateField('marketRegime', e.target.value)}
                 placeholder="e.g. Trending High Vol"
-                className="w-full px-2 py-1 rounded bg-[#12131A] border border-white/10 text-[10.5px]"
+                className="w-full px-2.5 py-1.5 rounded bg-[#12131A] border border-white/10 text-[12px]"
               />
             </label>
           </div>
 
           <label className="block space-y-1">
-            <span className="text-[9.5px] text-slate-400 uppercase">Tags (comma-separated)</span>
+            <span className="text-[11px] text-slate-400 uppercase tracking-wider block">Tags (comma-separated)</span>
             <input
               value={tagsText}
               onChange={(e) => setTagsText(e.target.value)}
               placeholder="fomc, liquidity-sweep, a-plus, rule-break"
-              className="w-full px-2 py-1 rounded bg-[#12131A] border border-white/10 text-[10.5px]"
+              className="w-full px-2.5 py-1.5 rounded bg-[#12131A] border border-white/10 text-[12px]"
             />
           </label>
 
           {/* Partial Entry / Exit Fill Legs */}
-          <div className="border-t border-white/[0.08] pt-3 space-y-2">
-            <div className="flex items-center justify-between">
-              <span className="text-[10px] font-semibold uppercase tracking-wide text-amber-200">
+          <div className="border-t border-white/[0.08] pt-3 space-y-2.5">
+            <div className="flex items-center justify-between flex-wrap gap-2">
+              <span className="text-[11.5px] font-semibold uppercase tracking-wider text-amber-200">
                 Execution Legs / Partial Exits ({draft.fills.length})
               </span>
-              <span className="text-[9.5px] text-slate-500">
-                When legs exist, entry/exit prices, remaining qty & realized PnL recalculate automatically.
+              <span className="text-[11px] text-slate-400">
+                When legs exist, entry/exit prices, remaining qty &amp; realized PnL recalculate automatically.
               </span>
             </div>
             {draft.fills.length > 0 && (
               <div className="divide-y divide-white/[0.05] border border-white/[0.07] rounded bg-[#0C0D12]">
                 {draft.fills.map((leg) => (
-                  <div key={leg.id} className="px-2.5 py-1.5 flex items-center justify-between mono text-[10px] gap-2">
-                    <span className={leg.side === 'entry' ? 'text-emerald-300 font-bold uppercase' : 'text-amber-300 font-bold uppercase'}>
+                  <div key={leg.id} className="px-3 py-2 flex items-center justify-between mono tabular-nums text-[12px] gap-2">
+                    <span className={leg.side === 'entry' ? 'text-emerald-300 font-semibold uppercase' : 'text-amber-300 font-semibold uppercase'}>
                       {leg.side}
                     </span>
                     <span>{leg.quantity} @ {leg.price}</span>
                     <span className="text-slate-400">fee ${leg.fee.toFixed(2)}</span>
-                    <span className="text-slate-500 truncate flex-1">{leg.note || new Date(leg.timestampMs).toISOString().slice(0, 16).replace('T', ' ')}</span>
+                    <span className="text-slate-400 truncate flex-1">{leg.note || new Date(leg.timestampMs).toISOString().slice(0, 16).replace('T', ' ')}</span>
                     <button
                       type="button"
                       onClick={() => removeFillLeg(leg.id)}
-                      className="text-rose-300 hover:text-rose-200 px-1"
+                      className="text-rose-300 hover:text-rose-200 px-1.5"
                     >
                       ×
                     </button>
@@ -510,11 +510,11 @@ export const TradeDetailDrawer: React.FC<TradeDetailDrawerProps> = ({
                 ))}
               </div>
             )}
-            <div className="grid grid-cols-6 gap-1.5">
+            <div className="grid grid-cols-6 gap-2">
               <select
                 value={newLegSide}
                 onChange={(e) => setNewLegSide(e.target.value as 'entry' | 'exit')}
-                className="px-1.5 py-1 rounded bg-[#12131A] border border-white/10 text-[10px]"
+                className="px-2 py-1.5 rounded bg-[#12131A] border border-white/10 text-[12px]"
               >
                 <option value="entry">Entry</option>
                 <option value="exit">Exit</option>
@@ -525,7 +525,7 @@ export const TradeDetailDrawer: React.FC<TradeDetailDrawerProps> = ({
                 value={newLegPx}
                 onChange={(e) => setNewLegPx(e.target.value)}
                 placeholder="Price"
-                className="px-2 py-1 rounded bg-[#12131A] border border-white/10 mono text-[10px]"
+                className="px-2.5 py-1.5 rounded bg-[#12131A] border border-white/10 mono tabular-nums text-[12px]"
               />
               <input
                 type="number"
@@ -533,7 +533,7 @@ export const TradeDetailDrawer: React.FC<TradeDetailDrawerProps> = ({
                 value={newLegQty}
                 onChange={(e) => setNewLegQty(e.target.value)}
                 placeholder="Qty"
-                className="px-2 py-1 rounded bg-[#12131A] border border-white/10 mono text-[10px]"
+                className="px-2.5 py-1.5 rounded bg-[#12131A] border border-white/10 mono tabular-nums text-[12px]"
               />
               <input
                 type="number"
@@ -541,18 +541,18 @@ export const TradeDetailDrawer: React.FC<TradeDetailDrawerProps> = ({
                 value={newLegFee}
                 onChange={(e) => setNewLegFee(e.target.value)}
                 placeholder="Fee"
-                className="px-2 py-1 rounded bg-[#12131A] border border-white/10 mono text-[10px]"
+                className="px-2.5 py-1.5 rounded bg-[#12131A] border border-white/10 mono tabular-nums text-[12px]"
               />
               <input
                 value={newLegNote}
                 onChange={(e) => setNewLegNote(e.target.value)}
                 placeholder="Note"
-                className="px-2 py-1 rounded bg-[#12131A] border border-white/10 text-[10px]"
+                className="px-2.5 py-1.5 rounded bg-[#12131A] border border-white/10 text-[12px]"
               />
               <button
                 type="button"
                 onClick={addFillLeg}
-                className="px-2 py-1 rounded bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/40 text-emerald-200 text-[10px] font-semibold"
+                className="px-2.5 py-1.5 rounded bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/40 text-emerald-200 text-[12px] font-semibold"
               >
                 + Leg
               </button>
@@ -561,7 +561,7 @@ export const TradeDetailDrawer: React.FC<TradeDetailDrawerProps> = ({
 
           {/* Structured Annotations */}
           <div className="border-t border-white/[0.08] pt-3 space-y-2.5">
-            <span className="text-[10px] font-semibold uppercase tracking-wide text-purple-200 block">
+            <span className="text-[11.5px] font-semibold uppercase tracking-wider text-purple-200 block">
               Structured Research Annotations
             </span>
             {(
@@ -576,12 +576,12 @@ export const TradeDetailDrawer: React.FC<TradeDetailDrawerProps> = ({
               ] as const
             ).map(([key, label]) => (
               <label key={key} className="block space-y-1">
-                <span className="text-[9.5px] text-slate-400 uppercase">{label}</span>
+                <span className="text-[11px] text-slate-400 uppercase tracking-wider block">{label}</span>
                 <textarea
                   rows={2}
                   value={draft.annotations[key]}
                   onChange={(e) => updateAnnotation(key, e.target.value)}
-                  className="w-full px-2.5 py-1.5 rounded bg-[#12131A] border border-white/10 text-[11px] resize-y"
+                  className="w-full px-3 py-2 rounded bg-[#12131A] border border-white/10 text-[12.5px] leading-relaxed resize-y"
                 />
               </label>
             ))}
@@ -590,15 +590,15 @@ export const TradeDetailDrawer: React.FC<TradeDetailDrawerProps> = ({
           {/* Chart Snapshot Attachment */}
           <div className="border-t border-white/[0.08] pt-3 space-y-2">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-300">
+              <span className="text-[11.5px] font-semibold uppercase tracking-wider text-slate-300">
                 Chart Snapshot Attachment
               </span>
-              <div className="flex items-center gap-1.5">
+              <div className="flex items-center gap-2">
                 {onCaptureSnapshot && (
                   <button
                     type="button"
                     onClick={handleCaptureChart}
-                    className="px-2 py-0.5 rounded bg-purple-500/15 hover:bg-purple-500/25 border border-purple-400/35 text-purple-200 text-[10px]"
+                    className="px-2.5 py-1 rounded bg-purple-500/15 hover:bg-purple-500/25 border border-purple-400/35 text-purple-200 text-[11.5px]"
                   >
                     Capture Active Chart
                   </button>
@@ -606,7 +606,7 @@ export const TradeDetailDrawer: React.FC<TradeDetailDrawerProps> = ({
                 <button
                   type="button"
                   onClick={() => imgInputRef.current?.click()}
-                  className="px-2 py-0.5 rounded bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 text-[10px]"
+                  className="px-2.5 py-1 rounded bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 text-[11.5px]"
                 >
                   Upload Image
                 </button>
@@ -623,7 +623,7 @@ export const TradeDetailDrawer: React.FC<TradeDetailDrawerProps> = ({
                 />
               </div>
             </div>
-            {snapshotMsg && <div className="text-[10px] text-amber-300">{snapshotMsg}</div>}
+            {snapshotMsg && <div className="text-[11.5px] text-amber-300">{snapshotMsg}</div>}
             {draft.annotations.chartSnapshotDataUrl && (
               <div className="relative rounded overflow-hidden border border-white/10 bg-black">
                 <img
@@ -634,7 +634,7 @@ export const TradeDetailDrawer: React.FC<TradeDetailDrawerProps> = ({
                 <button
                   type="button"
                   onClick={() => updateAnnotation('chartSnapshotDataUrl', undefined)}
-                  className="absolute top-1.5 right-1.5 px-2 py-0.5 rounded bg-black/80 text-rose-300 text-[10px] border border-rose-500/40"
+                  className="absolute top-1.5 right-1.5 px-2.5 py-1 rounded bg-black/80 text-rose-300 text-[11.5px] border border-rose-500/40"
                 >
                   Remove
                 </button>
@@ -647,19 +647,19 @@ export const TradeDetailDrawer: React.FC<TradeDetailDrawerProps> = ({
             <button
               type="button"
               onClick={() => setShowHistory((v) => !v)}
-              className="text-[10px] font-semibold text-slate-400 hover:text-slate-200 uppercase tracking-wide"
+              className="text-[11.5px] font-semibold text-slate-400 hover:text-slate-200 uppercase tracking-wider"
             >
               {showHistory ? '▾' : '▸'} Revision Audit Trail ({draft.revisionHistory.length})
             </button>
             {showHistory && (
               <div className="mt-2 space-y-1.5 max-h-40 overflow-y-auto">
                 {draft.revisionHistory.length === 0 ? (
-                  <div className="text-[10px] text-slate-500">No prior revisions recorded.</div>
+                  <div className="text-[11.5px] text-slate-500">No prior revisions recorded.</div>
                 ) : (
                   draft.revisionHistory.map((rev) => (
-                    <div key={`${rev.timestamp}_${rev.summary}`} className="px-2.5 py-1.5 rounded bg-white/[0.03] border border-white/[0.06] text-[9.5px] mono">
+                    <div key={`${rev.timestamp}_${rev.summary}`} className="px-3 py-2 rounded bg-white/[0.03] border border-white/[0.06] text-[11px] mono tabular-nums">
                       <div className="text-purple-200">{rev.timestamp.slice(0, 19).replace('T', ' ')} UTC — {rev.summary}</div>
-                      <div className="text-slate-500">
+                      <div className="text-slate-400 mt-0.5">
                         prev: {rev.previous.status} | entry {rev.previous.entryPrice} | exit {rev.previous.exitPrice ?? '—'} | qty {rev.previous.positionSize} | pnl ${rev.previous.realizedPnl.toFixed(2)}
                       </div>
                     </div>
@@ -671,24 +671,24 @@ export const TradeDetailDrawer: React.FC<TradeDetailDrawerProps> = ({
         </div>
 
         {/* Footer Save Bar */}
-        <div className="px-4 py-2.5 border-t border-white/[0.08] bg-[#0C0D13] flex items-center gap-2">
+        <div className="px-4 py-3 border-t border-white/[0.08] bg-[#0C0D13] flex items-center gap-2">
           <input
             value={revisionNote}
             onChange={(e) => setRevisionNote(e.target.value)}
             placeholder="Revision reason (optional audit note)…"
-            className="flex-1 px-2.5 py-1 rounded bg-[#14151C] border border-white/10 text-[10.5px]"
+            className="flex-1 px-3 py-1.5 rounded bg-[#14151C] border border-white/10 text-[12px]"
           />
           <button
             type="button"
             onClick={() => onDelete(trade.id)}
-            className="px-2.5 py-1.5 rounded bg-rose-500/15 hover:bg-rose-500/25 border border-rose-400/40 text-rose-200 text-[10.5px]"
+            className="px-3 py-1.5 rounded bg-rose-500/15 hover:bg-rose-500/25 border border-rose-400/40 text-rose-200 text-[12px] font-medium"
           >
             Delete
           </button>
           <button
             type="button"
             onClick={handleSave}
-            className="px-4 py-1.5 rounded bg-emerald-500/25 hover:bg-emerald-500/35 border border-emerald-400/50 text-emerald-100 text-[11px] font-semibold"
+            className="px-4 py-1.5 rounded bg-emerald-500/25 hover:bg-emerald-500/35 border border-emerald-400/50 text-emerald-100 text-[12.5px] font-semibold"
           >
             Save Record
           </button>

@@ -8,9 +8,13 @@ import {
   Crosshair,
   HelpCircle,
   Layers,
+  LayoutGrid,
+  Pin,
+  PinOff,
   Settings,
   Sigma,
   Sparkles,
+  X,
 } from 'lucide-react';
 import type { FeedMode, MarketType, SeriesType, UiThemeId } from '../types/mevo';
 
@@ -51,6 +55,12 @@ interface TopBarProps {
   onToggleBottom: () => void;
   onToggleAi: () => void;
   onToggleRight: () => void;
+  mobileModulesOpen?: boolean;
+  activeModuleCount?: number;
+  mobileChartOnTop?: boolean;
+  onToggleMobileModules?: () => void;
+  onToggleMobileChartOnTop?: () => void;
+  onExitActiveModule?: () => void;
 }
 
 export const TopBar: React.FC<TopBarProps> = ({
@@ -90,6 +100,12 @@ export const TopBar: React.FC<TopBarProps> = ({
   onToggleBottom,
   onToggleAi,
   onToggleRight,
+  mobileModulesOpen = false,
+  activeModuleCount = 0,
+  mobileChartOnTop = true,
+  onToggleMobileModules,
+  onToggleMobileChartOnTop,
+  onExitActiveModule,
 }) => {
   const fileRef = useRef<HTMLInputElement>(null);
 
@@ -115,7 +131,7 @@ export const TopBar: React.FC<TopBarProps> = ({
 
   return (
     <header className="mevo-topbar">
-      <div className="tb-group">
+      <div className="tb-group tb-group-left">
         <div className="brand">
           <svg viewBox="0 0 24 24" fill="none" stroke="#2563EB" strokeWidth="2">
             <title>MEVO logo</title>
@@ -125,6 +141,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           <span className="brand-word">MEVO</span>
         </div>
         <button type="button"
+          className="tb-symbol-btn"
           onClick={onOpenSymbolSearch}
           title="Search Binance Spot, USD-M, COIN-M or Synthetic Symbols"
           style={{
@@ -137,26 +154,27 @@ export const TopBar: React.FC<TopBarProps> = ({
             color: 'var(--text-primary)',
           }}
         >
-          <span>
-            {activeSymbol} · <span style={{ color: 'var(--brass-bright)', fontSize: 10 }}>{mktTag}</span>
-            {seriesType === 'continuous' && <span className="muted" style={{ fontSize: 9 }}> CONT</span>}
+          <span className="tb-symbol-label">
+            {activeSymbol} · <span style={{ color: 'var(--brass-bright)', fontSize: 11 }}>{mktTag}</span>
+            {seriesType === 'continuous' && <span className="muted" style={{ fontSize: 11 }}> CONT</span>}
           </span>
           <span className="muted">⌄</span>
         </button>
-        <div className="divider-v" />
+        <div className="divider-v tb-desktop-only" />
         <button type="button"
           ref={insertBtnRef}
-          className={`btn-insert ${insertOpen ? 'active' : ''}`}
+          className={`btn-insert tb-desktop-only ${insertOpen ? 'active' : ''}`}
           onClick={onToggleInsert}
           title="Insert / Split / Load Chart (Alt+I)"
         >
           + INSERT CHART
         </button>
-        <button type="button" onClick={onOpenIndicators} title="Indicator Engineering Library">
+        <button type="button" className="tb-desktop-only" onClick={onOpenIndicators} title="Indicator Engineering Library">
           Indicators
         </button>
         {onOpenScriptStudio && (
           <button type="button"
+            className="tb-desktop-only"
             onClick={onOpenScriptStudio}
             title="MEVO Script Studio — Custom Indicator Development Environment"
             style={{
@@ -172,6 +190,7 @@ export const TopBar: React.FC<TopBarProps> = ({
         )}
         {onOpenQuantLab && (
           <button type="button"
+            className="tb-desktop-only"
             onClick={onOpenQuantLab}
             title="MEVO Quant Research Lab — Backtesting, Optimization, Walk-Forward & Monte Carlo"
             style={{
@@ -187,6 +206,7 @@ export const TopBar: React.FC<TopBarProps> = ({
         )}
         {onOpenScanner && (
           <button type="button"
+            className="tb-desktop-only"
             onClick={onOpenScanner}
             title="MEVO Market Scanner, Multi-Market Screener & Intelligence Engine"
             style={{
@@ -202,6 +222,7 @@ export const TopBar: React.FC<TopBarProps> = ({
         )}
         {onOpenCalendar && (
           <button type="button"
+            className="tb-desktop-only"
             onClick={onOpenCalendar}
             title="Institutional Macroeconomic Calendar & Surprise Engine"
             style={{
@@ -217,6 +238,7 @@ export const TopBar: React.FC<TopBarProps> = ({
         )}
         {onOpenFundamentals && (
           <button type="button"
+            className="tb-desktop-only"
             onClick={onOpenFundamentals}
             title="Multi-Asset Fundamental Intelligence & Valuation Terminal"
             style={{
@@ -232,6 +254,7 @@ export const TopBar: React.FC<TopBarProps> = ({
         )}
         {onOpenJournal && (
           <button type="button"
+            className="tb-desktop-only"
             onClick={onOpenJournal}
             title="Trading Journal, Trade Import, Calendar Heatmap & Performance Analytics"
             style={{
@@ -247,6 +270,7 @@ export const TopBar: React.FC<TopBarProps> = ({
         )}
         {onOpenIntelligence && (
           <button type="button"
+            className="tb-desktop-only"
             onClick={onOpenIntelligence}
             title="Institutional Intelligence Hub — Evidence Engine, Regime, AI Chart Builder, Cross-Market & Research Packages"
             style={{
@@ -261,13 +285,14 @@ export const TopBar: React.FC<TopBarProps> = ({
           </button>
         )}
         <button type="button"
-          className={replayActive ? 'active' : ''}
+          className={`tb-desktop-only ${replayActive ? 'active' : ''}`}
           onClick={onToggleReplay}
           title="Historical Market Replay Engine (Timestamp-Synced, No Look-Ahead)"
         >
           Replay
         </button>
         <button type="button"
+          className="tb-desktop-only"
           onClick={() => fileRef.current?.click()}
           title="Import Binance 12-col CSV archive (ms or µs) or OHLCV JSON/CSV"
         >
@@ -286,8 +311,8 @@ export const TopBar: React.FC<TopBarProps> = ({
         />
       </div>
 
-      <div className="tb-group">
-        <div className="feed-pill" title="Select Active Market Data Source">
+      <div className="tb-group tb-group-right">
+        <div className="feed-pill tb-desktop-only" title="Select Active Market Data Source">
           <span className={`feed-dot ${dotClass}`} />
           <select
             value={feedMode}
@@ -297,7 +322,8 @@ export const TopBar: React.FC<TopBarProps> = ({
               border: 'none',
               padding: 0,
               fontFamily: 'var(--font-mono)',
-              fontSize: 10,
+              fontSize: 11,
+              fontWeight: 500,
               color: 'var(--text-primary)',
               cursor: 'pointer',
             }}
@@ -309,11 +335,11 @@ export const TopBar: React.FC<TopBarProps> = ({
             <option value="disconnected">FEED DISCONNECTED · N/A</option>
           </select>
         </div>
-        <button type="button" onClick={onSaveWorkspace} title="Save Current Workspace State">
+        <button type="button" className="tb-desktop-only" onClick={onSaveWorkspace} title="Save Current Workspace State">
           Save WS
         </button>
         {onOpenWorkspaces && (
-          <button type="button" onClick={onOpenWorkspaces} title="Manage Saved Workspaces">
+          <button type="button" className="tb-desktop-only" onClick={onOpenWorkspaces} title="Manage Saved Workspaces">
             Workspaces
           </button>
         )}
@@ -321,28 +347,29 @@ export const TopBar: React.FC<TopBarProps> = ({
           <button type="button"
             onClick={onToggleTheme}
             title={`Switch UI Theme (Current: ${uiTheme === 'legacy' ? 'Legacy Theme' : 'Modern Theme'})`}
-            className="mono"
+            className="mono tb-desktop-only"
             style={{
-              fontSize: 10,
+              fontSize: 11,
+              fontWeight: 500,
               borderColor: 'var(--border-strong)',
               color: uiTheme === 'legacy' ? '#93C5FD' : 'var(--brass-bright)',
-              padding: '2px 7px',
+              padding: '4px 8px',
             }}
           >
             {uiTheme === 'legacy' ? 'Legacy' : 'Modern'}
           </button>
         )}
         {onOpenSettings && (
-          <button type="button" onClick={onOpenSettings} title="Global Application Settings" aria-label="Global Settings">
+          <button type="button" className="tb-desktop-only" onClick={onOpenSettings} title="Global Application Settings" aria-label="Global Settings">
             <Settings size={13} />
           </button>
         )}
-        <button type="button" onClick={onOpenShortcuts} title="Keyboard Shortcuts" aria-label="Keyboard Shortcuts">
+        <button type="button" className="tb-desktop-only" onClick={onOpenShortcuts} title="Keyboard Shortcuts" aria-label="Keyboard Shortcuts">
           <HelpCircle size={13} />
         </button>
         {onOpenNotificationCentre && (
           <button type="button"
-            className={notificationCentreOpen ? 'active' : ''}
+            className={`tb-desktop-only ${notificationCentreOpen ? 'active' : ''}`}
             onClick={onOpenNotificationCentre}
             title="Notification Centre & Alert Delivery Preferences"
             aria-label="Notification Centre"
@@ -355,11 +382,11 @@ export const TopBar: React.FC<TopBarProps> = ({
                 style={{
                   background: '#EF4444',
                   color: '#FFFFFF',
-                  fontSize: 9,
-                  fontWeight: 700,
+                  fontSize: 11,
+                  fontWeight: 600,
                   borderRadius: 8,
-                  padding: '0 4px',
-                  lineHeight: '14px',
+                  padding: '0 5px',
+                  lineHeight: '15px',
                 }}
               >
                 {unreadNotificationsCount > 99 ? '99+' : unreadNotificationsCount}
@@ -367,13 +394,61 @@ export const TopBar: React.FC<TopBarProps> = ({
             )}
           </button>
         )}
-        <button type="button" className={!bottomCollapsed ? 'active' : ''} onClick={onToggleBottom} title="Toggle Bottom Dock">
+        <button type="button" className={`tb-desktop-only ${!bottomCollapsed ? 'active' : ''}`} onClick={onToggleBottom} title="Toggle Bottom Dock">
           Dock
         </button>
-        <button type="button" className={`btn-insert ${aiOpen ? 'active' : ''}`} onClick={onToggleAi} title="Open MEVO AI Copilot Drawer">
-          <Sparkles size={12} /> MEVO AI
+        {onToggleMobileChartOnTop && (
+          <button
+            type="button"
+            className={`tb-mobile-only tb-pin-btn ${mobileChartOnTop ? 'active' : ''}`}
+            onClick={onToggleMobileChartOnTop}
+            title={mobileChartOnTop ? 'Disable Chart on Top of Modules' : 'Enable Chart on Top of Modules'}
+            aria-label={mobileChartOnTop ? 'Disable chart on top' : 'Enable chart on top'}
+            aria-pressed={mobileChartOnTop}
+          >
+            {mobileChartOnTop ? <Pin size={13} /> : <PinOff size={13} />}
+            <span className="tb-hide-xs">Top</span>
+          </button>
+        )}
+        {onToggleMobileModules && (
+          <button
+            type="button"
+            className={`tb-mobile-only tb-modules-btn ${mobileModulesOpen ? 'active' : ''}`}
+            onClick={onToggleMobileModules}
+            title="Launch or exit modules"
+            aria-label="Modules menu"
+            aria-expanded={mobileModulesOpen}
+          >
+            <LayoutGrid size={13} />
+            <span className="tb-hide-xs">Modules</span>
+            {activeModuleCount > 0 && (
+              <span className="tb-mod-badge mono">{activeModuleCount}</span>
+            )}
+          </button>
+        )}
+        {onExitActiveModule && activeModuleCount > 0 && !mobileModulesOpen && (
+          <button
+            type="button"
+            className="tb-mobile-only tb-exit-btn"
+            onClick={onExitActiveModule}
+            title="Exit active module"
+            aria-label="Exit active module"
+          >
+            <X size={13} />
+          </button>
+        )}
+        <button
+          type="button"
+          className={`btn-insert tb-ai-btn ${aiOpen ? 'active' : ''}`}
+          onClick={onToggleAi}
+          title="Open MEVO AI Copilot Drawer"
+          aria-label="MEVO AI"
+        >
+          <Sparkles size={12} />
+          <span className="tb-ai-label-full">MEVO AI</span>
+          <span className="tb-ai-label-short">AI</span>
         </button>
-        <button type="button" className={!rightCollapsed ? 'active' : ''} onClick={onToggleRight} title="Toggle Right Sidebar">
+        <button type="button" className={`tb-desktop-only ${!rightCollapsed ? 'active' : ''}`} onClick={onToggleRight} title="Toggle Right Sidebar">
           Sidebar
         </button>
       </div>

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Crosshair, RefreshCw, RotateCcw, Settings, Star } from 'lucide-react';
+import { Crosshair, RefreshCw, RotateCcw, Settings, Star, X } from 'lucide-react';
 import { fmtPx, MarketDataAdapter } from '../engine/marketData';
 import { analyzeOrderFlowSignals, computeOrderFlowAnalytics } from '../engine/orderflow/cvdAndSignals';
 import {
@@ -78,6 +78,7 @@ interface RightDockProps {
   onOpenFullScanner?: () => void;
   onOpenJournal?: () => void;
   onLogPaperTradeToJournal?: (side: 'LONG' | 'SHORT', qty: number, note: string) => void;
+  onClose?: () => void;
 }
 
 export const RightDock: React.FC<RightDockProps> = ({
@@ -111,6 +112,7 @@ export const RightDock: React.FC<RightDockProps> = ({
   onOpenFullScanner,
   onOpenJournal,
   onLogPaperTradeToJournal,
+  onClose,
 }) => {
   const [watchlistSettingsOpen, setWatchlistSettingsOpen] = useState(false);
   const [initialWlPrefs] = useState(() => loadWatchlistPrefs());
@@ -299,7 +301,7 @@ export const RightDock: React.FC<RightDockProps> = ({
               <button type="button"
                 onClick={onOpenFullScanner}
                 title="Open full Multi-Market Screener & Intelligence Engine"
-                style={{ fontSize: 9.5, padding: '1px 6px', color: 'var(--brass-bright)', fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: 3 }}
+                style={{ fontSize: 11, padding: '1px 6px', color: 'var(--brass-bright)', fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: 3 }}
               >
                 <Crosshair size={10} /> Screener
               </button>
@@ -309,7 +311,7 @@ export const RightDock: React.FC<RightDockProps> = ({
               onClick={() => setScannerFavOnly((v) => !v)}
               title="Toggle Favorites Only (Module preference)"
               aria-label="Toggle Favorites Only"
-              style={{ fontSize: 9.5, padding: '2px 5px', color: scannerFavOnly ? 'var(--brass-bright)' : undefined, display: 'inline-flex', alignItems: 'center' }}
+              style={{ fontSize: 11, padding: '2px 5px', color: scannerFavOnly ? 'var(--brass-bright)' : undefined, display: 'inline-flex', alignItems: 'center' }}
             >
               <Star size={11} fill={scannerFavOnly ? 'currentColor' : 'none'} />
             </button>
@@ -318,7 +320,7 @@ export const RightDock: React.FC<RightDockProps> = ({
                 onClick={() => void handleManualRefresh()}
                 title="Refresh all exchange symbols & live 24h prices"
                 aria-label="Refresh Watchlist"
-                style={{ fontSize: 9.5, padding: '2px 5px', display: 'inline-flex', alignItems: 'center' }}
+                style={{ fontSize: 11, padding: '2px 5px', display: 'inline-flex', alignItems: 'center' }}
               >
                 <RefreshCw size={10} className={refreshingScan ? 'animate-spin' : undefined} />
               </button>
@@ -329,7 +331,7 @@ export const RightDock: React.FC<RightDockProps> = ({
               onClick={() => setWatchlistSettingsOpen((v) => !v)}
               title="Watchlist Display Preferences (Module)"
               aria-label="Watchlist Display Preferences"
-              style={{ fontSize: 9.5, padding: '2px 5px', display: 'inline-flex', alignItems: 'center' }}
+              style={{ fontSize: 11, padding: '2px 5px', display: 'inline-flex', alignItems: 'center' }}
             >
               <Settings size={10} />
             </button>
@@ -349,12 +351,12 @@ export const RightDock: React.FC<RightDockProps> = ({
               borderRadius: 4,
               background: 'rgba(7,11,20,0.6)',
               border: '1px solid var(--border)',
-              fontSize: 9.5,
+              fontSize: 11,
             }}
           >
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, paddingBottom: 4, borderBottom: '1px solid var(--border)' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
-                <span style={{ fontSize: 9.5, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em', color: 'var(--text-secondary)' }}>
+                <span style={{ fontSize: 11, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em', color: 'var(--text-secondary)' }}>
                   Watchlist Preferences
                 </span>
                 <ScopeBadge scope="module" label="Watchlist" />
@@ -370,7 +372,7 @@ export const RightDock: React.FC<RightDockProps> = ({
                   });
                 }}
                 title="Resets filter, favorites-only toggle, and sort order without deleting saved watchlists or favorites"
-                style={{ fontSize: 9, padding: '1px 5px', display: 'inline-flex', alignItems: 'center', gap: 3, border: '1px solid var(--border)' }}
+                style={{ fontSize: 11, padding: '1px 5px', display: 'inline-flex', alignItems: 'center', gap: 3, border: '1px solid var(--border)' }}
               >
                 <RotateCcw size={9} /> Reset
               </button>
@@ -403,7 +405,7 @@ export const RightDock: React.FC<RightDockProps> = ({
                 </select>
               </label>
             </div>
-            <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 9.5 }}>
+            <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 11 }}>
               <input
                 type="checkbox"
                 checked={scannerFavOnly}
@@ -432,7 +434,7 @@ export const RightDock: React.FC<RightDockProps> = ({
             <option value="SPOT">SPOT</option>
           </select>
         </div>
-        <div className="muted mono" style={{ fontSize: 9, display: 'flex', justifyContent: 'space-between', padding: '0 2px' }}>
+        <div className="muted mono" style={{ fontSize: 11, display: 'flex', justifyContent: 'space-between', padding: '0 2px' }}>
           <span>
             Showing {displayRows.length} of {totalMatched.toLocaleString()} ({fullCatalog.length.toLocaleString()} loaded)
           </span>
@@ -487,7 +489,7 @@ export const RightDock: React.FC<RightDockProps> = ({
                           background: 'transparent',
                           border: 'none',
                           padding: 0,
-                          fontSize: 10,
+                          fontSize: 11.5,
                           lineHeight: 1,
                           cursor: 'pointer',
                           color: isFav ? '#F59E0B' : 'var(--text-muted)',
@@ -497,7 +499,7 @@ export const RightDock: React.FC<RightDockProps> = ({
                       </button>
                       <strong style={{ color: 'var(--text-primary)' }}>{r.symbol}</strong>
                     </div>
-                    <div className="muted" style={{ fontSize: 9, fontFamily: 'var(--font-sans)', paddingLeft: 14 }}>
+                    <div className="muted" style={{ fontSize: 11, fontFamily: 'var(--font-sans)', paddingLeft: 14 }}>
                       {r.contractType} · {r.exchange}
                     </div>
                   </td>
@@ -610,7 +612,7 @@ export const RightDock: React.FC<RightDockProps> = ({
                 <button type="button"
                   className={chart.showFootprint ? 'active' : ''}
                   onClick={onToggleFootprint}
-                  style={{ fontSize: 9.5, padding: '1px 6px' }}
+                  style={{ fontSize: 11, padding: '1px 6px' }}
                   title="Toggle Trade-Derived Footprint directly on chart"
                 >
                   {chart.showFootprint ? 'Chart FP: ON' : 'Chart FP: OFF'}
@@ -619,7 +621,7 @@ export const RightDock: React.FC<RightDockProps> = ({
               {isBinanceLive && (
                 <button type="button"
                   onClick={() => void handleBackfillTrades()}
-                  style={{ fontSize: 9.5, padding: '1px 6px' }}
+                  style={{ fontSize: 11, padding: '1px 6px' }}
                   title="Load latest 1,000 aggTrades via REST for historical Footprint & Volume Profile"
                 >
                   {fpBackfilling ? '…' : '↻ 1k Trades'}
@@ -628,7 +630,7 @@ export const RightDock: React.FC<RightDockProps> = ({
               <button type="button"
                 className={fpSettingsOpen ? 'active' : ''}
                 onClick={() => setFpSettingsOpen((v) => !v)}
-                style={{ fontSize: 9.5, padding: '2px 5px', display: 'inline-flex', alignItems: 'center' }}
+                style={{ fontSize: 11, padding: '2px 5px', display: 'inline-flex', alignItems: 'center' }}
                 aria-label="Footprint Cluster Settings"
                 title="Footprint Cluster Settings"
               >
@@ -641,7 +643,7 @@ export const RightDock: React.FC<RightDockProps> = ({
             <select
               value={fpCfg.mode}
               onChange={(e) => onUpdateFootprintSettings?.({ mode: e.target.value as FootprintSettings['mode'] })}
-              style={{ flex: 1, fontSize: 10 }}
+              style={{ flex: 1, fontSize: 11.5 }}
               title="Footprint Mode"
             >
               <option value="bid-ask">Bid × Ask</option>
@@ -670,12 +672,12 @@ export const RightDock: React.FC<RightDockProps> = ({
                 display: 'flex',
                 flexDirection: 'column',
                 gap: 5,
-                fontSize: 10,
+                fontSize: 11,
               }}
             >
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, paddingBottom: 4, borderBottom: '1px solid var(--border)' }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
-                  <span style={{ fontSize: 9.5, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em', color: 'var(--text-secondary)' }}>
+                  <span style={{ fontSize: 11, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em', color: 'var(--text-secondary)' }}>
                     Footprint Settings
                   </span>
                   <ScopeBadge scope="object" label="This Chart" />
@@ -684,7 +686,7 @@ export const RightDock: React.FC<RightDockProps> = ({
                   type="button"
                   onClick={() => onUpdateFootprintSettings?.({ ...DEFAULT_FOOTPRINT_SETTINGS })}
                   title="Reset this chart's Footprint cluster settings to defaults"
-                  style={{ fontSize: 9, padding: '1px 5px', display: 'inline-flex', alignItems: 'center', gap: 3, border: '1px solid var(--border)' }}
+                  style={{ fontSize: 11, padding: '1px 5px', display: 'inline-flex', alignItems: 'center', gap: 3, border: '1px solid var(--border)' }}
                 >
                   <RotateCcw size={9} /> Reset
                 </button>
@@ -775,7 +777,7 @@ export const RightDock: React.FC<RightDockProps> = ({
                     ['showImbalances', 'Imb'],
                   ] as const
                 ).map(([k, lbl]) => (
-                  <label key={k} style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 10 }}>
+                  <label key={k} style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 11 }}>
                     <input
                       type="checkbox"
                       checked={fpCfg[k]}
@@ -790,7 +792,7 @@ export const RightDock: React.FC<RightDockProps> = ({
 
           {effMarket === 'synthetic' && simFp ? (
             <>
-              <div className="muted" style={{ fontSize: 9.5, marginBottom: 5 }}>
+              <div className="muted" style={{ fontSize: 11, marginBottom: 5 }}>
                 Simulated L2 cluster demo (non-live synthetic feed).
               </div>
               {simFp.map((lv) => (
@@ -851,7 +853,7 @@ export const RightDock: React.FC<RightDockProps> = ({
                 style={{
                   display: 'grid',
                   gridTemplateColumns: '68px 1fr 52px',
-                  fontSize: 9,
+                  fontSize: 11,
                   color: 'var(--text-muted)',
                   textTransform: 'uppercase',
                   padding: '2px 3px',
@@ -898,13 +900,13 @@ export const RightDock: React.FC<RightDockProps> = ({
                 ))}
               </div>
               {activeFp.quality.notes.length > 0 && (
-                <div className="muted" style={{ fontSize: 9.5, marginTop: 5, lineHeight: 1.35 }}>
+                <div className="muted" style={{ fontSize: 11, marginTop: 5, lineHeight: 1.35 }}>
                   {activeFp.quality.notes[0]}
                 </div>
               )}
             </>
           ) : (
-            <div className="muted" style={{ fontSize: 10.5, lineHeight: 1.45 }}>
+            <div className="muted" style={{ fontSize: 11.5, lineHeight: 1.45 }}>
               <strong>Footprint UNAVAILABLE</strong> for hovered/latest candle ({trades.length.toLocaleString()}{' '}
               normalized aggTrades buffered). Click <strong>↻ 1k Trades</strong> or wait for live `@aggTrade` prints.
               Historical ticks prior to the fetched/streamed buffer are never fabricated.
@@ -945,7 +947,7 @@ export const RightDock: React.FC<RightDockProps> = ({
               </div>
             </div>
           ) : (
-            <div className="muted" style={{ fontSize: 10 }}>
+            <div className="muted" style={{ fontSize: 11 }}>
               Verified kline taker-buy delta unavailable ({cvdEval.provenance}).
             </div>
           )}
@@ -958,11 +960,11 @@ export const RightDock: React.FC<RightDockProps> = ({
             <span className="na-badge">HEURISTIC / OBS</span>
           </div>
           {signalsReport.unavailableReason ? (
-            <div className="muted" style={{ fontSize: 10, lineHeight: 1.4 }}>
+            <div className="muted" style={{ fontSize: 11, lineHeight: 1.4 }}>
               {signalsReport.unavailableReason}
             </div>
           ) : signalsReport.signals.length === 0 ? (
-            <div className="muted" style={{ fontSize: 10 }}>
+            <div className="muted" style={{ fontSize: 11 }}>
               No stacked imbalances, exhaustion, absorption, or delta divergence detected in recent bars.
             </div>
           ) : (
@@ -975,19 +977,19 @@ export const RightDock: React.FC<RightDockProps> = ({
                     borderRadius: 4,
                     padding: '5px 6px',
                     background: 'rgba(8,12,22,0.55)',
-                    fontSize: 10,
+                    fontSize: 11,
                   }}
                 >
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 4 }}>
                     <strong className={sig.direction === 'BULLISH' ? 'bull' : 'bear'}>{sig.label}</strong>
-                    <span className="na-badge" style={{ fontSize: 8.5 }}>
+                    <span className="na-badge" style={{ fontSize: 11 }}>
                       {sig.classification === 'OBSERVATION' ? 'OBSERVATION' : 'HEURISTIC'}
                     </span>
                   </div>
-                  <div className="muted mono" style={{ fontSize: 9, margin: '2px 0' }}>
+                  <div className="muted mono" style={{ fontSize: 11, margin: '2px 0' }}>
                     {new Date(sig.timestampMs).toISOString().slice(11, 19)} UTC · @ {fmtPx(sig.price, chart.symbol)}
                   </div>
-                  <div className="muted" style={{ fontSize: 9.5, lineHeight: 1.35 }}>
+                  <div className="muted" style={{ fontSize: 11, lineHeight: 1.35 }}>
                     {sig.ruleSummary}
                   </div>
                 </div>
@@ -1012,18 +1014,18 @@ export const RightDock: React.FC<RightDockProps> = ({
             </span>
           </div>
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 64px 56px', gap: 4, marginBottom: 6 }}>
-            <select value={vpScope} onChange={(e) => setVpScope(e.target.value as VolumeProfileScope)} style={{ fontSize: 9.5 }}>
+            <select value={vpScope} onChange={(e) => setVpScope(e.target.value as VolumeProfileScope)} style={{ fontSize: 11 }}>
               <option value="visible">Visible</option>
               <option value="session">UTC Session</option>
               <option value="developing">Developing POC</option>
               <option value="fixed">Fixed Range</option>
             </select>
-            <select value={vpVaPct} onChange={(e) => setVpVaPct(Number(e.target.value))} style={{ fontSize: 9.5 }}>
+            <select value={vpVaPct} onChange={(e) => setVpVaPct(Number(e.target.value))} style={{ fontSize: 11 }}>
               <option value={0.68}>VA 68%</option>
               <option value={0.7}>VA 70%</option>
               <option value={0.75}>VA 75%</option>
             </select>
-            <select value={vpTickMult} onChange={(e) => setVpTickMult(Number(e.target.value))} style={{ fontSize: 9.5 }}>
+            <select value={vpTickMult} onChange={(e) => setVpTickMult(Number(e.target.value))} style={{ fontSize: 11 }}>
               <option value={1}>1×</option>
               <option value={2}>2×</option>
               <option value={5}>5×</option>
@@ -1050,16 +1052,16 @@ export const RightDock: React.FC<RightDockProps> = ({
                 </div>
               </div>
               {vpScope === 'developing' && vpRes.developingPocSeries.length > 0 && (
-                <div className="muted mono" style={{ fontSize: 9, marginBottom: 4 }}>
+                <div className="muted mono" style={{ fontSize: 11, marginBottom: 4 }}>
                   Dev POC steps: {vpRes.developingPocSeries.slice(-4).map((p) => fmtPx(p.poc, chart.symbol)).join(' → ')}
                 </div>
               )}
-              <div className="muted" style={{ fontSize: 9.5, lineHeight: 1.35 }}>
+              <div className="muted" style={{ fontSize: 11, lineHeight: 1.35 }}>
                 {vpRes.quality.notes[0]}
               </div>
             </>
           ) : (
-            <div className="muted" style={{ fontSize: 10 }}>Insufficient bars to compute Volume Profile.</div>
+            <div className="muted" style={{ fontSize: 11 }}>Insufficient bars to compute Volume Profile.</div>
           )}
         </div>
 
@@ -1128,7 +1130,7 @@ export const RightDock: React.FC<RightDockProps> = ({
             {isBinanceLive && (
               <button type="button"
                 onClick={() => void handleManualResync()}
-                style={{ fontSize: 9.5, padding: '1px 6px' }}
+                style={{ fontSize: 11, padding: '1px 6px' }}
               >
                 {resyncingDom ? '…' : '↻ Sync L2'}
               </button>
@@ -1160,7 +1162,7 @@ export const RightDock: React.FC<RightDockProps> = ({
               <select
                 value={domTickMult}
                 onChange={(e) => setDomTickMult(Number(e.target.value))}
-                style={{ fontSize: 9.5, padding: '0 4px' }}
+                style={{ fontSize: 11, padding: '0 4px' }}
                 title="Price Aggregation Tick Multiplier"
               >
                 {[1, 2, 5, 10, 25, 50].map((m) => (
@@ -1175,7 +1177,7 @@ export const RightDock: React.FC<RightDockProps> = ({
               {isBinanceLive && (
                 <button type="button"
                   onClick={() => void handleManualResync()}
-                  style={{ fontSize: 9, padding: '0 5px' }}
+                  style={{ fontSize: 11, padding: '0 5px' }}
                   title="Force Snapshot Resync"
                 >
                   {resyncingDom ? '…' : '↻'}
@@ -1235,7 +1237,7 @@ export const RightDock: React.FC<RightDockProps> = ({
               borderTop: '1px solid var(--border)',
               borderBottom: '1px solid var(--border)',
               margin: '2px 0',
-              fontSize: 10.5,
+              fontSize: 11,
             }}
           >
             {fmtPx(liveBook.mid, chart.symbol)} · {liveBook.depthMode}
@@ -1253,10 +1255,10 @@ export const RightDock: React.FC<RightDockProps> = ({
 
           {liveBook.distanceBands.length > 0 && (
             <div style={{ marginTop: 6, borderTop: '1px solid var(--border)', paddingTop: 4 }}>
-              <div className="muted" style={{ fontSize: 9, textTransform: 'uppercase', marginBottom: 3 }}>
+              <div className="muted" style={{ fontSize: 11, textTransform: 'uppercase', marginBottom: 3 }}>
                 Distance Depth Bands (Bid / Ask Qty)
               </div>
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 4, fontSize: 9 }} className="mono">
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 4, fontSize: 11 }} className="mono">
                 {liveBook.distanceBands.map((band) => (
                   <div key={band.bps} style={{ background: 'rgba(8,12,22,0.55)', padding: '2px 4px', borderRadius: 3 }}>
                     <div className="muted">±{band.bps}bp</div>
@@ -1276,7 +1278,7 @@ export const RightDock: React.FC<RightDockProps> = ({
               <button type="button"
                 className={tapeFilterOpen ? 'active' : ''}
                 onClick={() => setTapeFilterOpen((v) => !v)}
-                style={{ fontSize: 9.5, padding: '1px 5px', display: 'inline-flex', alignItems: 'center', gap: 3 }}
+                style={{ fontSize: 11, padding: '1px 5px', display: 'inline-flex', alignItems: 'center', gap: 3 }}
                 aria-label="Time and Sales Settings"
                 title="Time & Sales Settings (Module)"
               >
@@ -1297,12 +1299,12 @@ export const RightDock: React.FC<RightDockProps> = ({
                 borderRadius: 4,
                 background: 'rgba(7,11,20,0.6)',
                 border: '1px solid var(--border)',
-                fontSize: 9.5,
+                fontSize: 11,
               }}
             >
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, paddingBottom: 4, borderBottom: '1px solid var(--border)' }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
-                  <span style={{ fontSize: 9.5, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em', color: 'var(--text-secondary)' }}>
+                  <span style={{ fontSize: 11, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em', color: 'var(--text-secondary)' }}>
                     Time &amp; Sales Settings
                   </span>
                   <ScopeBadge scope="module" label="Time & Sales" />
@@ -1311,7 +1313,7 @@ export const RightDock: React.FC<RightDockProps> = ({
                   type="button"
                   onClick={() => setTapeFilters({ ...DEFAULT_TAPE_FILTERS })}
                   title="Reset Time & Sales filter defaults"
-                  style={{ fontSize: 9, padding: '1px 5px', display: 'inline-flex', alignItems: 'center', gap: 3, border: '1px solid var(--border)' }}
+                  style={{ fontSize: 11, padding: '1px 5px', display: 'inline-flex', alignItems: 'center', gap: 3, border: '1px solid var(--border)' }}
                 >
                   <RotateCcw size={9} /> Reset
                 </button>
@@ -1579,7 +1581,7 @@ export const RightDock: React.FC<RightDockProps> = ({
                     alignItems: 'center',
                     padding: '3px 0',
                     borderBottom: '1px solid rgba(31,38,48,.5)',
-                    fontSize: 10.5,
+                    fontSize: 11,
                     gap: 4,
                   }}
                 >
@@ -1594,14 +1596,14 @@ export const RightDock: React.FC<RightDockProps> = ({
                             setEditingDrawIdx(null);
                           }
                         }}
-                        style={{ flex: 1, padding: '2px 5px', fontSize: 10 }}
+                        style={{ flex: 1, padding: '2px 5px', fontSize: 11 }}
                         ref={(el) => {
                           if (el && document.activeElement !== el) el.focus();
                         }}
                       />
                       <button type="button"
                         className="active"
-                        style={{ padding: '1px 6px', fontSize: 9.5 }}
+                        style={{ padding: '1px 6px', fontSize: 11 }}
                         onClick={() => {
                           onEditDrawingText(i, editDrawText.trim() || 'Note');
                           setEditingDrawIdx(null);
@@ -1636,7 +1638,7 @@ export const RightDock: React.FC<RightDockProps> = ({
                 </div>
               ))
             ) : (
-              <div className="muted" style={{ fontSize: 10.5 }}>
+              <div className="muted" style={{ fontSize: 11 }}>
                 No drawings on this chart.
               </div>
             )}
@@ -1691,7 +1693,7 @@ export const RightDock: React.FC<RightDockProps> = ({
                 style={{
                   flex: 1,
                   justifyContent: 'center',
-                  fontSize: 10,
+                  fontSize: 11,
                   color: '#FBBF24',
                   background: 'rgba(251, 191, 36, 0.08)',
                   border: '1px solid rgba(251, 191, 36, 0.35)',
@@ -1705,7 +1707,7 @@ export const RightDock: React.FC<RightDockProps> = ({
                 onClick={() => onLogPaperTradeToJournal('LONG', Math.max(0.01, parseFloat(simQty) || 0.5), simNote)}
                 title="Log current setup into Trading Journal as Hypothetical Replay / Manual"
                 style={{
-                  fontSize: 10,
+                  fontSize: 11,
                   color: '#C4B5FD',
                   background: 'rgba(139, 92, 246, 0.1)',
                   border: '1px solid rgba(139, 92, 246, 0.35)',
@@ -1738,12 +1740,12 @@ export const RightDock: React.FC<RightDockProps> = ({
                   alignItems: 'center',
                   padding: '4px 0',
                   borderBottom: '1px solid rgba(31,38,48,.5)',
-                  fontSize: 10.5,
+                  fontSize: 11,
                 }}
               >
                 <div>
                   <strong className={t.side === 'LONG' ? 'bull' : 'bear'}>{t.side}</strong> {t.qty} {t.sym}
-                  <div className="muted" style={{ fontSize: 9 }}>
+                  <div className="muted" style={{ fontSize: 11 }}>
                     @{fmtPx(t.entry, t.sym)}
                   </div>
                 </div>
@@ -1752,7 +1754,7 @@ export const RightDock: React.FC<RightDockProps> = ({
                     {pnl >= 0 ? '+' : ''}
                     {pnl.toFixed(2)}
                   </span>
-                  <button type="button" onClick={() => onClosePaperTrade(i)} style={{ padding: '1px 4px', fontSize: 9 }}>
+                  <button type="button" onClick={() => onClosePaperTrade(i)} style={{ padding: '1px 4px', fontSize: 11 }}>
                     Close
                   </button>
                 </div>
@@ -1798,6 +1800,17 @@ export const RightDock: React.FC<RightDockProps> = ({
             {label}
           </button>
         ))}
+        {onClose && (
+          <button
+            type="button"
+            className="r-tab dock-mobile-exit"
+            onClick={onClose}
+            title="Exit Sidebar"
+            aria-label="Exit Sidebar"
+          >
+            <X size={13} />
+          </button>
+        )}
       </div>
       <div className="right-body">
         {activeTab === 'scanner' && renderScanner()}

@@ -531,22 +531,22 @@ export const MarketScannerModal: React.FC<MarketScannerModalProps> = ({
   const showCol = (id: string) => visibleCols.includes(id);
 
   return (
-    <div className="fixed inset-0 z-[1200] flex items-center justify-center bg-black/75 p-2 md:p-4">
+    <div className="mevo-module-overlay fixed inset-0 z-[1200] flex items-center justify-center bg-black/75 p-2 md:p-4">
       <div className="flex h-[94vh] w-full max-w-[1480px] flex-col overflow-hidden rounded-lg border border-[#1E293B] bg-[#070B14] text-slate-100 shadow-2xl">
         {/* Header */}
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#1E293B] bg-[#090F1C] px-4 py-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#1E293B] bg-[#090F1C] px-4 py-3">
           <div className="flex items-center gap-3">
-            <div className="flex h-7 w-7 items-center justify-center rounded border border-[#2EC4B6]/40 bg-[#2EC4B6]/10 text-[#2EC4B6]">
+            <div className="flex h-8 w-8 items-center justify-center rounded border border-[#2EC4B6]/40 bg-[#2EC4B6]/10 text-[#2EC4B6]">
               <Compass className="h-4 w-4" />
             </div>
             <div>
-              <div className="flex items-center gap-2 text-sm font-semibold">
+              <div className="flex items-center gap-2 text-base font-semibold tracking-tight">
                 MEVO Market Scanner &amp; Intelligence
-                <span className="rounded border border-[#1E293B] bg-[#0B1120] px-1.5 py-0.5 text-[9px] font-mono text-[#2EC4B6]">
+                <span className="rounded border border-[#1E293B] bg-[#0B1120] px-2 py-0.5 text-[11px] font-mono tabular-nums text-[#2EC4B6]">
                   v{SCANNER_ENGINE_VERSION}
                 </span>
               </div>
-              <div className="text-[10px] font-mono text-slate-400">
+              <div className="text-[11px] font-mono text-slate-400">
                 Live Providers: <span className="text-emerald-300">Binance Spot / USD-M / COIN-M (Crypto)</span> ·
                 Non-live: <span className="text-slate-300">CSV / Synthetic Demo</span> ·
                 <span className="text-amber-300"> Live FX / Equities / Indices / Commodities NOT connected</span>
@@ -556,7 +556,7 @@ export const MarketScannerModal: React.FC<MarketScannerModalProps> = ({
 
           <div className="flex flex-wrap items-center gap-2">
             <select
-              className="rounded border border-[#1E293B] bg-[#0B1120] px-2 py-1 text-[10px] font-mono text-slate-300"
+              className="rounded border border-[#1E293B] bg-[#0B1120] px-2.5 py-1 text-[11px] font-mono text-slate-300"
               value={autoRefreshSec}
               onChange={(e) => setAutoRefreshSec(Number(e.target.value))}
               title="Periodic refresh interval"
@@ -631,7 +631,7 @@ export const MarketScannerModal: React.FC<MarketScannerModalProps> = ({
               {label}
             </button>
           ))}
-          <div className="ml-auto hidden lg:flex items-center gap-2 text-[10px] font-mono text-slate-500">
+          <div className="ml-auto hidden lg:flex items-center gap-2 text-[11px] font-mono tabular-nums text-slate-400">
             <span>{runStatus.message}</span>
             {runStatus.lastRunAtMs && <span>· {new Date(runStatus.lastRunAtMs).toISOString().slice(11, 19)} UTC</span>}
           </div>
@@ -726,7 +726,7 @@ export const MarketScannerModal: React.FC<MarketScannerModalProps> = ({
                         maxSymbols: activeScan.maxSymbols === 0 ? 50 : 0,
                       })
                     }
-                    className={`rounded border px-1.5 py-1 text-[10px] font-mono ${
+                    className={`rounded border px-2 py-1 text-[11px] font-mono ${
                       activeScan.maxSymbols === 0
                         ? 'border-[#2EC4B6] bg-[#2EC4B6]/15 text-[#2EC4B6]'
                         : 'border-[#1E293B] bg-[#0B1120] text-slate-400 hover:text-slate-200'
@@ -736,7 +736,7 @@ export const MarketScannerModal: React.FC<MarketScannerModalProps> = ({
                     All
                   </button>
                 </div>
-                <label className="flex items-center gap-1 text-[11px] text-slate-300 cursor-pointer">
+                <label className="flex items-center gap-1 text-[11.5px] text-slate-300 cursor-pointer">
                   <input
                     type="checkbox"
                     checked={activeScan.loadHistoricalBars}
@@ -751,12 +751,12 @@ export const MarketScannerModal: React.FC<MarketScannerModalProps> = ({
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
                 />
-                <label className="flex items-center gap-1 text-[10px] font-mono text-slate-400 cursor-pointer">
+                <label className="flex items-center gap-1 text-[11px] font-mono text-slate-400 cursor-pointer">
                   <input type="checkbox" checked={onlyMatched} onChange={(e) => setOnlyMatched(e.target.checked)} />
                   Matched Only
                 </label>
                 <select
-                  className="rounded border border-[#1E293B] bg-[#060911] px-1.5 py-1 text-[10px] font-mono text-slate-300"
+                  className="rounded border border-[#1E293B] bg-[#060911] px-2 py-1 text-[11px] font-mono text-slate-300"
                   value={groupBy}
                   onChange={(e) => setGroupBy(e.target.value as typeof groupBy)}
                 >
@@ -768,7 +768,7 @@ export const MarketScannerModal: React.FC<MarketScannerModalProps> = ({
                 <button
                   type="button"
                   onClick={() => setColPickerOpen((v) => !v)}
-                  className="rounded border border-[#1E293B] px-2 py-1 text-[10px] font-mono text-slate-300 hover:border-[#2EC4B6]"
+                  className="rounded border border-[#1E293B] px-2 py-1 text-[11px] font-mono text-slate-300 hover:border-[#2EC4B6]"
                 >
                   Cols
                 </button>
@@ -776,7 +776,7 @@ export const MarketScannerModal: React.FC<MarketScannerModalProps> = ({
                   <button
                     type="button"
                     onClick={() => downloadText(`mevo_scan_${activeScan.id}.csv`, exportScanResultsCsv(displayRows), 'text/csv')}
-                    className="flex items-center gap-1 rounded border border-[#1E293B] px-2 py-1 text-[10px] font-mono text-slate-300 hover:border-[#2EC4B6]"
+                    className="flex items-center gap-1 rounded border border-[#1E293B] px-2 py-1 text-[11px] font-mono text-slate-300 hover:border-[#2EC4B6]"
                   >
                     <Download className="h-3 w-3" /> CSV
                   </button>
@@ -784,7 +784,7 @@ export const MarketScannerModal: React.FC<MarketScannerModalProps> = ({
               </div>
 
               {colPickerOpen && (
-                <div className="flex flex-wrap gap-2 rounded border border-[#1E293B] bg-[#080D18] p-2 text-[10px] font-mono">
+                <div className="flex flex-wrap gap-2 rounded border border-[#1E293B] bg-[#080D18] p-2.5 text-[11px] font-mono">
                   {ALL_COLS.map((c) => {
                     const active = visibleCols.includes(c.id);
                     return (
@@ -823,7 +823,7 @@ export const MarketScannerModal: React.FC<MarketScannerModalProps> = ({
 
               {runCoverage && rows.length > 0 && (
                 <div className="space-y-1.5">
-                  <div className="flex flex-wrap items-center justify-between gap-2 rounded border border-[#1E293B] bg-[#080E1A] px-3 py-1.5 text-[10px] font-mono text-slate-300">
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded border border-[#1E293B] bg-[#080E1A] px-3 py-2 text-[11px] font-mono tabular-nums text-slate-300">
                     <span>
                       Universe: <strong>{universeLabel}</strong> · Resolved{' '}
                       <strong className="text-[#2EC4B6]">{runCoverage.scannedCount}</strong>/{totalCatalogCount} catalog (
@@ -836,7 +836,7 @@ export const MarketScannerModal: React.FC<MarketScannerModalProps> = ({
                     </span>
                   </div>
                   {runCoverage.unresolvedSymbols.length > 0 && (
-                    <div className="rounded border border-rose-500/40 bg-rose-950/20 px-3 py-1.5 text-[10px] font-mono text-rose-200">
+                    <div className="rounded border border-rose-500/40 bg-rose-950/20 px-3 py-2 text-[11px] font-mono text-rose-200">
                       Unresolved ({runCoverage.unresolvedSymbols.length}):{' '}
                       {runCoverage.unresolvedSymbols.map((u) => `${u.symbol} (${u.marketType})`).join(', ')} — metadata unavailable in provider catalog; excluded from breadth, correlation &amp; filter matches.
                       {onlyMatched && activeScan.filterGroup.items.length > 0 && ' (Uncheck "Matched Only" to inspect unresolved rows.)'}
@@ -855,7 +855,7 @@ export const MarketScannerModal: React.FC<MarketScannerModalProps> = ({
               ) : (
                 <div className="grid grid-cols-1 xl:grid-cols-[1fr_320px] gap-3">
                   <div className="rounded border border-[#1E293B] bg-[#060911] overflow-x-auto">
-                    <table className="w-full text-[11px] font-mono text-left">
+                    <table className="w-full text-[11.5px] font-mono tabular-nums text-left">
                       <thead className="sticky top-0 bg-[#0B1120] text-slate-400 border-b border-[#1E293B]">
                         <tr>
                           <th className="p-2 w-7" />
@@ -911,7 +911,7 @@ export const MarketScannerModal: React.FC<MarketScannerModalProps> = ({
                           <React.Fragment key={grp.label || 'all'}>
                             {grp.label && (
                               <tr className="bg-[#0C1425]">
-                                <td colSpan={14} className="px-2 py-1 text-[10px] font-semibold uppercase text-[#2EC4B6]">
+                                <td colSpan={14} className="px-2 py-1 text-[11px] font-semibold uppercase text-[#2EC4B6]">
                                   {grp.label} ({grp.items.length})
                                 </td>
                               </tr>
@@ -956,7 +956,7 @@ export const MarketScannerModal: React.FC<MarketScannerModalProps> = ({
                                       </button>
                                     </td>
                                   )}
-                                  {showCol('marketType') && <td className="p-2 text-[10px] text-slate-400 uppercase">{m.marketType}</td>}
+                                  {showCol('marketType') && <td className="p-2 text-[11px] text-slate-400 uppercase">{m.marketType}</td>}
                                   {showCol('price') && <td className="p-2 text-right text-slate-200">{m.price != null ? m.price.toLocaleString(undefined, { maximumFractionDigits: 4 }) : '—'}</td>}
                                   {showCol('change24hPct') && (
                                     <td className={`p-2 text-right ${chg == null ? 'text-slate-500' : chg >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
@@ -973,7 +973,7 @@ export const MarketScannerModal: React.FC<MarketScannerModalProps> = ({
                                     </td>
                                   )}
                                   {showCol('regime') && (
-                                    <td className="p-2 text-[10px] text-slate-300 whitespace-nowrap">
+                                    <td className="p-2 text-[11px] text-slate-300 whitespace-nowrap">
                                       {r.regimeAssessment.label}
                                       {r.regimeAssessment.isUncertain && <span className="ml-1 text-amber-400">?</span>}
                                     </td>
@@ -985,7 +985,7 @@ export const MarketScannerModal: React.FC<MarketScannerModalProps> = ({
                                           <span
                                             key={sg.id}
                                             title={sg.rule}
-                                            className={`rounded px-1 py-0.5 text-[9px] border ${
+                                            className={`rounded px-1.5 py-0.5 text-[11px] border ${
                                               sg.status === 'developing'
                                                 ? 'border-amber-500/40 text-amber-300 bg-amber-950/25'
                                                 : sg.direction === 'bull'
@@ -1004,14 +1004,14 @@ export const MarketScannerModal: React.FC<MarketScannerModalProps> = ({
                                   {showCol('score') && (
                                     <td className="p-2 text-right font-semibold text-[#2EC4B6]" title={`Coverage: ${r.score.coveragePct}%`}>
                                       {r.score.overallScore}
-                                      <span className="ml-1 text-[9px] font-normal text-slate-500">{r.score.coveragePct}%</span>
+                                      <span className="ml-1 text-[11px] font-normal text-slate-400">{r.score.coveragePct}%</span>
                                     </td>
                                   )}
                                   {showCol('dataStatus') && (
                                     <td className="p-2">
                                       <span
                                         title={r.unresolvedReason || r.error || m.provenance}
-                                        className={`rounded border px-1 py-0.5 text-[9px] uppercase ${statusBadgeCls(m.dataStatus)}`}
+                                        className={`rounded border px-1.5 py-0.5 text-[11px] uppercase ${statusBadgeCls(m.dataStatus)}`}
                                       >
                                         {r.isUnresolved ? 'UNRESOLVED' : m.dataStatus}
                                       </span>
@@ -1025,7 +1025,7 @@ export const MarketScannerModal: React.FC<MarketScannerModalProps> = ({
                       </tbody>
                     </table>
                     {displayRows.length > pageSize && (
-                      <div className="flex items-center justify-between border-t border-[#1E293B] bg-[#080D18] px-3 py-1.5 text-[10px] font-mono text-slate-400">
+                      <div className="flex items-center justify-between border-t border-[#1E293B] bg-[#080D18] px-3 py-2 text-[11px] font-mono tabular-nums text-slate-400">
                         <span>
                           Page {page + 1} of {Math.ceil(displayRows.length / pageSize)} ({displayRows.length} rows)
                         </span>
@@ -1044,17 +1044,17 @@ export const MarketScannerModal: React.FC<MarketScannerModalProps> = ({
                   {/* Transparent Score & Factor Explanation Inspector */}
                   <div className="rounded border border-[#1E293B] bg-[#090F1C] p-3 space-y-2.5 h-fit">
                     {!selectedRow ? (
-                      <div className="text-xs text-slate-500">Click any row to inspect factor score breakdown, regime evidence, order-flow status, and send to watchlist or chart.</div>
+                      <div className="text-xs text-slate-400">Click any row to inspect factor score breakdown, regime evidence, order-flow status, and send to watchlist or chart.</div>
                     ) : (
                       <>
                         <div className="flex items-center justify-between">
                           <div>
                             <div className="text-sm font-mono font-semibold text-slate-100">{selectedRow.metrics.symbol}</div>
-                            <div className="text-[10px] font-mono text-slate-400">
+                            <div className="text-[11px] font-mono text-slate-400">
                               {selectedRow.metrics.providerId} · {selectedRow.metrics.provenance} · {selectedRow.metrics.timeframe} · Quality {selectedRow.metrics.dataQualityScore}/100
                             </div>
                           </div>
-                          <span className="text-lg font-mono font-bold text-[#2EC4B6]">{selectedRow.score.overallScore}</span>
+                          <span className="text-lg font-mono tabular-nums font-bold text-[#2EC4B6]">{selectedRow.score.overallScore}</span>
                         </div>
                         <div className="flex gap-1.5">
                           <button
@@ -1063,7 +1063,7 @@ export const MarketScannerModal: React.FC<MarketScannerModalProps> = ({
                               onSelectInstrument(selectedRow.metrics.symbol, selectedRow.metrics.marketType, selectedRow.metrics.timeframe);
                               onClose();
                             }}
-                            className="flex-1 rounded bg-[#2EC4B6] py-1 text-[11px] font-semibold text-[#041016]"
+                            className="flex-1 rounded bg-[#2EC4B6] py-1.5 text-xs font-semibold text-[#041016]"
                           >
                             Open Chart
                           </button>
@@ -1071,33 +1071,33 @@ export const MarketScannerModal: React.FC<MarketScannerModalProps> = ({
                             <button
                               type="button"
                               onClick={() => addToWatchlist(activeWl.id, selectedRow.metrics.symbol, selectedRow.metrics.marketType)}
-                              className="rounded border border-[#1E293B] bg-[#0F172A] px-2 py-1 text-[10px] text-slate-200 hover:border-[#2EC4B6]"
+                              className="rounded border border-[#1E293B] bg-[#0F172A] px-2.5 py-1.5 text-[11px] text-slate-200 hover:border-[#2EC4B6]"
                             >
                               + Watchlist
                             </button>
                           )}
                         </div>
-                        <div className="text-[10px] font-mono text-slate-400 border-t border-[#1E293B] pt-2">
+                        <div className="text-[11px] font-mono text-slate-400 border-t border-[#1E293B] pt-2">
                           <div className="font-semibold text-slate-200 mb-1">Regime: {selectedRow.regimeAssessment.label} (ev {selectedRow.regimeAssessment.evidenceScore}/100)</div>
-                          <p className="text-[10px] leading-relaxed">{selectedRow.regimeAssessment.explanation}</p>
+                          <p className="text-[11.5px] leading-relaxed">{selectedRow.regimeAssessment.explanation}</p>
                         </div>
                         <div className="space-y-1 border-t border-[#1E293B] pt-2">
-                          <div className="text-[10px] font-mono uppercase text-slate-400">Factor Breakdown (Coverage {selectedRow.score.coveragePct}%)</div>
+                          <div className="text-[11px] font-mono uppercase text-slate-400">Factor Breakdown (Coverage {selectedRow.score.coveragePct}%)</div>
                           {selectedRow.score.factors.map((f) => (
-                            <div key={f.factor} className="flex items-center justify-between text-[10px] font-mono">
+                            <div key={f.factor} className="flex items-center justify-between text-[11px] font-mono tabular-nums">
                               <span className="text-slate-300">{f.label}</span>
-                              <span className={f.rawScore == null ? 'text-slate-600' : f.rawScore >= 65 ? 'text-emerald-400' : f.rawScore <= 35 ? 'text-rose-400' : 'text-slate-300'}>
-                                {f.rawScore != null ? `${f.rawScore}/100` : 'N/A'} <span className="text-slate-500">({f.weight}w)</span>
+                              <span className={f.rawScore == null ? 'text-slate-500' : f.rawScore >= 65 ? 'text-emerald-400' : f.rawScore <= 35 ? 'text-rose-400' : 'text-slate-300'}>
+                                {f.rawScore != null ? `${f.rawScore}/100` : 'N/A'} <span className="text-slate-400">({f.weight}w)</span>
                               </span>
                             </div>
                           ))}
                         </div>
                         {selectedRow.score.missingEvidence.length > 0 && (
-                          <div className="text-[9.5px] text-amber-300/90 border-t border-[#1E293B] pt-2">
+                          <div className="text-[11px] text-amber-300/90 border-t border-[#1E293B] pt-2">
                             Missing: {selectedRow.score.missingEvidence.slice(0, 4).join(' · ')}
                           </div>
                         )}
-                        <div className="text-[9px] text-slate-500 italic">{selectedRow.score.disclaimer}</div>
+                        <div className="text-[11px] text-slate-400 italic">{selectedRow.score.disclaimer}</div>
                       </>
                     )}
                   </div>
@@ -1117,7 +1117,7 @@ export const MarketScannerModal: React.FC<MarketScannerModalProps> = ({
                       value={activeScan.name}
                       onChange={(e) => setActiveScan({ ...activeScan, name: e.target.value })}
                     />
-                    <span className="text-[10px] font-mono text-slate-500">v{activeScan.version}</span>
+                    <span className="text-[11px] font-mono text-slate-400">v{activeScan.version}</span>
                     <input
                       className="w-64 rounded border border-[#1E293B] bg-[#060911] px-2 py-1 text-xs text-slate-300"
                       placeholder="Benchmark (e.g. BTCUSDT)"
@@ -1159,7 +1159,7 @@ export const MarketScannerModal: React.FC<MarketScannerModalProps> = ({
 
                 {activeScan.universeMode === 'custom_symbols' && (
                   <div>
-                    <label htmlFor="scanner-custom-symbols" className="block text-[10px] font-mono uppercase text-slate-400 mb-1">Custom Symbols (comma-separated)</label>
+                    <label htmlFor="scanner-custom-symbols" className="block text-[11px] font-mono uppercase text-slate-400 mb-1">Custom Symbols (comma-separated)</label>
                     <input
                       id="scanner-custom-symbols"
                       className="w-full rounded border border-[#1E293B] bg-[#060911] px-2 py-1 text-xs font-mono text-slate-200 uppercase"
@@ -1213,15 +1213,15 @@ export const MarketScannerModal: React.FC<MarketScannerModalProps> = ({
                           applyStorageFeedback(saveRankingProfiles(next));
                           onToast('Saved ranking profile');
                         }}
-                        className="rounded border border-[#1E293B] px-2 py-1 text-[10px] font-mono text-slate-300 hover:border-[#2EC4B6]"
+                        className="rounded border border-[#1E293B] px-2.5 py-1 text-[11px] font-mono text-slate-300 hover:border-[#2EC4B6]"
                       >
                         Save Profile
                       </button>
                     </div>
                   </div>
-                  <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-2 text-[10px] font-mono">
+                  <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-2 text-[11px] font-mono tabular-nums">
                     {(Object.keys(activeScan.rankingWeights) as Array<keyof RankingWeights>).map((wk) => (
-                      <div key={wk} className="rounded border border-[#1E293B] bg-[#060911] p-1.5">
+                      <div key={wk} className="rounded border border-[#1E293B] bg-[#060911] p-2">
                         <div className="flex justify-between text-slate-400">
                           <span className="truncate">{wk}</span>
                           <span className="text-[#2EC4B6]">{activeScan.rankingWeights[wk]}</span>
@@ -1248,13 +1248,13 @@ export const MarketScannerModal: React.FC<MarketScannerModalProps> = ({
               {/* Saved Custom Scans List */}
               <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
                 {scans.filter((s) => !s.isTemplate).map((s) => (
-                  <div key={s.id} className="rounded border border-[#1E293B] bg-[#090F1C] p-2.5 flex items-center justify-between gap-2">
+                  <div key={s.id} className="rounded border border-[#1E293B] bg-[#090F1C] p-3 flex items-center justify-between gap-2">
                     <div>
-                      <div className="text-xs font-semibold text-slate-100">{s.name}</div>
-                      <div className="text-[10px] font-mono text-slate-500">v{s.version} · {s.timeframe} · {s.filterGroup.items.length} rules</div>
+                      <div className="text-[12.5px] font-semibold text-slate-100">{s.name}</div>
+                      <div className="text-[11px] font-mono text-slate-400">v{s.version} · {s.timeframe} · {s.filterGroup.items.length} rules</div>
                     </div>
                     <div className="flex items-center gap-1">
-                      <button type="button" onClick={() => setActiveScan(JSON.parse(JSON.stringify(s)))} className="rounded border border-[#1E293B] px-2 py-0.5 text-[10px] text-slate-200">
+                      <button type="button" onClick={() => setActiveScan(JSON.parse(JSON.stringify(s)))} className="rounded border border-[#1E293B] px-2.5 py-1 text-[11px] text-slate-200">
                         Load
                       </button>
                       <button
@@ -1334,12 +1334,12 @@ export const MarketScannerModal: React.FC<MarketScannerModalProps> = ({
                   <div key={tpl.id} className="rounded border border-[#1E293B] bg-[#090F1C] p-3 flex flex-col justify-between gap-2">
                     <div>
                       <div className="flex items-center justify-between">
-                        <span className="text-xs font-semibold text-slate-100">{tpl.name}</span>
-                        <span className="rounded bg-[#1E293B] px-1.5 py-0.5 text-[9px] font-mono uppercase text-[#2EC4B6]">
+                        <span className="text-[13px] font-semibold text-slate-100">{tpl.name}</span>
+                        <span className="rounded bg-[#1E293B] px-1.5 py-0.5 text-[11px] font-mono uppercase text-[#2EC4B6]">
                           {tpl.category}
                         </span>
                       </div>
-                      <p className="mt-1.5 text-[11px] text-slate-400">{tpl.description}</p>
+                      <p className="mt-1.5 text-xs text-slate-400">{tpl.description}</p>
                     </div>
                     <div className="flex items-center gap-1.5 pt-2 border-t border-[#1E293B]">
                       <button
@@ -1350,7 +1350,7 @@ export const MarketScannerModal: React.FC<MarketScannerModalProps> = ({
                           setTab('screener');
                           void executeScan(loaded);
                         }}
-                        className="flex-1 rounded bg-[#2EC4B6] py-1 text-[11px] font-semibold text-[#041016]"
+                        className="flex-1 rounded bg-[#2EC4B6] py-1.5 text-xs font-semibold text-[#041016]"
                       >
                         Run Now
                       </button>
@@ -1360,7 +1360,7 @@ export const MarketScannerModal: React.FC<MarketScannerModalProps> = ({
                           setActiveScan({ ...JSON.parse(JSON.stringify(tpl)), marketTypes: [activeMarket] } as ScanDefinition);
                           setTab('custom');
                         }}
-                        className="rounded border border-[#1E293B] px-2.5 py-1 text-[11px] text-slate-300"
+                        className="rounded border border-[#1E293B] px-2.5 py-1.5 text-xs text-slate-300"
                       >
                         Customize
                       </button>
@@ -1374,19 +1374,19 @@ export const MarketScannerModal: React.FC<MarketScannerModalProps> = ({
           {/* 4. WATCHLISTS */}
           {tab === 'watchlists' && (
             <div className="grid grid-cols-1 lg:grid-cols-[240px_1fr] gap-3">
-              <div className="rounded border border-[#1E293B] bg-[#090F1C] p-2.5 space-y-2 h-fit">
-                <div className="text-[10px] font-mono uppercase text-slate-400">Named Watchlists</div>
+              <div className="rounded border border-[#1E293B] bg-[#090F1C] p-3 space-y-2 h-fit">
+                <div className="text-[11px] font-mono uppercase text-slate-400">Named Watchlists</div>
                 {watchlists.map((w) => (
                   <button
                     key={w.id}
                     type="button"
                     onClick={() => setActiveWlId(w.id)}
-                    className={`w-full rounded px-2 py-1.5 text-left text-xs flex justify-between items-center ${
+                    className={`w-full rounded px-2.5 py-1.5 text-left text-xs flex justify-between items-center ${
                       activeWl?.id === w.id ? 'bg-[#1E293B] text-[#2EC4B6]' : 'text-slate-300 hover:bg-[#0F172A]'
                     }`}
                   >
                     <span className="truncate">{w.name}</span>
-                    <span className="text-[10px] font-mono text-slate-500">{w.items.length}</span>
+                    <span className="text-[11px] font-mono tabular-nums text-slate-400">{w.items.length}</span>
                   </button>
                 ))}
                 <div className="flex gap-1 pt-2 border-t border-[#1E293B]">
@@ -1489,12 +1489,12 @@ export const MarketScannerModal: React.FC<MarketScannerModalProps> = ({
                                   {it.symbol}
                                 </button>
                               </td>
-                              <td className="py-1.5 pr-2 text-slate-400 uppercase text-[10px]">{it.marketType}</td>
+                              <td className="py-1.5 pr-2 text-slate-400 uppercase text-[11px]">{it.marketType}</td>
                               <td className="py-1.5 pr-2 text-right text-slate-200">{px != null ? px.toLocaleString(undefined, { maximumFractionDigits: 4 }) : '—'}</td>
                               <td className={`py-1.5 pr-2 text-right ${chg == null ? 'text-slate-500' : chg >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
                                 {chg != null ? `${chg >= 0 ? '+' : ''}${chg.toFixed(2)}%` : '—'}
                               </td>
-                              <td className="py-1.5 pr-2 text-[10px] text-slate-300">{scanned ? scanned.regimeAssessment.label : '—'}</td>
+                              <td className="py-1.5 pr-2 text-[11px] text-slate-300">{scanned ? scanned.regimeAssessment.label : '—'}</td>
                               <td className="py-1.5 pr-2 text-right text-[#2EC4B6]">{scanned ? scanned.score.overallScore : '—'}</td>
                               <td className="py-1.5 text-right flex justify-end gap-1">
                                 <button type="button" onClick={() => moveWatchlistItem(activeWl.id, idx, -1)} className="p-0.5 text-slate-500 hover:text-slate-200">
@@ -1532,7 +1532,7 @@ export const MarketScannerModal: React.FC<MarketScannerModalProps> = ({
           {tab === 'intelligence' && (
             <div className="space-y-3">
               {/* Honest Provider Coverage Card */}
-              <div className="rounded border border-[#1E293B] bg-[#090F1C] p-3 text-[10px] font-mono space-y-1.5">
+              <div className="rounded border border-[#1E293B] bg-[#090F1C] p-3 text-[11px] font-mono space-y-1.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="font-semibold text-slate-200">Provider Coverage &amp; Scope</span>
                   <span className="text-slate-400">{breadth.completenessNote}</span>
@@ -1554,7 +1554,7 @@ export const MarketScannerModal: React.FC<MarketScannerModalProps> = ({
               </div>
 
               {breadth.warnings.length > 0 && (
-                <div className="rounded border border-amber-500/40 bg-amber-950/25 px-3 py-2 text-[11px] text-amber-200 space-y-0.5">
+                <div className="rounded border border-amber-500/40 bg-amber-950/25 px-3 py-2 text-xs text-amber-200 space-y-0.5">
                   {breadth.warnings.map((w) => (
                     <div key={w} className="flex items-center gap-1.5">
                       <AlertTriangle className="h-3.5 w-3.5 shrink-0" /> {w}
@@ -1564,47 +1564,47 @@ export const MarketScannerModal: React.FC<MarketScannerModalProps> = ({
               )}
 
               {/* Breadth KPIs with explicit numerators/denominators */}
-              <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-2 font-mono">
-                <div className="rounded border border-[#1E293B] bg-[#080E1A] p-2">
-                  <div className="text-[9px] uppercase text-slate-500">Adv / Dec / Flat (n={breadth.advDecSampleCount})</div>
-                  <div className="text-sm font-semibold">
+              <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-2 font-mono tabular-nums">
+                <div className="rounded border border-[#1E293B] bg-[#080E1A] p-3">
+                  <div className="text-[11px] uppercase text-slate-400">Adv / Dec / Flat (n={breadth.advDecSampleCount})</div>
+                  <div className="text-[17px] font-semibold mt-1">
                     <span className="text-emerald-400">{breadth.advancingCount}</span> /{' '}
                     <span className="text-rose-400">{breadth.decliningCount}</span> /{' '}
                     <span className="text-slate-400">{breadth.unchangedCount}</span>
                   </div>
                 </div>
-                <div className="rounded border border-[#1E293B] bg-[#080E1A] p-2">
-                  <div className="text-[9px] uppercase text-slate-500">New 20B H / L (n={breadth.availableCount})</div>
-                  <div className="text-sm font-semibold">
+                <div className="rounded border border-[#1E293B] bg-[#080E1A] p-3">
+                  <div className="text-[11px] uppercase text-slate-400">New 20B H / L (n={breadth.availableCount})</div>
+                  <div className="text-[17px] font-semibold mt-1">
                     <span className="text-emerald-400">{breadth.newHighsCount}</span> /{' '}
                     <span className="text-rose-400">{breadth.newLowsCount}</span>
                   </div>
                 </div>
-                <div className="rounded border border-[#1E293B] bg-[#080E1A] p-2">
-                  <div className="text-[9px] uppercase text-slate-500">% Above EMA20</div>
-                  <div className="text-sm font-semibold text-slate-100">
+                <div className="rounded border border-[#1E293B] bg-[#080E1A] p-3">
+                  <div className="text-[11px] uppercase text-slate-400">% Above EMA20</div>
+                  <div className="text-[17px] font-semibold text-slate-100 mt-1">
                     {breadth.pctAboveEma20 != null ? `${breadth.pctAboveEma20.toFixed(0)}%` : 'N/A'}
-                    <span className="ml-1 text-[10px] font-normal text-slate-400">
+                    <span className="ml-1 text-[11px] font-normal text-slate-400">
                       ({breadth.ema20AboveCount}/{breadth.ema20EligibleCount})
                     </span>
                   </div>
                 </div>
-                <div className="rounded border border-[#1E293B] bg-[#080E1A] p-2">
-                  <div className="text-[9px] uppercase text-slate-500">% Above EMA50</div>
-                  <div className="text-sm font-semibold text-slate-100">
+                <div className="rounded border border-[#1E293B] bg-[#080E1A] p-3">
+                  <div className="text-[11px] uppercase text-slate-400">% Above EMA50</div>
+                  <div className="text-[17px] font-semibold text-slate-100 mt-1">
                     {breadth.pctAboveEma50 != null ? `${breadth.pctAboveEma50.toFixed(0)}%` : 'N/A'}
-                    <span className="ml-1 text-[10px] font-normal text-slate-400">
+                    <span className="ml-1 text-[11px] font-normal text-slate-400">
                       ({breadth.ema50AboveCount}/{breadth.ema50EligibleCount})
                     </span>
                   </div>
                 </div>
-                <div className="rounded border border-[#1E293B] bg-[#080E1A] p-2">
-                  <div className="text-[9px] uppercase text-slate-500">Avg ATR% (n={breadth.atrSampleCount})</div>
-                  <div className="text-sm font-semibold text-amber-300">{breadth.avgAtrPct != null ? `${breadth.avgAtrPct.toFixed(2)}%` : 'N/A'}</div>
+                <div className="rounded border border-[#1E293B] bg-[#080E1A] p-3">
+                  <div className="text-[11px] uppercase text-slate-400">Avg ATR% (n={breadth.atrSampleCount})</div>
+                  <div className="text-[17px] font-semibold text-amber-300 mt-1">{breadth.avgAtrPct != null ? `${breadth.avgAtrPct.toFixed(2)}%` : 'N/A'}</div>
                 </div>
-                <div className="rounded border border-[#1E293B] bg-[#080E1A] p-2">
-                  <div className="text-[9px] uppercase text-slate-500">Top-5 Vol Share (n={breadth.quoteVolSampleCount})</div>
-                  <div className="text-sm font-semibold text-[#2EC4B6]">{breadth.topVolumeSharePct != null ? `${breadth.topVolumeSharePct.toFixed(1)}%` : 'N/A'}</div>
+                <div className="rounded border border-[#1E293B] bg-[#080E1A] p-3">
+                  <div className="text-[11px] uppercase text-slate-400">Top-5 Vol Share (n={breadth.quoteVolSampleCount})</div>
+                  <div className="text-[17px] font-semibold text-[#2EC4B6] mt-1">{breadth.topVolumeSharePct != null ? `${breadth.topVolumeSharePct.toFixed(1)}%` : 'N/A'}</div>
                 </div>
               </div>
 
@@ -1615,9 +1615,9 @@ export const MarketScannerModal: React.FC<MarketScannerModalProps> = ({
                 <RegimeDistributionBars breadth={breadth} />
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-[11px] font-mono">
-                <div className="rounded border border-[#1E293B] bg-[#060911] p-2.5">
-                  <div className="mb-1.5 text-[10px] uppercase text-emerald-400">Leaders (Observed Universe)</div>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-[11.5px] font-mono tabular-nums">
+                <div className="rounded border border-[#1E293B] bg-[#060911] p-3">
+                  <div className="mb-1.5 text-[11px] uppercase text-emerald-400">Leaders (Observed Universe)</div>
                   {breadth.leaders.map((l) => (
                     <div key={`${l.marketType}:${l.symbol}`} className="flex justify-between py-0.5">
                       <span className="text-slate-200">{l.symbol}</span>
@@ -1625,8 +1625,8 @@ export const MarketScannerModal: React.FC<MarketScannerModalProps> = ({
                     </div>
                   ))}
                 </div>
-                <div className="rounded border border-[#1E293B] bg-[#060911] p-2.5">
-                  <div className="mb-1.5 text-[10px] uppercase text-rose-400">Laggards (Observed Universe)</div>
+                <div className="rounded border border-[#1E293B] bg-[#060911] p-3">
+                  <div className="mb-1.5 text-[11px] uppercase text-rose-400">Laggards (Observed Universe)</div>
                   {breadth.laggards.map((l) => (
                     <div key={`${l.marketType}:${l.symbol}`} className="flex justify-between py-0.5">
                       <span className="text-slate-200">{l.symbol}</span>
@@ -1657,13 +1657,13 @@ export const MarketScannerModal: React.FC<MarketScannerModalProps> = ({
                   value={activeScan.lookbackBars}
                   onChange={(e) => setActiveScan({ ...activeScan, lookbackBars: Math.max(10, Number(e.target.value) || 24) })}
                 />
-                <span className="text-[10px] text-slate-500">Correlations strictly use timestamp-aligned overlapping observed bars (min 10).</span>
+                <span className="text-[11px] text-slate-400">Correlations strictly use timestamp-aligned overlapping observed bars (min 10).</span>
               </div>
 
               <RelativeStrengthChart rows={rows} benchmark={activeScan.benchmarkSymbol} />
 
-              <div className="rounded border border-[#1E293B] bg-[#060911] p-2.5 overflow-x-auto space-y-2">
-                <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] font-mono">
+              <div className="rounded border border-[#1E293B] bg-[#060911] p-3 overflow-x-auto space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono tabular-nums">
                   <span className="uppercase text-slate-400">Cross-Market Pairwise &amp; Rolling (20) Correlations</span>
                   <span className="text-slate-400">
                     TF {correlationReport.universe.timeframe} · Lookback {correlationReport.universe.lookbackBars}b · Min overlap {correlationReport.universe.minOverlapRequired}b · Included{' '}
@@ -1671,7 +1671,7 @@ export const MarketScannerModal: React.FC<MarketScannerModalProps> = ({
                   </span>
                 </div>
                 {correlationReport.universe.included.length > 0 && (
-                  <div className="text-[10px] font-mono text-slate-400">
+                  <div className="text-[11px] font-mono text-slate-400">
                     Universe: {correlationReport.universe.included.map((u) => `${u.symbol}(${u.barCount}b)`).join(', ')}
                     {correlationReport.universe.excluded.length > 0 && (
                       <span className="text-amber-300/90">
@@ -1686,28 +1686,28 @@ export const MarketScannerModal: React.FC<MarketScannerModalProps> = ({
                   </div>
                 )}
                 {correlationReport.pairs.length === 0 ? (
-                  <div className="text-xs text-slate-500">Load historical bars via Run Scan to compute timestamp-aligned correlations.</div>
+                  <div className="text-xs text-slate-400">Load historical bars via Run Scan to compute timestamp-aligned correlations.</div>
                 ) : (
-                  <table className="w-full text-[11px] font-mono text-left">
-                    <thead className="text-slate-500 border-b border-[#1E293B]">
+                  <table className="w-full text-[11.5px] font-mono tabular-nums text-left">
+                    <thead className="text-slate-400 border-b border-[#1E293B]">
                       <tr>
-                        <th className="py-1 pr-2">Pair</th>
-                        <th className="py-1 pr-2 text-right">Corr</th>
-                        <th className="py-1 pr-2 text-right">Roll-20</th>
-                        <th className="py-1 pr-2 text-right">Overlap</th>
-                        <th className="py-1">Notes</th>
+                        <th className="py-1.5 pr-2">Pair</th>
+                        <th className="py-1.5 pr-2 text-right">Corr</th>
+                        <th className="py-1.5 pr-2 text-right">Roll-20</th>
+                        <th className="py-1.5 pr-2 text-right">Overlap</th>
+                        <th className="py-1.5">Notes</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-[#1E293B]/50">
                       {correlationReport.pairs.slice(0, 28).map((c) => (
                         <tr key={`${c.a}_${c.b}`}>
-                          <td className="py-1 pr-2 text-slate-200">{c.a} × {c.b}</td>
-                          <td className={`py-1 pr-2 text-right font-semibold ${c.correlation == null ? 'text-slate-500' : Math.abs(c.correlation) >= 0.7 ? 'text-amber-300' : 'text-[#2EC4B6]'}`}>
+                          <td className="py-1.5 pr-2 text-slate-200">{c.a} × {c.b}</td>
+                          <td className={`py-1.5 pr-2 text-right font-semibold ${c.correlation == null ? 'text-slate-500' : Math.abs(c.correlation) >= 0.7 ? 'text-amber-300' : 'text-[#2EC4B6]'}`}>
                             {c.correlation != null ? c.correlation.toFixed(3) : 'N/A'}
                           </td>
-                          <td className="py-1 pr-2 text-right text-slate-300">{c.rollingCorrelation20 != null ? c.rollingCorrelation20.toFixed(3) : 'N/A'}</td>
-                          <td className="py-1 pr-2 text-right text-slate-400">{c.overlappingBars}</td>
-                          <td className="py-1 text-[10px] text-amber-300/90">{c.sessionWarning || 'Aligned'}</td>
+                          <td className="py-1.5 pr-2 text-right text-slate-300">{c.rollingCorrelation20 != null ? c.rollingCorrelation20.toFixed(3) : 'N/A'}</td>
+                          <td className="py-1.5 pr-2 text-right text-slate-400">{c.overlappingBars}</td>
+                          <td className="py-1.5 text-[11px] text-amber-300/90">{c.sessionWarning || 'Aligned'}</td>
                         </tr>
                       ))}
                     </tbody>
@@ -1727,19 +1727,19 @@ export const MarketScannerModal: React.FC<MarketScannerModalProps> = ({
                 {rows.map((r) => {
                   const reg = r.regimeAssessment;
                   return (
-                    <div key={r.key} className="rounded border border-[#1E293B] bg-[#090F1C] p-2.5 space-y-1.5">
+                    <div key={r.key} className="rounded border border-[#1E293B] bg-[#090F1C] p-3 space-y-1.5">
                       <div className="flex items-center justify-between">
-                        <span className="text-xs font-mono font-semibold text-slate-100">{r.metrics.symbol}</span>
-                        <span className={`rounded border px-1.5 py-0.5 text-[9px] font-mono ${reg.isUncertain ? 'border-amber-500/40 text-amber-300' : 'border-[#2EC4B6]/40 text-[#2EC4B6]'}`}>
+                        <span className="text-[12.5px] font-mono font-semibold text-slate-100">{r.metrics.symbol}</span>
+                        <span className={`rounded border px-2 py-0.5 text-[11px] font-mono tabular-nums ${reg.isUncertain ? 'border-amber-500/40 text-amber-300' : 'border-[#2EC4B6]/40 text-[#2EC4B6]'}`}>
                           {reg.label} · {reg.evidenceScore}
                         </span>
                       </div>
-                      <div className="text-[10px] text-slate-300 leading-snug">{reg.explanation}</div>
+                      <div className="text-[11.5px] text-slate-300 leading-relaxed">{reg.explanation}</div>
                       {reg.supportingFactors.length > 0 && (
-                        <div className="text-[9.5px] text-emerald-300/90">+ {reg.supportingFactors[0]}</div>
+                        <div className="text-[11px] text-emerald-300/90">+ {reg.supportingFactors[0]}</div>
                       )}
                       {reg.conflictingFactors.length > 0 && (
-                        <div className="text-[9.5px] text-amber-300/90">! {reg.conflictingFactors[0]}</div>
+                        <div className="text-[11px] text-amber-300/90">! {reg.conflictingFactors[0]}</div>
                       )}
                     </div>
                   );
@@ -1805,7 +1805,7 @@ export const MarketScannerModal: React.FC<MarketScannerModalProps> = ({
                           'application/json'
                         )
                       }
-                      className="flex items-center gap-1 rounded border border-[#1E293B] bg-[#090F1C] px-2.5 py-1 text-[10px] text-slate-200 hover:border-[#2EC4B6]"
+                      className="flex items-center gap-1 rounded border border-[#1E293B] bg-[#090F1C] px-2.5 py-1 text-[11px] text-slate-200 hover:border-[#2EC4B6]"
                     >
                       <Download className="h-3 w-3" /> Export All JSON
                     </button>
@@ -1814,25 +1814,25 @@ export const MarketScannerModal: React.FC<MarketScannerModalProps> = ({
                     const hasSessionFull = Boolean(h.fullRows && h.fullRows.length > 0);
                     const isCompactedOnly = Boolean(!hasSessionFull && h.isCompactedSummary);
                     return (
-                      <div key={h.id} className="flex flex-wrap items-center justify-between gap-2 rounded border border-[#1E293B] bg-[#090F1C] p-2.5 text-xs">
+                      <div key={h.id} className="flex flex-wrap items-center justify-between gap-2 rounded border border-[#1E293B] bg-[#090F1C] p-3 text-xs">
                         <div>
                           <div className="flex flex-wrap items-center gap-1.5 font-semibold text-slate-100">
                             <span>{h.scanName}</span>
-                            <span className="font-mono text-[10px] text-slate-500">v{h.scanVersion}</span>
+                            <span className="font-mono text-[11px] text-slate-400">v{h.scanVersion}</span>
                             {hasSessionFull ? (
-                              <span className="rounded border border-emerald-500/35 bg-emerald-950/30 px-1.5 py-0.5 text-[9px] font-mono text-emerald-300">
+                              <span className="rounded border border-emerald-500/35 bg-emerald-950/30 px-1.5 py-0.5 text-[11px] font-mono text-emerald-300">
                                 FULL ARCHIVE ({h.fullRows!.length} rows)
                               </span>
                             ) : isCompactedOnly ? (
                               <span
                                 title={h.storageNotice || 'Compacted localStorage summary'}
-                                className="rounded border border-amber-500/35 bg-amber-950/30 px-1.5 py-0.5 text-[9px] font-mono text-amber-300"
+                                className="rounded border border-amber-500/35 bg-amber-950/30 px-1.5 py-0.5 text-[11px] font-mono text-amber-300"
                               >
                                 COMPACTED ({h.storedRowCount ?? h.rows.length}/{h.originalRowCount ?? h.rows.length} rows)
                               </span>
                             ) : null}
                           </div>
-                          <div className="text-[10px] font-mono text-slate-400">
+                          <div className="text-[11px] font-mono tabular-nums text-slate-400 mt-0.5">
                             {h.executedAt.replace('T', ' ').slice(0, 19)} UTC · {h.marketTypes.join('/')} · {h.timeframe} · Matched {h.matchedCount}/{h.totalScanned} ({h.withBarsCount} w/ bars)
                             {h.universeCoverage ? ` · Cov ${h.universeCoverage.coveragePct.toFixed(1)}%` : ''}
                           </div>
@@ -1841,7 +1841,7 @@ export const MarketScannerModal: React.FC<MarketScannerModalProps> = ({
                           <button
                             type="button"
                             onClick={() => downloadText(`mevo_scan_snap_${h.id}.json`, exportScanSnapshotJson(h), 'application/json')}
-                            className="rounded border border-[#1E293B] px-2 py-1 text-[10px] font-mono text-slate-300 hover:border-[#2EC4B6]"
+                            className="rounded border border-[#1E293B] px-2.5 py-1 text-[11px] font-mono text-slate-300 hover:border-[#2EC4B6]"
                           >
                             JSON
                           </button>

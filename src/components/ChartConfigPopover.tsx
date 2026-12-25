@@ -143,7 +143,7 @@ export const ChartConfigPopover: React.FC<ChartConfigPopoverProps> = ({
 
   return (
     <div
-      className="fixed top-20 right-4 z-50 w-[320px] max-h-[78vh] flex flex-col rounded border shadow-2xl overflow-hidden text-[11px]"
+      className="fixed top-20 right-4 z-50 w-[332px] max-h-[78vh] flex flex-col rounded-md border shadow-2xl overflow-hidden text-[12px]"
       style={{
         backgroundColor: 'var(--bg-panel)',
         borderColor: 'var(--border-strong)',
@@ -154,13 +154,13 @@ export const ChartConfigPopover: React.FC<ChartConfigPopoverProps> = ({
         className="flex items-center justify-between px-3 py-2 border-b"
         style={{ borderColor: 'var(--border)', backgroundColor: 'var(--bg-elevated)' }}
       >
-        <span className="font-semibold text-[11px]">Chart Settings · {chart.symbol}</span>
+        <span className="font-semibold text-[12.5px]">Chart Settings · {chart.symbol}</span>
         <button type="button" className="p-1 rounded hover:bg-white/10" onClick={onClose}>
           <X size={13} />
         </button>
       </div>
 
-      <div className="flex border-b text-[9.5px] font-semibold" style={{ borderColor: 'var(--border)' }}>
+      <div className="flex border-b text-[11px] font-semibold" style={{ borderColor: 'var(--border)' }}>
         {(['scale', 'time', 'style', 'sessions', 'templates'] as PopTab[]).map((t) => (
           <button type="button"
             key={t}
@@ -178,7 +178,7 @@ export const ChartConfigPopover: React.FC<ChartConfigPopoverProps> = ({
         {tab === 'scale' && (
           <div className="space-y-2.5">
             <label className="block">
-              <span className="text-[9.5px] text-[var(--text-muted)]">Price Scale Mode</span>
+              <span className="text-[11px] text-[var(--text-muted)]">Price Scale Mode</span>
               <select
                 value={scale.mode || (chart.logScale ? 'log' : 'normal')}
                 onChange={(e) => {
@@ -196,7 +196,7 @@ export const ChartConfigPopover: React.FC<ChartConfigPopoverProps> = ({
               </select>
             </label>
 
-            <div className="grid grid-cols-2 gap-1.5 text-[10px]">
+            <div className="grid grid-cols-2 gap-1.5 text-[11.5px]">
               <label className="flex items-center gap-1.5 cursor-pointer">
                 <input
                   type="checkbox"
@@ -229,7 +229,7 @@ export const ChartConfigPopover: React.FC<ChartConfigPopoverProps> = ({
             {!(scale.autoScale ?? chart.autoScale) && (
               <div className="grid grid-cols-2 gap-2">
                 <label className="block">
-                  <span className="text-[9.5px] text-[var(--text-muted)]">Manual Min</span>
+                  <span className="text-[11px] text-[var(--text-muted)]">Manual Min</span>
                   <input
                     type="number"
                     step="any"
@@ -238,12 +238,12 @@ export const ChartConfigPopover: React.FC<ChartConfigPopoverProps> = ({
                     onChange={(e) =>
                       onPatchScale({ manualMin: e.target.value === '' ? null : Number(e.target.value) })
                     }
-                    className="mt-0.5 w-full px-1.5 py-1 rounded border bg-black/30 font-mono text-[10.5px]"
+                    className="mt-0.5 w-full px-1.5 py-1 rounded border bg-black/30 font-mono text-[12px]"
                     style={{ borderColor: 'var(--border)' }}
                   />
                 </label>
                 <label className="block">
-                  <span className="text-[9.5px] text-[var(--text-muted)]">Manual Max</span>
+                  <span className="text-[11px] text-[var(--text-muted)]">Manual Max</span>
                   <input
                     type="number"
                     step="any"
@@ -252,7 +252,7 @@ export const ChartConfigPopover: React.FC<ChartConfigPopoverProps> = ({
                     onChange={(e) =>
                       onPatchScale({ manualMax: e.target.value === '' ? null : Number(e.target.value) })
                     }
-                    className="mt-0.5 w-full px-1.5 py-1 rounded border bg-black/30 font-mono text-[10.5px]"
+                    className="mt-0.5 w-full px-1.5 py-1 rounded border bg-black/30 font-mono text-[11px]"
                     style={{ borderColor: 'var(--border)' }}
                   />
                 </label>
@@ -261,7 +261,7 @@ export const ChartConfigPopover: React.FC<ChartConfigPopoverProps> = ({
 
             <div className="grid grid-cols-2 gap-2">
               <label className="block">
-                <span className="text-[9.5px] text-[var(--text-muted)]">Top Margin ({scale.topMarginPct ?? 8}%)</span>
+                <span className="text-[11px] text-[var(--text-muted)]">Top Margin ({scale.topMarginPct ?? 8}%)</span>
                 <input
                   type="range"
                   min={0}
@@ -272,7 +272,7 @@ export const ChartConfigPopover: React.FC<ChartConfigPopoverProps> = ({
                 />
               </label>
               <label className="block">
-                <span className="text-[9.5px] text-[var(--text-muted)]">Bottom Margin ({scale.bottomMarginPct ?? 12}%)</span>
+                <span className="text-[11px] text-[var(--text-muted)]">Bottom Margin ({scale.bottomMarginPct ?? 12}%)</span>
                 <input
                   type="range"
                   min={0}
@@ -285,7 +285,7 @@ export const ChartConfigPopover: React.FC<ChartConfigPopoverProps> = ({
             </div>
 
             <button type="button"
-              className="w-full py-1.5 rounded border text-[10.5px] font-semibold flex items-center justify-center gap-1.5 hover:bg-white/5"
+              className="w-full py-1.5 rounded border text-[11px] font-semibold flex items-center justify-center gap-1.5 hover:bg-white/5"
               style={{ borderColor: 'var(--border-strong)' }}
               onClick={onResetScale}
             >
@@ -297,11 +297,11 @@ export const ChartConfigPopover: React.FC<ChartConfigPopoverProps> = ({
         {tab === 'time' && (
           <div className="space-y-2.5">
             <label className="block">
-              <span className="text-[9.5px] text-[var(--text-muted)]">Timezone (DST-safe Intl)</span>
+              <span className="text-[11px] text-[var(--text-muted)]">Timezone (DST-safe Intl)</span>
               <select
                 value={time.timezone || 'UTC'}
                 onChange={(e) => onPatchTimeAxis({ timezone: e.target.value })}
-                className="mt-0.5 w-full px-2 py-1 rounded border bg-black/30 text-[10.5px]"
+                className="mt-0.5 w-full px-2 py-1 rounded border bg-black/30 text-[11px]"
                 style={{ borderColor: 'var(--border)' }}
               >
                 {COMMON_TIMEZONES.map((tz) => (
@@ -312,7 +312,7 @@ export const ChartConfigPopover: React.FC<ChartConfigPopoverProps> = ({
               </select>
             </label>
 
-            <div className="grid grid-cols-2 gap-1.5 text-[10px]">
+            <div className="grid grid-cols-2 gap-1.5 text-[11px]">
               <label className="flex items-center gap-1.5 cursor-pointer">
                 <input
                   type="checkbox"
@@ -332,7 +332,7 @@ export const ChartConfigPopover: React.FC<ChartConfigPopoverProps> = ({
             </div>
 
             <label className="block">
-              <span className="text-[9.5px] text-[var(--text-muted)]">Right Future Margin ({time.rightMarginBars ?? 4} bars)</span>
+              <span className="text-[11px] text-[var(--text-muted)]">Right Future Margin ({time.rightMarginBars ?? 4} bars)</span>
               <input
                 type="range"
                 min={0}
@@ -344,7 +344,7 @@ export const ChartConfigPopover: React.FC<ChartConfigPopoverProps> = ({
             </label>
 
             <label className="block">
-              <span className="text-[9.5px] text-[var(--text-muted)]">Candle Count / Spacing ({chart.viewCount} bars)</span>
+              <span className="text-[11px] text-[var(--text-muted)]">Candle Count / Spacing ({chart.viewCount} bars)</span>
               <input
                 type="range"
                 min={20}
@@ -357,17 +357,17 @@ export const ChartConfigPopover: React.FC<ChartConfigPopoverProps> = ({
             </label>
 
             <div className="pt-1 border-t space-y-1.5" style={{ borderColor: 'var(--border)' }}>
-              <div className="text-[9.5px] text-[var(--text-muted)]">Go to Date (UTC)</div>
+              <div className="text-[11px] text-[var(--text-muted)]">Go to Date (UTC)</div>
               <div className="flex gap-1">
                 <input
                   type="datetime-local"
                   value={dateInput}
                   onChange={(e) => setDateInput(e.target.value)}
-                  className="flex-1 px-1.5 py-1 rounded border bg-black/30 font-mono text-[10px]"
+                  className="flex-1 px-1.5 py-1 rounded border bg-black/30 font-mono text-[11px]"
                   style={{ borderColor: 'var(--border)' }}
                 />
                 <button type="button"
-                  className="px-2 py-1 rounded border text-[10px] font-semibold hover:bg-white/10"
+                  className="px-2 py-1 rounded border text-[11px] font-semibold hover:bg-white/10"
                   style={{ borderColor: 'var(--border-strong)' }}
                   onClick={() => {
                     if (!dateInput) return;
@@ -380,21 +380,21 @@ export const ChartConfigPopover: React.FC<ChartConfigPopoverProps> = ({
               </div>
               <div className="flex gap-1 pt-1">
                 <button type="button"
-                  className="flex-1 py-1 rounded border text-[10px] hover:bg-white/5"
+                  className="flex-1 py-1 rounded border text-[11px] hover:bg-white/5"
                   style={{ borderColor: 'var(--border)' }}
                   onClick={() => onStepRange(-1)}
                 >
                   ← Prev Range
                 </button>
                 <button type="button"
-                  className="flex-1 py-1 rounded border text-[10px] hover:bg-white/5"
+                  className="flex-1 py-1 rounded border text-[11px] hover:bg-white/5"
                   style={{ borderColor: 'var(--border)' }}
                   onClick={onReturnToLatest}
                 >
                   Latest
                 </button>
                 <button type="button"
-                  className="flex-1 py-1 rounded border text-[10px] hover:bg-white/5"
+                  className="flex-1 py-1 rounded border text-[11px] hover:bg-white/5"
                   style={{ borderColor: 'var(--border)' }}
                   onClick={() => onStepRange(1)}
                 >
@@ -406,7 +406,7 @@ export const ChartConfigPopover: React.FC<ChartConfigPopoverProps> = ({
         )}
 
         {tab === 'style' && (
-          <div className="space-y-2 text-[10px]">
+          <div className="space-y-2 text-[11px]">
             <div className="grid grid-cols-3 gap-2">
               <label className="block">
                 <span className="text-[var(--text-muted)]">Bull Body</span>
@@ -436,7 +436,7 @@ export const ChartConfigPopover: React.FC<ChartConfigPopoverProps> = ({
                         e.preventDefault();
                         onPatchAppearance({ bgColor: undefined, bgColorIsCustom: false });
                       }}
-                      className="text-[9px] text-[var(--accent-purple)] hover:underline px-0 py-0"
+                      className="text-[11px] text-[var(--accent-purple)] hover:underline px-0 py-0"
                     >
                       Auto
                     </button>
@@ -544,10 +544,10 @@ export const ChartConfigPopover: React.FC<ChartConfigPopoverProps> = ({
         )}
 
         {tab === 'sessions' && (
-          <div className="space-y-2 text-[10px]">
+          <div className="space-y-2 text-[11px]">
             {isCrypto && (
               <div
-                className="p-1.5 rounded border text-[9.5px] leading-snug"
+                className="p-1.5 rounded border text-[11px] leading-snug"
                 style={{ borderColor: 'rgba(226,168,86,0.35)', backgroundColor: 'rgba(226,168,86,0.08)', color: 'var(--warn)' }}
               >
                 24/7 continuous crypto market — session overlays are reference liquidity windows only, not exchange open/close halts.
@@ -616,7 +616,7 @@ export const ChartConfigPopover: React.FC<ChartConfigPopoverProps> = ({
 
             {/* Custom Sessions */}
             <div className="pt-1.5 border-t space-y-1.5" style={{ borderColor: 'var(--border)' }}>
-              <div className="text-[9.5px] font-semibold text-[var(--text-muted)]">Custom Session Windows</div>
+              <div className="text-[11px] font-semibold text-[var(--text-muted)]">Custom Session Windows</div>
               {(sess.customSessions || []).map((cs) => (
                 <div key={cs.id} className="flex items-center gap-1.5">
                   <input
@@ -670,8 +670,8 @@ export const ChartConfigPopover: React.FC<ChartConfigPopoverProps> = ({
         )}
 
         {tab === 'templates' && (
-          <div className="space-y-2 text-[10px]">
-            <div className="text-[9.5px] text-[var(--text-muted)]">
+          <div className="space-y-2 text-[11px]">
+            <div className="text-[11px] text-[var(--text-muted)]">
               Saves chart type, styling, scale, time axis, sessions & indicators. Never overwrites workspaces or drawings.
             </div>
             <div className="flex gap-1">
@@ -724,7 +724,7 @@ export const ChartConfigPopover: React.FC<ChartConfigPopoverProps> = ({
                           setRenamingId(null);
                         }
                       }}
-                      className="flex-1 min-w-0 px-1 py-0 bg-black/40 border rounded text-[10px]"
+                      className="flex-1 min-w-0 px-1 py-0 bg-black/40 border rounded text-[11px]"
                       style={{ borderColor: 'var(--brass)' }}
                     />
                   ) : (
@@ -806,11 +806,11 @@ export const ChartConfigPopover: React.FC<ChartConfigPopoverProps> = ({
                     if (importError) setImportError(null);
                   }}
                   placeholder="Paste template JSON..."
-                  className="w-full p-1.5 rounded border bg-black/30 font-mono text-[9.5px]"
+                  className="w-full p-1.5 rounded border bg-black/30 font-mono text-[11px]"
                   style={{ borderColor: importError ? 'var(--bear)' : 'var(--border)' }}
                 />
                 {importError && (
-                  <div className="text-[9.5px] text-rose-400 leading-snug">{importError}</div>
+                  <div className="text-[11px] text-rose-400 leading-snug">{importError}</div>
                 )}
                 <button type="button"
                   className="w-full py-1 rounded border font-semibold hover:bg-white/10"

@@ -57,7 +57,7 @@ const UtcClock: React.FC = () => {
     return () => window.clearInterval(id);
   }, []);
   return (
-    <span className="mono muted" style={{ fontSize: 10 }}>
+    <span className="mono muted" style={{ fontSize: 11 }}>
       {clock}
     </span>
   );
@@ -102,7 +102,7 @@ export const SubBar: React.FC<SubBarProps> = ({
   return (
     <div className="mevo-subbar">
       <div className="tb-group">
-        <span className="muted" style={{ fontSize: 10, marginRight: 2 }}>
+        <span className="muted" style={{ fontSize: 11, fontWeight: 500, marginRight: 2 }}>
           TF
         </span>
         {PRIMARY_UI_TIMEFRAMES.map((tf) => (
@@ -118,7 +118,7 @@ export const SubBar: React.FC<SubBarProps> = ({
           value={activeTf}
           onChange={(e) => onTfChange(e.target.value as Timeframe)}
           title="All Binance Native & Custom Resampled Timeframes"
-          style={{ fontFamily: 'var(--font-mono)', fontSize: 10.5 }}
+          style={{ fontFamily: 'var(--font-mono)', fontSize: 11.5 }}
         >
           {ALL_TIMEFRAMES.map((tf) => {
             const spotOnlyDisabled = tf === '1s' && activeMarket !== 'spot';
@@ -151,7 +151,7 @@ export const SubBar: React.FC<SubBarProps> = ({
           ))}
         </select>
         {transformed && (
-          <span className="na-badge" style={{ fontSize: 8.5, color: 'var(--warn)', borderColor: 'rgba(226,168,86,0.4)' }} title="Derived/transformed price series — non-native fills">
+          <span className="na-badge" style={{ fontSize: 11, color: 'var(--warn)', borderColor: 'rgba(226,168,86,0.4)' }} title="Derived/transformed price series — non-native fills">
             DERIVED
           </span>
         )}
@@ -160,7 +160,7 @@ export const SubBar: React.FC<SubBarProps> = ({
             value={effectiveMode}
             onChange={(e) => onScaleModeChange(e.target.value as PriceScaleMode)}
             title="Price Scale Mode"
-            style={{ fontSize: 10 }}
+            style={{ fontSize: 11 }}
           >
             <option value="normal">Lin</option>
             <option value="log">Log</option>
@@ -203,14 +203,14 @@ export const SubBar: React.FC<SubBarProps> = ({
           </button>
         )}
         {magnetMode !== 'off' && (
-          <span className="na-badge" style={{ fontSize: 8.5, color: '#2EC4B6', borderColor: 'rgba(46,196,182,0.4)' }}>
+          <span className="na-badge" style={{ fontSize: 11, color: '#2EC4B6', borderColor: 'rgba(46,196,182,0.4)' }}>
             MAG:{magnetMode.toUpperCase()}
           </span>
         )}
       </div>
 
       <div className="tb-group">
-        <span className="muted" style={{ fontSize: 9.5, letterSpacing: '0.05em', textTransform: 'uppercase' }}>
+        <span className="muted" style={{ fontSize: 11, fontWeight: 500, letterSpacing: '0.05em', textTransform: 'uppercase' }}>
           Sync:
         </span>
         {(

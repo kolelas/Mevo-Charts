@@ -43,29 +43,207 @@ interface MevoAiDrawerProps {
   onOpenIntelligence?: () => void;
 }
 
+function formatInlineMarkdown(line: string, keyPrefix: string): React.ReactNode {
+  const tokens = line.split(/(\*\*[^*]+\*\*|`[^`]+`)/g);
+  let offset = 0;
+  return tokens.map((part) => {
+    const k = `${keyPrefix}_${offset}`;
+    offset += part.length;
+    if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
+      return <strong key={k}>{part.slice(2, -2)}</strong>;
+    }
+    if (part.startsWith('`') && part.endsWith('`') && part.length > 2) {
+      return (
+        <code key={k} className="mai-inline-code">
+          {part.slice(1, -1)}
+        </code>
+      );
+    }
+    return <React.Fragment key={k}>{part}</React.Fragment>;
+  });
+}
+
+function isTableSeparatorLine(line: string): boolean {
+  const trimmed = line.trim();
+  if (!trimmed.includes('|') || !trimmed.includes('-')) return false;
+  const cells = trimmed.replace(/^\|/, '').replace(/\|$/, '').split('|');
+  return cells.length >= 2 && cells.every((c) => /^:?-+:?$/.test(c.trim()));
+}
+
+function splitTableRow(line: string): string[] {
+  return line
+    .trim()
+    .replace(/^\|/, '')
+    .replace(/\|$/, '')
+    .split('|')
+    .map((c) => c.trim());
+}
+
 function formatMessageText(text: string): React.ReactNode {
   const lines = text.split('\n');
-  let lineOffset = 0;
-  return lines.map((line, li) => {
-    const lineKey = `l_${lineOffset}`;
-    lineOffset += line.length + 1;
-    const parts = line.split(/(\*\*[^*]+\*\*)/g);
-    let partOffset = 0;
-    return (
-      <React.Fragment key={lineKey}>
-        {parts.map((part) => {
-          const partKey = `p_${lineKey}_${partOffset}`;
-          partOffset += part.length;
-          return part.startsWith('**') && part.endsWith('**') ? (
-            <strong key={partKey}>{part.slice(2, -2)}</strong>
-          ) : (
-            <React.Fragment key={partKey}>{part}</React.Fragment>
-          );
-        })}
-        {li < lines.length - 1 && <br />}
-      </React.Fragment>
+  const blocks: React.ReactNode[] = [];
+  let i = 0;
+
+  while (i < lines.length) {
+    const raw = lines[i];
+    const trimmed = raw.trim();
+
+    if (!trimmed) {
+      i += 1;
+      continue;
+    }
+
+    if (/^(-{3,}|\*{3,})$/.test(trimmed)) {
+      blocks.push(<hr key={`hr_${i}`} />);
+      i += 1;
+      continue;
+    }
+
+    const headingMatch = trimmed.match(/^(#{1,3})\s+(.+)$/);
+    if (headingMatch) {
+      const level = headingMatch[1].length;
+      const content = formatInlineMarkdown(headingMatch[2], `h_${i}`);
+      if (level === 1) blocks.push(<h1 key={`h_${i}`}>{content}</h1>);
+      else if (level === 2) blocks.push(<h2 key={`h_${i}`}>{content}</h2>);
+      else blocks.push(<h3 key={`h_${i}`}>{content}</h3>);
+      i += 1;
+      continue;
+    }
+
+    if (
+      trimmed.includes('|') &&
+      i + 1 < lines.length &&
+      isTableSeparatorLine(lines[i + 1])
+    ) {
+      const start = i;
+      const headers = splitTableRow(lines[i]);
+      const headerEntries = headers.map((text, idx) => ({ id: `th_${start}_${idx}_${text.slice(0, 12)}`, text }));
+      i += 2;
+      const rows: { id: string; cells: { id: string; text: string }[] }[] = [];
+      while (i < lines.length && lines[i].trim().includes('|') && lines[i].trim() !== '') {
+        const lineNum = i;
+        const parsed = splitTableRow(lines[lineNum]);
+        rows.push({
+          id: `tr_${lineNum}`,
+          cells: headerEntries.map((hdr, ci) => ({
+            id: `td_${lineNum}_${hdr.id}`,
+            text: parsed[ci] ?? '',
+          })),
+        });
+        i += 1;
+      }
+      blocks.push(
+        <div key={`tbl_${start}`} className="mai-prose-table-wrap">
+          <table>
+            <thead>
+              <tr>
+                {headerEntries.map((hdr) => (
+                  <th key={hdr.id}>{formatInlineMarkdown(hdr.text, hdr.id)}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((row) => (
+                <tr key={row.id}>
+                  {row.cells.map((cell) => (
+                    <td key={cell.id}>
+                      {formatInlineMarkdown(cell.text, cell.id)}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      );
+      continue;
+    }
+
+    if (trimmed.startsWith('> ')) {
+      const start = i;
+      const quoteLines: { id: string; text: string }[] = [];
+      while (i < lines.length && lines[i].trim().startsWith('> ')) {
+        quoteLines.push({ id: `bq_${i}`, text: lines[i].trim().slice(2) });
+        i += 1;
+      }
+      blocks.push(
+        <blockquote key={`bq_${start}`}>
+          {quoteLines.map((ql, qi) => (
+            <React.Fragment key={ql.id}>
+              {formatInlineMarkdown(ql.text, ql.id)}
+              {qi < quoteLines.length - 1 && <br />}
+            </React.Fragment>
+          ))}
+        </blockquote>
+      );
+      continue;
+    }
+
+    if (/^[-*]\s+/.test(trimmed)) {
+      const start = i;
+      const items: { id: string; text: string }[] = [];
+      while (i < lines.length && /^[-*]\s+/.test(lines[i].trim())) {
+        items.push({ id: `ul_${i}`, text: lines[i].trim().replace(/^[-*]\s+/, '') });
+        i += 1;
+      }
+      blocks.push(
+        <ul key={`ul_${start}`}>
+          {items.map((item) => (
+            <li key={item.id}>{formatInlineMarkdown(item.text, item.id)}</li>
+          ))}
+        </ul>
+      );
+      continue;
+    }
+
+    if (/^\d+\.\s+/.test(trimmed)) {
+      const start = i;
+      const items: { id: string; text: string }[] = [];
+      while (i < lines.length && /^\d+\.\s+/.test(lines[i].trim())) {
+        items.push({ id: `ol_${i}`, text: lines[i].trim().replace(/^\d+\.\s+/, '') });
+        i += 1;
+      }
+      blocks.push(
+        <ol key={`ol_${start}`}>
+          {items.map((item) => (
+            <li key={item.id}>{formatInlineMarkdown(item.text, item.id)}</li>
+          ))}
+        </ol>
+      );
+      continue;
+    }
+
+    const start = i;
+    const paraLines: { id: string; text: string }[] = [];
+    while (i < lines.length) {
+      const cur = lines[i].trim();
+      if (
+        !cur ||
+        /^(#{1,3})\s+/.test(cur) ||
+        /^(-{3,}|\*{3,})$/.test(cur) ||
+        cur.startsWith('> ') ||
+        /^[-*]\s+/.test(cur) ||
+        /^\d+\.\s+/.test(cur) ||
+        (cur.includes('|') && i + 1 < lines.length && isTableSeparatorLine(lines[i + 1]))
+      ) {
+        break;
+      }
+      paraLines.push({ id: `p_${i}`, text: lines[i] });
+      i += 1;
+    }
+    blocks.push(
+      <p key={`p_${start}`}>
+        {paraLines.map((pl, pi) => (
+          <React.Fragment key={pl.id}>
+            {formatInlineMarkdown(pl.text, pl.id)}
+            {pi < paraLines.length - 1 && <br />}
+          </React.Fragment>
+        ))}
+      </p>
     );
-  });
+  }
+
+  return blocks.length > 0 ? blocks : <p>{text}</p>;
 }
 
 function formatMessageContent(
@@ -84,7 +262,7 @@ function formatMessageContent(
     if (match.index > lastIndex) {
       const regularText = text.substring(lastIndex, match.index);
       elements.push(
-        <span key={`txt-${lastIndex}`}>{formatMessageText(regularText)}</span>
+        <React.Fragment key={`txt-${lastIndex}`}>{formatMessageText(regularText)}</React.Fragment>
       );
     }
     const lang = match[1]?.toLowerCase() || '';
@@ -100,10 +278,10 @@ function formatMessageContent(
       <div
         key={`code-${match.index}`}
         style={{
-          margin: '8px 0',
+          margin: '12px 0',
           borderRadius: 6,
           backgroundColor: '#070B14',
-          border: '1px solid #1E293B',
+          border: '1px solid var(--border-strong)',
           overflow: 'hidden',
         }}
       >
@@ -112,16 +290,17 @@ function formatMessageContent(
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
-            padding: '4px 8px',
+            padding: '6px 12px',
             backgroundColor: '#0D1526',
-            borderBottom: '1px solid #1E293B',
-            fontSize: 10,
-            fontFamily: 'monospace',
-            color: '#94A3B8',
+            borderBottom: '1px solid var(--border)',
+            fontSize: 11,
+            fontWeight: 500,
+            fontFamily: 'var(--font-mono)',
+            color: 'var(--text-secondary)',
           }}
         >
           <span>{isMevoScript ? 'λ MEVO Script' : (lang || 'code')}</span>
-          <div style={{ display: 'flex', gap: 6 }}>
+          <div style={{ display: 'flex', gap: 8 }}>
             <button
               type="button"
               style={{
@@ -129,7 +308,8 @@ function formatMessageContent(
                 border: 'none',
                 color: '#60A5FA',
                 cursor: 'pointer',
-                fontSize: 10,
+                fontSize: 11,
+                fontWeight: 500,
               }}
               onClick={() => {
                 try {
@@ -148,11 +328,11 @@ function formatMessageContent(
                 style={{
                   background: 'rgba(46,196,182,0.15)',
                   border: '1px solid rgba(46,196,182,0.4)',
-                  borderRadius: 3,
+                  borderRadius: 4,
                   color: '#2EC4B6',
                   cursor: 'pointer',
-                  fontSize: 10,
-                  padding: '1px 6px',
+                  fontSize: 11,
+                  padding: '2px 8px',
                   fontWeight: 600,
                 }}
                 onClick={() => {
@@ -168,10 +348,10 @@ function formatMessageContent(
         <pre
           style={{
             margin: 0,
-            padding: '8px 10px',
-            fontSize: 11,
-            lineHeight: 1.45,
-            fontFamily: 'monospace',
+            padding: '10px 12px',
+            fontSize: 12,
+            lineHeight: 1.55,
+            fontFamily: 'var(--font-mono)',
             color: '#E2E8F0',
             overflowX: 'auto',
             whiteSpace: 'pre',
@@ -186,7 +366,7 @@ function formatMessageContent(
 
   if (lastIndex < text.length) {
     elements.push(
-      <span key={`txt-${lastIndex}`}>{formatMessageText(text.substring(lastIndex))}</span>
+      <React.Fragment key={`txt-${lastIndex}`}>{formatMessageText(text.substring(lastIndex))}</React.Fragment>
     );
   }
 
@@ -1060,7 +1240,7 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
                   <button type="button"
                     onClick={onOpenIntelligence}
                     title="Open Institutional Intelligence Hub"
-                    style={{ color: 'var(--accent-purple)', fontSize: 10 }}
+                    style={{ color: 'var(--accent-purple)', fontSize: 11.5, fontWeight: 500 }}
                   >
                     ◆ Intel
                   </button>
@@ -1087,7 +1267,7 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
                   {chart.symbol} › {chart.tf} ({rightTab})
                 </strong>
               </span>
-              <span style={{ fontFamily: 'var(--font-mono)', fontSize: 9.5, color: 'var(--text-primary)' }}>
+              <span style={{ fontFamily: 'var(--font-mono)', fontSize: 11, color: 'var(--text-primary)' }}>
                 {authed ? (role === 'operator' ? 'OPERATOR · LOCAL' : 'ANALYST (READ-ONLY)') : 'PUBLIC'}
               </span>
             </div>
@@ -1119,7 +1299,7 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
             {authed && (
               <button type="button"
                 onClick={() => setRole((r) => (r === 'operator' ? 'analyst' : 'operator'))}
-                style={{ fontSize: 9.5, fontWeight: 700, color: '#60A5FA', textDecoration: 'underline' }}
+                style={{ fontSize: 11, fontWeight: 600, color: '#60A5FA', textDecoration: 'underline' }}
               >
                 Switch Role
               </button>
@@ -1156,7 +1336,7 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
                       <br />
                     </>
                   )}
-                  <div>
+                  <div className="mai-prose">
                     {formatMessageContent(m.text, onOpenScriptStudio, onToast)}
                     {m.streaming && <span className="mai-cursor" />}
                   </div>
@@ -1227,18 +1407,18 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
                           {act.status}
                         </span>
                       </div>
-                      <div style={{ color: 'var(--text-secondary)', marginBottom: 3 }}>{act.rationale}</div>
+                      <div style={{ color: 'var(--text-secondary)', marginBottom: 4 }}>{act.rationale}</div>
                       {act.unsupportedClauses && act.unsupportedClauses.length > 0 && (
-                        <div style={{ fontSize: 9.5, color: '#FDE68A', marginBottom: 3 }}>
+                        <div style={{ fontSize: 11.5, color: '#FDE68A', marginBottom: 4 }}>
                           ⚠ Unsupported: {act.unsupportedClauses.join(' ')}
                         </div>
                       )}
                       {act.validationErrors && act.validationErrors.length > 0 && (
-                        <div style={{ fontSize: 9.5, color: '#FCA5A5', marginBottom: 3 }}>
+                        <div style={{ fontSize: 11.5, color: '#FCA5A5', marginBottom: 4 }}>
                           ✕ Validation: {act.validationErrors.join(' ')}
                         </div>
                       )}
-                      <div style={{ fontSize: 9.5, fontFamily: 'var(--font-mono)', color: 'var(--text-muted)' }}>
+                      <div style={{ fontSize: 11, fontFamily: 'var(--font-mono)', color: 'var(--text-muted)' }}>
                         Guard: {act.guard} · brokerExecutionSent: false
                       </div>
                       {act.status === 'Pending Approval' ? (
@@ -1326,7 +1506,7 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
                         </div>
                       ) : (
                         act.ticket && (
-                          <div style={{ marginTop: 4, fontFamily: 'var(--font-mono)', fontSize: 9.5, color: 'var(--bull)' }}>
+                          <div style={{ marginTop: 6, fontFamily: 'var(--font-mono)', fontSize: 11, color: 'var(--bull)' }}>
                             Ticket: {act.ticket}
                           </div>
                         )
@@ -1525,7 +1705,7 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
                           </span>
                           <button type="button"
                             onClick={() => void fetchConnectedModels(true)}
-                            style={{ padding: '1px 5px', fontSize: 9.5, fontFamily: 'var(--font-mono)' }}
+                            style={{ padding: '2px 6px', fontSize: 11, fontFamily: 'var(--font-mono)' }}
                             title="Refresh connected AI models"
                           >
                             {modelsLoading ? '…' : '↻ Refresh'}
@@ -1539,14 +1719,14 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
                             setModeOpen(false);
                           }}
                         >
-                          <div style={{ display: 'flex', alignItems: 'flex-start', gap: 7, minWidth: 0 }}>
+                          <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8, minWidth: 0 }}>
                             <span className="mai-model-dot auto" />
                             <div style={{ minWidth: 0 }}>
                               <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                                <strong style={{ fontSize: 11 }}>Auto</strong>
+                                <strong style={{ fontSize: 12.5, fontWeight: 600 }}>Auto</strong>
                                 <span className="mai-model-badge">TASK ROUTER</span>
                               </div>
-                              <div style={{ fontSize: 9.5, color: 'var(--text-secondary)', lineHeight: 1.35, marginTop: 1 }}>
+                              <div style={{ fontSize: 11.5, color: 'var(--text-secondary)', lineHeight: 1.4, marginTop: 2 }}>
                                 Chooses the best model for the current task
                               </div>
                             </div>
@@ -1564,14 +1744,14 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
                                 setModeOpen(false);
                               }}
                             >
-                              <div style={{ display: 'flex', alignItems: 'flex-start', gap: 7, minWidth: 0 }}>
+                              <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8, minWidth: 0 }}>
                                 <span className="mai-model-dot" />
                                 <div style={{ minWidth: 0 }}>
                                   <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                                    <strong style={{ fontSize: 11 }}>{model.label}</strong>
+                                    <strong style={{ fontSize: 12.5, fontWeight: 600 }}>{model.label}</strong>
                                     <span className="mai-model-badge">{model.badge}</span>
                                   </div>
-                                  <div style={{ fontSize: 9.5, color: 'var(--text-secondary)', lineHeight: 1.35, marginTop: 1 }}>
+                                  <div style={{ fontSize: 11.5, color: 'var(--text-secondary)', lineHeight: 1.4, marginTop: 2 }}>
                                     {model.description}
                                   </div>
                                 </div>
@@ -1737,7 +1917,7 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
                                 setEditingHistId(null);
                               }
                             }}
-                            style={{ flex: 1, padding: '3px 6px', fontSize: 11 }}
+                            style={{ flex: 1, padding: '4px 8px', fontSize: 12.5 }}
                             ref={(el) => {
                               if (el && document.activeElement !== el) el.focus();
                             }}
@@ -1763,7 +1943,7 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
                             <div
                               style={{
                                 fontWeight: 600,
-                                fontSize: 11.5,
+                                fontSize: 12.5,
                                 color: 'var(--text-primary)',
                                 whiteSpace: 'nowrap',
                                 overflow: 'hidden',
@@ -1772,11 +1952,11 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
                             >
                               {x.title}
                             </div>
-                            <div style={{ fontSize: 9.5, color: 'var(--text-muted)' }}>
+                            <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
                               {x.symbol || ''} · {x.messages.length} msgs · {x.updatedAt}
                             </div>
                           </div>
-                          <div style={{ display: 'flex', gap: 3 }}>
+                          <div style={{ display: 'flex', gap: 4 }}>
                             <button type="button"
                               onClick={(e) => {
                                 e.stopPropagation();
@@ -1805,7 +1985,7 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
                     </div>
                   ))
                 ) : (
-                  <div style={{ fontSize: 11, color: 'var(--text-muted)', padding: 10 }}>No matching conversations.</div>
+                  <div style={{ fontSize: 12.5, color: 'var(--text-muted)', padding: 12 }}>No matching conversations.</div>
                 )}
               </div>
             </div>

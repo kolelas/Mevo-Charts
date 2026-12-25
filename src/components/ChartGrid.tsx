@@ -179,17 +179,17 @@ const ChartOhlcDisplay: React.FC<ChartOhlcDisplayProps> = React.memo(({
   return (
     <>
       {hasMissingFlag && (
-        <span className="na-badge" style={{ fontSize: 8.5, padding: '0 4px', marginRight: 4 }} title="Bar aggregated with missing base candles">
+        <span className="na-badge" style={{ fontSize: 11, padding: '0 4px', marginRight: 4 }} title="Bar aggregated with missing base candles">
           GAP
         </span>
       )}
       <span className="chart-ohlc">
         <span
           style={{
-            fontSize: 8.5,
-            marginRight: 4,
+            fontSize: 11,
+            marginRight: 5,
             color: isReplayActive || isHistorical ? '#FBBF24' : '#2EC4B6',
-            fontWeight: 700,
+            fontWeight: 600,
           }}
         >
           {isReplayActive ? 'REPLAY · HIST' : isHistorical ? 'HIST' : 'LIVE'}
@@ -201,7 +201,7 @@ const ChartOhlcDisplay: React.FC<ChartOhlcDisplayProps> = React.memo(({
         {chgPct.toFixed(2)}%) V {ohlcBar.v.toLocaleString(undefined, { maximumFractionDigits: 2 })}
         {ohlcBar.contractVolume != null ? ' CT' : ''}
         {showRealQuote && liveOrderBook && (
-          <span className="muted" style={{ marginLeft: 6, fontSize: 9.5 }}>
+          <span className="muted" style={{ marginLeft: 8, fontSize: 11 }}>
             B {fmtPx(liveOrderBook.bestBid, symbol, priceDecOverride)} / A {fmtPx(liveOrderBook.bestAsk, symbol, priceDecOverride)} (spr {liveOrderBook.spreadBps.toFixed(1)}bp)
           </span>
         )}
@@ -713,6 +713,15 @@ const ChartCell: React.FC<ChartCellProps> = React.memo(({
   }, []);
 
   useEffect(() => {
+    const onImgLoaded = () => {
+      dirtyLayersRef.current.layer1 = true;
+      scheduleDraw();
+    };
+    window.addEventListener('mevo-drawing-image-loaded', onImgLoaded);
+    return () => window.removeEventListener('mevo-drawing-image-loaded', onImgLoaded);
+  }, [scheduleDraw]);
+
+  useEffect(() => {
     const onWinMouseUp = () => {
       if (dragObjRef.current) {
         const dr = dragObjRef.current;
@@ -730,8 +739,16 @@ const ChartCell: React.FC<ChartCellProps> = React.memo(({
           onAddDrawing(idx, fin, !stayInDrawMode);
         } else if (meta && meta.anchors === 2 && !meta.multiVertex && multiStepClicksRef.current.length === 0) {
           const fin = tempDrawRef.current;
-          tempDrawRef.current = null;
-          onAddDrawing(idx, fin, !stayInDrawMode);
+          const movedEnough =
+            Math.abs(fin.i2 - fin.i1) >= 1 || Math.abs(fin.p2 - fin.p1) > 1e-9;
+          if (movedEnough) {
+            tempDrawRef.current = null;
+            onAddDrawing(idx, fin, !stayInDrawMode);
+          } else {
+            multiStepClicksRef.current = [
+              { i: fin.i1, p: fin.p1, t: fin.t1, interpolated: fin.usesInterpolatedTime },
+            ];
+          }
         }
       }
       panState.current.active = false;
@@ -1066,6 +1083,38 @@ const ChartCell: React.FC<ChartCellProps> = React.memo(({
       return;
     }
 
+    // Second click of click-move-click 2-point tools
+    if (meta && meta.anchors === 2 && !meta.multiVertex && multiStepClicksRef.current.length === 1 && tempDrawRef.current?.tool === tool) {
+      const first = multiStepClicksRef.current[0];
+      const td = tempDrawRef.current;
+      const fin: DrawingObject = {
+        ...td,
+        i1: first.i,
+        p1: first.p,
+        t1: first.t,
+        i2: snap.barIdx,
+        p2: snap.price,
+        t2: snap.ts,
+        usesInterpolatedTime: Boolean(first.interpolated || snap.interpolated),
+        ...(tool === 'ghost_feed'
+          ? (() => {
+              const cnt = Math.max(6, Math.min(60, Math.abs(snap.barIdx - first.i) || td.ghostConfig?.count || 16));
+              const vol = td.ghostConfig?.volatility ?? 0.012;
+              const seed = td.ghostConfig?.seed ?? 1337;
+              return {
+                ghostConfig: { count: cnt, volatility: vol, seed },
+                ghostBars: generateGhostFeedBars(first.p, snap.price, cnt, vol, seed),
+              };
+            })()
+          : {}),
+        ...(tool === 'long_pos' || tool === 'short_pos' ? { targetPrice: snap.price } : {}),
+      };
+      multiStepClicksRef.current = [];
+      tempDrawRef.current = null;
+      onAddDrawing(idx, fin, !stayInDrawMode);
+      return;
+    }
+
     // Standard 2-point drag tools
     const tdId = Date.now();
     tempDrawRef.current = {
@@ -1364,11 +1413,19 @@ const ChartCell: React.FC<ChartCellProps> = React.memo(({
       return;
     }
 
-    // Finalize multi-vertex tool on double click
+    // Finalize multi-vertex tool on double click (dedup browser double-mousedown trailing point)
     if (tempDrawRef.current) {
       const meta = TOOL_META_MAP[tempDrawRef.current.tool];
       if (meta?.multiVertex && multiStepClicksRef.current.length >= 2) {
-        const fin: DrawingObject = { ...tempDrawRef.current, points: multiStepClicksRef.current.slice() };
+        const pts = multiStepClicksRef.current.slice();
+        if (pts.length >= 3) {
+          const last = pts[pts.length - 1];
+          const prev = pts[pts.length - 2];
+          if (last.i === prev.i && Math.abs(last.p - prev.p) < 1e-9) {
+            pts.pop();
+          }
+        }
+        const fin: DrawingObject = { ...tempDrawRef.current, points: pts };
         tempDrawRef.current = null;
         multiStepClicksRef.current = [];
         onAddDrawing(idx, fin, !stayInDrawMode);
@@ -1472,15 +1529,15 @@ const ChartCell: React.FC<ChartCellProps> = React.memo(({
         <div className="chart-hdr-left">
           {titleVisible && <span className="chart-hdr-sym">{chart.symbol}</span>}
           {titleVisible && (
-            <span className="muted" style={{ fontSize: 10 }}>
+            <span className="muted" style={{ fontSize: 11 }}>
               {effMkt.toUpperCase()} · {chart.tf} · {tzLabel}
             </span>
           )}
           {preferredResamplingLabel && isResampled && (
-            <span className="na-badge" style={{ fontSize: 8.5, padding: '0 4px' }}>RESAMPLED</span>
+            <span className="na-badge" style={{ fontSize: 11, padding: '0 4px' }}>RESAMPLED</span>
           )}
           {transformedLabel && (
-            <span className="na-badge" style={{ fontSize: 8.5, padding: '0 4px', color: '#E2A856', borderColor: 'rgba(226,168,86,0.4)' }} title={transformedLabel}>
+            <span className="na-badge" style={{ fontSize: 11, padding: '0 4px', color: '#E2A856', borderColor: 'rgba(226,168,86,0.4)' }} title={transformedLabel}>
               DERIVED
             </span>
           )}
@@ -1488,7 +1545,7 @@ const ChartCell: React.FC<ChartCellProps> = React.memo(({
             <span
               className="na-badge"
               style={{
-                fontSize: 8.5,
+                fontSize: 11,
                 padding: '0 4px',
                 ...(fpQuality.connectionState === 'live-sync'
                   ? { color: '#38BDF8', borderColor: 'rgba(56,189,248,0.4)' }
@@ -1508,11 +1565,11 @@ const ChartCell: React.FC<ChartCellProps> = React.memo(({
             </span>
           )}
           {freshnessLabel && (
-            <span className="muted mono" style={{ fontSize: 8.5 }} title="Time since last data sync">
+            <span className="muted mono" style={{ fontSize: 11 }} title="Time since last data sync">
               {freshnessLabel}
             </span>
           )}
-          {sState?.loadingMore && <span className="muted" style={{ fontSize: 9 }}>Loading history…</span>}
+          {sState?.loadingMore && <span className="muted" style={{ fontSize: 11 }}>Loading history…</span>}
           {statusVisible && (
             <ChartOhlcDisplay
               chartId={chart.id}
@@ -1664,7 +1721,7 @@ const ChartCell: React.FC<ChartCellProps> = React.memo(({
         />
         {hoveredAlertTip && !ctxMenu && (
           <div
-            className="pointer-events-none absolute z-20 rounded border border-amber-500/40 bg-[#0B1221]/95 px-2 py-1 text-[10px] text-slate-200 shadow-lg mono"
+            className="pointer-events-none absolute z-20 rounded border border-amber-500/40 bg-[#0B1221]/95 px-2.5 py-1 text-[11px] text-slate-200 shadow-lg mono"
             style={{
               left: Math.max(8, Math.min(hoveredAlertTip.x - 140, 420)),
               top: Math.max(8, hoveredAlertTip.y - 30),
@@ -1675,19 +1732,19 @@ const ChartCell: React.FC<ChartCellProps> = React.memo(({
         )}
         {hoveredEventTip && !ctxMenu && (
           <div
-            className="pointer-events-none absolute z-20 rounded border border-rose-500/40 bg-[#0B1221]/95 px-2.5 py-1.5 text-[10px] text-slate-200 shadow-xl whitespace-pre-line font-sans leading-tight max-w-xs"
+            className="pointer-events-none absolute z-20 rounded border border-rose-500/40 bg-[#0B1221]/95 px-3 py-2 text-[11.5px] text-slate-200 shadow-xl whitespace-pre-line font-sans leading-snug max-w-xs"
             style={{
               left: Math.max(8, Math.min(hoveredEventTip.x - 120, 380)),
               top: Math.max(8, hoveredEventTip.y - 48),
             }}
           >
             {hoveredEventTip.text}
-            <div className="text-[9px] text-rose-300 font-semibold mt-1">Click pin to inspect event & configure alerts</div>
+            <div className="text-[11px] text-rose-300 font-semibold mt-1">Click pin to inspect event & configure alerts</div>
           </div>
         )}
         {hoveredReplayTip && !ctxMenu && (
           <div
-            className="pointer-events-none absolute z-20 rounded border border-amber-400/45 bg-[#0C0B14]/95 px-2.5 py-1.5 text-[10px] text-slate-200 shadow-xl whitespace-pre-line font-sans leading-tight max-w-xs"
+            className="pointer-events-none absolute z-20 rounded border border-amber-400/45 bg-[#0C0B14]/95 px-3 py-2 text-[11.5px] text-slate-200 shadow-xl whitespace-pre-line font-sans leading-snug max-w-xs"
             style={{
               left: Math.max(8, Math.min(hoveredReplayTip.x - 100, 420)),
               top: Math.max(8, hoveredReplayTip.y - 54),
@@ -1700,10 +1757,10 @@ const ChartCell: React.FC<ChartCellProps> = React.memo(({
           <div
             role="menu"
             onMouseDown={(e) => e.stopPropagation()}
-            className="absolute z-30 w-56 rounded border border-[var(--border-strong)] bg-[var(--bg-panel)] p-1 shadow-xl text-[11px]"
+            className="absolute z-30 w-56 rounded border border-[var(--border-strong)] bg-[var(--bg-panel)] p-1 shadow-xl text-[12px]"
             style={{ left: ctxMenu.x, top: ctxMenu.y }}
           >
-            <div className="px-2 py-1 text-[9.5px] font-semibold uppercase tracking-wider text-slate-400 border-b border-[var(--border)] mb-1 flex justify-between">
+            <div className="px-2 py-1 text-[11px] font-semibold uppercase tracking-wider text-slate-400 border-b border-[var(--border)] mb-1 flex justify-between">
               <span>{chart.symbol} Alert Level</span>
               <span className="mono text-amber-300">
                 {fmtPx(ctxMenu.price, chart.symbol, priceDecOverride)}
@@ -1718,7 +1775,7 @@ const ChartCell: React.FC<ChartCellProps> = React.memo(({
               }}
             >
               <span>🔔 Alert Crossing Above</span>
-              <span className="mono text-[10px]">{fmtPx(ctxMenu.price, chart.symbol, priceDecOverride)}</span>
+              <span className="mono text-[11px]">{fmtPx(ctxMenu.price, chart.symbol, priceDecOverride)}</span>
             </button>
             <button type="button"
               className="w-full text-left px-2 py-1.5 rounded hover:bg-[var(--bg-hover)] text-[var(--bear)] flex items-center justify-between"
@@ -1729,7 +1786,7 @@ const ChartCell: React.FC<ChartCellProps> = React.memo(({
               }}
             >
               <span>🔔 Alert Crossing Below</span>
-              <span className="mono text-[10px]">{fmtPx(ctxMenu.price, chart.symbol, priceDecOverride)}</span>
+              <span className="mono text-[11px]">{fmtPx(ctxMenu.price, chart.symbol, priceDecOverride)}</span>
             </button>
             <button type="button"
               className="w-full text-left px-2 py-1.5 rounded hover:bg-[var(--bg-hover)] text-sky-300 border-t border-[var(--border)] mt-1 pt-1.5"

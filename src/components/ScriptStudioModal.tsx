@@ -17,6 +17,7 @@ import { scriptLibrary } from '../engine/scriptStorage';
 import { compileMevoScript, executeMevoScript } from '../engine/mevoscript/runtime';
 import { formatMevoScript, STARTER_SCRIPTS } from '../engine/mevoscript/examples';
 import { MEVO_SCRIPT_DOCS } from '../engine/mevoscript/stdlib';
+import { canvasFont } from '../engine/typography';
 import type { CompiledScript, SavedScriptRecord, ScriptExecutionResult } from '../engine/mevoscript/types';
 import { MevoCodeEditor } from './MevoCodeEditor';
 
@@ -361,7 +362,7 @@ export const ScriptStudioModal: React.FC<ScriptStudioModalProps> = ({
 
     if (execResult.plots.length === 0) {
       ctx.fillStyle = '#64748B';
-      ctx.font = '12px sans-serif';
+      ctx.font = canvasFont(500, 12, 'sans');
       ctx.fillText('No plot(...) calls emitted by this script', width / 2 - 100, height / 2);
       return;
     }
@@ -435,7 +436,7 @@ export const ScriptStudioModal: React.FC<ScriptStudioModalProps> = ({
       ctx.stroke();
       ctx.setLineDash([]);
       ctx.fillStyle = hl.color || '#64748B';
-      ctx.font = '10px monospace';
+      ctx.font = canvasFont(500, 11, 'mono');
       ctx.fillText(`${hl.title || ''} ${hl.price}`, 10, y - 3);
     }
 
@@ -666,18 +667,18 @@ ${trimmedUserPrompt}`,
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-3">
+    <div className="mevo-module-overlay fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-3">
       <div className="flex h-[92vh] w-[95vw] max-w-[1550px] flex-col rounded-lg border border-slate-700/80 bg-[#070B16] shadow-2xl overflow-hidden text-slate-200">
         {/* Top Control Bar */}
-        <div className="flex h-12 items-center justify-between border-b border-slate-800 bg-[#090E1B] px-4 text-xs select-none">
+        <div className="flex h-12 items-center justify-between border-b border-slate-800 bg-[#090E1B] px-4 text-[12.5px] select-none">
           {/* Title & Name */}
           <div className="flex items-center gap-3">
             <div className="flex items-center gap-2">
               <span className="flex h-6 w-6 items-center justify-center rounded bg-teal-500/20 text-teal-400 font-bold text-xs">
                 λ
               </span>
-              <span className="font-semibold tracking-wide text-white">MEVO SCRIPT STUDIO</span>
-              <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-mono text-teal-400">
+              <span className="font-semibold tracking-wide text-white text-[13px]">MEVO SCRIPT STUDIO</span>
+              <span className="rounded bg-slate-800 px-2 py-0.5 text-[11px] font-mono tabular-nums text-teal-400">
                 v1.0
               </span>
             </div>
@@ -685,11 +686,11 @@ ${trimmedUserPrompt}`,
             <div className="h-4 w-px bg-slate-700" />
 
             <div className="flex items-center gap-2">
-              <span className="font-medium text-slate-100">{currentScript?.name || 'Untitled'}</span>
+              <span className="font-medium text-slate-100 text-[13px]">{currentScript?.name || 'Untitled'}</span>
               {isDirty && (
                 <span className="h-2 w-2 rounded-full bg-amber-400 animate-pulse" title="Unsaved changes" />
               )}
-              <span className="rounded bg-slate-800/80 px-1.5 py-0.5 text-[10px] text-slate-400">
+              <span className="rounded bg-slate-800/80 px-2 py-0.5 text-[11px] text-slate-300">
                 {compiled?.overlay ? 'Overlay' : 'Sub-Pane'}
               </span>
             </div>
@@ -861,10 +862,10 @@ ${trimmedUserPrompt}`,
                   <button type="button"
                     key={f}
                     onClick={() => setFolderFilter(f)}
-                    className={`rounded px-1.5 py-0.5 text-[10px] uppercase font-semibold transition-colors ${
+                    className={`rounded px-2 py-0.5 text-[11px] uppercase font-medium transition-colors ${
                       folderFilter === f
                         ? 'bg-slate-700 text-teal-400 border border-teal-500/30'
-                        : 'text-slate-500 hover:text-slate-300'
+                        : 'text-slate-400 hover:text-slate-200'
                     }`}
                   >
                     {f === 'starters' ? 'Starters [15]' : f}
@@ -898,14 +899,14 @@ ${trimmedUserPrompt}`,
                   >
                     <div className="flex-1 min-w-0 pr-1">
                       <div className="flex items-center gap-1.5 truncate">
-                        <span className="truncate font-medium text-xs">{s.name}</span>
+                        <span className="truncate font-medium text-[12.5px]">{s.name}</span>
                         {s.isStarter && (
-                          <span className="rounded bg-blue-950/80 text-blue-400 border border-blue-800/40 text-[9px] px-1 font-mono">
+                          <span className="rounded bg-blue-950/80 text-blue-300 border border-blue-800/40 text-[11px] px-1.5 font-mono">
                             PRO
                           </span>
                         )}
                       </div>
-                      <div className="flex items-center gap-2 mt-0.5 text-[10px] text-slate-500">
+                      <div className="flex items-center gap-2 mt-0.5 text-[11px] text-slate-400">
                         <span>{s.category}</span>
                         <span>•</span>
                         <span>{s.overlay ? 'Overlay' : 'Pane'}</span>
@@ -975,7 +976,7 @@ ${trimmedUserPrompt}`,
                 >
                   <span>Diagnostics & Repaint Audit</span>
                   {compiled?.diagnostics.length ? (
-                    <span className="rounded-full bg-slate-700 px-1.5 text-[10px]">
+                    <span className="rounded-full bg-slate-700 px-1.5 text-[11px] font-mono tabular-nums">
                       {compiled.diagnostics.length}
                     </span>
                   ) : null}
@@ -1047,7 +1048,7 @@ ${trimmedUserPrompt}`,
                       <div className="flex items-center gap-2">
                         <span className="font-semibold text-slate-200">Repaint & Lookahead Audit</span>
                         <span
-                          className={`rounded px-2 py-0.5 font-mono text-[10px] font-bold ${
+                          className={`rounded px-2 py-0.5 font-mono tabular-nums text-[11px] font-semibold ${
                             compiled?.repaintAudit.rating === 'CONFIRMED_CAUSAL'
                               ? 'bg-teal-950 text-teal-400 border border-teal-500/40'
                               : compiled?.repaintAudit.rating === 'DEVELOPING_CURRENT_BAR'
@@ -1104,7 +1105,7 @@ ${trimmedUserPrompt}`,
                                 [Ln {d.line}, Col {d.col}] {d.message}
                               </div>
                               {d.suggestion && (
-                                <div className="text-[10px] text-teal-400 mt-0.5">
+                                <div className="text-[11px] text-teal-400 mt-1">
                                   Suggestion: {d.suggestion}
                                 </div>
                               )}
@@ -1180,7 +1181,7 @@ ${trimmedUserPrompt}`,
                             />
                           )}
                           {inp.tooltip && (
-                            <div className="text-[10px] text-slate-500">{inp.tooltip}</div>
+                            <div className="text-[11px] text-slate-400">{inp.tooltip}</div>
                           )}
                         </div>
                       ))}
@@ -1223,21 +1224,21 @@ ${trimmedUserPrompt}`,
 
                   <div className="flex-1 overflow-y-auto space-y-2 pr-2">
                     {filteredDocs.map((doc) => (
-                      <div key={doc.name} className="rounded border border-slate-800 bg-[#080D1A] p-2 space-y-1">
+                      <div key={doc.name} className="rounded border border-slate-800 bg-[#080D1A] p-3 space-y-1.5">
                         <div className="flex items-center justify-between">
-                          <span className="font-mono font-bold text-teal-400">{doc.signature}</span>
-                          <span className="rounded bg-slate-900 border border-slate-700 px-1 text-[10px] text-slate-400 font-mono">
+                          <span className="font-mono font-semibold text-[12.5px] text-teal-400">{doc.signature}</span>
+                          <span className="rounded bg-slate-900 border border-slate-700 px-1.5 py-0.5 text-[11px] text-slate-300 font-mono">
                             {doc.returnType}
                           </span>
                         </div>
-                        <p className="text-slate-300 text-xs">{doc.description}</p>
+                        <p className="text-slate-300 text-[12.5px] leading-relaxed">{doc.description}</p>
                         {doc.causalityNote && (
-                          <div className="text-[10px] text-amber-400">
+                          <div className="text-[11px] text-amber-400">
                             🛡 {doc.causalityNote}
                           </div>
                         )}
                         <div className="flex items-center justify-between pt-1">
-                          <code className="text-[11px] text-slate-400 font-mono bg-slate-900 px-1 py-0.5 rounded">
+                          <code className="text-[11.5px] text-slate-300 font-mono bg-slate-900 px-1.5 py-0.5 rounded">
                             {doc.example}
                           </code>
                           <button type="button"
@@ -1246,7 +1247,7 @@ ${trimmedUserPrompt}`,
                               setIsDirty(true);
                               flashStatus(`Appended ${doc.name} example`);
                             }}
-                            className="rounded bg-slate-800 hover:bg-slate-700 text-slate-300 px-2 py-0.5 text-[10px]"
+                            className="rounded bg-slate-800 hover:bg-slate-700 text-slate-200 px-2.5 py-1 text-[11px]"
                           >
                             Insert
                           </button>
@@ -1295,8 +1296,8 @@ ${trimmedUserPrompt}`,
                       </div>
                     ) : (
                       aiMessages.map((m) => (
-                        <div key={`${m.role}_${m.text.slice(0, 40)}_${m.draftScript?.slice(0, 20) || ''}`} className={`p-2 rounded text-xs ${m.role === 'user' ? 'bg-slate-800 text-white ml-8' : 'bg-slate-900 text-slate-200 mr-8 border border-slate-700/60'}`}>
-                          <div className="font-semibold text-[10px] text-teal-400 mb-1">
+                        <div key={`${m.role}_${m.text.slice(0, 40)}_${m.draftScript?.slice(0, 20) || ''}`} className={`p-3 rounded text-[13px] leading-relaxed ${m.role === 'user' ? 'bg-slate-800 text-white ml-8' : 'bg-slate-900 text-slate-200 mr-8 border border-slate-700/60'}`}>
+                          <div className="font-semibold text-[11px] tracking-wider text-teal-400 mb-1">
                             {m.role === 'user' ? 'YOU' : 'MEVO AI SCRIPT ASSISTANT'}
                           </div>
                           <div className="whitespace-pre-wrap">{m.text}</div>
@@ -1360,7 +1361,7 @@ ${trimmedUserPrompt}`,
                     >
                       <div>
                         <div className="font-mono text-slate-200">Version {h.version}</div>
-                        <div className="text-[10px] text-slate-500">
+                        <div className="text-[11px] text-slate-400 font-mono tabular-nums">
                           {new Date(h.updatedAt).toLocaleString()} {h.note ? `• ${h.note}` : ''}
                         </div>
                       </div>

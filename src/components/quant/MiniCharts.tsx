@@ -13,6 +13,7 @@ import type {
   MonthlyReturnCell,
   OptimizationSurface2D,
 } from '../../engine/quant/lab';
+import { FONT_MONO } from '../../engine/typography';
 
 function fmtCompact(v: number): string {
   if (!Number.isFinite(v)) return '—';
@@ -86,7 +87,7 @@ export const EquityDrawdownChart: React.FC<{
 
   return (
     <div className="rounded border border-[#1E293B] bg-[#060911] p-2">
-      <div className="mb-1 flex items-center justify-between text-[10px] font-mono text-slate-400">
+      <div className="mb-1 flex items-center justify-between text-[11px] font-mono tabular-nums text-slate-400">
         <div className="flex items-center gap-3">
           <span className="flex items-center gap-1">
             <span className="inline-block h-2 w-2 rounded-full" style={{ backgroundColor: eqColor }} />
@@ -113,7 +114,7 @@ export const EquityDrawdownChart: React.FC<{
           return (
             <g key={t}>
               <line x1={padL} x2={W - padR} y1={y} y2={y} stroke="#1E293B" strokeDasharray="3 3" strokeWidth="1" />
-              <text x={padL - 6} y={y + 3} textAnchor="end" fill="#64748B" fontSize="9" fontFamily="monospace">
+              <text x={padL - 6} y={y + 3} textAnchor="end" fill="#64748B" fontSize="10.5" fontFamily={FONT_MONO}>
                 {fmtCompact(val)}
               </text>
             </g>
@@ -188,14 +189,14 @@ export const BarHistogramChart: React.FC<{
 
   return (
     <div className="rounded border border-[#1E293B] bg-[#060911] p-2">
-      <div className="mb-1 text-[10px] font-mono uppercase tracking-wider text-slate-400">{title}</div>
+      <div className="mb-1 text-[11px] font-mono uppercase tracking-wider text-slate-400">{title}</div>
       <svg viewBox={`0 0 ${W} ${height}`} className="w-full h-auto">
         <title>{title}</title>
         <line x1={padL} x2={W - padR} y1={padT + plotH} y2={padT + plotH} stroke="#334155" strokeWidth="1" />
-        <text x={padL - 4} y={padT + 8} textAnchor="end" fill="#64748B" fontSize="9" fontFamily="monospace">
+        <text x={padL - 4} y={padT + 8} textAnchor="end" fill="#64748B" fontSize="10" fontFamily={FONT_MONO}>
           {maxC}
         </text>
-        <text x={padL - 4} y={padT + plotH} textAnchor="end" fill="#64748B" fontSize="9" fontFamily="monospace">
+        <text x={padL - 4} y={padT + plotH} textAnchor="end" fill="#64748B" fontSize="10" fontFamily={FONT_MONO}>
           0
         </text>
         {bins.map((b, i) => {
@@ -217,8 +218,8 @@ export const BarHistogramChart: React.FC<{
                   y={height - 8}
                   textAnchor="middle"
                   fill="#64748B"
-                  fontSize="8"
-                  fontFamily="monospace"
+                  fontSize="10"
+                  fontFamily={FONT_MONO}
                 >
                   {b.min.toFixed(1)}
                 </text>
@@ -285,7 +286,7 @@ export const MonteCarloFanChart: React.FC<{
 
   return (
     <div className="rounded border border-[#1E293B] bg-[#060911] p-2">
-      <div className="mb-1 flex items-center justify-between text-[10px] font-mono text-slate-400">
+      <div className="mb-1 flex items-center justify-between text-[11px] font-mono text-slate-400">
         <span>Simulated Equity Fan ({samplePaths.length} sampled paths)</span>
         <span className="text-[#2EC4B6]">Highlighted = Sample Median</span>
       </div>
@@ -297,7 +298,7 @@ export const MonteCarloFanChart: React.FC<{
           return (
             <g key={t}>
               <line x1={padL} x2={W - padR} y1={y} y2={y} stroke="#1E293B" strokeDasharray="3 3" strokeWidth="1" />
-              <text x={padL - 6} y={y + 3} textAnchor="end" fill="#64748B" fontSize="9" fontFamily="monospace">
+              <text x={padL - 6} y={y + 3} textAnchor="end" fill="#64748B" fontSize="10" fontFamily={FONT_MONO}>
                 {fmtCompact(val)}
               </text>
             </g>
@@ -354,7 +355,7 @@ export const Heatmap2DChart: React.FC<{
 
   return (
     <div className="rounded border border-[#1E293B] bg-[#060911] p-2.5 overflow-x-auto">
-      <div className="mb-1.5 flex items-center justify-between text-[10px] font-mono text-slate-400">
+      <div className="mb-1.5 flex items-center justify-between text-[11px] font-mono text-slate-400">
         <span>
           2D Surface: <strong className="text-slate-200">{surface.xParamId}</strong> (X) vs{' '}
           <strong className="text-slate-200">{surface.yParamId}</strong> (Y)
@@ -363,7 +364,7 @@ export const Heatmap2DChart: React.FC<{
           Range: {minS.toFixed(2)} → {maxS.toFixed(2)}
         </span>
       </div>
-      <table className="border-collapse text-[10px] font-mono">
+      <table className="border-collapse text-[11px] font-mono">
         <thead>
           <tr>
             <th className="p-1 text-left text-slate-500">{surface.yParamId}\{surface.xParamId}</th>
@@ -384,7 +385,7 @@ export const Heatmap2DChart: React.FC<{
                   <td
                     key={`${String(xv)}_${String(yv)}`}
                     title={`${surface.xParamId}=${xv}, ${surface.yParamId}=${yv}: ${sc != null ? sc.toFixed(3) : 'N/A'}`}
-                    className="h-7 min-w-[44px] border border-[#0B1120] text-center text-[9px] text-white/90"
+                    className="h-7 min-w-[44px] border border-[#0B1120] text-center text-[11px] font-mono tabular-nums text-white/90"
                     style={{ backgroundColor: colorFor(sc) }}
                   >
                     {sc != null ? sc.toFixed(1) : '—'}
@@ -438,7 +439,7 @@ export const ComparisonOverlayChart: React.FC<{
 
   return (
     <div className="rounded border border-[#1E293B] bg-[#060911] p-2">
-      <div className="mb-1 flex flex-wrap items-center gap-3 text-[10px] font-mono text-slate-300">
+      <div className="mb-1 flex flex-wrap items-center gap-3 text-[11px] font-mono text-slate-300">
         {series.map((s, idx) => (
           <span key={s.label} className="flex items-center gap-1.5">
             <span
@@ -457,7 +458,7 @@ export const ComparisonOverlayChart: React.FC<{
           return (
             <g key={t}>
               <line x1={padL} x2={W - padR} y1={y} y2={y} stroke="#1E293B" strokeDasharray="3 3" strokeWidth="1" />
-              <text x={padL - 5} y={y + 3} textAnchor="end" fill="#64748B" fontSize="9" fontFamily="monospace">
+              <text x={padL - 5} y={y + 3} textAnchor="end" fill="#64748B" fontSize="10" fontFamily={FONT_MONO}>
                 {val.toFixed(1)}%
               </text>
             </g>
@@ -481,10 +482,10 @@ export const ComparisonOverlayChart: React.FC<{
             />
           );
         })}
-        <text x={padL} y={height - 4} fill="#64748B" fontSize="9" fontFamily="monospace">
+        <text x={padL} y={height - 4} fill="#64748B" fontSize="10" fontFamily={FONT_MONO}>
           {fmtShortDate(minTs)}
         </text>
-        <text x={W - padR} y={height - 4} textAnchor="end" fill="#64748B" fontSize="9" fontFamily="monospace">
+        <text x={W - padR} y={height - 4} textAnchor="end" fill="#64748B" fontSize="10" fontFamily={FONT_MONO}>
           {fmtShortDate(maxTs)}
         </text>
       </svg>
@@ -522,13 +523,13 @@ export const MonthlyMatrix: React.FC<{
 
   return (
     <div className="rounded border border-[#1E293B] bg-[#060911] p-2 overflow-x-auto">
-      <div className="mb-1 flex items-center justify-between text-[10px] font-mono uppercase tracking-wider text-slate-400">
+      <div className="mb-1 flex items-center justify-between text-[11px] font-mono uppercase tracking-wider text-slate-400">
         <span>Monthly Returns Matrix (%)</span>
         {hasAnyPartial && (
-          <span className="text-[9px] normal-case text-amber-300/90">* partial period (mid-month/year boundary)</span>
+          <span className="text-[11px] normal-case text-amber-300/90">* partial period (mid-month/year boundary)</span>
         )}
       </div>
-      <table className="w-full border-collapse text-[10px] font-mono">
+      <table className="w-full border-collapse text-[11px] font-mono">
         <thead>
           <tr className="text-slate-500">
             <th className="p-1 text-left">Year</th>

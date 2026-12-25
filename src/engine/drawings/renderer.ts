@@ -35,21 +35,37 @@ import {
   getEditableHandles,
   resolveDrawingScreenPoints,
 } from './geometry';
+import { canvasFont } from '../typography';
 
-const IMAGE_CACHE = new Map<string, HTMLImageElement>();
-function getCachedImage(dataUrl: string): HTMLImageElement | null {
-  if (typeof Image === 'undefined') return null;
-  let img = IMAGE_CACHE.get(dataUrl);
-  if (!img) {
-    img = new Image();
+const IMAGE_CACHE = new Map<string, { img: HTMLImageElement; failed: boolean }>();
+function getCachedImage(dataUrl: string): { img: HTMLImageElement | null; failed: boolean } {
+  if (typeof Image === 'undefined') return { img: null, failed: false };
+  let entry = IMAGE_CACHE.get(dataUrl);
+  if (!entry) {
+    const img = new Image();
+    entry = { img, failed: false };
+    const notifyRedraw = () => {
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('mevo-drawing-image-loaded'));
+      }
+    };
+    img.onload = notifyRedraw;
+    img.onerror = () => {
+      if (entry) entry.failed = true;
+      notifyRedraw();
+    };
     img.src = dataUrl;
     if (IMAGE_CACHE.size > 48) {
       const oldest = IMAGE_CACHE.keys().next().value;
       if (oldest) IMAGE_CACHE.delete(oldest);
     }
-    IMAGE_CACHE.set(dataUrl, img);
+    IMAGE_CACHE.set(dataUrl, entry);
   }
-  return img.complete && img.naturalWidth > 0 ? img : null;
+  if (entry.failed) return { img: null, failed: true };
+  return {
+    img: entry.img.complete && entry.img.naturalWidth > 0 ? entry.img : null,
+    failed: false,
+  };
 }
 
 function hexToRgba(hex: string, alpha: number): string {
@@ -127,7 +143,7 @@ function drawTextPill(
   y: number,
   bgColor: string,
   textColor: string,
-  font = '600 9.5px JetBrains Mono, monospace',
+  font = canvasFont(600, 11, 'mono'),
   align: CanvasTextAlign = 'left'
 ): void {
   ctx.save();
@@ -224,9 +240,9 @@ export function renderAllDrawings(params: DrawObjectsContext): void {
       if (d.showPrice !== false) {
         const lbl = d.name && d.showLabel ? `${d.name} ${fmtPx(d.p1, symbol, overrideDec)}` : fmtPx(d.p1, symbol, overrideDec);
         if (t === 'ext_hline') {
-          drawTextPill(ctx, lbl, plotW - 4, p1.y, hexToRgba(color, 0.9), '#090D16', '600 9.5px JetBrains Mono, monospace', 'right');
+          drawTextPill(ctx, lbl, plotW - 4, p1.y, hexToRgba(color, 0.9), '#090D16', canvasFont(600, 11, 'mono'), 'right');
         } else {
-          ctx.font = '10px JetBrains Mono, monospace';
+          ctx.font = canvasFont(500, 11, 'mono');
           ctx.textAlign = 'left';
           ctx.fillStyle = color;
           ctx.fillText(lbl, 8, p1.y - 4);
@@ -235,7 +251,7 @@ export function renderAllDrawings(params: DrawObjectsContext): void {
       if (t === 'ext_hline') {
         ctx.restore();
         ctx.save();
-        drawTextPill(ctx, fmtPx(d.p1, symbol, overrideDec), plotW + 2, p1.y, color, '#090D16', '700 9.5px JetBrains Mono, monospace', 'left');
+        drawTextPill(ctx, fmtPx(d.p1, symbol, overrideDec), plotW + 2, p1.y, color, '#090D16', canvasFont(700, 11, 'mono'), 'left');
       }
     } else if (t === 'hray') {
       ctx.beginPath();
@@ -244,7 +260,7 @@ export function renderAllDrawings(params: DrawObjectsContext): void {
       ctx.stroke();
       if (d.showPrice !== false) {
         ctx.setLineDash([]);
-        ctx.font = '10px JetBrains Mono, monospace';
+        ctx.font = canvasFont(500, 11, 'mono');
         ctx.textAlign = 'left';
         ctx.fillText(fmtPx(d.p1, symbol, overrideDec), p1.x + 6, p1.y - 4);
       }
@@ -256,7 +272,7 @@ export function renderAllDrawings(params: DrawObjectsContext): void {
       if (d.showLabel !== false && (d.t1 || t === 'ext_vline')) {
         const ts = d.t1 ?? bars[resolvedI1]?.t;
         const lbl = ts ? formatTimestampInTimezone(ts, timezone, 'date-time') : `Bar #${resolvedI1}`;
-        drawTextPill(ctx, lbl, p1.x + 3, 12, hexToRgba(color, 0.85), '#090D16', '600 9px JetBrains Mono, monospace');
+        drawTextPill(ctx, lbl, p1.x + 3, 12, hexToRgba(color, 0.85), '#090D16', canvasFont(600, 11, 'mono'));
       }
     } else if (t === 'vray') {
       ctx.beginPath();
@@ -272,12 +288,12 @@ export function renderAllDrawings(params: DrawObjectsContext): void {
       ctx.stroke();
       ctx.setLineDash([]);
       if (d.showPrice !== false) {
-        drawTextPill(ctx, fmtPx(d.p1, symbol, overrideDec), plotW - 4, p1.y - 9, hexToRgba(color, 0.9), '#090D16', '700 9px JetBrains Mono, monospace', 'right');
+        drawTextPill(ctx, fmtPx(d.p1, symbol, overrideDec), plotW - 4, p1.y - 9, hexToRgba(color, 0.9), '#090D16', canvasFont(700, 11, 'mono'), 'right');
       }
       if (d.showLabel !== false) {
         const ts = d.t1 ?? bars[resolvedI1]?.t;
         const lbl = ts ? formatTimestampInTimezone(ts, timezone, 'date-time') : `Bar #${resolvedI1}`;
-        drawTextPill(ctx, lbl, p1.x + 4, mainH - 12, hexToRgba(color, 0.85), '#090D16', '600 9px JetBrains Mono, monospace');
+        drawTextPill(ctx, lbl, p1.x + 4, mainH - 12, hexToRgba(color, 0.85), '#090D16', canvasFont(600, 11, 'mono'));
       }
     } else if (t === 'info_line') {
       ctx.beginPath();
@@ -296,7 +312,7 @@ export function renderAllDrawings(params: DrawObjectsContext): void {
         (p1.y + p2.y) * 0.5 - 12,
         'rgba(10,11,18,0.92)',
         '#E6EAF2',
-        '600 9px JetBrains Mono, monospace',
+        canvasFont(600, 11, 'mono'),
         'center'
       );
     } else if (t === 'trend_angle') {
@@ -322,7 +338,7 @@ export function renderAllDrawings(params: DrawObjectsContext): void {
       ctx.arc(p1.x, p1.y, arcR, angleRad < 0 ? angleRad : 0, angleRad < 0 ? 0 : angleRad);
       ctx.stroke();
       ctx.restore();
-      drawTextPill(ctx, `${deg >= 0 ? '+' : ''}${deg.toFixed(1)}°`, p1.x + arcR + 8, p1.y + (dy < 0 ? -12 : 12), 'rgba(10,11,18,0.92)', color, '700 9px JetBrains Mono, monospace');
+      drawTextPill(ctx, `${deg >= 0 ? '+' : ''}${deg.toFixed(1)}°`, p1.x + arcR + 8, p1.y + (dy < 0 ? -12 : 12), 'rgba(10,11,18,0.92)', color, canvasFont(700, 11, 'mono'));
     } else if (t === 'trend' || t === 'ext_trend' || t === 'ray' || t === 'arrow') {
       const extL = t === 'ext_trend' || Boolean(d.extendLeft);
       const extR = t === 'ext_trend' || t === 'ray' || Boolean(d.extendRight);
@@ -345,7 +361,7 @@ export function renderAllDrawings(params: DrawObjectsContext): void {
             (p1.y + p2.y) * 0.5 - 10,
             'rgba(9,14,27,0.88)',
             '#E6EAF0',
-            '9px JetBrains Mono, monospace',
+            canvasFont(500, 11, 'mono'),
             'center'
           );
         }
@@ -431,7 +447,7 @@ export function renderAllDrawings(params: DrawObjectsContext): void {
         ctx.stroke();
         if (d.showLabel !== false) {
           ctx.fillStyle = lv.color || color;
-          ctx.font = '9px JetBrains Mono, monospace';
+          ctx.font = canvasFont(500, 11, 'mono');
           ctx.fillText(lv.label || `${(lv.ratio * 100).toFixed(1)}%`, p1.x + 4, p1.y + dy - 3);
         }
         ctx.restore();
@@ -486,7 +502,7 @@ export function renderAllDrawings(params: DrawObjectsContext): void {
         ctx.moveTo(sx, yS);
         ctx.lineTo(ex, yE);
         ctx.stroke();
-        drawTextPill(ctx, `OLS R²=${reg.r2.toFixed(2)} ±2σ`, sx + 4, ySU - 8, 'rgba(9,14,27,0.86)', color, '9px JetBrains Mono, monospace');
+        drawTextPill(ctx, `OLS R²=${reg.r2.toFixed(2)} ±2σ`, sx + 4, ySU - 8, 'rgba(9,14,27,0.86)', color, canvasFont(500, 11, 'mono'));
       }
     } else if (t === 'measure') {
       const pct = ((d.p2 - d.p1) / (d.p1 || 1)) * 100;
@@ -505,7 +521,7 @@ export function renderAllDrawings(params: DrawObjectsContext): void {
       ctx.lineTo((p1.x + p2.x) * 0.5, p2.y);
       ctx.stroke();
       const lbl = `${diff >= 0 ? '+' : ''}${fmtPx(diff, symbol, overrideDec)} (${pct >= 0 ? '+' : ''}${pct.toFixed(2)}%) · ${barDiff}b`;
-      drawTextPill(ctx, lbl, (p1.x + p2.x) * 0.5, isUp ? Math.min(p1.y, p2.y) - 10 : Math.max(p1.y, p2.y) + 10, mc, '#090D16', '700 9.5px JetBrains Mono, monospace', 'center');
+      drawTextPill(ctx, lbl, (p1.x + p2.x) * 0.5, isUp ? Math.min(p1.y, p2.y) - 10 : Math.max(p1.y, p2.y) + 10, mc, '#090D16', canvasFont(700, 11, 'mono'), 'center');
     } else if (t === 'polyline' || t === 'path' || t === 'brush' || t === 'highlighter') {
       if (all.length >= 2) {
         ctx.save();
@@ -537,7 +553,7 @@ export function renderAllDrawings(params: DrawObjectsContext): void {
       if (d.text) {
         ctx.setLineDash([]);
         ctx.fillStyle = color;
-        ctx.font = `600 ${textSize}px Plus Jakarta Sans, sans-serif`;
+        ctx.font = canvasFont(600, Math.max(11, textSize), 'sans');
         ctx.textAlign = textAlign;
         const tx = textAlign === 'center' ? rx + rw * 0.5 : textAlign === 'right' ? rx + rw - 6 : rx + 6;
         ctx.fillText(d.text, tx, ry + Math.min(14, rh * 0.5));
@@ -596,7 +612,7 @@ export function renderAllDrawings(params: DrawObjectsContext): void {
       drawArrowHead(ctx, p2.x, p2.y, p1.x, p1.y, 7, color);
       const msg = d.text || 'Callout';
       ctx.setLineDash([]);
-      ctx.font = `600 ${textSize}px Plus Jakarta Sans, sans-serif`;
+      ctx.font = canvasFont(600, Math.max(11, textSize), 'sans');
       const tw = ctx.measureText(msg).width + 14;
       const bh = textSize + 12;
       ctx.fillStyle = 'rgba(9,14,27,0.92)';
@@ -610,14 +626,14 @@ export function renderAllDrawings(params: DrawObjectsContext): void {
     } else if (t === 'text') {
       ctx.setLineDash([]);
       ctx.fillStyle = color;
-      ctx.font = `600 ${textSize}px Plus Jakarta Sans, sans-serif`;
+      ctx.font = canvasFont(600, Math.max(11, textSize), 'sans');
       ctx.textAlign = textAlign;
       ctx.textBaseline = 'alphabetic';
       ctx.fillText(d.text || 'Note', p1.x, p1.y);
     } else if (t === 'anchored_text') {
       const txt = d.text || 'Anchored Text';
       ctx.setLineDash([]);
-      ctx.font = `600 ${textSize}px Plus Jakarta Sans, sans-serif`;
+      ctx.font = canvasFont(600, Math.max(11, textSize), 'sans');
       const tw = ctx.measureText(txt).width + 14;
       const bh = textSize + 10;
       ctx.fillStyle = 'rgba(14,15,24,0.92)';
@@ -630,7 +646,7 @@ export function renderAllDrawings(params: DrawObjectsContext): void {
       ctx.fillText(txt, p1.x + 7, p1.y);
     } else if (t === 'price_label') {
       const txt = d.text ? `${d.text} · ${fmtPx(d.p1, symbol, overrideDec)}` : fmtPx(d.p1, symbol, overrideDec);
-      drawTextPill(ctx, txt, p1.x + 4, p1.y, color, '#090D16', `700 ${Math.max(9, textSize - 1)}px JetBrains Mono, monospace`);
+      drawTextPill(ctx, txt, p1.x + 4, p1.y, color, '#090D16', canvasFont(700, Math.max(11, textSize - 1), 'mono'));
     } else if (t === 'price_note') {
       const pxTxt = fmtPx(d.p1, symbol, overrideDec);
       const txt = d.text ? `${pxTxt} · ${d.text}` : pxTxt;
@@ -642,7 +658,7 @@ export function renderAllDrawings(params: DrawObjectsContext): void {
       ctx.moveTo(p1.x, p1.y);
       ctx.lineTo(p1.x + 12, p1.y - 16);
       ctx.stroke();
-      drawTextPill(ctx, txt, p1.x + 12, p1.y - 18, 'rgba(14,15,24,0.94)', '#E6EAF2', `600 ${Math.max(9.5, textSize - 0.5)}px JetBrains Mono, monospace`);
+      drawTextPill(ctx, txt, p1.x + 12, p1.y - 18, 'rgba(14,15,24,0.94)', '#E6EAF2', canvasFont(600, Math.max(11, textSize - 0.5), 'mono'));
     } else if (t === 'pin') {
       ctx.setLineDash([]);
       ctx.fillStyle = color;
@@ -656,12 +672,12 @@ export function renderAllDrawings(params: DrawObjectsContext): void {
       ctx.arc(p1.x, p1.y - 12, 2.2, 0, Math.PI * 2);
       ctx.fill();
       if (d.text) {
-        drawTextPill(ctx, d.text, p1.x + 9, p1.y - 12, 'rgba(14,15,24,0.92)', '#E6EAF2', `600 ${Math.max(9, textSize - 1)}px Plus Jakarta Sans, sans-serif`);
+        drawTextPill(ctx, d.text, p1.x + 9, p1.y - 12, 'rgba(14,15,24,0.92)', '#E6EAF2', canvasFont(600, Math.max(11, textSize - 1), 'sans'));
       }
     } else if (t === 'comment') {
       const txt = d.text || 'Comment';
       ctx.setLineDash([]);
-      ctx.font = `600 ${Math.max(9.5, textSize - 0.5)}px Plus Jakarta Sans, sans-serif`;
+      ctx.font = canvasFont(600, Math.max(11, textSize - 0.5), 'sans');
       const tw = Math.max(40, ctx.measureText(txt).width + 14);
       const bh = textSize + 10;
       const bx = p1.x;
@@ -689,7 +705,7 @@ export function renderAllDrawings(params: DrawObjectsContext): void {
       ctx.beginPath();
       ctx.arc(p1.x, p1.y, 4, 0, Math.PI * 2);
       ctx.fill();
-      drawTextPill(ctx, `✎ ${txt}`, p1.x + 8, p1.y - 10, 'rgba(9,14,27,0.92)', '#E6EAF0', `600 ${Math.max(9.5, textSize - 0.5)}px Plus Jakarta Sans, sans-serif`);
+      drawTextPill(ctx, `✎ ${txt}`, p1.x + 8, p1.y - 10, 'rgba(9,14,27,0.92)', '#E6EAF0', canvasFont(600, Math.max(11, textSize - 0.5), 'sans'));
     } else if (t === 'arrow_marker' || t === 'arrow_mark_up' || t === 'arrow_mark_down') {
       const isDown =
         t === 'arrow_mark_down'
@@ -712,7 +728,7 @@ export function renderAllDrawings(params: DrawObjectsContext): void {
       ctx.closePath();
       ctx.fill();
       if (d.text) {
-        ctx.font = `700 ${Math.max(9, textSize - 1)}px JetBrains Mono, monospace`;
+        ctx.font = canvasFont(700, Math.max(11, textSize - 1), 'mono');
         ctx.textAlign = 'center';
         ctx.fillText(d.text, p1.x, isDown ? p1.y - 16 : p1.y + 22);
       }
@@ -728,7 +744,7 @@ export function renderAllDrawings(params: DrawObjectsContext): void {
       ctx.beginPath();
       ctx.arc(p1.x, p1.y, 3.5, 0, Math.PI * 2);
       ctx.fill();
-      ctx.font = `700 ${Math.max(9.5, textSize - 0.5)}px Plus Jakarta Sans, sans-serif`;
+      ctx.font = canvasFont(700, Math.max(11, textSize - 0.5), 'sans');
       const tw = Math.max(54, ctx.measureText(msg).width + 18);
       const bh = 20;
       const bx = p1.x;
@@ -756,7 +772,7 @@ export function renderAllDrawings(params: DrawObjectsContext): void {
       ctx.moveTo(p1.x, p1.y);
       ctx.lineTo(p1.x, p1.y - 34);
       ctx.stroke();
-      ctx.font = `700 ${Math.max(9, textSize - 1)}px Plus Jakarta Sans, sans-serif`;
+      ctx.font = canvasFont(700, Math.max(11, textSize - 1), 'sans');
       const fw = Math.max(46, ctx.measureText(msg).width + 20);
       const fh = 18;
       const fy = p1.y - 34;
@@ -794,7 +810,7 @@ export function renderAllDrawings(params: DrawObjectsContext): void {
       ctx.strokeStyle = color;
       ctx.fillRect(p1.x, p1.y, totalW, totalH);
       ctx.strokeRect(p1.x, p1.y, totalW, totalH);
-      ctx.font = `600 ${Math.max(9.5, textSize - 1)}px JetBrains Mono, monospace`;
+      ctx.font = canvasFont(600, Math.max(11, textSize - 1), 'mono');
       ctx.textBaseline = 'middle';
       for (let ri = 0; ri < numRows; ri++) {
         const ry = p1.y + ri * rowH;
@@ -827,12 +843,12 @@ export function renderAllDrawings(params: DrawObjectsContext): void {
       const rw = Math.max(48, Math.abs(p2.x - p1.x));
       const rh = Math.max(36, Math.abs(p2.y - p1.y));
       const safeUrl = sanitizeImageDataUrl(d.imageDataUrl);
-      const imgEl = safeUrl ? getCachedImage(safeUrl) : null;
+      const cached = safeUrl ? getCachedImage(safeUrl) : { img: null, failed: Boolean(d.imageDataUrl) };
       ctx.setLineDash([]);
-      if (imgEl) {
+      if (cached.img) {
         ctx.save();
         ctx.globalAlpha = d.imageOpacity ?? 0.85;
-        ctx.drawImage(imgEl, rx, ry, rw, rh);
+        ctx.drawImage(cached.img, rx, ry, rw, rh);
         ctx.restore();
         if (isSelected) {
           ctx.strokeStyle = color;
@@ -840,18 +856,18 @@ export function renderAllDrawings(params: DrawObjectsContext): void {
         }
       } else {
         ctx.fillStyle = hexToRgba(color, 0.08);
-        ctx.strokeStyle = color;
+        ctx.strokeStyle = cached.failed ? '#E05A5A' : color;
         ctx.setLineDash([4, 3]);
         ctx.fillRect(rx, ry, rw, rh);
         ctx.strokeRect(rx, ry, rw, rh);
         drawTextPill(
           ctx,
-          safeUrl ? 'Loading image…' : 'Upload image in Properties',
+          cached.failed ? 'Image unavailable or invalid' : safeUrl ? 'Loading image…' : 'Upload image in Properties',
           rx + rw * 0.5,
           ry + rh * 0.5,
           'rgba(13,14,22,0.92)',
-          '#E6EAF2',
-          '600 9.5px Plus Jakarta Sans, sans-serif',
+          cached.failed ? '#FCA5A5' : '#E6EAF2',
+          canvasFont(600, 11, 'sans'),
           'center'
         );
       }
@@ -903,7 +919,7 @@ export function renderAllDrawings(params: DrawObjectsContext): void {
         if (d.showLabel !== false) {
           const lblPos = lv.labelPos || 'left';
           const lx = lblPos === 'right' ? maxX - 6 : lblPos === 'center' ? (minX + maxX) * 0.5 : minX + 4;
-          ctx.font = '9.5px JetBrains Mono, monospace';
+          ctx.font = canvasFont(500, 11, 'mono');
           ctx.textAlign = lblPos === 'right' ? 'right' : lblPos === 'center' ? 'center' : 'left';
           ctx.fillStyle = lv.color || color;
           const nameTxt = lv.label || `${(lv.ratio * 100).toFixed(1)}%`;
@@ -930,7 +946,7 @@ export function renderAllDrawings(params: DrawObjectsContext): void {
         ctx.lineTo(seg.ex, seg.ey);
         ctx.stroke();
         ctx.fillStyle = r === 0.618 || r === 0.5 ? '#F59E0B' : color;
-        ctx.font = '9px JetBrains Mono, monospace';
+        ctx.font = canvasFont(500, 11, 'mono');
         ctx.fillText(`${(r * 100).toFixed(1)}%`, p2.x + 4, ty);
         ctx.restore();
       });
@@ -945,7 +961,7 @@ export function renderAllDrawings(params: DrawObjectsContext): void {
         ctx.arc(p2.x, p2.y, Math.max(4, rad * r), upper ? 0 : Math.PI, upper ? Math.PI : Math.PI * 2);
         ctx.stroke();
         ctx.fillStyle = r === 0.618 || r === 0.5 ? '#F59E0B' : color;
-        ctx.font = '9px JetBrains Mono, monospace';
+        ctx.font = canvasFont(500, 11, 'mono');
         ctx.fillText(`${(r * 100).toFixed(1)}%`, p2.x + 4, p2.y + (upper ? 1 : -1) * rad * r);
         ctx.restore();
       });
@@ -968,7 +984,7 @@ export function renderAllDrawings(params: DrawObjectsContext): void {
         ctx.arc(p1.x, p1.y, cr, 0, Math.PI * 2);
         ctx.stroke();
         ctx.fillStyle = r === 0.618 || r === 1 ? '#F59E0B' : color;
-        ctx.font = '8.5px JetBrains Mono, monospace';
+        ctx.font = canvasFont(500, 11, 'mono');
         ctx.fillText(`${(r * 100).toFixed(1)}%`, p1.x + cr + 3, p1.y);
         ctx.restore();
       });
@@ -1045,7 +1061,7 @@ export function renderAllDrawings(params: DrawObjectsContext): void {
         ctx.lineTo(lx, mainH);
         ctx.stroke();
         ctx.fillStyle = color;
-        ctx.font = '9px JetBrains Mono, monospace';
+        ctx.font = canvasFont(500, 11, 'mono');
         ctx.fillText(String(n), lx + 3, 12);
         ctx.restore();
       });
@@ -1064,7 +1080,7 @@ export function renderAllDrawings(params: DrawObjectsContext): void {
         ctx.stroke();
         if (n >= 0 && n <= 12) {
           ctx.fillStyle = color;
-          ctx.font = '8.5px JetBrains Mono, monospace';
+          ctx.font = canvasFont(500, 11, 'mono');
           ctx.fillText(`${n * barPeriod}b`, lx + 3, 12);
         }
         ctx.restore();
@@ -1092,7 +1108,7 @@ export function renderAllDrawings(params: DrawObjectsContext): void {
         ctx.lineTo(lx, mainH);
         ctx.stroke();
         ctx.fillStyle = r === 0.618 || r === 1 || r === 1.618 ? '#F59E0B' : color;
-        ctx.font = '9px JetBrains Mono, monospace';
+        ctx.font = canvasFont(500, 11, 'mono');
         ctx.fillText(r.toFixed(3), lx + 3, 12);
         ctx.restore();
       });
@@ -1169,7 +1185,7 @@ export function renderAllDrawings(params: DrawObjectsContext): void {
         ctx.lineTo(seg.ex, seg.ey);
         ctx.stroke();
         ctx.fillStyle = r === 1 ? '#F59E0B' : color;
-        ctx.font = '9px JetBrains Mono, monospace';
+        ctx.font = canvasFont(500, 11, 'mono');
         const lx = Math.min(plotW - 24, p2.x + 3);
         const ly = Math.max(10, Math.min(mainH - 6, ty));
         ctx.fillText(lbl, lx, ly);
@@ -1241,7 +1257,7 @@ export function renderAllDrawings(params: DrawObjectsContext): void {
         yEntry,
         '#090D16',
         '#E6EAF0',
-        '700 9.5px JetBrains Mono, monospace',
+        canvasFont(700, 11, 'mono'),
         'center'
       );
       drawTextPill(
@@ -1251,7 +1267,7 @@ export function renderAllDrawings(params: DrawObjectsContext): void {
         yTarget + (yTarget < yEntry ? -8 : 8),
         'rgba(46,196,182,0.9)',
         '#090D16',
-        '600 9px JetBrains Mono, monospace'
+        canvasFont(600, 11, 'mono')
       );
       drawTextPill(
         ctx,
@@ -1260,7 +1276,7 @@ export function renderAllDrawings(params: DrawObjectsContext): void {
         yStop + (yStop > yEntry ? 8 : -8),
         'rgba(224,90,90,0.9)',
         '#090D16',
-        '600 9px JetBrains Mono, monospace'
+        canvasFont(600, 11, 'mono')
       );
     } else if (t === 'position_forecast') {
       const isUp = d.p2 >= d.p1;
@@ -1290,7 +1306,7 @@ export function renderAllDrawings(params: DrawObjectsContext): void {
         isUp ? Math.min(p1.y, p2.y) - 10 : Math.max(p1.y, p2.y) + 10,
         fc,
         '#090D16',
-        '700 9px JetBrains Mono, monospace',
+        canvasFont(700, 11, 'mono'),
         'center'
       );
     } else if (t === 'anchored_vwap') {
@@ -1320,11 +1336,11 @@ export function renderAllDrawings(params: DrawObjectsContext): void {
           geom.yToPx(last.vwap) - 10,
           'rgba(14,15,24,0.92)',
           color,
-          '700 9px JetBrains Mono, monospace',
+          canvasFont(700, 11, 'mono'),
           'right'
         );
       } else {
-        drawTextPill(ctx, 'AVWAP (no vol)', p1.x + 6, p1.y - 10, 'rgba(14,15,24,0.92)', '#FBBF24', '600 9px JetBrains Mono, monospace');
+        drawTextPill(ctx, 'AVWAP (no vol)', p1.x + 6, p1.y - 10, 'rgba(14,15,24,0.92)', '#FBBF24', canvasFont(600, 11, 'mono'));
       }
       ctx.fillStyle = color;
       ctx.beginPath();
@@ -1394,10 +1410,10 @@ export function renderAllDrawings(params: DrawObjectsContext): void {
           pocY - 9,
           'rgba(13,14,22,0.92)',
           '#F59E0B',
-          '700 8.5px JetBrains Mono, monospace'
+          canvasFont(700, 11, 'mono')
         );
       } else {
-        drawTextPill(ctx, `${t === 'anchored_vp' ? 'AVP' : 'FRVP'} (no vol)`, p1.x + 6, p1.y - 10, 'rgba(13,14,22,0.92)', '#FBBF24', '600 9px JetBrains Mono, monospace');
+        drawTextPill(ctx, `${t === 'anchored_vp' ? 'AVP' : 'FRVP'} (no vol)`, p1.x + 6, p1.y - 10, 'rgba(13,14,22,0.92)', '#FBBF24', canvasFont(600, 11, 'mono'));
       }
     } else if (t === 'sector') {
       const p3 = extra[0] || { x: p2.x, y: p2.y - 40 };
@@ -1423,7 +1439,7 @@ export function renderAllDrawings(params: DrawObjectsContext): void {
         p1.y + Math.sin(midA) * (rad * 0.65),
         'rgba(13,14,22,0.9)',
         color,
-        '700 9px JetBrains Mono, monospace',
+        canvasFont(700, 11, 'mono'),
         'center'
       );
     } else if (t === 'bar_pattern') {
@@ -1466,7 +1482,7 @@ export function renderAllDrawings(params: DrawObjectsContext): void {
         }
         ctx.restore();
         const cPt = extra[0] || p2;
-        drawTextPill(ctx, `CLONED PATTERN (${proj.length}b)`, cPt.x, cPt.y - 12, 'rgba(13,14,22,0.9)', color, '700 8.5px JetBrains Mono, monospace');
+        drawTextPill(ctx, `CLONED PATTERN (${proj.length}b)`, cPt.x, cPt.y - 12, 'rgba(13,14,22,0.9)', color, canvasFont(700, 11, 'mono'));
       }
     } else if (t === 'ghost_feed') {
       ctx.save();
@@ -1502,7 +1518,7 @@ export function renderAllDrawings(params: DrawObjectsContext): void {
           ctx.strokeRect(cx - candleW * 0.5, bodyTop, candleW, bodyH);
         }
         ctx.restore();
-        drawTextPill(ctx, `PROJECTED · GHOST (${proj.length}b)`, p1.x, Math.min(p1.y, p2.y) - 12, 'rgba(13,14,22,0.92)', '#A78BFA', '700 8.5px JetBrains Mono, monospace');
+        drawTextPill(ctx, `PROJECTED · GHOST (${proj.length}b)`, p1.x, Math.min(p1.y, p2.y) - 12, 'rgba(13,14,22,0.92)', '#A78BFA', canvasFont(700, 11, 'mono'));
       }
     } else if (
       t === 'xabcd_pattern' ||
@@ -1559,13 +1575,13 @@ export function renderAllDrawings(params: DrawObjectsContext): void {
         const xa = Math.abs(pricePts[1] - pricePts[0]);
         const ab = Math.abs(pricePts[2] - pricePts[1]);
         if (xa > 1e-9) {
-          drawTextPill(ctx, `${(ab / xa).toFixed(3)}`, (all[0].x + all[2].x) * 0.5, (all[0].y + all[2].y) * 0.5, 'rgba(10,11,18,0.86)', color, '600 8.5px JetBrains Mono, monospace', 'center');
+          drawTextPill(ctx, `${(ab / xa).toFixed(3)}`, (all[0].x + all[2].x) * 0.5, (all[0].y + all[2].y) * 0.5, 'rgba(10,11,18,0.86)', color, canvasFont(600, 11, 'mono'), 'center');
         }
         if (all.length >= 5) {
           const bc = Math.abs(pricePts[3] - pricePts[2]);
           const cd = Math.abs(pricePts[4] - pricePts[3]);
           if (bc > 1e-9) {
-            drawTextPill(ctx, `${(cd / bc).toFixed(3)}`, (all[2].x + all[4].x) * 0.5, (all[2].y + all[4].y) * 0.5, 'rgba(10,11,18,0.86)', color, '600 8.5px JetBrains Mono, monospace', 'center');
+            drawTextPill(ctx, `${(cd / bc).toFixed(3)}`, (all[2].x + all[4].x) * 0.5, (all[2].y + all[4].y) * 0.5, 'rgba(10,11,18,0.86)', color, canvasFont(600, 11, 'mono'), 'center');
           }
         }
       } else if (t === 'abcd_pattern' && all.length >= 4) {
@@ -1573,8 +1589,8 @@ export function renderAllDrawings(params: DrawObjectsContext): void {
         const bc = Math.abs(pricePts[2] - pricePts[1]);
         const cd = Math.abs(pricePts[3] - pricePts[2]);
         if (ab > 1e-9) {
-          drawTextPill(ctx, `BC/AB ${(bc / ab).toFixed(3)}`, (all[0].x + all[2].x) * 0.5, (all[0].y + all[2].y) * 0.5, 'rgba(10,11,18,0.86)', color, '600 8.5px JetBrains Mono, monospace', 'center');
-          drawTextPill(ctx, `CD/AB ${(cd / ab).toFixed(3)}`, (all[1].x + all[3].x) * 0.5, (all[1].y + all[3].y) * 0.5, 'rgba(10,11,18,0.86)', color, '600 8.5px JetBrains Mono, monospace', 'center');
+          drawTextPill(ctx, `BC/AB ${(bc / ab).toFixed(3)}`, (all[0].x + all[2].x) * 0.5, (all[0].y + all[2].y) * 0.5, 'rgba(10,11,18,0.86)', color, canvasFont(600, 11, 'mono'), 'center');
+          drawTextPill(ctx, `CD/AB ${(cd / ab).toFixed(3)}`, (all[1].x + all[3].x) * 0.5, (all[1].y + all[3].y) * 0.5, 'rgba(10,11,18,0.86)', color, canvasFont(600, 11, 'mono'), 'center');
         }
       } else if (t === 'three_drives_pattern' && all.length >= 4) {
         const checks = evaluateThreeDrivesRatios(pricePts);
@@ -1589,7 +1605,7 @@ export function renderAllDrawings(params: DrawObjectsContext): void {
               (pA.y + pB.y) * 0.5,
               'rgba(10,11,18,0.88)',
               chk.valid ? '#2EC4B6' : '#FBBF24',
-              '600 8.5px JetBrains Mono, monospace',
+              canvasFont(600, 11, 'mono'),
               'center'
             );
           }
@@ -1607,7 +1623,7 @@ export function renderAllDrawings(params: DrawObjectsContext): void {
               (a.y + b.y) * 0.5,
               'rgba(10,11,18,0.88)',
               color,
-              '600 8.5px JetBrains Mono, monospace',
+              canvasFont(600, 11, 'mono'),
               'center'
             );
           }
@@ -1624,7 +1640,7 @@ export function renderAllDrawings(params: DrawObjectsContext): void {
         if (lbl) {
           const prevY = idx > 0 ? all[idx - 1].y : pt.y + 10;
           const above = pt.y <= prevY;
-          drawTextPill(ctx, lbl, pt.x, pt.y + (above ? -11 : 11), 'rgba(10,11,18,0.9)', '#E6EAF2', '700 9px JetBrains Mono, monospace', 'center');
+          drawTextPill(ctx, lbl, pt.x, pt.y + (above ? -11 : 11), 'rgba(10,11,18,0.9)', '#E6EAF2', canvasFont(700, 11, 'mono'), 'center');
         }
         ctx.restore();
       });
@@ -1644,7 +1660,7 @@ export function renderAllDrawings(params: DrawObjectsContext): void {
         ctx.stroke();
       }
       if (d.usesInterpolatedTime) {
-        drawTextPill(ctx, 'EXTRAPOLATED TIME', p1.x, Math.max(12, p1.y - 16), 'rgba(226,168,86,0.9)', '#090D16', '600 8.5px JetBrains Mono, monospace');
+        drawTextPill(ctx, 'EXTRAPOLATED TIME', p1.x, Math.max(12, p1.y - 16), 'rgba(226,168,86,0.9)', '#090D16', canvasFont(600, 11, 'mono'));
       }
     }
 

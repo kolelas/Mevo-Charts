@@ -286,18 +286,18 @@ export const CalendarWorkspace: React.FC<CalendarWorkspaceProps> = ({
       </div>
 
       {/* Currency Strip */}
-      <div className="flex items-center gap-1 px-3 py-1.5 border-b border-white/[0.06] bg-[#0B0C14] overflow-x-auto custom-scrollbar">
-        <span className="text-[10px] uppercase font-semibold text-white/40 mr-1 shrink-0">Jurisdictions:</span>
+      <div className="flex items-center gap-1.5 px-3 py-2 border-b border-white/[0.06] bg-[#0B0C14] overflow-x-auto custom-scrollbar">
+        <span className="text-[11px] uppercase font-semibold tracking-wider text-white/45 mr-1 shrink-0">Jurisdictions:</span>
         {CURRENCIES.map(curr => {
           const isSelected = filters.currencies.includes(curr);
           return (
             <button type="button"
               key={curr}
               onClick={() => toggleCurrency(curr)}
-              className={`px-2 py-0.5 text-[11px] font-mono rounded shrink-0 transition-all ${
+              className={`px-2 py-0.5 text-[11.5px] font-mono rounded shrink-0 transition-all ${
                 isSelected
                   ? 'bg-white/15 text-white font-medium border border-white/20'
-                  : 'bg-white/[0.03] text-white/40 hover:text-white/70 border border-white/5'
+                  : 'bg-white/[0.03] text-white/45 hover:text-white/75 border border-white/5'
               }`}
             >
               {curr}
@@ -306,9 +306,9 @@ export const CalendarWorkspace: React.FC<CalendarWorkspaceProps> = ({
         })}
 
         {/* Stats summary & feed health badge */}
-        <div className="ml-auto text-[11px] text-white/50 shrink-0 flex items-center gap-2">
+        <div className="ml-auto text-[11.5px] text-white/55 shrink-0 flex items-center gap-2.5 tabular-nums">
           <span
-            className={`px-1.5 py-0.5 rounded border text-[10px] font-mono uppercase tracking-wider ${
+            className={`px-2 py-0.5 rounded border text-[11px] font-mono uppercase tracking-wider ${
               feedHealth.status === 'live'
                 ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/30'
                 : feedHealth.status === 'cached_fresh'
@@ -423,22 +423,22 @@ export const CalendarWorkspace: React.FC<CalendarWorkspaceProps> = ({
                     className="hover:bg-white/[0.04] transition-colors cursor-pointer group"
                   >
                     {/* Time */}
-                    <td className="py-2 px-3 text-white/70 font-mono">
+                    <td className="py-2.5 px-3 text-white/75 font-mono tabular-nums">
                       <div>{timeStr}</div>
-                      <div className="text-[10px] text-white/40">{dateStr}</div>
+                      <div className="text-[11px] text-white/45">{dateStr}</div>
                     </td>
 
                     {/* Currency */}
-                    <td className="py-2 px-2">
-                      <span className="font-mono font-medium px-1.5 py-0.5 rounded bg-white/5 border border-white/10 text-white/80 text-[11px]">
+                    <td className="py-2.5 px-2">
+                      <span className="font-mono font-medium px-1.5 py-0.5 rounded bg-white/5 border border-white/10 text-white/85 text-[11.5px]">
                         {event.currency}
                       </span>
                     </td>
 
                     {/* Impact */}
-                    <td className="py-2 px-2">
+                    <td className="py-2.5 px-2">
                       <span
-                        className={`text-[10px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded border ${
+                        className={`text-[11px] font-semibold uppercase tracking-wider px-2 py-0.5 rounded border ${
                           isHigh
                             ? 'text-rose-400 bg-rose-500/10 border-rose-500/20'
                             : isMed
@@ -451,26 +451,26 @@ export const CalendarWorkspace: React.FC<CalendarWorkspaceProps> = ({
                     </td>
 
                     {/* Event Title */}
-                    <td className="py-2 px-3">
-                      <div className="font-medium text-white group-hover:text-blue-400 transition-colors">
+                    <td className="py-2.5 px-3">
+                      <div className="font-medium text-white group-hover:text-blue-400 transition-colors text-[12.5px]">
                         {event.title}
                       </div>
-                      <div className="text-[10px] text-white/40 flex items-center gap-1.5 mt-0.5">
+                      <div className="text-[11px] text-white/45 flex items-center gap-1.5 mt-0.5">
                         <span>{event.category.replace('_', ' ')}</span>
                         <span>•</span>
                         <span>{event.provider}</span>
                         {event.provenance === 'cached_stale' && (
-                          <span className="px-1 py-0 rounded bg-amber-500/15 text-amber-300 border border-amber-500/30">
+                          <span className="px-1.5 py-0 rounded bg-amber-500/15 text-amber-300 border border-amber-500/30">
                             Stale Cache
                           </span>
                         )}
                         {event.provenance === 'cached_fresh' && (
-                          <span className="px-1 py-0 rounded bg-cyan-500/10 text-cyan-300 border border-cyan-500/20">
+                          <span className="px-1.5 py-0 rounded bg-cyan-500/10 text-cyan-300 border border-cyan-500/20">
                             Cached
                           </span>
                         )}
                         {event.provenance === 'historical_verified' && (
-                          <span className="px-1 py-0 rounded bg-white/5 text-white/50 border border-white/10">
+                          <span className="px-1.5 py-0 rounded bg-white/5 text-white/55 border border-white/10">
                             Historical
                           </span>
                         )}
@@ -478,7 +478,7 @@ export const CalendarWorkspace: React.FC<CalendarWorkspaceProps> = ({
                     </td>
 
                     {/* Actual */}
-                    <td className="py-2 px-3 text-right font-mono font-bold">
+                    <td className="py-2.5 px-3 text-right font-mono tabular-nums font-bold">
                       {event.actual ? (
                         <span
                           className={

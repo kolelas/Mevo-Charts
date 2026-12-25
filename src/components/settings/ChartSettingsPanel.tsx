@@ -652,6 +652,7 @@ export const ChartSettingsPanel: React.FC<ChartSettingsPanelProps> = ({
 
   return (
     <aside
+      className="mevo-chart-settings-panel"
       role="dialog"
       aria-label="Chart Settings"
       style={{
@@ -674,7 +675,7 @@ export const ChartSettingsPanel: React.FC<ChartSettingsPanelProps> = ({
       {/* Top Header */}
       <div
         style={{
-          padding: '10px 12px',
+          padding: '12px 16px',
           borderBottom: '1px solid var(--border)',
           display: 'flex',
           alignItems: 'center',
@@ -692,41 +693,41 @@ export const ChartSettingsPanel: React.FC<ChartSettingsPanelProps> = ({
               aria-label="Back to chart settings categories"
               title="Back to categories (Esc)"
               style={{
-                padding: '3px 6px',
+                padding: '4px 8px',
                 borderRadius: 4,
                 border: '1px solid var(--border)',
                 color: '#C4B5FD',
                 display: 'inline-flex',
                 alignItems: 'center',
-                gap: 3,
-                fontSize: 10.5,
+                gap: 4,
+                fontSize: 11.5,
                 flexShrink: 0,
               }}
             >
-              <ArrowLeft size={12} />
+              <ArrowLeft size={13} />
             </button>
           ) : (
-            <Settings size={14} style={{ color: '#A78BFA', flexShrink: 0 }} />
+            <Settings size={15} style={{ color: '#A78BFA', flexShrink: 0 }} />
           )}
           <div style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-              {ActiveIcon && !trimmedQuery && <ActiveIcon size={12} />}
-              <span style={{ fontSize: 12.5, fontWeight: 700, letterSpacing: '0.01em' }}>
+              {ActiveIcon && !trimmedQuery && <ActiveIcon size={13} />}
+              <span style={{ fontSize: 14, fontWeight: 600, letterSpacing: '-0.01em' }}>
                 {activeMeta && !trimmedQuery ? activeMeta.label : 'Chart Settings'}
               </span>
               <ScopeBadge scope="chart" label="Chart" />
             </div>
-            <span className="mono muted truncate" style={{ fontSize: 9.5 }}>
+            <span className="mono muted truncate" style={{ fontSize: 11 }}>
               {chart.symbol} · {chart.tf.toUpperCase()} · {(chart.marketType || 'spot').toUpperCase()}
             </span>
           </div>
         </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
           <button
             type="button"
             onClick={onOpenGlobalSettings}
             title="Open Global Application Settings"
-            style={{ fontSize: 10, padding: '2px 7px', border: '1px solid var(--border)', color: 'var(--text-secondary)' }}
+            style={{ fontSize: 11.5, padding: '3px 8px', border: '1px solid var(--border)', color: 'var(--text-secondary)' }}
           >
             Global
           </button>
@@ -737,7 +738,7 @@ export const ChartSettingsPanel: React.FC<ChartSettingsPanelProps> = ({
             title="Close"
             style={{ padding: 4, color: 'var(--text-muted)' }}
           >
-            <X size={14} />
+            <X size={15} />
           </button>
         </div>
       </div>
@@ -745,7 +746,7 @@ export const ChartSettingsPanel: React.FC<ChartSettingsPanelProps> = ({
       {/* Search Bar */}
       <div
         style={{
-          padding: '8px 12px',
+          padding: '8px 16px',
           borderBottom: '1px solid var(--border)',
           flexShrink: 0,
         }}
@@ -773,15 +774,15 @@ export const ChartSettingsPanel: React.FC<ChartSettingsPanelProps> = ({
       >
         {trimmedQuery ? (
           /* SEARCH RESULTS */
-          <div style={{ padding: '10px 12px', display: 'flex', flexDirection: 'column', gap: 4 }}>
+          <div style={{ padding: '12px 16px', display: 'flex', flexDirection: 'column', gap: 4 }}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 4 }}>
-              <span style={{ fontSize: 10.5, fontWeight: 700, color: 'var(--text-secondary)', letterSpacing: '0.04em', textTransform: 'uppercase' }}>
+              <span style={{ fontSize: 11, fontWeight: 600, color: 'var(--text-secondary)', letterSpacing: '0.06em', textTransform: 'uppercase' }}>
                 Results ({settingMatches.length})
               </span>
               <button
                 type="button"
                 onClick={() => setQuery('')}
-                style={{ fontSize: 9.5, padding: '1px 6px', border: '1px solid var(--border)' }}
+                style={{ fontSize: 11, padding: '2px 8px', border: '1px solid var(--border)' }}
               >
                 Clear
               </button>
@@ -789,7 +790,7 @@ export const ChartSettingsPanel: React.FC<ChartSettingsPanelProps> = ({
             {settingMatches.length === 0 ? (
               <div
                 style={{
-                  padding: '22px 12px',
+                  padding: '24px 12px',
                   textAlign: 'center',
                   display: 'flex',
                   flexDirection: 'column',
@@ -799,16 +800,16 @@ export const ChartSettingsPanel: React.FC<ChartSettingsPanelProps> = ({
                   borderBottom: '1px solid var(--border)',
                 }}
               >
-                <span style={{ fontSize: 11, color: 'var(--text-primary)' }}>
+                <span style={{ fontSize: 12.5, color: 'var(--text-primary)' }}>
                   No settings match &ldquo;{trimmedQuery}&rdquo;.
                 </span>
-                <span className="muted" style={{ fontSize: 9.5, lineHeight: 1.4 }}>
+                <span className="muted" style={{ fontSize: 11.5, lineHeight: 1.45 }}>
                   Try symbol, wick, status, scale, grid, bid, alert, or events.
                 </span>
                 <button
                   type="button"
                   onClick={() => setQuery('')}
-                  style={{ fontSize: 10, padding: '3px 9px', border: '1px solid var(--border-strong)' }}
+                  style={{ fontSize: 11.5, padding: '4px 12px', border: '1px solid var(--border-strong)' }}
                 >
                   Clear Search
                 </button>
@@ -825,7 +826,7 @@ export const ChartSettingsPanel: React.FC<ChartSettingsPanelProps> = ({
                     style={{
                       width: '100%',
                       textAlign: 'left',
-                      padding: '8px 6px',
+                      padding: '8px',
                       border: 'none',
                       borderBottom: '1px solid var(--border)',
                       borderRadius: 0,
@@ -833,20 +834,20 @@ export const ChartSettingsPanel: React.FC<ChartSettingsPanelProps> = ({
                       display: 'flex',
                       flexDirection: 'column',
                       alignItems: 'flex-start',
-                      gap: 3,
+                      gap: 4,
                       cursor: 'pointer',
                     }}
                   >
-                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%', gap: 6 }}>
-                      <span style={{ fontSize: 11.5, fontWeight: 600, color: 'var(--text-primary)' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%', gap: 8 }}>
+                      <span style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--text-primary)' }}>
                         {entry.label}
                       </span>
                       <ScopeBadge scope={entry.scope} label={entry.scopeLabel} />
                     </div>
-                    <span className="muted" style={{ fontSize: 9.5, lineHeight: 1.35 }}>
+                    <span className="muted" style={{ fontSize: 11.5, lineHeight: 1.4 }}>
                       {entry.desc}
                     </span>
-                    <span style={{ fontSize: 9, color: '#C4B5FD' }}>
+                    <span style={{ fontSize: 11, color: '#C4B5FD' }}>
                       {entry.categoryLabel} →
                     </span>
                   </button>
@@ -911,25 +912,25 @@ export const ChartSettingsPanel: React.FC<ChartSettingsPanelProps> = ({
                       <Icon size={15} />
                     </span>
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 }}>
-                      <span style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--text-primary)' }}>
+                      <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--text-primary)' }}>
                         {c.label}
                       </span>
-                      <span className="muted truncate" style={{ fontSize: 10 }}>
+                      <span className="muted truncate" style={{ fontSize: 11.5 }}>
                         {c.desc}
                       </span>
                     </div>
                   </div>
-                  <ChevronRight size={14} style={{ color: 'var(--text-muted)', flexShrink: 0 }} />
+                  <ChevronRight size={15} style={{ color: 'var(--text-muted)', flexShrink: 0 }} />
                 </button>
               );
             })}
-            <div style={{ padding: '12px 14px', fontSize: 10, lineHeight: 1.45, color: 'var(--text-muted)' }}>
+            <div style={{ padding: '12px 16px', fontSize: 11.5, lineHeight: 1.5, color: 'var(--text-muted)' }}>
               Changes preview live on <span className="mono" style={{ color: 'var(--text-secondary)' }}>{chart.symbol}</span> and override Global/Workspace defaults explicitly. Use <strong style={{ color: 'var(--text-secondary)' }}>Cancel</strong> to revert or <strong style={{ color: 'var(--text-secondary)' }}>OK</strong> to keep.
             </div>
           </div>
         ) : (
           /* FOCUSED SUBMENU CONTENT */
-          <div style={{ padding: '12px 14px', display: 'flex', flexDirection: 'column', gap: 14 }}>
+          <div style={{ padding: '12px 16px', display: 'flex', flexDirection: 'column', gap: 16 }}>
             {/* 1. SYMBOL */}
             {activeCat === 'symbol' && (
               <>
@@ -1166,7 +1167,7 @@ export const ChartSettingsPanel: React.FC<ChartSettingsPanelProps> = ({
                     scopeLabel="Indicators"
                   >
                     {chart.indicators.length === 0 ? (
-                      <div className="muted" style={{ fontSize: 10, padding: '4px 0' }}>
+                      <div className="muted" style={{ fontSize: 11.5, padding: '4px 0' }}>
                         No indicators attached to this chart.
                       </div>
                     ) : (
@@ -1177,7 +1178,7 @@ export const ChartSettingsPanel: React.FC<ChartSettingsPanelProps> = ({
                             key={ind.uid}
                             style={{
                               borderBottom: '1px solid rgba(255,255,255,0.05)',
-                              padding: '5px 0',
+                              padding: '6px 0',
                             }}
                           >
                             <div
@@ -1198,7 +1199,7 @@ export const ChartSettingsPanel: React.FC<ChartSettingsPanelProps> = ({
                                     flexShrink: 0,
                                   }}
                                 />
-                                <span className="mono truncate" style={{ fontSize: 10.5 }}>
+                                <span className="mono truncate" style={{ fontSize: 11.5 }}>
                                   {ind.scriptName || ind.id.toUpperCase()}
                                   {ind.period > 0 ? ` (${ind.period})` : ''}
                                 </span>
@@ -1237,15 +1238,15 @@ export const ChartSettingsPanel: React.FC<ChartSettingsPanelProps> = ({
                             {isEditing && onUpdateIndicator && (
                               <div
                                 style={{
-                                  marginTop: 5,
-                                  padding: '6px 7px',
+                                  marginTop: 6,
+                                  padding: '8px',
                                   borderRadius: 4,
                                   background: 'rgba(6, 9, 15, 0.72)',
                                   border: '1px solid var(--border)',
                                   display: 'flex',
                                   flexDirection: 'column',
-                                  gap: 6,
-                                  fontSize: 9.5,
+                                  gap: 8,
+                                  fontSize: 11,
                                 }}
                               >
                                 <div
@@ -1267,7 +1268,7 @@ export const ChartSettingsPanel: React.FC<ChartSettingsPanelProps> = ({
                                           const nextP = Math.max(1, Math.min(500, Math.round(Number(e.target.value) || 1)));
                                           onUpdateIndicator(ind.uid, { period: nextP });
                                         }}
-                                        style={{ fontSize: 10, padding: '2px 4px' }}
+                                        style={{ fontSize: 11.5, padding: '3px 6px' }}
                                       />
                                     </label>
                                   )}
@@ -1276,7 +1277,7 @@ export const ChartSettingsPanel: React.FC<ChartSettingsPanelProps> = ({
                                     <select
                                       value={ind.width}
                                       onChange={(e) => onUpdateIndicator(ind.uid, { width: Number(e.target.value) })}
-                                      style={{ fontSize: 10, padding: '2px 4px' }}
+                                      style={{ fontSize: 11.5, padding: '3px 6px' }}
                                     >
                                       {[1, 1.5, 2, 2.5, 3, 4].map((w) => (
                                         <option key={w} value={w}>{w}px</option>
@@ -1289,7 +1290,7 @@ export const ChartSettingsPanel: React.FC<ChartSettingsPanelProps> = ({
                                       type="color"
                                       value={ind.color}
                                       onChange={(e) => onUpdateIndicator(ind.uid, { color: e.target.value })}
-                                      style={{ width: '100%', height: 22, padding: 0, border: '1px solid var(--border-strong)', borderRadius: 3 }}
+                                      style={{ width: '100%', height: 24, padding: 0, border: '1px solid var(--border-strong)', borderRadius: 3 }}
                                     />
                                   </label>
                                 </div>
@@ -1300,7 +1301,7 @@ export const ChartSettingsPanel: React.FC<ChartSettingsPanelProps> = ({
                                       alignItems: 'center',
                                       justifyContent: 'space-between',
                                       gap: 6,
-                                      paddingTop: 4,
+                                      paddingTop: 6,
                                       borderTop: '1px solid var(--border)',
                                     }}
                                   >
@@ -1316,7 +1317,7 @@ export const ChartSettingsPanel: React.FC<ChartSettingsPanelProps> = ({
                                         setIndDefaults(nextMap);
                                         onNotify?.(`Saved ${ind.id.toUpperCase()} module default for newly added indicators`);
                                       }}
-                                      style={{ fontSize: 9, padding: '2px 6px', border: '1px solid var(--border)' }}
+                                      style={{ fontSize: 11, padding: '3px 8px', border: '1px solid var(--border)' }}
                                     >
                                       Save as Default (Module)
                                     </button>
@@ -1328,7 +1329,7 @@ export const ChartSettingsPanel: React.FC<ChartSettingsPanelProps> = ({
                                           setIndDefaults(resetIndicatorDefault(ind.id));
                                           onNotify?.(`Reset ${ind.id.toUpperCase()} module default`);
                                         }}
-                                        style={{ fontSize: 9, padding: '2px 6px', color: 'var(--text-muted)' }}
+                                        style={{ fontSize: 11, padding: '3px 8px', color: 'var(--text-muted)' }}
                                       >
                                         Clear Default
                                       </button>
@@ -1431,7 +1432,7 @@ export const ChartSettingsPanel: React.FC<ChartSettingsPanelProps> = ({
                                     setRenamingId(tpl.id);
                                     setRenamingText(tpl.name);
                                   }}
-                                  style={{ padding: 2, fontSize: 9 }}
+                                  style={{ padding: '2px 5px', fontSize: 11 }}
                                 >
                                   Ren
                                 </button>
@@ -1439,7 +1440,7 @@ export const ChartSettingsPanel: React.FC<ChartSettingsPanelProps> = ({
                                   type="button"
                                   title="Duplicate"
                                   onClick={() => onDuplicateTemplate(tpl.id)}
-                                  style={{ padding: 2, fontSize: 9 }}
+                                  style={{ padding: '2px 5px', fontSize: 11 }}
                                 >
                                   Dup
                                 </button>
@@ -1449,7 +1450,7 @@ export const ChartSettingsPanel: React.FC<ChartSettingsPanelProps> = ({
                                   onClick={() => onDeleteTemplate(tpl.id)}
                                   style={{ padding: 2, color: 'var(--bear)' }}
                                 >
-                                  <Trash2 size={10} />
+                                  <Trash2 size={11} />
                                 </button>
                               </div>
                             </>
@@ -1457,26 +1458,26 @@ export const ChartSettingsPanel: React.FC<ChartSettingsPanelProps> = ({
                         </div>
                       ))}
                     </div>
-                    <div style={{ display: 'flex', gap: 4, marginTop: 6 }}>
-                      <button type="button" onClick={handleExportTemplates} style={{ border: '1px solid var(--border)', fontSize: 9.5 }}>
-                        <Download size={10} /> Export
+                    <div style={{ display: 'flex', gap: 6, marginTop: 8 }}>
+                      <button type="button" onClick={handleExportTemplates} style={{ border: '1px solid var(--border)', fontSize: 11, padding: '3px 8px' }}>
+                        <Download size={11} /> Export
                       </button>
-                      <button type="button" onClick={() => setShowImport((v) => !v)} style={{ border: '1px solid var(--border)', fontSize: 9.5 }}>
-                        <Upload size={10} /> Import
+                      <button type="button" onClick={() => setShowImport((v) => !v)} style={{ border: '1px solid var(--border)', fontSize: 11, padding: '3px 8px' }}>
+                        <Upload size={11} /> Import
                       </button>
-                      <button type="button" onClick={onResetTemplates} style={{ border: '1px solid var(--border)', fontSize: 9.5 }}>
-                        <RotateCcw size={10} /> Reset
+                      <button type="button" onClick={onResetTemplates} style={{ border: '1px solid var(--border)', fontSize: 11, padding: '3px 8px' }}>
+                        <RotateCcw size={11} /> Reset
                       </button>
                     </div>
                     {showImport && (
-                      <div style={{ marginTop: 6, display: 'flex', flexDirection: 'column', gap: 4 }}>
+                      <div style={{ marginTop: 8, display: 'flex', flexDirection: 'column', gap: 6 }}>
                         <textarea
                           rows={3}
                           value={importText}
                           onChange={(e) => setImportText(e.target.value)}
                           placeholder="Paste exported chart templates JSON…"
                         />
-                        {importError && <div style={{ fontSize: 9.5, color: 'var(--bear)' }}>{importError}</div>}
+                        {importError && <div style={{ fontSize: 11, color: 'var(--bear)' }}>{importError}</div>}
                         <button
                           type="button"
                           className="btn-insert"
@@ -1783,7 +1784,7 @@ export const ChartSettingsPanel: React.FC<ChartSettingsPanelProps> = ({
                       <button
                         type="button"
                         onClick={() => onPatchAppearance({ bgColorIsCustom: false, bgColor: undefined })}
-                        style={{ fontSize: 9.5, padding: '2px 5px', border: '1px solid var(--border)' }}
+                        style={{ fontSize: 11, padding: '3px 7px', border: '1px solid var(--border)' }}
                       >
                         Theme
                       </button>
@@ -1908,7 +1909,7 @@ export const ChartSettingsPanel: React.FC<ChartSettingsPanelProps> = ({
                         </select>
                       </div>
                     </SettingsRow>
-                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 4 }}>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 4 }}>
                       {SNAP_TARGET_LIST.map((st) => (
                         <label
                           key={st.id}
@@ -1916,7 +1917,7 @@ export const ChartSettingsPanel: React.FC<ChartSettingsPanelProps> = ({
                             display: 'inline-flex',
                             alignItems: 'center',
                             gap: 4,
-                            fontSize: 9.5,
+                            fontSize: 11.5,
                             cursor: 'pointer',
                             color: 'var(--text-secondary)',
                           }}
@@ -1935,9 +1936,9 @@ export const ChartSettingsPanel: React.FC<ChartSettingsPanelProps> = ({
                         type="button"
                         className={allLocked ? 'active' : ''}
                         onClick={onToggleLockAllDrawings}
-                        style={{ border: '1px solid var(--border-strong)', fontSize: 10 }}
+                        style={{ border: '1px solid var(--border-strong)', fontSize: 11.5, padding: '3px 8px' }}
                       >
-                        <Lock size={11} /> {allLocked ? 'Unlock All' : 'Lock All'}
+                        <Lock size={12} /> {allLocked ? 'Unlock All' : 'Lock All'}
                       </button>
                     </SettingsRow>
                     <div style={{ display: 'flex', gap: 6, marginTop: 4 }}>
@@ -2134,7 +2135,7 @@ export const ChartSettingsPanel: React.FC<ChartSettingsPanelProps> = ({
                         <span className="mono">{paperTradesCount}</span>
                       </div>
                     </div>
-                    <div className="muted" style={{ fontSize: 9.5, lineHeight: 1.4, marginTop: 4 }}>
+                    <div className="muted" style={{ fontSize: 11.5, lineHeight: 1.45, marginTop: 4 }}>
                       Simulated paper trading and trade notes live in the Journal dock. MEVO does not execute live broker orders.
                     </div>
                     {onOpenJournal && (
@@ -2286,7 +2287,7 @@ export const ChartSettingsPanel: React.FC<ChartSettingsPanelProps> = ({
                         type="button"
                         title="Reset to inherited Workspace default"
                         onClick={() => onPatchAppearance({ showEconomicEvents: undefined })}
-                        style={{ padding: '2px 5px', fontSize: 9.5, border: '1px solid var(--border)' }}
+                        style={{ padding: '3px 7px', fontSize: 11, border: '1px solid var(--border)' }}
                       >
                         Auto
                       </button>
@@ -2306,7 +2307,7 @@ export const ChartSettingsPanel: React.FC<ChartSettingsPanelProps> = ({
                         onChange={() => onToggleSessions()}
                       />
                     </SettingsRow>
-                    <div className="muted" style={{ fontSize: 9.5, marginTop: 2 }}>
+                    <div className="muted" style={{ fontSize: 11.5, marginTop: 4 }}>
                       {isCrypto
                         ? '24/7 continuous crypto market — session bands mark UTC institutional liquidity windows.'
                         : 'Market session boundaries align to exchange local time with DST transitions.'}
@@ -2363,8 +2364,8 @@ export const ChartSettingsPanel: React.FC<ChartSettingsPanelProps> = ({
                           alignItems: 'center',
                           justifyContent: 'space-between',
                           gap: 6,
-                          padding: '3px 0',
-                          fontSize: 10,
+                          padding: '4px 0',
+                          fontSize: 11.5,
                         }}
                       >
                         <label style={{ display: 'flex', alignItems: 'center', gap: 5, cursor: 'pointer', minWidth: 0 }}>
@@ -2391,7 +2392,7 @@ export const ChartSettingsPanel: React.FC<ChartSettingsPanelProps> = ({
                           <span className="truncate">{cs.name}</span>
                         </label>
                         <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexShrink: 0 }}>
-                          <span className="mono muted" style={{ fontSize: 9 }}>
+                          <span className="mono muted" style={{ fontSize: 11 }}>
                             {String(cs.startHour).padStart(2, '0')}:{String(cs.startMinute).padStart(2, '0')}–
                             {String(cs.endHour).padStart(2, '0')}:{String(cs.endMinute).padStart(2, '0')}
                           </span>
@@ -2474,7 +2475,7 @@ export const ChartSettingsPanel: React.FC<ChartSettingsPanelProps> = ({
       {/* Footer: Reset / Cancel / OK */}
       <div
         style={{
-          padding: '9px 12px',
+          padding: '10px 16px',
           borderTop: '1px solid var(--border)',
           display: 'flex',
           alignItems: 'center',
@@ -2487,15 +2488,15 @@ export const ChartSettingsPanel: React.FC<ChartSettingsPanelProps> = ({
         <button
           type="button"
           onClick={handleReset}
-          style={{ fontSize: 10.5, border: '1px solid var(--border)', color: 'var(--text-secondary)', padding: '4px 8px' }}
+          style={{ fontSize: 12, border: '1px solid var(--border)', color: 'var(--text-secondary)', padding: '5px 10px' }}
         >
-          <RotateCcw size={11} /> {activeCat ? 'Reset' : 'Reset All'}
+          <RotateCcw size={12} /> {activeCat ? 'Reset' : 'Reset All'}
         </button>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
           <button
             type="button"
             onClick={handleCancel}
-            style={{ fontSize: 10.5, border: '1px solid var(--border-strong)', color: 'var(--text-secondary)', padding: '4px 10px' }}
+            style={{ fontSize: 12, border: '1px solid var(--border-strong)', color: 'var(--text-secondary)', padding: '5px 12px' }}
           >
             Cancel
           </button>
@@ -2503,7 +2504,7 @@ export const ChartSettingsPanel: React.FC<ChartSettingsPanelProps> = ({
             type="button"
             className="btn-insert"
             onClick={handleApplyOk}
-            style={{ fontSize: 10.5, padding: '4px 14px' }}
+            style={{ fontSize: 12, padding: '5px 16px' }}
           >
             OK
           </button>

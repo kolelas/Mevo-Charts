@@ -219,11 +219,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         {/* Header */}
         <div
           className="modal-hdr"
-          style={{ gap: 12, flexWrap: 'wrap', padding: '10px 14px' }}
+          style={{ gap: 12, flexWrap: 'wrap', padding: '12px 16px' }}
         >
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <Settings size={15} style={{ color: 'var(--brass-bright)' }} />
-            <h3>Global Settings</h3>
+            <Settings size={16} style={{ color: 'var(--brass-bright)' }} />
+            <h3 style={{ fontSize: 16 }}>Global Settings</h3>
             <ScopeBadge scope="global" label="Application Scope" />
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, flex: 1, maxWidth: 280 }}>
@@ -235,7 +235,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               />
             </div>
             <button type="button" onClick={onClose} aria-label="Close Settings">
-              <X size={15} />
+              <X size={16} />
             </button>
           </div>
         </div>
@@ -243,11 +243,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         {storageWarning && (
           <div
             style={{
-              padding: '6px 14px',
+              padding: '8px 16px',
               background: 'rgba(226,168,86,0.14)',
               borderBottom: '1px solid rgba(226,168,86,0.35)',
               color: 'var(--warn)',
-              fontSize: 10.5,
+              fontSize: 11.5,
             }}
           >
             Storage notice: {storageWarning}
@@ -260,19 +260,19 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           <nav
             aria-label="Global settings categories"
             style={{
-              width: 196,
+              width: 212,
               flexShrink: 0,
               borderRight: '1px solid var(--border)',
               background: 'rgba(6, 8, 14, 0.45)',
-              padding: '8px 6px',
+              padding: '8px',
               display: 'flex',
               flexDirection: 'column',
-              gap: 2,
+              gap: 4,
               overflowY: 'auto',
             }}
           >
             {visibleTabs.length === 0 ? (
-              <div className="muted" style={{ fontSize: 10.5, padding: 8 }}>
+              <div className="muted" style={{ fontSize: 11.5, padding: 8 }}>
                 No matching categories
               </div>
             ) : (
@@ -289,14 +289,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     style={{
                       width: '100%',
                       justifyContent: 'flex-start',
-                      padding: '8px 10px',
+                      padding: '8px 12px',
                       borderRadius: 5,
-                      fontSize: 11,
+                      fontSize: 12.5,
                       fontWeight: isActive ? 600 : 500,
                       gap: 8,
                     }}
                   >
-                    <Icon size={13} />
+                    <Icon size={14} />
                     <span className="truncate">{t.label}</span>
                   </button>
                 );
@@ -310,17 +310,17 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               flex: 1,
               minWidth: 0,
               overflowY: 'auto',
-              padding: '14px 18px',
+              padding: '16px 20px',
               display: 'flex',
               flexDirection: 'column',
-              gap: 14,
+              gap: 16,
             }}
           >
-            <div style={{ paddingBottom: 8, borderBottom: '1px solid var(--border)' }}>
-              <div style={{ fontSize: 13.5, fontWeight: 700, color: 'var(--text-primary)' }}>
+            <div style={{ paddingBottom: 10, borderBottom: '1px solid var(--border)' }}>
+              <div style={{ fontSize: 16, fontWeight: 600, color: 'var(--text-primary)' }}>
                 {activeMeta.label}
               </div>
-              <div style={{ fontSize: 10.5, color: 'var(--text-muted)', marginTop: 2 }}>
+              <div style={{ fontSize: 12.5, color: 'var(--text-muted)', marginTop: 4 }}>
                 {activeMeta.desc}
               </div>
             </div>
@@ -481,7 +481,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       <button
                         type="button"
                         onClick={() => update('appearance', { bgColorIsCustom: false })}
-                        style={{ fontSize: 9.5, border: '1px solid var(--border)' }}
+                        style={{ fontSize: 11, border: '1px solid var(--border)', padding: '3px 8px' }}
                       >
                         Use Theme
                       </button>
@@ -803,9 +803,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           <button
                             type="button"
                             onClick={() => playTestAlertChime(notificationPreferences.soundVolume)}
-                            style={{ fontSize: 10, border: '1px solid var(--border)' }}
+                            style={{ fontSize: 11.5, border: '1px solid var(--border)', padding: '3px 8px' }}
                           >
-                            <Volume2 size={11} /> Test
+                            <Volume2 size={12} /> Test
                           </button>
                           <SettingsToggle
                             label="WebAudio Trigger Chime"
@@ -837,7 +837,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                   });
                                 }
                               }}
-                              style={{ fontSize: 10, color: 'var(--bull)', border: '1px solid var(--border)' }}
+                              style={{ fontSize: 11.5, color: 'var(--bull)', border: '1px solid var(--border)', padding: '3px 8px' }}
                             >
                               Allow
                             </button>
@@ -935,7 +935,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     </SettingsSection>
                   </>
                 ) : (
-                  <div className="muted" style={{ fontSize: 11 }}>
+                  <div className="muted" style={{ fontSize: 12 }}>
                     Alert notification preferences are managed in the Notification Centre.
                   </div>
                 )}
@@ -1080,18 +1080,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         display: 'flex',
                         alignItems: 'center',
                         justifyContent: 'space-between',
-                        padding: '4px 0',
+                        padding: '6px 0',
                         borderBottom: '1px solid rgba(255,255,255,0.03)',
-                        fontSize: 10.5,
+                        fontSize: 12,
                       }}
                     >
                       <span>{s.label}</span>
                       <span
                         className="mono"
                         style={{
-                          fontSize: 9.5,
-                          padding: '1px 6px',
-                          borderRadius: 3,
+                          fontSize: 11,
+                          padding: '2px 8px',
+                          borderRadius: 4,
                           border: '1px solid var(--border-strong)',
                           color: 'var(--text-secondary)',
                         }}
@@ -1133,7 +1133,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         {/* Footer */}
         <div
           style={{
-            padding: '9px 14px',
+            padding: '12px 16px',
             borderTop: '1px solid var(--border)',
             display: 'flex',
             alignItems: 'center',
@@ -1143,14 +1143,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             flexShrink: 0,
           }}
         >
-          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             {isCoreCategory(effectiveTab) && (
               <button
                 type="button"
                 onClick={() => onUpdateSettings(resetSettingsCategory(settings, effectiveTab))}
-                style={{ fontSize: 10.5, border: '1px solid var(--border)' }}
+                style={{ fontSize: 11.5, border: '1px solid var(--border)', padding: '4px 10px' }}
               >
-                <RotateCcw size={11} /> Reset {activeMeta.label.split(' ')[0]}
+                <RotateCcw size={12} /> Reset {activeMeta.label.split(' ')[0]}
               </button>
             )}
             {effectiveTab === 'notifications' && onUpdateNotificationPreferences && (
@@ -1158,33 +1158,33 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 type="button"
                 title="Resets notification delivery preferences without deleting alert rules or trigger history"
                 onClick={() => onUpdateNotificationPreferences({ ...DEFAULT_NOTIFICATION_PREFS })}
-                style={{ fontSize: 10.5, border: '1px solid var(--border)' }}
+                style={{ fontSize: 11.5, border: '1px solid var(--border)', padding: '4px 10px' }}
               >
-                <RotateCcw size={11} /> Reset Notifications
+                <RotateCcw size={12} /> Reset Notifications
               </button>
             )}
             {!confirmResetAll ? (
               <button
                 type="button"
                 onClick={() => setConfirmResetAll(true)}
-                style={{ fontSize: 10.5, color: 'var(--bear)', border: '1px solid var(--border)' }}
+                style={{ fontSize: 11.5, color: 'var(--bear)', border: '1px solid var(--border)', padding: '4px 10px' }}
               >
                 Reset All
               </button>
             ) : (
-              <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-                <span style={{ fontSize: 10, color: 'var(--bear)' }}>Reset all global prefs?</span>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                <span style={{ fontSize: 11.5, color: 'var(--bear)' }}>Reset all global prefs?</span>
                 <button
                   type="button"
                   onClick={() => {
                     onUpdateSettings(resetAllSettings());
                     setConfirmResetAll(false);
                   }}
-                  style={{ fontSize: 10, border: '1px solid var(--bear)', color: 'var(--bear)' }}
+                  style={{ fontSize: 11.5, border: '1px solid var(--bear)', color: 'var(--bear)', padding: '3px 8px' }}
                 >
                   Confirm
                 </button>
-                <button type="button" onClick={() => setConfirmResetAll(false)} style={{ fontSize: 10 }}>
+                <button type="button" onClick={() => setConfirmResetAll(false)} style={{ fontSize: 11.5, padding: '3px 8px' }}>
                   Cancel
                 </button>
               </div>
@@ -1194,7 +1194,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             type="button"
             className="btn-insert"
             onClick={onClose}
-            style={{ fontSize: 11, padding: '4px 14px' }}
+            style={{ fontSize: 12.5, padding: '6px 16px' }}
           >
             Done
           </button>

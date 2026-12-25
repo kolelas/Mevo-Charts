@@ -60,6 +60,7 @@ import {
 import { findNearestBarIndexByTimestamp } from './sync';
 import { TF_MS } from './timeframes';
 import type { ChartHoverState } from './transientStore';
+import { canvasFont } from './typography';
 
 export interface IndicatorBadge {
   name: string;
@@ -929,10 +930,10 @@ export function renderLayer0Background(
   if (rawBarsEmpty && emptyNotice) {
     ctx.textAlign = 'center';
     ctx.fillStyle = emptyNotice.color;
-    ctx.font = '600 12px Plus Jakarta Sans, sans-serif';
+    ctx.font = canvasFont(600, 12, 'sans');
     ctx.fillText(emptyNotice.title, w / 2, h / 2 - 8);
     ctx.fillStyle = '#9AA5B4';
-    ctx.font = '11px Plus Jakarta Sans, sans-serif';
+    ctx.font = canvasFont(400, 11, 'sans');
     ctx.fillText(emptyNotice.subtitle, w / 2, h / 2 + 12);
     return;
   }
@@ -944,7 +945,7 @@ export function renderLayer0Background(
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     const wmText = app.watermarkText?.trim() || `${chart.symbol} · ${chart.tf.toUpperCase()}`;
-    ctx.font = `700 ${Math.max(24, Math.min(54, Math.floor(plotW * 0.08)))}px Plus Jakarta Sans, sans-serif`;
+    ctx.font = canvasFont(700, Math.max(24, Math.min(54, Math.floor(plotW * 0.08))), 'sans');
     ctx.fillText(wmText, plotW * 0.5, mainH * 0.48);
     ctx.restore();
   }
@@ -953,7 +954,7 @@ export function renderLayer0Background(
   ctx.strokeStyle = gridColor;
   ctx.lineWidth = 1;
   const gridRows = 5;
-  ctx.font = '10px JetBrains Mono, monospace';
+  ctx.font = '10px "Geist Mono", ui-monospace, monospace';
   ctx.fillStyle = axisTextColor;
   ctx.textAlign = 'left';
   for (let r = 0; r <= gridRows; r++) {
@@ -991,7 +992,7 @@ export function renderLayer0Background(
   // Timezone badge in bottom-right corner
   if (showTimeAxis && scaleVisible) {
     ctx.fillStyle = axisTextColor;
-    ctx.font = '600 9px JetBrains Mono, monospace';
+    ctx.font = canvasFont(600, 11, 'mono');
     ctx.textAlign = 'left';
     ctx.fillText(timezoneLabel, plotW + 6, h - 7);
   }
@@ -1030,14 +1031,14 @@ export function renderLayer0Background(
       ctx.fillStyle = hexToRgba(sp.color, shadeAlpha);
       ctx.fillRect(sx, 0, Math.max(2, ex - sx), mainH);
       ctx.fillStyle = hexToRgba(sp.color, 0.72);
-      ctx.font = '600 8.5px JetBrains Mono, monospace';
+      ctx.font = canvasFont(600, 11, 'mono');
       ctx.textAlign = 'left';
       ctx.fillText(sp.name.toUpperCase(), sx + 3, 10);
     }
     if (!isDailyOrHigher && sessRes.separators.length > 0) {
       ctx.strokeStyle = 'rgba(96, 165, 250, 0.28)';
       ctx.fillStyle = 'rgba(147, 197, 253, 0.55)';
-      ctx.font = '9px JetBrains Mono, monospace';
+      ctx.font = canvasFont(400, 11, 'mono');
       ctx.textAlign = 'left';
       ctx.setLineDash([3, 4]);
       let lastLblX = -999;
@@ -1080,7 +1081,7 @@ export function renderLayer0Background(
       ctx.stroke();
       ctx.setLineDash([]);
       ctx.fillStyle = lv.color;
-      ctx.font = '600 8.5px JetBrains Mono, monospace';
+      ctx.font = canvasFont(600, 11, 'mono');
       ctx.textAlign = 'right';
       ctx.fillText(`${lv.label} ${fmtPx(lv.price, chart.symbol, prep.overrideDec)}`, x2 - 3, y - 3);
     }
@@ -1211,7 +1212,7 @@ export function renderLayer1Data(
       ctx.lineTo(plotW, pocY);
       ctx.stroke();
       ctx.fillStyle = '#F59E0B';
-      ctx.font = '600 9px JetBrains Mono, monospace';
+      ctx.font = canvasFont(600, 11, 'mono');
       ctx.textAlign = 'right';
       ctx.fillText('POC', plotW - maxBarW - 2, pocY - 2);
 
@@ -1466,7 +1467,7 @@ export function renderLayer1Data(
             }
 
             if (fpCfg.showText && boxH >= 8.5 && stepX >= 58) {
-              ctx.font = `${lv.isPoc ? '700 ' : ''}8.5px JetBrains Mono, monospace`;
+              ctx.font = canvasFont(lv.isPoc ? 700 : 500, 11, 'mono');
               ctx.textBaseline = 'middle';
               ctx.fillStyle = lv.imbSell ? '#FFFFFF' : '#F3A7A7';
               ctx.textAlign = 'right';
@@ -1489,7 +1490,7 @@ export function renderLayer1Data(
             ctx.fillRect(cx - halfW, topY, halfW * 2, boxH);
 
             if (fpCfg.showText && boxH >= 8.5 && stepX >= 52) {
-              ctx.font = '8.5px JetBrains Mono, monospace';
+              ctx.font = canvasFont(500, 11, 'mono');
               ctx.textBaseline = 'middle';
               ctx.textAlign = 'center';
               ctx.fillStyle = '#E6EAF0';
@@ -1536,7 +1537,7 @@ export function renderLayer1Data(
         : completeCount === coveredCount
           ? `FP: ${coveredCount}/${slice.length} BARS · TRADE-DERIVED`
           : `FP: ${coveredCount}/${slice.length} BARS (${completeCount} COMPLETE · PARTIAL)`;
-    ctx.font = '600 9px JetBrains Mono, monospace';
+    ctx.font = canvasFont(600, 11, 'mono');
     ctx.textAlign = 'left';
     ctx.textBaseline = 'alphabetic';
     ctx.fillStyle = coveredCount === 0 ? 'rgba(226,168,86,0.9)' : 'rgba(56,189,248,0.88)';
@@ -1862,7 +1863,7 @@ export function renderLayer1Data(
       ctx.stroke();
       if (scaleVisible) {
         ctx.fillStyle = bullColor;
-        ctx.font = '600 8.5px JetBrains Mono, monospace';
+        ctx.font = canvasFont(600, 11, 'mono');
         ctx.textAlign = 'right';
         ctx.fillText(`BID ${fmtPx(options.orderBook.bestBid, chart.symbol, overrideDec)}`, plotW - 4, by + 9);
         ctx.fillStyle = bearColor;
@@ -1891,7 +1892,7 @@ export function renderLayer1Data(
       ctx.fillStyle = lastCol;
       ctx.fillRect(plotW, lastY - 9, axisR, 18);
       ctx.fillStyle = '#090B0E';
-      ctx.font = '700 10px JetBrains Mono, monospace';
+      ctx.font = canvasFont(700, 11, 'mono');
       ctx.textAlign = 'left';
       ctx.fillText(formatScaleVal(lastB.c), plotW + 5, lastY + 3.5);
     }
@@ -1923,7 +1924,7 @@ export function renderLayer1Data(
       ctx.stroke();
 
       const tagText = `${isPaused ? '⏸ ' : al.direction === 'above' ? '▲ ' : '▼ '}${al.name.slice(0, 14)}`;
-      ctx.font = '600 8.5px JetBrains Mono, monospace';
+      ctx.font = canvasFont(600, 11, 'mono');
       const tw = ctx.measureText(tagText).width + 8;
       const tagX = Math.max(8, plotW - tw - 6);
       ctx.fillStyle = isPaused ? 'rgba(30, 41, 59, 0.85)' : strokeCol;
@@ -1938,7 +1939,7 @@ export function renderLayer1Data(
         ctx.fillStyle = strokeCol;
         ctx.fillRect(plotW, ay - 8, axisR, 16);
         ctx.fillStyle = '#090D16';
-        ctx.font = '700 9px JetBrains Mono, monospace';
+        ctx.font = canvasFont(700, 11, 'mono');
         ctx.fillText(formatScaleVal(al.price), plotW + 4, ay + 3.5);
       }
       ctx.restore();
@@ -2017,7 +2018,7 @@ export function renderLayer1Data(
       ctx.beginPath();
       ctx.arc(cx, cy, 3.5, 0, Math.PI * 2);
       ctx.fill();
-      ctx.font = '700 7.5px JetBrains Mono, monospace';
+      ctx.font = canvasFont(700, 11, 'mono');
       ctx.fillStyle = '#090D16';
       ctx.textAlign = 'center';
       ctx.fillText(ev.country.slice(0, 2), cx, cy + 2.5);
@@ -2277,7 +2278,7 @@ export function renderLayer1Data(
     }
 
     const lastS = sData[endIdx - 1];
-    ctx.font = '600 9px JetBrains Mono, monospace';
+    ctx.font = canvasFont(600, 11, 'mono');
     ctx.fillStyle = si.color || '#38BDF8';
     ctx.textAlign = 'left';
     ctx.fillText(
@@ -2426,14 +2427,14 @@ export function renderLayer2Interactive(
         ctx.fillStyle = '#1D2430';
         ctx.fillRect(plotW, ch.y - 8, axisR, 16);
         ctx.fillStyle = '#E6EAF0';
-        ctx.font = '10px JetBrains Mono, monospace';
+        ctx.font = canvasFont(500, 11, 'mono');
         ctx.textAlign = 'left';
         ctx.fillText(formatScaleVal(pxToY(ch.y)), plotW + 5, ch.y + 3);
       }
     }
     if (showTimeAxis && crosshairTs != null) {
       const tsLabel = formatTimestampInTimezone(crosshairTs, effectiveTimezone, isDailyOrHigher ? 'date' : 'date-time');
-      ctx.font = '600 9.5px JetBrains Mono, monospace';
+      ctx.font = canvasFont(600, 11, 'mono');
       const tw = ctx.measureText(tsLabel).width + 10;
       const bx = Math.max(2, Math.min(plotW - tw - 2, cx - tw * 0.5));
       ctx.fillStyle = '#1D2430';
@@ -2455,7 +2456,7 @@ export function renderLayer2Interactive(
     ctx.fillRect(bx, 6, 100, 18);
     ctx.strokeRect(bx, 6, 100, 18);
     ctx.fillStyle = '#E2A856';
-    ctx.font = '600 9px JetBrains Mono, monospace';
+    ctx.font = canvasFont(600, 11, 'mono');
     ctx.textAlign = 'center';
     ctx.fillText('SYNC: NO MATCH', bx + 50, 18);
     ctx.restore();
@@ -2472,7 +2473,7 @@ export function renderLayer2Interactive(
     ctx.arc(si.x, si.y, 6, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
-    ctx.font = '700 8.5px JetBrains Mono, monospace';
+    ctx.font = canvasFont(700, 11, 'mono');
     ctx.fillStyle = si.interpolated ? '#E2A856' : '#2EC4B6';
     ctx.textAlign = 'left';
     ctx.fillText(si.label, si.x + 9, si.y - 6);

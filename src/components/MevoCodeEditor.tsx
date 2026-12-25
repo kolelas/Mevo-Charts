@@ -41,6 +41,7 @@ import {
 import { setDiagnostics, Diagnostic, lintGutter } from '@codemirror/lint';
 import { tags } from '@lezer/highlight';
 import { MEVO_SCRIPT_DOCS } from '../engine/mevoscript/stdlib';
+import { FONT_MONO } from '../engine/typography';
 import type { MevoDiagnostic } from '../engine/mevoscript/types';
 
 // ============================================================
@@ -175,14 +176,14 @@ export const mevoScriptLanguage = StreamLanguage.define({
 // ============================================================
 
 export const mevoHighlightStyle = HighlightStyle.define([
-  { tag: tags.keyword, color: '#38BDF8', fontWeight: 'bold' },
+  { tag: tags.keyword, color: '#38BDF8', fontWeight: '600' },
   { tag: tags.meta, color: '#F59E0B', fontStyle: 'italic', fontWeight: '600' },
-  { tag: tags.comment, color: '#64748B', fontStyle: 'italic' },
+  { tag: tags.comment, color: '#7C8598', fontStyle: 'italic' },
   { tag: tags.string, color: '#34D399' },
   { tag: tags.number, color: '#FBBF24' },
   { tag: tags.bool, color: '#F472B6', fontWeight: '600' },
   { tag: tags.operator, color: '#E2E8F0' },
-  { tag: tags.punctuation, color: '#94A3B8' },
+  { tag: tags.punctuation, color: '#A9B2C3' },
   { tag: tags.variableName, color: '#E2E8F0' },
   { tag: tags.special(tags.variableName), color: '#2EC4B6', fontWeight: '600' },
   { tag: tags.function(tags.variableName), color: '#60A5FA' },
@@ -192,9 +193,9 @@ export const mevoHighlightStyle = HighlightStyle.define([
 export const mevoEditorTheme = EditorView.theme(
   {
     '&': {
-      color: '#E2E8F0',
+      color: '#F0F3F8',
       backgroundColor: '#090E1B',
-      fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace',
+      fontFamily: FONT_MONO,
       fontSize: '13px',
       height: '100%',
     },
@@ -215,9 +216,9 @@ export const mevoEditorTheme = EditorView.theme(
     },
     '.cm-gutters': {
       backgroundColor: '#070B16',
-      color: '#475569',
+      color: '#64748B',
       borderRight: '1px solid #1E293B',
-      paddingRight: '6px',
+      paddingRight: '8px',
     },
     '.cm-activeLine': {
       backgroundColor: '#0F172A50',
@@ -225,7 +226,7 @@ export const mevoEditorTheme = EditorView.theme(
     '.cm-activeLineGutter': {
       backgroundColor: '#0F172A',
       color: '#2EC4B6',
-      fontWeight: 'bold',
+      fontWeight: '600',
     },
     '.cm-foldPlaceholder': {
       backgroundColor: '#1E293B',

@@ -105,7 +105,7 @@ export const InsertPopover: React.FC<InsertPopoverProps> = ({
         <span>Saved Workspaces</span>
         {onManageWorkspaces && (
           <button type="button"
-            style={{ fontSize: 9.5, padding: '1px 5px', color: 'var(--brass-bright)' }}
+            style={{ fontSize: 11.5, fontWeight: 500, padding: '2px 6px', color: 'var(--brass-bright)' }}
             onClick={() => {
               onManageWorkspaces();
               onClose();
@@ -272,8 +272,8 @@ export const CompareModal: React.FC<CompareModalProps> = ({ open, catalogSymbols
           <h3>Compare Instrument (%)</h3>
           <button type="button" onClick={onClose}>✕</button>
         </div>
-        <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-          <p className="muted" style={{ fontSize: 10.5 }}>
+        <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <p className="muted" style={{ fontSize: 12.5, lineHeight: 1.5 }}>
             Overlays normalized percentage return onto the focused chart.
           </p>
           <select value={sym} onChange={(e) => setSym(e.target.value)}>
@@ -372,7 +372,7 @@ export const ShortcutsModal: React.FC<ShortcutsModalProps> = ({
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
             <h3>Keyboard Shortcuts</h3>
             {conflictIds.size > 0 && (
-              <span style={{ fontSize: 10, color: 'var(--bear)', fontWeight: 600 }}>
+              <span style={{ fontSize: 11.5, color: 'var(--bear)', fontWeight: 600 }}>
                 {Object.keys(conflicts).length} conflict{Object.keys(conflicts).length > 1 ? 's' : ''}
               </span>
             )}
@@ -387,24 +387,24 @@ export const ShortcutsModal: React.FC<ShortcutsModalProps> = ({
           </button>
         </div>
         <div className="modal-body" style={{ overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 12 }}>
-          <div className="muted" style={{ fontSize: 10 }}>
+          <div className="muted" style={{ fontSize: 12 }}>
             Click a shortcut badge to rebind. Shortcuts are automatically suppressed while typing in inputs or CodeMirror editors.
           </div>
           {categories.map((cat) => (
             <div key={cat}>
               <div
                 style={{
-                  fontSize: 9.5,
+                  fontSize: 11,
                   textTransform: 'uppercase',
                   letterSpacing: '0.06em',
                   color: 'var(--text-muted)',
-                  marginBottom: 4,
+                  marginBottom: 6,
                   fontWeight: 600,
                 }}
               >
                 {cat}
               </div>
-              <div className="kv-grid" style={{ gridTemplateColumns: '1fr', gap: 3 }}>
+              <div className="kv-grid" style={{ gridTemplateColumns: '1fr', gap: 4 }}>
                 {shortcuts
                   .filter((s) => s.category === cat)
                   .map((s) => {
@@ -415,21 +415,21 @@ export const ShortcutsModal: React.FC<ShortcutsModalProps> = ({
                         key={s.id}
                         className="kv"
                         style={{
-                          padding: '4px 6px',
+                          padding: '6px 8px',
                           borderRadius: 4,
                           border: isConflict
                             ? '1px solid rgba(224,90,90,0.5)'
                             : '1px solid rgba(148,180,230,0.08)',
                         }}
                       >
-                        <span style={{ fontSize: 11 }}>{s.label}</span>
+                        <span style={{ fontSize: 12.5 }}>{s.label}</span>
                         {onUpdateShortcut ? (
                           <button type="button"
                             onClick={() => setCapturingId(isCapturing ? null : s.id)}
                             title={isCapturing ? 'Press new key combo (Esc to cancel)' : 'Click to rebind'}
                             className="mono"
                             style={{
-                              fontSize: 10,
+                              fontSize: 11.5,
                               padding: '2px 8px',
                               border: isCapturing
                                 ? '1px solid var(--brass)'
@@ -446,7 +446,7 @@ export const ShortcutsModal: React.FC<ShortcutsModalProps> = ({
                             {isCapturing ? 'Press key...' : s.key || 'Unbound'}
                           </button>
                         ) : (
-                          <span className="mono" style={{ fontSize: 10 }}>{s.key}</span>
+                          <span className="mono" style={{ fontSize: 11.5 }}>{s.key}</span>
                         )}
                       </div>
                     );
@@ -454,7 +454,7 @@ export const ShortcutsModal: React.FC<ShortcutsModalProps> = ({
               </div>
             </div>
           ))}
-          <div className="kv-grid" style={{ gridTemplateColumns: '1fr', gap: 3, opacity: 0.85 }}>
+          <div className="kv-grid" style={{ gridTemplateColumns: '1fr', gap: 4, opacity: 0.85 }}>
             <div className="kv">
               <span>Zoom Chart</span>
               <span className="mono">Mouse Wheel</span>
@@ -469,9 +469,9 @@ export const ShortcutsModal: React.FC<ShortcutsModalProps> = ({
             </div>
           </div>
           {onResetShortcuts && (
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingTop: 6, borderTop: '1px solid var(--border)' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingTop: 8, borderTop: '1px solid var(--border)' }}>
               <button type="button"
-                style={{ border: '1px solid var(--border)', fontSize: 10.5 }}
+                style={{ border: '1px solid var(--border)', fontSize: 12 }}
                 onClick={() => {
                   setCapturingId(null);
                   onResetShortcuts();
@@ -545,7 +545,7 @@ export const WorkspaceManagerModal: React.FC<WorkspaceManagerModalProps> = ({
         <div className="modal-hdr">
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
             <h3>Workspace Manager</h3>
-            <span className="muted mono" style={{ fontSize: 9.5 }}>
+            <span className="muted mono" style={{ fontSize: 11.5 }}>
               {workspaces.length} saved · v2 schema
             </span>
           </div>
@@ -555,37 +555,37 @@ export const WorkspaceManagerModal: React.FC<WorkspaceManagerModalProps> = ({
         {storageWarning && (
           <div
             style={{
-              padding: '6px 14px',
+              padding: '8px 16px',
               background: 'rgba(226,168,86,0.14)',
               borderBottom: '1px solid rgba(226,168,86,0.35)',
               color: 'var(--warn)',
-              fontSize: 10.5,
+              fontSize: 12,
             }}
           >
             Storage notice: {storageWarning}
           </div>
         )}
 
-        <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+        <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
           <div className="p-card" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
-              <span style={{ fontSize: 10.5, color: 'var(--text-secondary)' }}>
+              <span style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>
                 Active:{' '}
                 <strong style={{ color: 'var(--text-primary)' }}>
                   {activeWs ? activeWs.name : 'Unsaved session'}
                 </strong>
               </span>
-              <div style={{ display: 'flex', gap: 6 }}>
+              <div style={{ display: 'flex', gap: 8 }}>
                 {activeWs && (
                   <button type="button"
                     className="btn-insert"
-                    style={{ fontSize: 10.5, padding: '3px 9px' }}
+                    style={{ fontSize: 12, padding: '4px 10px' }}
                     onClick={onSaveCurrentToActive}
                   >
                     Update Active
                   </button>
                 )}
-                <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 10, color: 'var(--text-secondary)' }}>
+                <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--text-secondary)' }}>
                   <input
                     type="checkbox"
                     checked={restoreLastWorkspace}
@@ -596,7 +596,7 @@ export const WorkspaceManagerModal: React.FC<WorkspaceManagerModalProps> = ({
               </div>
             </div>
 
-            <div style={{ display: 'flex', gap: 6 }}>
+            <div style={{ display: 'flex', gap: 8 }}>
               <input
                 value={newName}
                 onChange={(e) => setNewName(e.target.value)}
@@ -626,7 +626,7 @@ export const WorkspaceManagerModal: React.FC<WorkspaceManagerModalProps> = ({
             </div>
           </div>
 
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
             {workspaces.map((ws) => {
               const isActive = ws.id === activeWorkspaceId;
               const isRenaming = renamingId === ws.id;
@@ -643,9 +643,9 @@ export const WorkspaceManagerModal: React.FC<WorkspaceManagerModalProps> = ({
                     borderColor: isActive ? 'rgba(96,165,250,0.45)' : undefined,
                   }}
                 >
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 3, minWidth: 0, flex: 1 }}>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 4, minWidth: 0, flex: 1 }}>
                     {isRenaming ? (
-                      <div style={{ display: 'flex', gap: 4 }}>
+                      <div style={{ display: 'flex', gap: 6 }}>
                         <input
                           value={renameVal}
                           onChange={(e) => setRenameVal(e.target.value)}
@@ -666,17 +666,17 @@ export const WorkspaceManagerModal: React.FC<WorkspaceManagerModalProps> = ({
                         <button type="button" onClick={() => setRenamingId(null)}>Cancel</button>
                       </div>
                     ) : (
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                        <span style={{ fontWeight: 600, fontSize: 11.5, color: isActive ? 'var(--brass-bright)' : 'var(--text-primary)' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                        <span style={{ fontWeight: 600, fontSize: 13, color: isActive ? 'var(--brass-bright)' : 'var(--text-primary)' }}>
                           {isActive ? '● ' : ''}
                           {ws.name}
                         </span>
-                        <span className="mono muted" style={{ fontSize: 9.5 }}>
+                        <span className="mono muted" style={{ fontSize: 11.5 }}>
                           {ws.layout}× · {ws.charts.slice(0, ws.layout).map((c) => `${c.symbol}:${c.tf}`).join(', ')}
                         </span>
                       </div>
                     )}
-                    <span className="mono muted" style={{ fontSize: 9 }}>
+                    <span className="mono muted" style={{ fontSize: 11 }}>
                       Updated {ws.updatedAt ? new Date(ws.updatedAt).toLocaleString() : '—'} ·{' '}
                       {ws.charts.reduce((n, c) => n + c.indicators.length, 0)} ind ·{' '}
                       {ws.charts.reduce((n, c) => n + c.drawings.length, 0)} draw
@@ -715,7 +715,7 @@ export const WorkspaceManagerModal: React.FC<WorkspaceManagerModalProps> = ({
                       </>
                     ) : (
                       <>
-                        <span style={{ fontSize: 9.5, color: 'var(--bear)' }}>Delete?</span>
+                        <span style={{ fontSize: 11.5, color: 'var(--bear)' }}>Delete?</span>
                         <button type="button"
                           style={{ border: '1px solid var(--bear)', color: 'var(--bear)' }}
                           onClick={() => {

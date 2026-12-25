@@ -159,10 +159,10 @@ export const AlertWorkspace: React.FC<AlertWorkspaceProps> = ({
   };
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 6, height: '100%' }}>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 8, height: '100%' }}>
       {/* Top Toolbar */}
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, flexWrap: 'wrap' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 3, flexWrap: 'wrap' }}>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
           {(
             [
               ['all', `All (${counts.all})`],
@@ -178,24 +178,24 @@ export const AlertWorkspace: React.FC<AlertWorkspaceProps> = ({
               type="button"
               className={viewFilter === id ? 'active' : ''}
               onClick={() => setViewFilter(id)}
-              style={{ fontSize: 10, padding: '2px 7px' }}
+              style={{ fontSize: 11.5, padding: '4px 8px' }}
             >
               {label}
             </button>
           ))}
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
           <input
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Search symbol / rule..."
-            style={{ width: 145, fontSize: 10.5, padding: '2px 6px' }}
+            style={{ width: 156, fontSize: 12, padding: '4px 8px' }}
           />
           <select
             value={prioFilter}
             onChange={(e) => setPrioFilter(e.target.value as AlertPriority | 'all')}
-            style={{ fontSize: 10, padding: '2px 5px' }}
+            style={{ fontSize: 12, padding: '4px 8px' }}
           >
             <option value="all">All Prio</option>
             <option value="critical">Critical</option>
@@ -207,7 +207,7 @@ export const AlertWorkspace: React.FC<AlertWorkspaceProps> = ({
             <select
               value={sortBy}
               onChange={(e) => setSortBy(e.target.value as 'updated' | 'triggered' | 'symbol' | 'priority')}
-              style={{ fontSize: 10, padding: '2px 5px' }}
+              style={{ fontSize: 12, padding: '4px 8px' }}
             >
               <option value="updated">Sort: Updated</option>
               <option value="triggered">Sort: Triggered</option>
@@ -215,13 +215,13 @@ export const AlertWorkspace: React.FC<AlertWorkspaceProps> = ({
               <option value="priority">Sort: Priority</option>
             </select>
           )}
-          <button type="button" onClick={handleExportJson} style={{ fontSize: 10, padding: '2px 7px' }}>
+          <button type="button" onClick={handleExportJson} style={{ fontSize: 11.5, padding: '4px 8px' }}>
             Export JSON
           </button>
           <button
             type="button"
             onClick={() => importRef.current?.click()}
-            style={{ fontSize: 10, padding: '2px 7px' }}
+            style={{ fontSize: 11.5, padding: '4px 8px' }}
           >
             Import JSON
           </button>
@@ -242,15 +242,15 @@ export const AlertWorkspace: React.FC<AlertWorkspaceProps> = ({
               onClick={onOpenNotificationPrefs}
               title="Notification & Alert Delivery Preferences (Global)"
               aria-label="Notification and Alert Preferences"
-              style={{ fontSize: 10, padding: '2px 7px', display: 'inline-flex', alignItems: 'center', gap: 4 }}
+              style={{ fontSize: 11.5, padding: '4px 8px', display: 'inline-flex', alignItems: 'center', gap: 4 }}
             >
-              <Settings size={11} /> Prefs
+              <Settings size={12} /> Prefs
             </button>
           )}
           <button
             type="button"
             onClick={onCreateAlert}
-            style={{ fontSize: 10, padding: '2px 9px', color: 'var(--brass-bright)', borderColor: 'var(--border-strong)' }}
+            style={{ fontSize: 12, padding: '4px 12px', color: 'var(--brass-bright)', borderColor: 'var(--border-strong)' }}
           >
             + New Alert Rule
           </button>
@@ -266,7 +266,7 @@ export const AlertWorkspace: React.FC<AlertWorkspaceProps> = ({
             background: 'rgba(226,168,86,0.14)',
             border: '1px solid rgba(226,168,86,0.4)',
             color: '#FDE68A',
-            fontSize: 10,
+            fontSize: 12,
           }}
         >
           ⚠ {storageError}
@@ -277,7 +277,7 @@ export const AlertWorkspace: React.FC<AlertWorkspaceProps> = ({
       {pendingImport && (
         <div
           style={{
-            padding: '6px 9px',
+            padding: '8px 12px',
             borderRadius: 4,
             background: 'rgba(37,99,235,0.14)',
             border: '1px solid rgba(96,165,250,0.45)',
@@ -286,14 +286,14 @@ export const AlertWorkspace: React.FC<AlertWorkspaceProps> = ({
             justifyContent: 'space-between',
             gap: 8,
             flexWrap: 'wrap',
-            fontSize: 10.5,
+            fontSize: 12,
           }}
         >
           <div>
             <strong>Import Ready:</strong> {pendingImport.alerts.length} valid alert(s)
             {pendingImport.rejectedCount > 0 ? ` (${pendingImport.rejectedCount} invalid skipped)` : ''}. Choose merge or overwrite:
           </div>
-          <div style={{ display: 'flex', gap: 5 }}>
+          <div style={{ display: 'flex', gap: 8 }}>
             <button
               type="button"
               onClick={() => {
@@ -301,7 +301,7 @@ export const AlertWorkspace: React.FC<AlertWorkspaceProps> = ({
                 onToast(`Merged ${pendingImport.alerts.length} alert(s)`);
                 setPendingImport(null);
               }}
-              style={{ fontSize: 10, color: 'var(--bull)' }}
+              style={{ fontSize: 11.5, color: 'var(--bull)' }}
             >
               Merge into Existing
             </button>
@@ -312,11 +312,11 @@ export const AlertWorkspace: React.FC<AlertWorkspaceProps> = ({
                 onToast(`Replaced workspace alerts with ${pendingImport.alerts.length} imported alert(s)`);
                 setPendingImport(null);
               }}
-              style={{ fontSize: 10, color: 'var(--warn)' }}
+              style={{ fontSize: 11.5, color: 'var(--warn)' }}
             >
               Overwrite All
             </button>
-            <button type="button" onClick={() => setPendingImport(null)} style={{ fontSize: 10 }}>
+            <button type="button" onClick={() => setPendingImport(null)} style={{ fontSize: 11.5 }}>
               Cancel
             </button>
           </div>
@@ -329,22 +329,22 @@ export const AlertWorkspace: React.FC<AlertWorkspaceProps> = ({
           style={{
             display: 'flex',
             alignItems: 'center',
-            gap: 6,
-            padding: '3px 8px',
+            gap: 8,
+            padding: '4px 8px',
             borderRadius: 4,
             background: 'rgba(20, 29, 48, 0.72)',
             border: '1px solid var(--border-strong)',
-            fontSize: 10,
+            fontSize: 11.5,
           }}
         >
-          <span className="mono">{selectedIds.length} selected</span>
+          <span className="mono tabular-nums">{selectedIds.length} selected</span>
           <button
             type="button"
             onClick={() => {
               onBulkSetStatus(selectedIds, 'active');
               setSelectedIds([]);
             }}
-            style={{ fontSize: 10, color: 'var(--bull)' }}
+            style={{ fontSize: 11.5, color: 'var(--bull)' }}
           >
             Activate / Re-arm
           </button>
@@ -354,7 +354,7 @@ export const AlertWorkspace: React.FC<AlertWorkspaceProps> = ({
               onBulkSetStatus(selectedIds, 'paused');
               setSelectedIds([]);
             }}
-            style={{ fontSize: 10 }}
+            style={{ fontSize: 11.5 }}
           >
             Pause
           </button>
@@ -364,11 +364,11 @@ export const AlertWorkspace: React.FC<AlertWorkspaceProps> = ({
               onDeleteAlerts(selectedIds);
               setSelectedIds([]);
             }}
-            style={{ fontSize: 10, color: 'var(--bear)' }}
+            style={{ fontSize: 11.5, color: 'var(--bear)' }}
           >
             Delete Selected
           </button>
-          <button type="button" onClick={() => setSelectedIds([])} style={{ fontSize: 10, marginLeft: 'auto' }}>
+          <button type="button" onClick={() => setSelectedIds([])} style={{ fontSize: 11.5, marginLeft: 'auto' }}>
             Clear Selection
           </button>
         </div>
@@ -378,13 +378,13 @@ export const AlertWorkspace: React.FC<AlertWorkspaceProps> = ({
       <div style={{ flex: 1, minHeight: 0, overflowY: 'auto' }}>
         {viewFilter === 'history' ? (
           filteredHistory.length === 0 ? (
-            <div className="muted" style={{ padding: '14px 4px', fontSize: 11 }}>
+            <div className="muted" style={{ padding: '16px 4px', fontSize: 12.5 }}>
               No alert triggers recorded yet. Historical executions log symbol, trigger price, provenance, and condition values here.
             </div>
           ) : (
             <>
               <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 4 }}>
-                <button type="button" onClick={onClearHistory} style={{ fontSize: 10, color: 'var(--bear)' }}>
+                <button type="button" onClick={onClearHistory} style={{ fontSize: 11.5, color: 'var(--bear)' }}>
                   Clear Trigger History
                 </button>
               </div>
@@ -403,20 +403,20 @@ export const AlertWorkspace: React.FC<AlertWorkspaceProps> = ({
                 <tbody>
                   {filteredHistory.map((h) => (
                     <tr key={h.id}>
-                      <td className="muted">{new Date(h.triggeredAtMs).toISOString().replace('T', ' ').slice(0, 19)}</td>
+                      <td className="muted mono" style={{ fontVariantNumeric: 'tabular-nums' }}>{new Date(h.triggeredAtMs).toISOString().replace('T', ' ').slice(0, 19)}</td>
                       <td>
                         <strong>{h.symbol}</strong>{' '}
-                        <span className="muted" style={{ fontSize: 9 }}>{h.marketType.toUpperCase()}</span>
+                        <span className="muted" style={{ fontSize: 11 }}>{h.marketType.toUpperCase()}</span>
                       </td>
                       <td className="mono">{h.timeframe}</td>
-                      <td className="r mono">
+                      <td className="r mono" style={{ fontVariantNumeric: 'tabular-nums' }}>
                         {h.triggerPrice != null ? fmtPx(h.triggerPrice, h.symbol) : 'N/A'}
                       </td>
                       <td style={{ fontFamily: 'var(--font-sans)' }}>
                         <strong>{h.alertName}</strong>
-                        <div className="muted mono" style={{ fontSize: 9.5 }}>{h.summary}</div>
+                        <div className="muted mono" style={{ fontSize: 11 }}>{h.summary}</div>
                       </td>
-                      <td className="mono muted" style={{ fontSize: 9.5 }}>
+                      <td className="mono muted" style={{ fontSize: 11, fontVariantNumeric: 'tabular-nums' }}>
                         {h.provenance}
                         {h.freshnessMs != null ? ` · ${Math.round(h.freshnessMs / 1000)}s` : ''}
                       </td>
@@ -424,7 +424,7 @@ export const AlertWorkspace: React.FC<AlertWorkspaceProps> = ({
                         <button
                           type="button"
                           onClick={() => onJumpToTarget(h.symbol, h.marketType, h.timeframe)}
-                          style={{ fontSize: 10, color: 'var(--brass-bright)' }}
+                          style={{ fontSize: 11.5, color: 'var(--brass-bright)' }}
                         >
                           Chart
                         </button>
@@ -436,14 +436,14 @@ export const AlertWorkspace: React.FC<AlertWorkspaceProps> = ({
             </>
           )
         ) : filteredAlerts.length === 0 ? (
-          <div className="muted" style={{ padding: '14px 4px', fontSize: 11 }}>
+          <div className="muted" style={{ padding: '16px 4px', fontSize: 12.5 }}>
             No matching alerts. Click <strong>+ New Alert Rule</strong> or right-click any chart price level to create multi-condition, multi-timeframe, or watchlist alerts.
           </div>
         ) : (
           <table className="dt">
             <thead>
               <tr>
-                <th style={{ width: 22 }}>
+                <th style={{ width: 24 }}>
                   <input
                     type="checkbox"
                     checked={filteredAlerts.length > 0 && filteredAlerts.every((a) => selectedIds.includes(a.id))}
@@ -474,11 +474,11 @@ export const AlertWorkspace: React.FC<AlertWorkspaceProps> = ({
                         />
                       </td>
                       <td style={{ fontFamily: 'var(--font-sans)' }}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                           <button
                             type="button"
                             onClick={() => setExpandedId(isExpanded ? null : a.id)}
-                            style={{ padding: '0 3px', fontSize: 9.5 }}
+                            style={{ padding: '0 4px', fontSize: 11 }}
                           >
                             {isExpanded ? '▾' : '▸'}
                           </button>
@@ -486,24 +486,24 @@ export const AlertWorkspace: React.FC<AlertWorkspaceProps> = ({
                           {a.dataQualityWarning && (
                             <span
                               className="na-badge"
-                              style={{ fontSize: 8.5, padding: '0 4px' }}
+                              style={{ fontSize: 11, padding: '1px 5px' }}
                               title={a.dataQualityWarning}
                             >
                               WARN
                             </span>
                           )}
                         </div>
-                        <div className="muted mono" style={{ fontSize: 9.5, paddingLeft: 18 }}>
+                        <div className="muted mono" style={{ fontSize: 11, paddingLeft: 20 }}>
                           {formatConditionTree(a.rootGroup, a.target.symbol)}
                         </div>
                       </td>
                       <td className="mono">
                         {formatAlertTargetSummary(a)}{' '}
-                        <span className="muted" style={{ fontSize: 9 }}>
+                        <span className="muted" style={{ fontSize: 11 }}>
                           {a.target.marketType.toUpperCase()}
                         </span>
                       </td>
-                      <td className="mono" style={{ fontSize: 9.5 }}>
+                      <td className="mono" style={{ fontSize: 11 }}>
                         {a.priority.toUpperCase()}
                       </td>
                       <td>
@@ -511,19 +511,19 @@ export const AlertWorkspace: React.FC<AlertWorkspaceProps> = ({
                           {a.status.toUpperCase()}
                         </span>
                       </td>
-                      <td className="muted mono" style={{ fontSize: 9.5 }}>
+                      <td className="muted mono" style={{ fontSize: 11, fontVariantNumeric: 'tabular-nums' }}>
                         {a.lastTriggeredAtMs
                           ? `${new Date(a.lastTriggeredAtMs).toISOString().slice(11, 19)} (${a.triggerCount}×)`
                           : '—'}
                       </td>
                       <td className="r">
-                        <div style={{ display: 'inline-flex', gap: 3 }}>
+                        <div style={{ display: 'inline-flex', gap: 4 }}>
                           <button
                             type="button"
                             onClick={() =>
                               onJumpToTarget(a.target.symbol, a.target.marketType, primaryTf)
                             }
-                            style={{ padding: '1px 5px', fontSize: 9.5, color: 'var(--brass-bright)' }}
+                            style={{ padding: '2px 6px', fontSize: 11, color: 'var(--brass-bright)' }}
                             title="Jump chart to alert target"
                           >
                             Chart
@@ -531,7 +531,7 @@ export const AlertWorkspace: React.FC<AlertWorkspaceProps> = ({
                           <button
                             type="button"
                             onClick={() => onEditAlert(a)}
-                            style={{ padding: '1px 5px', fontSize: 9.5 }}
+                            style={{ padding: '2px 6px', fontSize: 11 }}
                             title="Edit rule"
                           >
                             Edit
@@ -540,7 +540,7 @@ export const AlertWorkspace: React.FC<AlertWorkspaceProps> = ({
                             <button
                               type="button"
                               onClick={() => onBulkSetStatus([a.id], 'paused')}
-                              style={{ padding: '1px 5px', fontSize: 9.5 }}
+                              style={{ padding: '2px 6px', fontSize: 11 }}
                               title="Pause alert"
                             >
                               Pause
@@ -549,7 +549,7 @@ export const AlertWorkspace: React.FC<AlertWorkspaceProps> = ({
                             <button
                               type="button"
                               onClick={() => onBulkSetStatus([a.id], 'active')}
-                              style={{ padding: '1px 5px', fontSize: 9.5, color: 'var(--bull)' }}
+                              style={{ padding: '2px 6px', fontSize: 11, color: 'var(--bull)' }}
                               title="Resume / Re-arm alert"
                             >
                               {a.status === 'triggered' || a.status === 'expired' ? 'Re-arm' : 'Resume'}
@@ -558,7 +558,7 @@ export const AlertWorkspace: React.FC<AlertWorkspaceProps> = ({
                           <button
                             type="button"
                             onClick={() => onDeleteAlerts([a.id])}
-                            style={{ padding: '1px 5px', fontSize: 9.5, color: 'var(--bear)' }}
+                            style={{ padding: '2px 6px', fontSize: 11, color: 'var(--bear)' }}
                             title="Delete alert"
                           >
                             ✕
@@ -568,18 +568,18 @@ export const AlertWorkspace: React.FC<AlertWorkspaceProps> = ({
                     </tr>
                     {isExpanded && (
                       <tr>
-                        <td colSpan={7} style={{ background: 'rgba(9, 13, 22, 0.72)', padding: '6px 12px', fontSize: 10 }}>
-                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 14 }}>
+                        <td colSpan={7} style={{ background: 'rgba(9, 13, 22, 0.72)', padding: '8px 12px', fontSize: 11.5 }}>
+                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 16 }}>
                             <div>
                               <span className="muted">Frequency:</span>{' '}
-                              <span className="mono">{a.frequency}</span>
+                              <span className="mono tabular-nums">{a.frequency}</span>
                               {a.frequency === 'cooldown' || a.frequency === 'recurring_rearm'
                                 ? ` (${a.cooldownSeconds}s cooldown)`
                                 : ''}
                             </div>
                             <div>
                               <span className="muted">Expires:</span>{' '}
-                              <span className="mono">
+                              <span className="mono tabular-nums">
                                 {a.expiresAtMs ? new Date(a.expiresAtMs).toISOString().replace('T', ' ').slice(0, 16) : 'Never'}
                               </span>
                             </div>

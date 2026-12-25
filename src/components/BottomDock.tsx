@@ -1,4 +1,5 @@
 import React, { lazy, useEffect, useMemo, useRef, useState } from 'react';
+import { X } from 'lucide-react';
 import { calcVolumeProfile } from '../engine/indicators';
 import { fmtPx, MarketDataAdapter } from '../engine/marketData';
 import { computeOrderFlowAnalytics, DEFAULT_CVD_CONFIG } from '../engine/orderflow/cvdAndSignals';
@@ -7,6 +8,7 @@ import { buildLiquidityHeatmapMatrix } from '../engine/orderflow/liquidityCaptur
 import { runQuantAnalysis } from '../engine/quant/agents';
 import type { AlertStatus, AlertTriggerEvent, InstitutionalAlert } from '../engine/alerts';
 import { TF_MS } from '../engine/timeframes';
+import { canvasFont } from '../engine/typography';
 import type { AlertItem, Bar, BottomTab, ChartConfig, CvdConfig, MarketType, Timeframe } from '../types/mevo';
 import { LazyModuleBoundary } from './LazyModuleBoundary';
 
@@ -39,6 +41,7 @@ interface BottomDockProps {
   onJumpToAlertTarget?: (symbol: string, marketType: MarketType, timeframe: Timeframe) => void;
   onOpenNotificationPrefs?: () => void;
   onToast?: (msg: string) => void;
+  onClose?: () => void;
 }
 
 export const BottomDock: React.FC<BottomDockProps> = ({
@@ -63,6 +66,7 @@ export const BottomDock: React.FC<BottomDockProps> = ({
   onJumpToAlertTarget,
   onOpenNotificationPrefs,
   onToast,
+  onClose,
 }) => {
   const last = bars[bars.length - 1];
   const meta = adapter.getMeta(
@@ -178,8 +182,8 @@ export const BottomDock: React.FC<BottomDockProps> = ({
     ctx.fillRect(0, 0, w, h);
 
     if (!heatmapMatrix || !heatmapMatrix.slices.length) {
-      ctx.fillStyle = '#6E7A8A';
-      ctx.font = '10px JetBrains Mono, monospace';
+      ctx.fillStyle = '#7C8598';
+      ctx.font = canvasFont(400, 11, 'mono');
       ctx.textAlign = 'center';
       ctx.fillText(
         isBinanceLive
@@ -244,14 +248,14 @@ export const BottomDock: React.FC<BottomDockProps> = ({
       ctx.lineTo(2, h);
       ctx.stroke();
       ctx.fillStyle = 'rgba(226, 168, 86, 0.85)';
-      ctx.font = '600 8.5px JetBrains Mono, monospace';
+      ctx.font = canvasFont(600, 9.5, 'mono');
       ctx.textAlign = 'left';
-      ctx.fillText('← NO HISTORY BEFORE CAPTURE', 6, 10);
+      ctx.fillText('← NO HISTORY BEFORE CAPTURE', 6, 11);
     }
 
     // Right price labels
-    ctx.fillStyle = '#9AA5B4';
-    ctx.font = '9px JetBrains Mono, monospace';
+    ctx.fillStyle = '#A9B2C3';
+    ctx.font = canvasFont(500, 10, 'mono');
     ctx.textAlign = 'left';
     ctx.fillText(fmtPx(maxPrice, chart.symbol), plotW + 4, 10);
     ctx.fillText(fmtPx((maxPrice + minPrice) / 2, chart.symbol), plotW + 4, h / 2 + 3);
@@ -289,7 +293,7 @@ export const BottomDock: React.FC<BottomDockProps> = ({
           {isBinanceLive && (
             <button type="button"
               onClick={() => void adapter.triggerOrderBookResync(chart.symbol, chart.marketType)}
-              style={{ fontSize: 10, padding: '2px 8px' }}
+              style={{ fontSize: 11.5, padding: '2px 8px' }}
             >
               ↻ Sync L2
             </button>
@@ -326,7 +330,7 @@ export const BottomDock: React.FC<BottomDockProps> = ({
                 {delta >= 0 ? '+' : ''}
                 {delta.toFixed(2)}
               </span>
-              <span className="muted mono" style={{ fontSize: 9.5 }}>
+              <span className="muted mono" style={{ fontSize: 11 }}>
                 {liveBook.depthImbalancePct >= 0 ? '+' : ''}
                 {liveBook.depthImbalancePct.toFixed(1)}% Imb
               </span>
@@ -335,7 +339,7 @@ export const BottomDock: React.FC<BottomDockProps> = ({
               <div style={{ width: `${ratio}%`, background: 'var(--bull)' }} />
               <div style={{ width: `${100 - ratio}%`, background: 'var(--bear)' }} />
             </div>
-            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 9 }} className="mono muted">
+            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11 }} className="mono muted">
               <span className="bull">{ratio.toFixed(1)}% Bid</span>
               <span className="bear">{(100 - ratio).toFixed(1)}% Ask</span>
             </div>
@@ -343,11 +347,11 @@ export const BottomDock: React.FC<BottomDockProps> = ({
 
           <div style={{ borderTop: '1px solid var(--border)', paddingTop: 5 }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
-              <span className="muted" style={{ fontSize: 9, textTransform: 'uppercase' }}>CVD Reset</span>
+              <span className="muted" style={{ fontSize: 11, textTransform: 'uppercase' }}>CVD Reset</span>
               <select
                 value={cvdCfg.resetMode}
                 onChange={(e) => setCvdCfg((c) => ({ ...c, resetMode: e.target.value as CvdConfig['resetMode'] }))}
-                style={{ fontSize: 9, padding: '0 4px' }}
+                style={{ fontSize: 11, padding: '0 4px' }}
               >
                 <option value="daily-utc">Daily UTC</option>
                 <option value="exchange-session">Asia/LON/NY</option>
@@ -355,7 +359,7 @@ export const BottomDock: React.FC<BottomDockProps> = ({
                 <option value="none">No Reset</option>
               </select>
             </div>
-            <div className="kv-grid" style={{ fontSize: 9.5 }}>
+            <div className="kv-grid" style={{ fontSize: 11 }}>
               <div className="kv">
                 <span>Bar Δ</span>
                 <span className={cvdAnalytics.latestBarDelta != null && cvdAnalytics.latestBarDelta >= 0 ? 'bull' : 'bear'}>
@@ -388,34 +392,34 @@ export const BottomDock: React.FC<BottomDockProps> = ({
         <div className="p-card" style={{ display: 'flex', flexDirection: 'column', gap: 5, minWidth: 0 }}>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, flexWrap: 'wrap' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
-              <span style={{ fontSize: 10, fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+              <span style={{ fontSize: 11, fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.05em' }}>
                 Liquidity Heatmap
               </span>
               <button type="button"
                 className={captureCfg.enabled ? 'active' : ''}
                 onClick={() => (captureCfg.enabled ? adapter.stopLiquidityCapture() : adapter.startLiquidityCapture())}
-                style={{ fontSize: 9.5, padding: '1px 6px' }}
+                style={{ fontSize: 11, padding: '1px 6px' }}
                 title="Record L2 depth slices locally in IndexedDB across browser reloads"
               >
                 {captureCfg.enabled ? '● Recording' : '○ Record'}
               </button>
               <button type="button"
                 onClick={() => void adapter.clearCapturedLiquidity(chart.symbol, chart.marketType)}
-                style={{ fontSize: 9.5, padding: '1px 5px' }}
+                style={{ fontSize: 11, padding: '1px 5px' }}
                 title="Clear captured liquidity slices for active symbol"
               >
                 Clear
               </button>
-              <span className="na-badge" style={{ fontSize: 8.5 }}>
+              <span className="na-badge" style={{ fontSize: 11.5 }}>
                 {captureStatus.storageBackend === 'indexeddb' ? 'IDB' : 'MEM'} · {captureStatus.sliceCount}s ({(captureStatus.approxBytes / 1024).toFixed(1)}KB)
               </span>
               {isRecoveredOnReload && (
-                <span className="na-badge" style={{ fontSize: 8.5, color: '#38BDF8', borderColor: 'rgba(56,189,248,.4)' }}>
+                <span className="na-badge" style={{ fontSize: 11, color: '#38BDF8', borderColor: 'rgba(56,189,248,.4)' }}>
                   RECOVERED ON RELOAD
                 </span>
               )}
             </div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 9.5 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 11 }}>
               <select
                 value={captureCfg.retentionMinutes}
                 onChange={(e) => adapter.setLiquidityCaptureConfig({ retentionMinutes: Number(e.target.value) })}
@@ -464,7 +468,7 @@ export const BottomDock: React.FC<BottomDockProps> = ({
                     display: 'grid',
                     gridTemplateColumns: '32px 1fr 48px',
                     gap: 4,
-                    fontSize: 9.5,
+                    fontSize: 11,
                     borderBottom: '1px solid rgba(31,38,48,0.45)',
                     paddingBottom: 2,
                   }}
@@ -481,7 +485,7 @@ export const BottomDock: React.FC<BottomDockProps> = ({
               ))}
             </div>
           ) : (
-            <div className="muted" style={{ fontSize: 10, lineHeight: 1.4 }}>
+            <div className="muted" style={{ fontSize: 11, lineHeight: 1.4 }}>
               {captureCfg.enabled
                 ? 'Monitoring consecutive L2 snapshots for near-mid additions and cancellations…'
                 : 'Enable Record to track local L2 additions, reductions, and cancellations near mid-price.'}
@@ -525,13 +529,13 @@ export const BottomDock: React.FC<BottomDockProps> = ({
             justifyContent: 'space-between',
             alignItems: 'center',
             marginBottom: 6,
-            fontSize: 10,
+            fontSize: 11,
           }}
         >
           <span className="muted mono">
             Live Evaluation Active · {watchingCount} watching · {triggeredCount} triggered
           </span>
-          <button type="button" onClick={onCreateAlert} style={{ fontSize: 10, padding: '1px 8px', color: 'var(--brass-bright)' }}>
+          <button type="button" onClick={onCreateAlert} style={{ fontSize: 11, padding: '1px 8px', color: 'var(--brass-bright)' }}>
             + Create Alert
           </button>
         </div>
@@ -620,62 +624,62 @@ export const BottomDock: React.FC<BottomDockProps> = ({
         }}
       >
         <div className="p-card" style={{ display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
-          <div className="muted" style={{ fontSize: 9, textTransform: 'uppercase' }}>
+          <div className="muted" style={{ fontSize: 11, textTransform: 'uppercase' }}>
             Return ({visLen} bars)
           </div>
           <div className={`mono ${ret >= 0 ? 'bull' : 'bear'}`} style={{ fontSize: 16, fontWeight: 700 }}>
             {ret >= 0 ? '+' : ''}
             {ret.toFixed(2)}%
           </div>
-          <div className="muted mono" style={{ fontSize: 9 }}>
+          <div className="muted mono" style={{ fontSize: 11 }}>
             p={stats.twoSidedPValue != null ? stats.twoSidedPValue.toFixed(3) : 'N/A'} · {bars.length.toLocaleString()} bars
           </div>
         </div>
 
         <div className="p-card" style={{ display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
-          <div className="muted" style={{ fontSize: 9, textTransform: 'uppercase' }}>
+          <div className="muted" style={{ fontSize: 11, textTransform: 'uppercase' }}>
             Session &amp; Integrity
           </div>
           <div className="mono" style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--text-primary)' }}>
             {audit?.latestSession?.primarySession.replace(/_/g, ' ') || 'N/A'}
           </div>
-          <div className="muted mono" style={{ fontSize: 9 }}>
+          <div className="muted mono" style={{ fontSize: 11 }}>
             Gaps: {audit?.totalMissingBars ?? 0} · {audit?.latestSession?.isNewYorkDst ? 'EDT' : 'EST'} · {volShort}
           </div>
         </div>
 
         <div className="p-card" style={{ display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
-          <div className="muted" style={{ fontSize: 9, textTransform: 'uppercase' }}>
+          <div className="muted" style={{ fontSize: 11, textTransform: 'uppercase' }}>
             Structure &amp; OLS R²
           </div>
           <div className="mono" style={{ fontSize: 11.5, fontWeight: 600 }}>
             {ms.regime.replace(/_/g, ' ')}
           </div>
-          <div className="muted mono" style={{ fontSize: 9 }}>
+          <div className="muted mono" style={{ fontSize: 11 }}>
             R²={stats.linearRSquared != null ? stats.linearRSquared.toFixed(3) : 'N/A'} · FVG:{ms.fvgs.length} OB:{ms.orderBlocks.length}
           </div>
         </div>
 
         <div className="p-card" style={{ display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
-          <div className="muted" style={{ fontSize: 9, textTransform: 'uppercase' }}>
+          <div className="muted" style={{ fontSize: 11, textTransform: 'uppercase' }}>
             Volume Profile (POC)
           </div>
           <div className="mono" style={{ fontSize: 13.5, fontWeight: 700, color: '#F59E0B' }}>
             {vp ? fmtPx(vp.poc, chart.symbol) : 'N/A'}
           </div>
-          <div className="muted mono" style={{ fontSize: 9 }}>
+          <div className="muted mono" style={{ fontSize: 11 }}>
             {vp ? `VA ${fmtPx(vp.val, chart.symbol)}–${fmtPx(vp.vah, chart.symbol)}` : 'N/A'}
           </div>
         </div>
 
         <div className="p-card" style={{ display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
-          <div className="muted" style={{ fontSize: 9, textTransform: 'uppercase' }}>
+          <div className="muted" style={{ fontSize: 11, textTransform: 'uppercase' }}>
             TPO &amp; AMT (UTC 30m)
           </div>
           <div className="mono" style={{ fontSize: 11, fontWeight: 700, color: '#38BDF8' }}>
             {tpoProfile ? tpoProfile.amtState.replace(/_/g, ' ') : 'N/A'}
           </div>
-          <div className="muted mono" style={{ fontSize: 9 }}>
+          <div className="muted mono" style={{ fontSize: 11 }}>
             {tpoProfile
               ? `IB ${fmtPx(tpoProfile.ibLow, chart.symbol)}–${fmtPx(tpoProfile.ibHigh, chart.symbol)} · ${tpoProfile.rangeExtension}`
               : 'Need ≤30m bars'}
@@ -683,20 +687,20 @@ export const BottomDock: React.FC<BottomDockProps> = ({
         </div>
 
         <div className="p-card" style={{ display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
-          <div className="muted" style={{ fontSize: 9, textTransform: 'uppercase' }}>
+          <div className="muted" style={{ fontSize: 11, textTransform: 'uppercase' }}>
             NBER Kernel &amp; Cluster
           </div>
           <div className="mono brass" style={{ fontSize: 11, fontWeight: 700 }}>
             {ml?.currentCluster.replace(/_/g, ' ') || stats.volatilityRegime}
           </div>
-          <div className="muted mono" style={{ fontSize: 9 }}>
+          <div className="muted mono" style={{ fontSize: 11 }}>
             Pat: {ml?.patterns.length ?? 0} · Brier:{' '}
             {ml?.directionalBrierScore != null ? ml.directionalBrierScore.toFixed(3) : 'N/A'}
           </div>
         </div>
 
         <div className="p-card" style={{ display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
-          <div className="muted" style={{ fontSize: 9, textTransform: 'uppercase' }}>
+          <div className="muted" style={{ fontSize: 11, textTransform: 'uppercase' }}>
             {backtest?.evaluationMode === 'walk-forward-optimization' ? 'WF Opt (IS→OOS)' : 'WF Eval (Fixed)'}
           </div>
           <div
@@ -707,7 +711,7 @@ export const BottomDock: React.FC<BottomDockProps> = ({
               ? `${backtest.outOfSample.totalReturnPct >= 0 ? '+' : ''}${backtest.outOfSample.totalReturnPct.toFixed(2)}% (${backtest.outOfSample.trades}t)`
               : 'Need ≥70 closed'}
           </div>
-          <div className="muted mono" style={{ fontSize: 9 }}>
+          <div className="muted mono" style={{ fontSize: 11 }}>
             {backtest && sweepReturns.length
               ? `Sweep ${Math.min(...sweepReturns).toFixed(1)}..${Math.max(...sweepReturns).toFixed(1)}% · Tr:${backtest.regimeComparison?.trendingExpansion.trades ?? 0}t`
               : `EWMA σ: ${stats.ewmaVolPct != null ? `${stats.ewmaVolPct.toFixed(2)}%` : 'N/A'}`}
@@ -742,12 +746,23 @@ export const BottomDock: React.FC<BottomDockProps> = ({
           ))}
         </div>
         <div className="tb-group">
-          <span className="mono muted" style={{ fontSize: 9.5 }}>
+          <span className="mono muted" style={{ fontSize: 11 }}>
             Adapter: {meta.status}
           </span>
-          <button type="button" onClick={onCreateAlert} style={{ fontSize: 10, color: 'var(--brass-bright)' }}>
+          <button type="button" onClick={onCreateAlert} style={{ fontSize: 11, color: 'var(--brass-bright)' }}>
             + Alert
           </button>
+          {onClose && !collapsed && (
+            <button
+              type="button"
+              className="dock-mobile-exit"
+              onClick={onClose}
+              title="Exit Bottom Dock"
+              aria-label="Exit Bottom Dock"
+            >
+              <X size={13} />
+            </button>
+          )}
         </div>
       </div>
       {!collapsed && (

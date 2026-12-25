@@ -38,6 +38,8 @@ interface LeftRailProps {
   onUndoDraw: () => void;
   onRedoDraw: () => void;
   onClearDraw: () => void;
+  onClearDrawDirect?: () => void;
+  drawingCount?: number;
   onZoomIn?: () => void;
   onZoomOut?: () => void;
   onOpenObjectTree: () => void;
@@ -63,6 +65,8 @@ export const LeftRail: React.FC<LeftRailProps> = ({
   onUndoDraw,
   onRedoDraw,
   onClearDraw,
+  onClearDrawDirect,
+  drawingCount = 0,
   onZoomIn,
   onZoomOut,
   onOpenObjectTree,
@@ -97,9 +101,9 @@ export const LeftRail: React.FC<LeftRailProps> = ({
           style={
             toolboxOpen
               ? {
-                  backgroundColor: 'rgba(129, 140, 248, 0.2)',
-                  borderColor: 'rgba(129, 140, 248, 0.55)',
-                  color: '#E6EAF2',
+                  backgroundColor: 'rgba(167, 139, 250, 0.2)',
+                  borderColor: 'rgba(167, 139, 250, 0.55)',
+                  color: '#F3E8FF',
                 }
               : undefined
           }
@@ -231,6 +235,7 @@ export const LeftRail: React.FC<LeftRailProps> = ({
         magnetMode={magnetMode}
         snapTargets={snapTargets}
         canUndo={canUndo}
+        drawingCount={drawingCount}
         onSelectTool={onSelectTool}
         onToggleDrawVis={onToggleDrawVis}
         onToggleLockAll={onToggleLockAll}
@@ -238,7 +243,7 @@ export const LeftRail: React.FC<LeftRailProps> = ({
         onChangeMagnetMode={onChangeMagnetMode}
         onToggleSnapTarget={onToggleSnapTarget}
         onUndoDraw={onUndoDraw}
-        onClearDraw={onClearDraw}
+        onClearDraw={onClearDrawDirect || onClearDraw}
         onZoomIn={onZoomIn || (() => {})}
         onZoomOut={onZoomOut || (() => {})}
         onOpenObjectTree={onOpenObjectTree}

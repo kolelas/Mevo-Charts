@@ -339,12 +339,12 @@ export const IndicatorModal: React.FC<IndicatorModalProps> = ({
                             />
                             <div>
                               <div style={{ fontWeight: 600, color: 'var(--text-primary)' }}>{name}</div>
-                              <div className="muted" style={{ fontSize: 10 }}>
+                              <div className="muted" style={{ fontSize: 11.5 }}>
                                 {cat} · {overlayLabel}
                               </div>
                             </div>
                             {ind.period > 0 && !isCustom && (
-                              <label className="muted" style={{ fontSize: 10, marginLeft: 8 }}>
+                              <label className="muted" style={{ fontSize: 11.5, marginLeft: 8 }}>
                                 Period{' '}
                                 <input
                                   type="number"
@@ -475,12 +475,12 @@ export const IndicatorModal: React.FC<IndicatorModalProps> = ({
                       >
                         λ SCRIPT STUDIO
                       </span>
-                      <strong style={{ color: '#FFFFFF', fontSize: 13 }}>MEVO Script Studio</strong>
-                      <span className="mono" style={{ fontSize: 10, color: '#38BDF8', background: 'rgba(56,189,248,0.15)', padding: '1px 5px', borderRadius: 3 }}>
+                      <strong style={{ color: '#FFFFFF', fontSize: 14 }}>MEVO Script Studio</strong>
+                      <span className="mono" style={{ fontSize: 11, color: '#38BDF8', background: 'rgba(56,189,248,0.15)', padding: '2px 6px', borderRadius: 4 }}>
                         v1.0
                       </span>
                     </div>
-                    <p style={{ margin: '4px 0 0 0', fontSize: 11, color: '#94A3B8' }}>
+                    <p style={{ margin: '4px 0 0 0', fontSize: 12.5, lineHeight: 1.5, color: '#94A3B8' }}>
                       Develop, compile, debug, and test custom technical indicators using MEVO Script v1.0 with CodeMirror, live preview, and AI assistant.
                     </p>
                   </div>
@@ -508,7 +508,7 @@ export const IndicatorModal: React.FC<IndicatorModalProps> = ({
                 {/* Saved MEVO Scripts Library */}
                 <div className="ind-sec-hdr">
                   <span>Saved MEVO Scripts ({libraryScripts.length})</span>
-                  <span className="muted mono" style={{ fontSize: 10 }}>
+                  <span className="muted mono" style={{ fontSize: 11.5 }}>
                     Deterministic AST Sandbox
                   </span>
                 </div>
@@ -530,12 +530,12 @@ export const IndicatorModal: React.FC<IndicatorModalProps> = ({
                         <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                           <strong style={{ color: 'var(--text-primary)' }}>{s.name}</strong>
                           {s.isStarter && (
-                            <span style={{ fontSize: 9, padding: '1px 4px', borderRadius: 3, background: 'rgba(37,99,235,0.25)', color: '#60A5FA', fontFamily: 'monospace' }}>
+                            <span style={{ fontSize: 11, padding: '1px 5px', borderRadius: 4, background: 'rgba(37,99,235,0.25)', color: '#60A5FA', fontFamily: 'var(--font-mono)' }}>
                               STARTER
                             </span>
                           )}
                         </div>
-                        <div className="muted" style={{ fontSize: 10, marginTop: 2 }}>
+                        <div className="muted" style={{ fontSize: 11.5, marginTop: 2 }}>
                           {s.category} · {s.overlay ? 'Overlay' : 'Sub-pane'} · v{s.version}
                         </div>
                       </div>
@@ -615,7 +615,7 @@ export const IndicatorModal: React.FC<IndicatorModalProps> = ({
                     value={csCode}
                     onChange={(e) => setCsCode(e.target.value)}
                     placeholder="Optional formula notes"
-                    style={{ fontFamily: 'var(--font-mono)', fontSize: 10.5 }}
+                    style={{ fontFamily: 'var(--font-mono)', fontSize: 12 }}
                   />
                   <div style={{ display: 'flex', gap: 6 }}>
                     <button type="button"
@@ -656,7 +656,7 @@ export const IndicatorModal: React.FC<IndicatorModalProps> = ({
                       >
                         <div>
                           <strong>{s.name}</strong>{' '}
-                          <span className="muted mono" style={{ fontSize: 10 }}>
+                          <span className="muted mono" style={{ fontSize: 11.5 }}>
                             {s.base.toUpperCase()}({s.period})
                           </span>
                         </div>
@@ -705,7 +705,7 @@ export const IndicatorModal: React.FC<IndicatorModalProps> = ({
               <>
                 <div className="ind-sec-hdr">
                   <span>{nav === 'all' ? 'All Indicators' : nav === 'favorites' ? 'Favorites' : nav}</span>
-                  <span className="muted mono" style={{ fontSize: 10 }}>
+                  <span className="muted mono" style={{ fontSize: 11.5 }}>
                     {filteredList.length} items
                   </span>
                 </div>
@@ -727,13 +727,13 @@ export const IndicatorModal: React.FC<IndicatorModalProps> = ({
               <div className="ind-preview-canvas-wrap">
                 <canvas ref={previewCanvasRef} />
               </div>
-              <div className="muted" style={{ fontSize: 10.5 }}>
+              <div className="muted" style={{ fontSize: 11.5 }}>
                 {sel.cat} · {sd.date} · {sel.overlay ? 'Overlay' : 'Sub-pane'}
               </div>
-              <div style={{ fontSize: 17, fontWeight: 700, color: 'var(--text-primary)', lineHeight: 1.2 }}>
+              <div style={{ fontSize: 18, fontWeight: 600, letterSpacing: '-0.015em', color: 'var(--text-primary)', lineHeight: 1.25 }}>
                 {sel.full}
               </div>
-              <p style={{ fontSize: 11.5, color: 'var(--text-secondary)', lineHeight: 1.55 }}>{sd.desc}</p>
+              <p style={{ fontSize: 13, color: 'var(--text-secondary)', lineHeight: 1.55 }}>{sd.desc}</p>
               <div className="p-card" style={{ marginTop: 4 }}>
                 <div className="kv-grid" style={{ gridTemplateColumns: '1fr' }}>
                   <div className="kv">
@@ -751,33 +751,33 @@ export const IndicatorModal: React.FC<IndicatorModalProps> = ({
                 </div>
               </div>
               {sel.spec && (
-                <div className="p-card" style={{ marginTop: 6, display: 'flex', flexDirection: 'column', gap: 5 }}>
+                <div className="p-card" style={{ marginTop: 8, display: 'flex', flexDirection: 'column', gap: 6 }}>
                   <div className="p-title" style={{ marginBottom: 2 }}>
                     <span>Engineering Spec</span>
                     <span className="na-badge" style={{ color: 'var(--bull)', borderColor: 'rgba(46,196,182,.35)' }}>
                       Causal · Non-Repainting
                     </span>
                   </div>
-                  <div className="mono" style={{ fontSize: 9.5, color: 'var(--brass-bright)', wordBreak: 'break-word' }}>
+                  <div className="mono" style={{ fontSize: 11.5, color: 'var(--brass-bright)', wordBreak: 'break-word' }}>
                     {sel.spec.formula}
                   </div>
-                  <div style={{ fontSize: 10, color: 'var(--text-secondary)', lineHeight: 1.4 }}>
+                  <div style={{ fontSize: 12, color: 'var(--text-secondary)', lineHeight: 1.5 }}>
                     <strong>Calculation:</strong> {sel.spec.calculation}
                   </div>
-                  <div style={{ fontSize: 10, color: 'var(--text-secondary)', lineHeight: 1.4 }}>
+                  <div style={{ fontSize: 12, color: 'var(--text-secondary)', lineHeight: 1.5 }}>
                     <strong>Parameters:</strong>{' '}
                     {sel.spec.parameters.map((p) => `${p.name}=${p.defaultValue} (${p.description})`).join(' · ')}
                   </div>
-                  <div style={{ fontSize: 10, color: 'var(--text-secondary)', lineHeight: 1.4 }}>
+                  <div style={{ fontSize: 12, color: 'var(--text-secondary)', lineHeight: 1.5 }}>
                     <strong>Outputs:</strong> {sel.spec.outputs.join(', ')} · <strong>Render:</strong> {sel.spec.rendering}
                   </div>
-                  <div style={{ fontSize: 10, color: 'var(--text-secondary)', lineHeight: 1.4 }}>
+                  <div style={{ fontSize: 12, color: 'var(--text-secondary)', lineHeight: 1.5 }}>
                     <strong>Historical:</strong> {sel.spec.historicalBehavior}
                   </div>
-                  <div style={{ fontSize: 10, color: 'var(--text-secondary)', lineHeight: 1.4 }}>
+                  <div style={{ fontSize: 12, color: 'var(--text-secondary)', lineHeight: 1.5 }}>
                     <strong>Realtime:</strong> {sel.spec.realtimeBehavior}
                   </div>
-                  <div style={{ fontSize: 10, color: 'var(--text-muted)', lineHeight: 1.4 }}>
+                  <div style={{ fontSize: 11.5, color: 'var(--text-muted)', lineHeight: 1.5 }}>
                     <strong>Bounds:</strong> {sel.spec.errorHandling}
                   </div>
                 </div>

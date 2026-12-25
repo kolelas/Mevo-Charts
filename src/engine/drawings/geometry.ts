@@ -736,10 +736,21 @@ export function hitTestDrawing(
     const p3 = extra[0] || { x: p2.x, y: p2.y - 30 };
     const rad = Math.max(8, Math.hypot(p2.x - p1.x, p2.y - p1.y));
     if (distToSegment(x, y, p1.x, p1.y, p2.x, p2.y) <= tolPx) return true;
-    const ang = Math.atan2(p3.y - p1.y, p3.x - p1.x);
-    if (distToSegment(x, y, p1.x, p1.y, p1.x + rad * Math.cos(ang), p1.y + rad * Math.sin(ang)) <= tolPx) return true;
+    const a1 = Math.atan2(p2.y - p1.y, p2.x - p1.x);
+    const a2 = Math.atan2(p3.y - p1.y, p3.x - p1.x);
+    let diff = a2 - a1;
+    while (diff > Math.PI) diff -= Math.PI * 2;
+    while (diff < -Math.PI) diff += Math.PI * 2;
+    if (distToSegment(x, y, p1.x, p1.y, p1.x + rad * Math.cos(a2), p1.y + rad * Math.sin(a2)) <= tolPx) return true;
     const dist = Math.hypot(x - p1.x, y - p1.y);
-    return dist <= rad + tolPx && Math.abs(dist - rad) <= tolPx * 2.5;
+    if (dist > rad + tolPx) return false;
+    let rel = Math.atan2(y - p1.y, x - p1.x) - a1;
+    while (rel > Math.PI) rel -= Math.PI * 2;
+    while (rel < -Math.PI) rel += Math.PI * 2;
+    if (diff >= 0 ? rel >= -0.05 && rel <= diff + 0.05 : rel <= 0.05 && rel >= diff - 0.05) {
+      return true;
+    }
+    return Math.abs(dist - rad) <= tolPx * 2.5;
   }
   if (t === 'cyclic_lines') {
     const step = Math.max(8, Math.abs(p2.x - p1.x));

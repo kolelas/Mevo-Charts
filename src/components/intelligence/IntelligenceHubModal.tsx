@@ -466,7 +466,7 @@ export const IntelligenceHubModal: React.FC<IntelligenceHubModalProps> = ({
         {/* Header */}
         <div
           style={{
-            padding: '12px 18px',
+            padding: '16px 20px',
             borderBottom: '1px solid var(--border)',
             display: 'flex',
             alignItems: 'center',
@@ -475,16 +475,16 @@ export const IntelligenceHubModal: React.FC<IntelligenceHubModalProps> = ({
             flexShrink: 0,
           }}
         >
-          <div style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 0 }}>
-            <span style={{ fontSize: 15, fontWeight: 700, color: 'var(--brass-bright)', letterSpacing: '0.03em' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 0, flexWrap: 'wrap' }}>
+            <span style={{ fontSize: 19, fontWeight: 600, color: 'var(--brass-bright)', letterSpacing: '-0.02em' }}>
               ◆ Institutional Intelligence Hub
             </span>
-            <span className="mono muted" style={{ fontSize: 10.5 }}>
+            <span className="mono muted" style={{ fontSize: 12 }}>
               {activeChart.symbol} · {activeMarket.toUpperCase()} · {activeChart.tf}
             </span>
             {renderQualityBadge(activeDataQuality.qualityState)}
           </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             <button type="button"
               onClick={() => {
                 onAskAi(
@@ -492,11 +492,11 @@ export const IntelligenceHubModal: React.FC<IntelligenceHubModalProps> = ({
                 );
                 onClose();
               }}
-              style={{ borderColor: 'var(--border-strong)', color: 'var(--accent-purple)' }}
+              style={{ borderColor: 'var(--border-strong)', color: 'var(--accent-purple)', fontSize: 12.5, fontWeight: 500, padding: '6px 12px' }}
             >
               ✦ Brief AI Agent
             </button>
-            <button type="button" onClick={onClose} style={{ fontSize: 14, padding: '2px 8px' }}>
+            <button type="button" onClick={onClose} style={{ fontSize: 15, padding: '4px 10px' }}>
               ✕
             </button>
           </div>
@@ -523,20 +523,21 @@ export const IntelligenceHubModal: React.FC<IntelligenceHubModalProps> = ({
         </div>
 
         {/* Content Body */}
-        <div style={{ flex: 1, overflowY: 'auto', padding: '14px 18px', minHeight: 0, display: 'flex', flexDirection: 'column', gap: 14 }}>
+        <div style={{ flex: 1, overflowY: 'auto', padding: '16px 20px', minHeight: 0, display: 'flex', flexDirection: 'column', gap: 16 }}>
           {/* TAB 1: MARKET REGIME INTELLIGENCE */}
           {tab === 'regime' && (
             <>
-              <div className="intel-card" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
-                  <div style={{ fontSize: 10, textTransform: 'uppercase', letterSpacing: '0.07em', color: 'var(--text-muted)' }}>
+              <div className="intel-card" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 16 }}>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  <div style={{ fontSize: 11, fontWeight: 500, textTransform: 'uppercase', letterSpacing: '0.06em', color: 'var(--text-muted)' }}>
                     Causal Active Market Regime (Zero Look-Ahead)
                   </div>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
                     <span
                       style={{
-                        fontSize: 20,
-                        fontWeight: 700,
+                        fontSize: 24,
+                        fontWeight: 600,
+                        letterSpacing: '-0.02em',
                         color: REGIME_COLORS[activeRegimeReport.current.primaryRegime],
                       }}
                     >
@@ -566,7 +567,7 @@ export const IntelligenceHubModal: React.FC<IntelligenceHubModalProps> = ({
                       </span>
                     ))}
                   </div>
-                  <div style={{ fontSize: 11, color: 'var(--text-secondary)' }}>
+                  <div style={{ fontSize: 13, lineHeight: 1.5, color: 'var(--text-secondary)' }}>
                     {activeRegimeReport.alignmentSummary}
                   </div>
                 </div>
@@ -576,8 +577,9 @@ export const IntelligenceHubModal: React.FC<IntelligenceHubModalProps> = ({
                     background: 'var(--btn-primary-bg)',
                     borderColor: 'var(--btn-primary-border)',
                     color: '#FFFFFF',
-                    fontWeight: 600,
-                    padding: '6px 12px',
+                    fontSize: 12.5,
+                    fontWeight: 500,
+                    padding: '8px 14px',
                   }}
                 >
                   Save Snapshot as Evidence
@@ -596,11 +598,11 @@ export const IntelligenceHubModal: React.FC<IntelligenceHubModalProps> = ({
                   ['Volume Ratio', activeRegimeReport.current.metrics.volumeRatio != null ? `${activeRegimeReport.current.metrics.volumeRatio.toFixed(2)}×` : 'N/A'],
                   ['Structure Regime', activeRegimeReport.current.metrics.structureRegime],
                 ].map(([label, val]) => (
-                  <div key={label} className="intel-card" style={{ padding: '9px 12px' }}>
-                    <div style={{ fontSize: 9.5, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+                  <div key={label} className="intel-card" style={{ padding: '12px 16px' }}>
+                    <div style={{ fontSize: 11, fontWeight: 500, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
                       {label}
                     </div>
-                    <div className="mono" style={{ fontSize: 14, fontWeight: 700, color: 'var(--text-primary)', marginTop: 3 }}>
+                    <div className="mono" style={{ fontSize: 17, fontWeight: 600, color: 'var(--text-primary)', marginTop: 4 }}>
                       {val}
                     </div>
                   </div>
@@ -611,7 +613,7 @@ export const IntelligenceHubModal: React.FC<IntelligenceHubModalProps> = ({
               <div className="intel-card">
                 <div className="p-title">
                   <span>Historical Regime Timeline ({activeRegimeReport.timeline.length} bars)</span>
-                  <span className="muted" style={{ fontSize: 9.5, textTransform: 'none' }}>Strictly causal per-bar classification</span>
+                  <span className="muted" style={{ fontSize: 11.5, fontWeight: 400, textTransform: 'none' }}>Strictly causal per-bar classification</span>
                 </div>
                 <div style={{ display: 'flex', height: 20, borderRadius: 4, overflow: 'hidden', gap: 1, background: 'rgba(255,255,255,0.03)' }}>
                   {activeRegimeReport.timeline.slice(-120).map((pt) => (
@@ -719,7 +721,7 @@ export const IntelligenceHubModal: React.FC<IntelligenceHubModalProps> = ({
 
               <div className="intel-card" style={{ borderColor: 'rgba(251,191,36,0.22)' }}>
                 <div className="p-title"><span>Evidence & Methodology Limitations</span></div>
-                <ul style={{ margin: 0, paddingLeft: 18, color: 'var(--text-secondary)', fontSize: 11, lineHeight: 1.55 }}>
+                <ul style={{ margin: 0, paddingLeft: 18, color: 'var(--text-secondary)', fontSize: 13, lineHeight: 1.55 }}>
                   {activeRegimeReport.evidenceLimitations.map((lim) => (
                     <li key={lim}>{lim}</li>
                   ))}
@@ -745,20 +747,20 @@ export const IntelligenceHubModal: React.FC<IntelligenceHubModalProps> = ({
                       flexWrap: 'wrap',
                       alignItems: 'center',
                       justifyContent: 'space-between',
-                      gap: 10,
+                      gap: 12,
                       borderColor: isErr ? 'rgba(251,113,133,0.45)' : 'rgba(251,191,36,0.4)',
                       background: isErr ? 'rgba(251,113,133,0.08)' : 'rgba(251,191,36,0.08)',
                     }}
                   >
-                    <div style={{ flex: 1, minWidth: 240, fontSize: 11, color: isErr ? '#FDA4AF' : '#FDE68A' }}>
-                      <div style={{ fontWeight: 700, marginBottom: 2 }}>
+                    <div style={{ flex: 1, minWidth: 240, fontSize: 13, color: isErr ? '#FDA4AF' : '#FDE68A' }}>
+                      <div style={{ fontWeight: 600, marginBottom: 4 }}>
                         {isErr
                           ? 'Evidence Browser Storage Error'
                           : omittedCount > 0
                           ? `Browser Storage Limit Reached (${MAX_EVIDENCE_RECORDS} stored · ${omittedCount} older record(s) omitted)`
                           : `Evidence Store Approaching Limit (${evidenceRecords.length}/${MAX_EVIDENCE_RECORDS})`}
                       </div>
-                      <div style={{ color: 'var(--text-secondary)', fontSize: 10.5 }}>
+                      <div style={{ color: 'var(--text-secondary)', fontSize: 12.5, lineHeight: 1.5 }}>
                         {evidenceNotice?.message
                           ? evidenceNotice.message
                           : `Keeping ${evidenceRecords.length} record(s) active in session memory.`}
@@ -862,13 +864,13 @@ export const IntelligenceHubModal: React.FC<IntelligenceHubModalProps> = ({
                   <div className="p-title">
                     <span>Records ({filteredEvidence.length})</span>
                     {compareEvIds.length >= 2 && (
-                      <button type="button" onClick={() => setCompareEvIds([])} style={{ fontSize: 10 }}>
+                      <button type="button" onClick={() => setCompareEvIds([])} style={{ fontSize: 11.5 }}>
                         Clear Compare ({compareEvIds.length})
                       </button>
                     )}
                   </div>
                   {filteredEvidence.length === 0 ? (
-                    <div className="muted" style={{ padding: '18px 4px', fontSize: 11 }}>
+                    <div className="muted" style={{ padding: '20px 4px', fontSize: 13 }}>
                       No evidence records match current filters. Save snapshots from Regime Intelligence or Cross-Market tabs.
                     </div>
                   ) : (
@@ -905,7 +907,7 @@ export const IntelligenceHubModal: React.FC<IntelligenceHubModalProps> = ({
                               </td>
                               <td style={{ whiteSpace: 'normal', maxWidth: 180 }}>{rec.title}</td>
                               <td>{rec.symbol} · {rec.timeframe}</td>
-                              <td style={{ fontSize: 9.5 }}>{PROVENANCE_LABELS[rec.provenance]}</td>
+                              <td style={{ fontSize: 11 }}>{PROVENANCE_LABELS[rec.provenance]}</td>
                               <td>{renderQualityBadge(rec.qualityState)}</td>
                             </tr>
                           );
@@ -917,15 +919,15 @@ export const IntelligenceHubModal: React.FC<IntelligenceHubModalProps> = ({
 
                 <div className="intel-card">
                   {selectedEvidence ? (
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
                         <div>
-                          <div style={{ fontSize: 13.5, fontWeight: 700 }}>{selectedEvidence.title}</div>
-                          <div className="mono muted" style={{ fontSize: 10 }}>
+                          <div style={{ fontSize: 16, fontWeight: 600, letterSpacing: '-0.01em' }}>{selectedEvidence.title}</div>
+                          <div className="mono muted" style={{ fontSize: 11.5, marginTop: 2 }}>
                             {selectedEvidence.id} · {CATEGORY_LABELS[selectedEvidence.category]} · {PROVENANCE_LABELS[selectedEvidence.provenance]}
                           </div>
                         </div>
-                        <div style={{ display: 'flex', gap: 5 }}>
+                        <div style={{ display: 'flex', gap: 6 }}>
                           <button type="button" onClick={() => onJumpToChart(selectedEvidence.symbol, selectedEvidence.timeframe)}>
                             Jump to Chart ↗
                           </button>
@@ -947,28 +949,28 @@ export const IntelligenceHubModal: React.FC<IntelligenceHubModalProps> = ({
                         <div className="kv"><span>Fingerprint</span><span>{selectedEvidence.datasetFingerprint?.slice(0, 14) || 'N/A'}</span></div>
                       </div>
                       <div>
-                        <div className="muted" style={{ fontSize: 9.5, textTransform: 'uppercase' }}>Historical Range</div>
-                        <div className="mono" style={{ fontSize: 10.5 }}>{selectedEvidence.historicalRangeLabel}</div>
+                        <div className="muted" style={{ fontSize: 11, fontWeight: 500, textTransform: 'uppercase', letterSpacing: '0.05em' }}>Historical Range</div>
+                        <div className="mono" style={{ fontSize: 12, marginTop: 2 }}>{selectedEvidence.historicalRangeLabel}</div>
                       </div>
                       <div>
-                        <div className="muted" style={{ fontSize: 9.5, textTransform: 'uppercase' }}>Raw Observations</div>
-                        <ul style={{ margin: '4px 0 0', paddingLeft: 16, fontSize: 11, color: 'var(--text-secondary)' }}>
+                        <div className="muted" style={{ fontSize: 11, fontWeight: 500, textTransform: 'uppercase', letterSpacing: '0.05em' }}>Raw Observations</div>
+                        <ul style={{ margin: '4px 0 0', paddingLeft: 18, fontSize: 13, lineHeight: 1.55, color: 'var(--text-secondary)' }}>
                           {selectedEvidence.rawObservations.map((o) => <li key={o}>{o}</li>)}
                         </ul>
                       </div>
                       <div>
-                        <div className="muted" style={{ fontSize: 9.5, textTransform: 'uppercase' }}>Derived Result</div>
-                        <div className="mono" style={{ fontSize: 11, color: 'var(--brass-bright)' }}>{selectedEvidence.derivedResult}</div>
+                        <div className="muted" style={{ fontSize: 11, fontWeight: 500, textTransform: 'uppercase', letterSpacing: '0.05em' }}>Derived Result</div>
+                        <div className="mono" style={{ fontSize: 12.5, marginTop: 2, color: 'var(--brass-bright)' }}>{selectedEvidence.derivedResult}</div>
                       </div>
                       <div>
-                        <div className="muted" style={{ fontSize: 9.5, textTransform: 'uppercase' }}>Confidence & Limitations</div>
-                        <ul style={{ margin: '4px 0 0', paddingLeft: 16, fontSize: 10.5, color: 'var(--text-muted)' }}>
+                        <div className="muted" style={{ fontSize: 11, fontWeight: 500, textTransform: 'uppercase', letterSpacing: '0.05em' }}>Confidence & Limitations</div>
+                        <ul style={{ margin: '4px 0 0', paddingLeft: 18, fontSize: 12.5, lineHeight: 1.55, color: 'var(--text-muted)' }}>
                           {selectedEvidence.confidenceLimitations.map((l) => <li key={l}>{l}</li>)}
                         </ul>
                       </div>
                     </div>
                   ) : (
-                    <div className="muted">Select an evidence record to inspect full provenance details.</div>
+                    <div className="muted" style={{ fontSize: 13 }}>Select an evidence record to inspect full provenance details.</div>
                   )}
                 </div>
               </div>
@@ -981,13 +983,13 @@ export const IntelligenceHubModal: React.FC<IntelligenceHubModalProps> = ({
                       .map((id) => evidenceRecords.find((r) => r.id === id))
                       .filter(Boolean)
                       .map((rec) => (
-                        <div key={rec!.id} style={{ padding: 10, borderRadius: 6, background: 'rgba(255,255,255,0.025)', border: '1px solid var(--border)' }}>
-                          <div style={{ fontWeight: 700, fontSize: 11.5 }}>{rec!.title}</div>
-                          <div className="mono muted" style={{ fontSize: 9.5, margin: '3px 0 6px' }}>
+                        <div key={rec!.id} style={{ padding: 12, borderRadius: 6, background: 'rgba(255,255,255,0.025)', border: '1px solid var(--border)' }}>
+                          <div style={{ fontWeight: 600, fontSize: 13.5 }}>{rec!.title}</div>
+                          <div className="mono muted" style={{ fontSize: 11, margin: '4px 0 8px' }}>
                             {rec!.symbol} · {rec!.timeframe} · {rec!.provider}
                           </div>
-                          <div style={{ fontSize: 10.5, color: 'var(--brass-bright)' }}>{rec!.derivedResult}</div>
-                          <div className="muted" style={{ fontSize: 10, marginTop: 4 }}>{rec!.historicalRangeLabel}</div>
+                          <div style={{ fontSize: 12.5, color: 'var(--brass-bright)' }}>{rec!.derivedResult}</div>
+                          <div className="muted" style={{ fontSize: 11.5, marginTop: 4 }}>{rec!.historicalRangeLabel}</div>
                         </div>
                       ))}
                   </div>
@@ -999,13 +1001,13 @@ export const IntelligenceHubModal: React.FC<IntelligenceHubModalProps> = ({
           {/* TAB 3: AI CHART BUILDER */}
           {tab === 'builder' && (
             <>
-              <div className="intel-card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <div className="intel-card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
                 <div style={{ display: 'flex', gap: 8 }}>
                   <input
                     value={builderPrompt}
                     onChange={(e) => setBuilderPrompt(e.target.value)}
                     placeholder="Describe an indicator or strategy draft (e.g., 20/50 EMA crossover, RSI divergence study)..."
-                    style={{ flex: 1, fontSize: 12, padding: '7px 10px' }}
+                    style={{ flex: 1, fontSize: 13, padding: '8px 12px' }}
                     onKeyDown={(e) => {
                       if (e.key === 'Enter') handleGenerateDraft();
                     }}
@@ -1016,14 +1018,15 @@ export const IntelligenceHubModal: React.FC<IntelligenceHubModalProps> = ({
                       background: 'var(--btn-primary-bg)',
                       borderColor: 'var(--btn-primary-border)',
                       color: '#FFFFFF',
-                      fontWeight: 600,
-                      padding: '0 14px',
+                      fontSize: 12.5,
+                      fontWeight: 500,
+                      padding: '0 16px',
                     }}
                   >
                     Generate Draft
                   </button>
                 </div>
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
                   {BUILDER_EXAMPLES.map((ex) => (
                     <button type="button"
                       key={ex}
@@ -1031,7 +1034,7 @@ export const IntelligenceHubModal: React.FC<IntelligenceHubModalProps> = ({
                         setBuilderPrompt(ex);
                         handleGenerateDraft(ex);
                       }}
-                      style={{ borderColor: 'var(--border)', fontSize: 10.5 }}
+                      style={{ borderColor: 'var(--border)', fontSize: 12 }}
                     >
                       {ex}
                     </button>
@@ -1057,10 +1060,10 @@ export const IntelligenceHubModal: React.FC<IntelligenceHubModalProps> = ({
                           {activeDraft.isValid ? 'Compiler Pass' : 'Compiler Errors'}
                         </span>
                       </div>
-                      <div style={{ fontSize: 11, color: 'var(--text-secondary)', marginBottom: 8 }}>
+                      <div style={{ fontSize: 12.5, color: 'var(--text-secondary)', marginBottom: 10 }}>
                         Prompt: “{activeDraft.spec.prompt}”
                       </div>
-                      <div className="kv-grid" style={{ marginBottom: 8 }}>
+                      <div className="kv-grid" style={{ marginBottom: 10 }}>
                         {activeDraft.spec.requiredInputs.map((inp) => (
                           <div key={inp.name} className="kv">
                             <span>{inp.name} ({inp.type})</span>
@@ -1069,10 +1072,10 @@ export const IntelligenceHubModal: React.FC<IntelligenceHubModalProps> = ({
                         ))}
                       </div>
                       {activeDraft.spec.entryExitConditions && (
-                        <div style={{ fontSize: 10.5, padding: 8, borderRadius: 5, background: 'rgba(124,58,237,0.08)', border: '1px solid rgba(167,139,250,0.2)' }}>
+                        <div style={{ fontSize: 12.5, lineHeight: 1.5, padding: 12, borderRadius: 6, background: 'rgba(124,58,237,0.08)', border: '1px solid rgba(167,139,250,0.2)' }}>
                           <div><strong>Entry:</strong> {activeDraft.spec.entryExitConditions.entry}</div>
                           <div><strong>Exit:</strong> {activeDraft.spec.entryExitConditions.exit}</div>
-                          <div className="muted" style={{ marginTop: 3 }}>{activeDraft.spec.entryExitConditions.riskNote}</div>
+                          <div className="muted" style={{ marginTop: 4 }}>{activeDraft.spec.entryExitConditions.riskNote}</div>
                         </div>
                       )}
                     </div>
@@ -1080,11 +1083,11 @@ export const IntelligenceHubModal: React.FC<IntelligenceHubModalProps> = ({
                     <div className="intel-card">
                       <div className="p-title">
                         <span>Real Compiler & Repaint Safety Audit</span>
-                        <span className="mono" style={{ fontSize: 9.5, color: 'var(--accent-purple)' }}>
+                        <span className="mono" style={{ fontSize: 11.5, color: 'var(--accent-purple)' }}>
                           {activeDraft.repaintAudit.rating}
                         </span>
                       </div>
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                         {activeDraft.safetyChecks.map((sc) => (
                           <div
                             key={sc.check}
@@ -1092,16 +1095,16 @@ export const IntelligenceHubModal: React.FC<IntelligenceHubModalProps> = ({
                               display: 'flex',
                               justifyContent: 'space-between',
                               alignItems: 'flex-start',
-                              gap: 10,
-                              padding: '5px 8px',
-                              borderRadius: 5,
+                              gap: 12,
+                              padding: '8px 12px',
+                              borderRadius: 6,
                               background: 'rgba(255,255,255,0.025)',
                               border: '1px solid var(--border)',
                             }}
                           >
                             <div>
-                              <div style={{ fontSize: 11, fontWeight: 600 }}>{sc.check}</div>
-                              <div className="muted" style={{ fontSize: 10 }}>{sc.detail}</div>
+                              <div style={{ fontSize: 13, fontWeight: 500 }}>{sc.check}</div>
+                              <div className="muted" style={{ fontSize: 11.5, marginTop: 2 }}>{sc.detail}</div>
                             </div>
                             <span
                               className="intel-badge"
@@ -1121,10 +1124,10 @@ export const IntelligenceHubModal: React.FC<IntelligenceHubModalProps> = ({
                         ))}
                       </div>
                       {activeDraft.diagnostics.length > 0 && (
-                        <div style={{ marginTop: 8 }}>
-                          <div className="muted" style={{ fontSize: 9.5, textTransform: 'uppercase' }}>Diagnostics</div>
+                        <div style={{ marginTop: 10 }}>
+                          <div className="muted" style={{ fontSize: 11, fontWeight: 500, textTransform: 'uppercase', letterSpacing: '0.05em' }}>Diagnostics</div>
                           {activeDraft.diagnostics.map((d) => (
-                            <div key={`${d.severity}_${d.line}_${d.message}`} className="mono" style={{ fontSize: 10, color: d.severity === 'error' ? 'var(--bear)' : 'var(--warn)' }}>
+                            <div key={`${d.severity}_${d.line}_${d.message}`} className="mono" style={{ fontSize: 12, marginTop: 4, color: d.severity === 'error' ? 'var(--bear)' : 'var(--warn)' }}>
                               L{d.line}: [{d.severity}] {d.message}
                             </div>
                           ))}
@@ -1134,7 +1137,7 @@ export const IntelligenceHubModal: React.FC<IntelligenceHubModalProps> = ({
                   </div>
 
                   {/* Editable MEVO Script + Human Approval Gate */}
-                  <div className="intel-card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                  <div className="intel-card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
                     <div className="p-title">
                       <span>Generated MEVO Script (Human Approval Required)</span>
                       <button type="button" onClick={handleRecompileDraft} style={{ borderColor: 'var(--border-strong)', color: 'var(--brass-bright)' }}>
@@ -1146,9 +1149,9 @@ export const IntelligenceHubModal: React.FC<IntelligenceHubModalProps> = ({
                       onChange={(e) => setEditableScript(e.target.value)}
                       rows={15}
                       className="mono"
-                      style={{ width: '100%', fontSize: 11.5, lineHeight: 1.5, padding: 10 }}
+                      style={{ width: '100%', fontSize: 12.5, lineHeight: 1.55, padding: 12 }}
                     />
-                    <div style={{ fontSize: 10, color: 'var(--text-muted)' }}>
+                    <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
                       Scripts never activate silently and never execute live trades. Explicit human approval is required below.
                     </div>
                     <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
@@ -1164,7 +1167,7 @@ export const IntelligenceHubModal: React.FC<IntelligenceHubModalProps> = ({
                           background: 'var(--btn-primary-bg)',
                           borderColor: 'var(--btn-primary-border)',
                           color: '#FFFFFF',
-                          fontWeight: 600,
+                          fontWeight: 500,
                         }}
                       >
                         Approve & Add Indicator to Chart
@@ -1189,11 +1192,11 @@ export const IntelligenceHubModal: React.FC<IntelligenceHubModalProps> = ({
                     </div>
 
                     {builderDrafts.length > 1 && (
-                      <div style={{ borderTop: '1px solid var(--border)', paddingTop: 8 }}>
-                        <div className="muted" style={{ fontSize: 9.5, textTransform: 'uppercase', marginBottom: 4 }}>
+                      <div style={{ borderTop: '1px solid var(--border)', paddingTop: 10 }}>
+                        <div className="muted" style={{ fontSize: 11, fontWeight: 500, textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: 6 }}>
                           Revision History ({builderDrafts.length})
                         </div>
-                        <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
+                        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                           {builderDrafts.map((d, idx) => (
                             <button type="button"
                               key={`${d.id}_rev_${d.revision}`}
@@ -1202,7 +1205,7 @@ export const IntelligenceHubModal: React.FC<IntelligenceHubModalProps> = ({
                                 setActiveDraftIdx(idx);
                                 setEditableScript(d.scriptSource);
                               }}
-                              style={{ fontSize: 10 }}
+                              style={{ fontSize: 11.5 }}
                             >
                               Rev {d.revision} · {d.isValid ? 'OK' : 'ERR'}
                             </button>
@@ -1219,13 +1222,13 @@ export const IntelligenceHubModal: React.FC<IntelligenceHubModalProps> = ({
           {/* TAB 4: CROSS-MARKET INTELLIGENCE */}
           {tab === 'cross_market' && crossMarketReport && (
             <>
-              <div className="intel-card" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-                  <span style={{ fontWeight: 700 }}>Aligned Symbols: {crossMarketReport.symbolsAnalyzed.length}</span>
-                  <span className="muted mono" style={{ fontSize: 10.5 }}>
+              <div className="intel-card" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+                  <span style={{ fontWeight: 600, fontSize: 14 }}>Aligned Symbols: {crossMarketReport.symbolsAnalyzed.length}</span>
+                  <span className="muted mono" style={{ fontSize: 12 }}>
                     TF={crossMarketReport.timeframe} · Missing={crossMarketReport.missingSymbols.length}
                   </span>
-                  <label style={{ fontSize: 10.5, display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                  <label style={{ fontSize: 12.5, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
                     Lookback
                     <select value={cmLookback} onChange={(e) => setCmLookback(Number(e.target.value))}>
                       <option value={80}>80 bars</option>
@@ -1233,7 +1236,7 @@ export const IntelligenceHubModal: React.FC<IntelligenceHubModalProps> = ({
                       <option value={300}>300 bars</option>
                     </select>
                   </label>
-                  <label style={{ fontSize: 10.5, display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                  <label style={{ fontSize: 12.5, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
                     Rolling
                     <select value={cmWindow} onChange={(e) => setCmWindow(Number(e.target.value))}>
                       <option value={15}>15 bars</option>
@@ -1248,7 +1251,7 @@ export const IntelligenceHubModal: React.FC<IntelligenceHubModalProps> = ({
                     background: 'var(--btn-primary-bg)',
                     borderColor: 'var(--btn-primary-border)',
                     color: '#FFFFFF',
-                    fontWeight: 600,
+                    fontWeight: 500,
                   }}
                 >
                   Save Cross-Market Evidence
@@ -1271,7 +1274,7 @@ export const IntelligenceHubModal: React.FC<IntelligenceHubModalProps> = ({
                     }}
                   />
                 </div>
-                <div className="muted mono" style={{ fontSize: 10, marginTop: 5 }}>
+                <div className="muted mono" style={{ fontSize: 12, marginTop: 6 }}>
                   Advancing: {crossMarketReport.breadthAdvancing} · Declining: {crossMarketReport.breadthDeclining}
                 </div>
               </div>
@@ -1337,7 +1340,7 @@ export const IntelligenceHubModal: React.FC<IntelligenceHubModalProps> = ({
                       />
                     </svg>
                   ) : (
-                    <div className="muted" style={{ padding: '24px 0', fontSize: 11 }}>
+                    <div className="muted" style={{ padding: '24px 0', fontSize: 13 }}>
                       Load additional symbols in the same market/timeframe to plot rolling correlation.
                     </div>
                   )}
@@ -1404,7 +1407,7 @@ export const IntelligenceHubModal: React.FC<IntelligenceHubModalProps> = ({
 
               <div className="intel-card">
                 <div className="p-title"><span>Alignment & Sample-Size Disclosures</span></div>
-                <ul style={{ margin: 0, paddingLeft: 18, fontSize: 10.5, color: 'var(--text-secondary)', lineHeight: 1.55 }}>
+                <ul style={{ margin: 0, paddingLeft: 18, fontSize: 13, color: 'var(--text-secondary)', lineHeight: 1.55 }}>
                   {crossMarketReport.disclosures.map((d) => <li key={d}>{d}</li>)}
                 </ul>
               </div>
@@ -1436,8 +1439,8 @@ export const IntelligenceHubModal: React.FC<IntelligenceHubModalProps> = ({
                     background: 'var(--btn-primary-bg)',
                     borderColor: 'var(--btn-primary-border)',
                     color: '#FFFFFF',
-                    fontWeight: 600,
-                    padding: '6px 12px',
+                    fontWeight: 500,
+                    padding: '8px 14px',
                   }}
                 >
                   + Snapshot Package
@@ -1445,14 +1448,14 @@ export const IntelligenceHubModal: React.FC<IntelligenceHubModalProps> = ({
               </div>
 
               <div className="intel-card" style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center', justifyContent: 'space-between' }}>
-                <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
                   <input
                     placeholder="Search packages..."
                     value={pkgSearch}
                     onChange={(e) => setPkgSearch(e.target.value)}
                     style={{ width: 220 }}
                   />
-                  <label style={{ fontSize: 10.5, display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                  <label style={{ fontSize: 12.5, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
                     <input type="checkbox" checked={showArchived} onChange={(e) => setShowArchived(e.target.checked)} />
                     Show Archived
                   </label>
@@ -1509,406 +1512,407 @@ export const IntelligenceHubModal: React.FC<IntelligenceHubModalProps> = ({
               {packageNotice && (
                 <div
                   className="intel-card"
-                  style={{
-                    borderColor:
-                      packageNotice.kind === 'error'
-                        ? 'rgba(251,113,133,0.5)'
-                        : 'rgba(251,191,36,0.45)',
-                    background:
-                      packageNotice.kind === 'error'
-                        ? 'rgba(251,113,133,0.09)'
-                        : 'rgba(251,191,36,0.08)',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: 6,
-                    fontSize: 11,
-                  }}
-                >
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                    <strong style={{ color: packageNotice.kind === 'error' ? '#FDA4AF' : '#FDE68A' }}>
-                      {packageNotice.message}
-                    </strong>
-                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                      {packageNotice.rawStorageJson && (
+                    style={{
+                      borderColor:
+                        packageNotice.kind === 'error'
+                          ? 'rgba(251,113,133,0.5)'
+                          : 'rgba(251,191,36,0.45)',
+                      background:
+                        packageNotice.kind === 'error'
+                          ? 'rgba(251,113,133,0.09)'
+                          : 'rgba(251,191,36,0.08)',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 8,
+                      fontSize: 12.5,
+                    }}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                      <strong style={{ color: packageNotice.kind === 'error' ? '#FDA4AF' : '#FDE68A' }}>
+                        {packageNotice.message}
+                      </strong>
+                      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                        {packageNotice.rawStorageJson && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              downloadTextFile(
+                                'mevo_research_packages_raw_backup.json',
+                                packageNotice.rawStorageJson!,
+                                'application/json'
+                              );
+                              onToast('Downloaded raw stored research packages backup');
+                            }}
+                            style={{ fontSize: 11.5 }}
+                          >
+                            Export Raw Stored JSON
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() => {
-                            downloadTextFile(
-                              'mevo_research_packages_raw_backup.json',
-                              packageNotice.rawStorageJson!,
-                              'application/json'
+                            if (packageNotice.rawStorageJson) {
+                              downloadTextFile(
+                                'mevo_research_packages_raw_backup.json',
+                                packageNotice.rawStorageJson,
+                                'application/json'
+                              );
+                            }
+                            onReplacePackages(
+                              researchPackages,
+                              'Cleaned malformed research package entries from browser storage',
+                              { cleanMalformedStorage: true }
                             );
-                            onToast('Downloaded raw stored research packages backup');
                           }}
-                          style={{ fontSize: 10 }}
+                          style={{
+                            fontSize: 11.5,
+                            borderColor: 'rgba(251,191,36,0.5)',
+                            color: '#FDE68A',
+                          }}
                         >
-                          Export Raw Stored JSON
+                          Export Backup &amp; Clean Storage
                         </button>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (packageNotice.rawStorageJson) {
-                            downloadTextFile(
-                              'mevo_research_packages_raw_backup.json',
-                              packageNotice.rawStorageJson,
-                              'application/json'
-                            );
-                          }
-                          onReplacePackages(
-                            researchPackages,
-                            'Cleaned malformed research package entries from browser storage',
-                            { cleanMalformedStorage: true }
-                          );
-                        }}
+                      </div>
+                    </div>
+                    {packageNotice.details.length > 0 && (
+                      <ul style={{ margin: 0, paddingLeft: 18, fontSize: 12, lineHeight: 1.5, color: 'var(--text-secondary)' }}>
+                        {packageNotice.details.slice(0, 6).map((d) => (
+                          <li key={d}>{d}</li>
+                        ))}
+                        {packageNotice.details.length > 6 && (
+                          <li>…and {packageNotice.details.length - 6} more validation issue(s)</li>
+                        )}
+                      </ul>
+                    )}
+                  </div>
+                )}
+
+                {pkgImportFeedback && (
+                  <div
+                    className="intel-card"
+                    style={{
+                      borderColor:
+                        pkgImportFeedback.kind === 'error'
+                          ? 'rgba(251,113,133,0.45)'
+                          : pkgImportFeedback.kind === 'warning'
+                          ? 'rgba(251,191,36,0.4)'
+                          : 'rgba(52,211,153,0.35)',
+                      background:
+                        pkgImportFeedback.kind === 'error'
+                          ? 'rgba(251,113,133,0.08)'
+                          : pkgImportFeedback.kind === 'warning'
+                          ? 'rgba(251,191,36,0.08)'
+                          : 'rgba(52,211,153,0.06)',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 6,
+                      fontSize: 12.5,
+                    }}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                      <strong
                         style={{
-                          fontSize: 10,
-                          borderColor: 'rgba(251,191,36,0.5)',
-                          color: '#FDE68A',
+                          color:
+                            pkgImportFeedback.kind === 'error'
+                              ? '#FDA4AF'
+                              : pkgImportFeedback.kind === 'warning'
+                              ? '#FDE68A'
+                              : '#6EE7B7',
                         }}
                       >
-                        Export Backup &amp; Clean Storage
+                        {pkgImportFeedback.summary}
+                      </strong>
+                      <button type="button" onClick={() => setPkgImportFeedback(null)} style={{ fontSize: 11.5 }}>
+                        Dismiss
                       </button>
                     </div>
+                    {pkgImportFeedback.details.length > 0 && (
+                      <ul style={{ margin: 0, paddingLeft: 18, fontSize: 12, lineHeight: 1.5, color: 'var(--text-secondary)' }}>
+                        {pkgImportFeedback.details.map((d) => (
+                          <li key={d}>{d}</li>
+                        ))}
+                      </ul>
+                    )}
                   </div>
-                  {packageNotice.details.length > 0 && (
-                    <ul style={{ margin: 0, paddingLeft: 16, fontSize: 10, color: 'var(--text-secondary)' }}>
-                      {packageNotice.details.slice(0, 6).map((d) => (
-                        <li key={d}>{d}</li>
-                      ))}
-                      {packageNotice.details.length > 6 && (
-                        <li>…and {packageNotice.details.length - 6} more validation issue(s)</li>
-                      )}
-                    </ul>
-                  )}
-                </div>
-              )}
+                )}
 
-              {pkgImportFeedback && (
-                <div
-                  className="intel-card"
-                  style={{
-                    borderColor:
-                      pkgImportFeedback.kind === 'error'
-                        ? 'rgba(251,113,133,0.45)'
-                        : pkgImportFeedback.kind === 'warning'
-                        ? 'rgba(251,191,36,0.4)'
-                        : 'rgba(52,211,153,0.35)',
-                    background:
-                      pkgImportFeedback.kind === 'error'
-                        ? 'rgba(251,113,133,0.08)'
-                        : pkgImportFeedback.kind === 'warning'
-                        ? 'rgba(251,191,36,0.08)'
-                        : 'rgba(52,211,153,0.06)',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: 4,
-                    fontSize: 11,
-                  }}
-                >
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-                    <strong
-                      style={{
-                        color:
-                          pkgImportFeedback.kind === 'error'
-                            ? '#FDA4AF'
-                            : pkgImportFeedback.kind === 'warning'
-                            ? '#FDE68A'
-                            : '#6EE7B7',
-                      }}
-                    >
-                      {pkgImportFeedback.summary}
-                    </strong>
-                    <button type="button" onClick={() => setPkgImportFeedback(null)} style={{ fontSize: 10 }}>
-                      Dismiss
-                    </button>
-                  </div>
-                  {pkgImportFeedback.details.length > 0 && (
-                    <ul style={{ margin: 0, paddingLeft: 16, fontSize: 10, color: 'var(--text-secondary)' }}>
-                      {pkgImportFeedback.details.map((d) => (
-                        <li key={d}>{d}</li>
-                      ))}
-                    </ul>
-                  )}
-                </div>
-              )}
-
-              <div className="intel-grid-2" style={{ alignItems: 'start' }}>
-                <div className="intel-card" style={{ maxHeight: 420, overflowY: 'auto' }}>
-                  <div className="p-title"><span>Saved Packages ({filteredPackages.length})</span></div>
-                  {filteredPackages.length === 0 ? (
-                    <div className="muted" style={{ fontSize: 11, padding: '14px 2px' }}>
-                      No research packages yet. Capture your active chart, regime, evidence, and quality snapshot above.
-                    </div>
-                  ) : (
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                      {filteredPackages.map((pkg) => {
-                        const isSel = selectedPackage?.id === pkg.id;
-                        const isCmp = comparePkgIds.includes(pkg.id);
-                        return (
-                          /* biome-ignore lint/a11y/useSemanticElements: package card contains nested compare checkbox and inline rename input */
-                          <div
-                            key={pkg.id}
-                            role="button"
-                            tabIndex={0}
-                            onClick={() => setSelectedPkgId(pkg.id)}
-                            onKeyDown={(e) => {
-                              if (e.key === 'Enter' || e.key === ' ') {
-                                e.preventDefault();
-                                setSelectedPkgId(pkg.id);
-                              }
-                            }}
-                            style={{
-                              padding: '8px 10px',
-                              borderRadius: 6,
-                              cursor: 'pointer',
-                              background: isSel ? 'var(--accent-purple-soft)' : 'rgba(255,255,255,0.025)',
-                              border: `1px solid ${isSel ? 'var(--border-strong)' : 'var(--border)'}`,
-                              display: 'flex',
-                              flexDirection: 'column',
-                              gap: 4,
-                            }}
-                          >
-                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
-                              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                                <input
-                                  type="checkbox"
-                                  checked={isCmp}
-                                  onClick={(e) => e.stopPropagation()}
-                                  onChange={() =>
-                                    setComparePkgIds((prev) =>
-                                      isCmp ? prev.filter((x) => x !== pkg.id) : [...prev, pkg.id].slice(-2)
-                                    )
-                                  }
-                                />
-                                {editingPkgId === pkg.id ? (
+                <div className="intel-grid-2" style={{ alignItems: 'start' }}>
+                  <div className="intel-card" style={{ maxHeight: 420, overflowY: 'auto' }}>
+                    <div className="p-title"><span>Saved Packages ({filteredPackages.length})</span></div>
+                    {filteredPackages.length === 0 ? (
+                      <div className="muted" style={{ fontSize: 13, padding: '16px 2px' }}>
+                        No research packages yet. Capture your active chart, regime, evidence, and quality snapshot above.
+                      </div>
+                    ) : (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                        {filteredPackages.map((pkg) => {
+                          const isSel = selectedPackage?.id === pkg.id;
+                          const isCmp = comparePkgIds.includes(pkg.id);
+                          return (
+                            /* biome-ignore lint/a11y/useSemanticElements: package card contains nested compare checkbox and inline rename input */
+                            <div
+                              key={pkg.id}
+                              role="button"
+                              tabIndex={0}
+                              onClick={() => setSelectedPkgId(pkg.id)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter' || e.key === ' ') {
+                                  e.preventDefault();
+                                  setSelectedPkgId(pkg.id);
+                                }
+                              }}
+                              style={{
+                                padding: '10px 12px',
+                                borderRadius: 6,
+                                cursor: 'pointer',
+                                background: isSel ? 'var(--accent-purple-soft)' : 'rgba(255,255,255,0.025)',
+                                border: `1px solid ${isSel ? 'var(--border-strong)' : 'var(--border)'}`,
+                                display: 'flex',
+                                flexDirection: 'column',
+                                gap: 4,
+                              }}
+                            >
+                              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                                   <input
-                                    value={editPkgTitle}
-                                    ref={(el) => {
-                                      if (el && document.activeElement !== el) el.focus();
-                                    }}
+                                    type="checkbox"
+                                    checked={isCmp}
                                     onClick={(e) => e.stopPropagation()}
-                                    onChange={(e) => setEditPkgTitle(e.target.value)}
-                                    onKeyDown={(e) => {
-                                      if (e.key === 'Enter') {
-                                        onReplacePackages(
-                                          researchPackages.map((x) =>
-                                            x.id === pkg.id ? { ...x, title: editPkgTitle.trim() || x.title, updatedAt: new Date().toISOString() } : x
-                                          ),
-                                          'Renamed package'
-                                        );
-                                        setEditingPkgId(null);
-                                      }
-                                    }}
+                                    onChange={() =>
+                                      setComparePkgIds((prev) =>
+                                        isCmp ? prev.filter((x) => x !== pkg.id) : [...prev, pkg.id].slice(-2)
+                                      )
+                                    }
                                   />
-                                ) : (
-                                  <strong style={{ fontSize: 11.5 }}>{pkg.title}</strong>
-                                )}
+                                  {editingPkgId === pkg.id ? (
+                                    <input
+                                      value={editPkgTitle}
+                                      ref={(el) => {
+                                        if (el && document.activeElement !== el) el.focus();
+                                      }}
+                                      onClick={(e) => e.stopPropagation()}
+                                      onChange={(e) => setEditPkgTitle(e.target.value)}
+                                      onKeyDown={(e) => {
+                                        if (e.key === 'Enter') {
+                                          onReplacePackages(
+                                            researchPackages.map((x) =>
+                                              x.id === pkg.id ? { ...x, title: editPkgTitle.trim() || x.title, updatedAt: new Date().toISOString() } : x
+                                            ),
+                                            'Renamed package'
+                                          );
+                                          setEditingPkgId(null);
+                                        }
+                                      }}
+                                    />
+                                  ) : (
+                                    <strong style={{ fontSize: 13.5, fontWeight: 600 }}>{pkg.title}</strong>
+                                  )}
+                                </div>
+                                <span className="intel-badge" style={{ background: 'rgba(124,58,237,0.14)', color: 'var(--accent-purple)' }}>
+                                  {pkg.status}
+                                </span>
                               </div>
-                              <span className="intel-badge" style={{ background: 'rgba(124,58,237,0.14)', color: 'var(--accent-purple)' }}>
-                                {pkg.status}
-                              </span>
+                              <div className="mono muted" style={{ fontSize: 11.5 }}>
+                                {pkg.symbol} · {pkg.timeframes.join(',')} · {pkg.regimeSummary}
+                              </div>
                             </div>
-                            <div className="mono muted" style={{ fontSize: 9.5 }}>
-                              {pkg.symbol} · {pkg.timeframes.join(',')} · {pkg.regimeSummary}
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
 
-                <div className="intel-card">
-                  {selectedPackage ? (
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, alignItems: 'flex-start' }}>
-                        <div>
-                          <div style={{ fontSize: 14, fontWeight: 700 }}>{selectedPackage.title}</div>
-                          <div className="mono muted" style={{ fontSize: 9.5 }}>
-                            {selectedPackage.id} · Fingerprint: {selectedPackage.datasetFingerprint.slice(0, 18)}
+                  <div className="intel-card">
+                    {selectedPackage ? (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, alignItems: 'flex-start' }}>
+                          <div>
+                            <div style={{ fontSize: 16, fontWeight: 600, letterSpacing: '-0.01em' }}>{selectedPackage.title}</div>
+                            <div className="mono muted" style={{ fontSize: 11.5, marginTop: 2 }}>
+                              {selectedPackage.id} · Fingerprint: {selectedPackage.datasetFingerprint.slice(0, 18)}
+                            </div>
                           </div>
+                          {renderQualityBadge(selectedPackage.dataQualityState)}
                         </div>
-                        {renderQualityBadge(selectedPackage.dataQualityState)}
-                      </div>
-                      <div style={{ fontSize: 11, color: 'var(--text-secondary)' }}>{selectedPackage.description}</div>
-                      <div className="kv-grid">
-                        <div className="kv"><span>Market</span><span>{selectedPackage.exchange} ({selectedPackage.marketType})</span></div>
-                        <div className="kv"><span>Evidence Links</span><span>{selectedPackage.evidenceSnapshotCount}</span></div>
-                        <div className="kv"><span>Replay Links</span><span>{selectedPackage.replaySessionIds.length}</span></div>
-                        <div className="kv"><span>Journal Links</span><span>{selectedPackage.journalTradeIds.length}</span></div>
-                      </div>
-                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-                        <button type="button"
-                          onClick={() => {
-                            setEditingPkgId(selectedPackage.id);
-                            setEditPkgTitle(selectedPackage.title);
-                          }}
-                        >
-                          Rename
-                        </button>
-                        <button type="button"
-                          onClick={() => {
-                            const dup = duplicateResearchPackage(selectedPackage);
-                            onReplacePackages([dup, ...researchPackages], 'Duplicated research package');
-                          }}
-                        >
-                          Duplicate
-                        </button>
-                        <button type="button"
-                          onClick={() => {
-                            const nextStatus = selectedPackage.status === 'active' ? 'archived' : 'active';
-                            onReplacePackages(
-                              researchPackages.map((p) => (p.id === selectedPackage.id ? { ...p, status: nextStatus } : p)),
-                              nextStatus === 'archived' ? 'Archived package' : 'Restored package'
-                            );
-                          }}
-                        >
-                          {selectedPackage.status === 'active' ? 'Archive' : 'Unarchive'}
-                        </button>
-                        <button type="button"
-                          onClick={() =>
-                            setMarkdownPreviewId((prev) => (prev === selectedPackage.id ? null : selectedPackage.id))
-                          }
-                        >
-                          {markdownPreviewId === selectedPackage.id ? 'Hide Markdown' : 'Markdown Report'}
-                        </button>
-                        <button type="button"
-                          onClick={() => {
-                            const md = formatResearchPackageMarkdown(selectedPackage);
-                            downloadTextFile(`${selectedPackage.id}.md`, md, 'text/markdown');
-                            onToast('Downloaded Markdown report');
-                          }}
-                        >
-                          Download .md
-                        </button>
-                        {confirmDeletePkgId === selectedPackage.id ? (
+                        <div style={{ fontSize: 13, lineHeight: 1.55, color: 'var(--text-secondary)' }}>{selectedPackage.description}</div>
+                        <div className="kv-grid">
+                          <div className="kv"><span>Market</span><span>{selectedPackage.exchange} ({selectedPackage.marketType})</span></div>
+                          <div className="kv"><span>Evidence Links</span><span>{selectedPackage.evidenceSnapshotCount}</span></div>
+                          <div className="kv"><span>Replay Links</span><span>{selectedPackage.replaySessionIds.length}</span></div>
+                          <div className="kv"><span>Journal Links</span><span>{selectedPackage.journalTradeIds.length}</span></div>
+                        </div>
+                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
                           <button type="button"
-                            style={{ background: 'rgba(251,113,133,0.2)', color: '#FDA4AF', borderColor: 'rgba(251,113,133,0.5)' }}
                             onClick={() => {
-                              onReplacePackages(
-                                researchPackages.filter((p) => p.id !== selectedPackage.id),
-                                'Deleted research package'
-                              );
-                              setConfirmDeletePkgId(null);
+                              setEditingPkgId(selectedPackage.id);
+                              setEditPkgTitle(selectedPackage.title);
                             }}
                           >
-                            Confirm Delete
+                            Rename
                           </button>
-                        ) : (
-                          <button type="button" style={{ color: 'var(--bear)' }} onClick={() => setConfirmDeletePkgId(selectedPackage.id)}>
-                            Delete
+                          <button type="button"
+                            onClick={() => {
+                              const dup = duplicateResearchPackage(selectedPackage);
+                              onReplacePackages([dup, ...researchPackages], 'Duplicated research package');
+                            }}
+                          >
+                            Duplicate
                           </button>
+                          <button type="button"
+                            onClick={() => {
+                              const nextStatus = selectedPackage.status === 'active' ? 'archived' : 'active';
+                              onReplacePackages(
+                                researchPackages.map((p) => (p.id === selectedPackage.id ? { ...p, status: nextStatus } : p)),
+                                nextStatus === 'archived' ? 'Archived package' : 'Restored package'
+                              );
+                            }}
+                          >
+                            {selectedPackage.status === 'active' ? 'Archive' : 'Unarchive'}
+                          </button>
+                          <button type="button"
+                            onClick={() =>
+                              setMarkdownPreviewId((prev) => (prev === selectedPackage.id ? null : selectedPackage.id))
+                            }
+                          >
+                            {markdownPreviewId === selectedPackage.id ? 'Hide Markdown' : 'Markdown Report'}
+                          </button>
+                          <button type="button"
+                            onClick={() => {
+                              const md = formatResearchPackageMarkdown(selectedPackage);
+                              downloadTextFile(`${selectedPackage.id}.md`, md, 'text/markdown');
+                              onToast('Downloaded Markdown report');
+                            }}
+                          >
+                            Download .md
+                          </button>
+                          {confirmDeletePkgId === selectedPackage.id ? (
+                            <button type="button"
+                              style={{ background: 'rgba(251,113,133,0.2)', color: '#FDA4AF', borderColor: 'rgba(251,113,133,0.5)' }}
+                              onClick={() => {
+                                onReplacePackages(
+                                  researchPackages.filter((p) => p.id !== selectedPackage.id),
+                                  'Deleted research package'
+                                );
+                                setConfirmDeletePkgId(null);
+                              }}
+                            >
+                              Confirm Delete
+                            </button>
+                          ) : (
+                            <button type="button" style={{ color: 'var(--bear)' }} onClick={() => setConfirmDeletePkgId(selectedPackage.id)}>
+                              Delete
+                            </button>
+                          )}
+                        </div>
+                        {markdownPreviewId === selectedPackage.id && (
+                          <pre
+                            className="mono"
+                            style={{
+                              margin: 0,
+                              padding: 12,
+                              maxHeight: 240,
+                              overflow: 'auto',
+                              background: 'rgba(0,0,0,0.4)',
+                              border: '1px solid var(--border)',
+                              borderRadius: 6,
+                              fontSize: 12,
+                              lineHeight: 1.55,
+                              whiteSpace: 'pre-wrap',
+                            }}
+                          >
+                            {formatResearchPackageMarkdown(selectedPackage)}
+                          </pre>
                         )}
                       </div>
-                      {markdownPreviewId === selectedPackage.id && (
-                        <pre
-                          className="mono"
-                          style={{
-                            margin: 0,
-                            padding: 10,
-                            maxHeight: 220,
-                            overflow: 'auto',
-                            background: 'rgba(0,0,0,0.4)',
-                            border: '1px solid var(--border)',
-                            borderRadius: 6,
-                            fontSize: 10,
-                            whiteSpace: 'pre-wrap',
-                          }}
-                        >
-                          {formatResearchPackageMarkdown(selectedPackage)}
-                        </pre>
-                      )}
-                    </div>
-                  ) : (
-                    <div className="muted">Select a package to inspect, compare, or export.</div>
-                  )}
-                </div>
-              </div>
-
-              {comparePkgIds.length === 2 && (
-                <div className="intel-card">
-                  <div className="p-title"><span>Package Comparison</span></div>
-                  <div className="intel-grid-2">
-                    {comparePkgIds
-                      .map((id) => researchPackages.find((p) => p.id === id))
-                      .filter(Boolean)
-                      .map((p) => (
-                        <div key={p!.id} style={{ padding: 10, borderRadius: 6, background: 'rgba(255,255,255,0.025)', border: '1px solid var(--border)' }}>
-                          <div style={{ fontWeight: 700 }}>{p!.title}</div>
-                          <div className="mono muted" style={{ fontSize: 10 }}>{p!.symbol} · {p!.timeframes.join(',')}</div>
-                          <div style={{ fontSize: 11, marginTop: 4 }}>{p!.regimeSummary}</div>
-                          <div className="muted" style={{ fontSize: 10, marginTop: 2 }}>{p!.dataQualitySummary}</div>
-                        </div>
-                      ))}
+                    ) : (
+                      <div className="muted" style={{ fontSize: 13 }}>Select a package to inspect, compare, or export.</div>
+                    )}
                   </div>
                 </div>
-              )}
-            </>
-          )}
 
-          {/* TAB 6: DATA QUALITY & COVERAGE MONITOR */}
-          {tab === 'data_quality' && (
-            <>
-              <div className="intel-card" style={{ overflowX: 'auto' }}>
-                <div className="p-title">
-                  <span>Feed Integrity & Coverage Audit ({dataQualityReports.length} series)</span>
-                  <span className="muted" style={{ fontSize: 9.5, textTransform: 'none' }}>
-                    8-state strict grading — never marks rows verified without passing integrity checks
-                  </span>
-                </div>
-                <table className="dt">
-                  <thead>
-                    <tr>
-                      <th>Symbol</th>
-                      <th>TF</th>
-                      <th>Provider</th>
-                      <th>Quality</th>
-                      <th className="r">Bars</th>
-                      <th className="r">Freshness</th>
-                      <th className="r">Gaps</th>
-                      <th className="r">Dup</th>
-                      <th className="r">Bad OHLC</th>
-                      <th className="r">Vol Anom</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {dataQualityReports.map((dq) => (
-                      <tr key={`${dq.symbol}_${dq.timeframe}`}>
-                        <td style={{ fontWeight: 700 }}>{dq.symbol}</td>
-                        <td>{dq.timeframe}</td>
-                        <td style={{ fontSize: 10 }}>{dq.provider}</td>
-                        <td>{renderQualityBadge(dq.qualityState)}</td>
-                        <td className="r">{dq.barCount}</td>
-                        <td className="r">{fmtLag(dq.freshnessLagMs)}</td>
-                        <td className="r" style={{ color: dq.missingIntervals > 0 ? 'var(--warn)' : undefined }}>{dq.missingIntervals}</td>
-                        <td className="r" style={{ color: dq.duplicateTimestamps > 0 ? 'var(--bear)' : undefined }}>{dq.duplicateTimestamps}</td>
-                        <td className="r" style={{ color: dq.invalidOhlcBars > 0 ? 'var(--bear)' : undefined }}>{dq.invalidOhlcBars}</td>
-                        <td className="r">{dq.volumeAnomalyBars}</td>
+                {comparePkgIds.length === 2 && (
+                  <div className="intel-card">
+                    <div className="p-title"><span>Package Comparison</span></div>
+                    <div className="intel-grid-2">
+                      {comparePkgIds
+                        .map((id) => researchPackages.find((p) => p.id === id))
+                        .filter(Boolean)
+                        .map((p) => (
+                          <div key={p!.id} style={{ padding: 12, borderRadius: 6, background: 'rgba(255,255,255,0.025)', border: '1px solid var(--border)' }}>
+                            <div style={{ fontWeight: 600, fontSize: 13.5 }}>{p!.title}</div>
+                            <div className="mono muted" style={{ fontSize: 11.5 }}>{p!.symbol} · {p!.timeframes.join(',')}</div>
+                            <div style={{ fontSize: 12.5, marginTop: 6 }}>{p!.regimeSummary}</div>
+                            <div className="muted" style={{ fontSize: 11.5, marginTop: 4 }}>{p!.dataQualitySummary}</div>
+                          </div>
+                        ))}
+                    </div>
+                  </div>
+                )}
+              </>
+            )}
+
+            {/* TAB 6: DATA QUALITY & COVERAGE MONITOR */}
+            {tab === 'data_quality' && (
+              <>
+                <div className="intel-card" style={{ overflowX: 'auto' }}>
+                  <div className="p-title">
+                    <span>Feed Integrity & Coverage Audit ({dataQualityReports.length} series)</span>
+                    <span className="muted" style={{ fontSize: 11.5, fontWeight: 400, textTransform: 'none' }}>
+                      8-state strict grading — never marks rows verified without passing integrity checks
+                    </span>
+                  </div>
+                  <table className="dt">
+                    <thead>
+                      <tr>
+                        <th>Symbol</th>
+                        <th>TF</th>
+                        <th>Provider</th>
+                        <th>Quality</th>
+                        <th className="r">Bars</th>
+                        <th className="r">Freshness</th>
+                        <th className="r">Gaps</th>
+                        <th className="r">Dup</th>
+                        <th className="r">Bad OHLC</th>
+                        <th className="r">Vol Anom</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+                    </thead>
+                    <tbody>
+                      {dataQualityReports.map((dq) => (
+                        <tr key={`${dq.symbol}_${dq.timeframe}`}>
+                          <td style={{ fontWeight: 600 }}>{dq.symbol}</td>
+                          <td>{dq.timeframe}</td>
+                          <td style={{ fontSize: 11.5 }}>{dq.provider}</td>
+                          <td>{renderQualityBadge(dq.qualityState)}</td>
+                          <td className="r">{dq.barCount}</td>
+                          <td className="r">{fmtLag(dq.freshnessLagMs)}</td>
+                          <td className="r" style={{ color: dq.missingIntervals > 0 ? 'var(--warn)' : undefined }}>{dq.missingIntervals}</td>
+                          <td className="r" style={{ color: dq.duplicateTimestamps > 0 ? 'var(--bear)' : undefined }}>{dq.duplicateTimestamps}</td>
+                          <td className="r" style={{ color: dq.invalidOhlcBars > 0 ? 'var(--bear)' : undefined }}>{dq.invalidOhlcBars}</td>
+                          <td className="r">{dq.volumeAnomalyBars}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
 
-              <div className="intel-grid-2">
-                <div className="intel-card">
-                  <div className="p-title"><span>Active Symbol Issues ({activeDataQuality.issues.length})</span></div>
-                  {activeDataQuality.issues.length === 0 ? (
-                    <div style={{ color: 'var(--bull)', fontSize: 11 }}>No data integrity issues flagged on {activeChart.symbol}.</div>
-                  ) : (
-                    <ul style={{ margin: 0, paddingLeft: 18, fontSize: 11, color: 'var(--warn)', lineHeight: 1.55 }}>
-                      {activeDataQuality.issues.map((iss) => <li key={iss}>{iss}</li>)}
+                <div className="intel-grid-2">
+                  <div className="intel-card">
+                    <div className="p-title"><span>Active Symbol Issues ({activeDataQuality.issues.length})</span></div>
+                    {activeDataQuality.issues.length === 0 ? (
+                      <div style={{ color: 'var(--bull)', fontSize: 13 }}>No data integrity issues flagged on {activeChart.symbol}.</div>
+                    ) : (
+                      <ul style={{ margin: 0, paddingLeft: 18, fontSize: 13, color: 'var(--warn)', lineHeight: 1.55 }}>
+                        {activeDataQuality.issues.map((iss) => <li key={iss}>{iss}</li>)}
+                      </ul>
+                    )}
+                  </div>
+                  <div className="intel-card">
+                    <div className="p-title"><span>Passed Integrity Checks ({activeDataQuality.verifiedChecksPassed.length})</span></div>
+                    <ul style={{ margin: 0, paddingLeft: 18, fontSize: 13, color: 'var(--bull)', lineHeight: 1.55 }}>
+                      {activeDataQuality.verifiedChecksPassed.map((chk) => <li key={chk}>{chk}</li>)}
                     </ul>
-                  )}
+                  </div>
                 </div>
-                <div className="intel-card">
-                  <div className="p-title"><span>Passed Integrity Checks ({activeDataQuality.verifiedChecksPassed.length})</span></div>
-                  <ul style={{ margin: 0, paddingLeft: 18, fontSize: 11, color: 'var(--bull)', lineHeight: 1.55 }}>
-                    {activeDataQuality.verifiedChecksPassed.map((chk) => <li key={chk}>{chk}</li>)}
-                  </ul>
-                </div>
-              </div>
             </>
           )}
         </div>

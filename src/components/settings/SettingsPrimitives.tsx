@@ -48,11 +48,12 @@ export const ScopeBadge: React.FC<{ scope: SettingScope; label?: string }> = ({ 
     <span
       className="mono whitespace-nowrap shrink-0"
       style={{
-        fontSize: 9,
+        fontSize: 11,
+        fontWeight: 500,
         letterSpacing: '0.04em',
         textTransform: 'uppercase',
-        padding: '1px 5px',
-        borderRadius: 3,
+        padding: '2px 6px',
+        borderRadius: 4,
         color: m.color,
         background: m.bg,
         border: `1px solid ${m.border}`,
@@ -73,14 +74,14 @@ export const SettingsSearchBar: React.FC<{
     style={{
       display: 'flex',
       alignItems: 'center',
-      gap: 6,
-      padding: '5px 8px',
-      borderRadius: 4,
+      gap: 8,
+      padding: '8px 12px',
+      borderRadius: 6,
       background: 'rgba(6, 9, 15, 0.85)',
       border: '1px solid var(--border-strong)',
     }}
   >
-    <Search size={12} style={{ color: 'var(--text-muted)', flexShrink: 0 }} />
+    <Search size={14} style={{ color: 'var(--text-muted)', flexShrink: 0 }} />
     <input
       type="text"
       value={value}
@@ -94,7 +95,8 @@ export const SettingsSearchBar: React.FC<{
         border: 'none',
         background: 'transparent',
         padding: 0,
-        fontSize: 11,
+        fontSize: 13,
+        lineHeight: 1.4,
         color: 'var(--text-primary)',
         outline: 'none',
       }}
@@ -104,9 +106,9 @@ export const SettingsSearchBar: React.FC<{
         type="button"
         onClick={() => onChange('')}
         aria-label="Clear search"
-        style={{ padding: 1, color: 'var(--text-muted)' }}
+        style={{ padding: 2, color: 'var(--text-muted)' }}
       >
-        <X size={11} />
+        <X size={13} />
       </button>
     )}
   </div>
@@ -125,8 +127,8 @@ export const SettingsSection: React.FC<{
     style={{
       display: 'flex',
       flexDirection: 'column',
-      gap: 2,
-      paddingBottom: 10,
+      gap: 4,
+      paddingBottom: 12,
       borderBottom: '1px solid var(--border)',
     }}
   >
@@ -136,16 +138,16 @@ export const SettingsSection: React.FC<{
         alignItems: 'center',
         justifyContent: 'space-between',
         gap: 8,
-        marginBottom: 6,
+        marginBottom: 8,
       }}
     >
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 1, minWidth: 0 }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
           <span
             style={{
-              fontSize: 10,
-              fontWeight: 700,
-              letterSpacing: '0.07em',
+              fontSize: 11.5,
+              fontWeight: 600,
+              letterSpacing: '0.06em',
               textTransform: 'uppercase',
               color: 'var(--text-secondary)',
             }}
@@ -155,7 +157,7 @@ export const SettingsSection: React.FC<{
           {scope && <ScopeBadge scope={scope} label={scopeLabel} />}
         </div>
         {subtitle && (
-          <span style={{ fontSize: 10, color: 'var(--text-muted)', lineHeight: 1.35 }}>
+          <span style={{ fontSize: 12, color: 'var(--text-muted)', lineHeight: 1.45 }}>
             {subtitle}
           </span>
         )}
@@ -165,18 +167,18 @@ export const SettingsSection: React.FC<{
           type="button"
           onClick={onReset}
           style={{
-            fontSize: 9.5,
-            padding: '2px 6px',
+            fontSize: 11.5,
+            padding: '4px 8px',
             border: '1px solid var(--border)',
-            color: 'var(--text-muted)',
+            color: 'var(--text-secondary)',
             flexShrink: 0,
           }}
         >
-          <RotateCcw size={10} /> {resetLabel}
+          <RotateCcw size={11} /> {resetLabel}
         </button>
       )}
     </div>
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>{children}</div>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>{children}</div>
   </div>
 );
 
@@ -193,23 +195,25 @@ export const SettingsRow: React.FC<{
       display: 'flex',
       alignItems: 'center',
       justifyContent: 'space-between',
-      gap: 10,
-      padding: highlighted ? '5px 6px' : '5px 0',
-      margin: highlighted ? '0 -6px' : 0,
-      minHeight: 28,
-      borderRadius: highlighted ? 4 : 0,
+      gap: 12,
+      padding: highlighted ? '8px 8px' : '6px 0',
+      margin: highlighted ? '0 -8px' : 0,
+      minHeight: 32,
+      borderRadius: highlighted ? 6 : 0,
       background: highlighted ? 'rgba(99, 102, 241, 0.14)' : 'transparent',
       boxShadow: highlighted ? 'inset 2px 0 0 rgba(129, 140, 248, 0.85)' : 'none',
       transition: 'background 0.25s ease, box-shadow 0.25s ease, padding 0.2s ease',
     }}
   >
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 1, minWidth: 0, flex: 1 }}>
-      <span style={{ fontSize: 11, color: 'var(--text-primary)', fontWeight: 500 }}>{label}</span>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0, flex: 1 }}>
+      <span style={{ fontSize: 13, color: 'var(--text-primary)', fontWeight: 500, lineHeight: 1.35 }}>
+        {label}
+      </span>
       {desc && (
-        <span style={{ fontSize: 9.5, color: 'var(--text-muted)', lineHeight: 1.35 }}>{desc}</span>
+        <span style={{ fontSize: 11.5, color: 'var(--text-muted)', lineHeight: 1.45 }}>{desc}</span>
       )}
     </div>
-    <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>{children}</div>
+    <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>{children}</div>
   </div>
 );
 
@@ -227,8 +231,8 @@ export const SettingsToggle: React.FC<{
     disabled={disabled}
     onClick={() => onChange(!checked)}
     style={{
-      width: 32,
-      height: 17,
+      width: 34,
+      height: 18,
       padding: 2,
       borderRadius: 99,
       border: `1px solid ${checked ? 'rgba(99, 102, 241, 0.65)' : 'var(--border-strong)'}`,
@@ -241,8 +245,8 @@ export const SettingsToggle: React.FC<{
   >
     <span
       style={{
-        width: 11,
-        height: 11,
+        width: 12,
+        height: 12,
         borderRadius: '50%',
         background: checked ? '#FFFFFF' : 'var(--text-secondary)',
         display: 'block',
@@ -267,16 +271,16 @@ export const SettingsColorRow: React.FC<{
       aria-label={label}
       onChange={(e) => onChange(e.target.value)}
       style={{
-        width: 26,
-        height: 20,
+        width: 28,
+        height: 22,
         padding: 0,
         border: '1px solid var(--border-strong)',
-        borderRadius: 3,
+        borderRadius: 4,
         background: 'transparent',
         cursor: 'pointer',
       }}
     />
-    <span className="mono muted" style={{ fontSize: 10, minWidth: 52 }}>
+    <span className="mono muted" style={{ fontSize: 11.5, minWidth: 58 }}>
       {value.toUpperCase()}
     </span>
     {onReset && (
@@ -284,7 +288,7 @@ export const SettingsColorRow: React.FC<{
         type="button"
         onClick={onReset}
         title="Reset to inherited default"
-        style={{ padding: '2px 5px', fontSize: 9.5, border: '1px solid var(--border)' }}
+        style={{ padding: '4px 8px', fontSize: 11.5, border: '1px solid var(--border)' }}
       >
         Auto
       </button>

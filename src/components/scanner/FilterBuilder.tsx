@@ -85,7 +85,7 @@ const GroupEditor: React.FC<GroupEditorProps> = ({ group, depth = 0, onChange, o
           <button
             type="button"
             onClick={() => onChange({ ...group, logic: group.logic === 'AND' ? 'OR' : 'AND' })}
-            className={`rounded px-2 py-0.5 text-[10px] font-mono font-semibold border ${
+            className={`rounded px-2 py-0.5 text-[11px] font-mono font-semibold border ${
               group.logic === 'AND'
                 ? 'border-[#2563EB]/60 bg-[#2563EB]/20 text-blue-300'
                 : 'border-amber-500/50 bg-amber-500/15 text-amber-300'
@@ -93,7 +93,7 @@ const GroupEditor: React.FC<GroupEditorProps> = ({ group, depth = 0, onChange, o
           >
             {group.logic}
           </button>
-          <label className="flex items-center gap-1 text-[10px] font-mono text-slate-400 cursor-pointer">
+          <label className="flex items-center gap-1 text-[11px] font-mono text-slate-300 cursor-pointer">
             <input
               type="checkbox"
               checked={Boolean(group.negate)}
@@ -106,7 +106,7 @@ const GroupEditor: React.FC<GroupEditorProps> = ({ group, depth = 0, onChange, o
           <button
             type="button"
             onClick={() => onChange({ ...group, items: [...group.items, createFilterRule()] })}
-            className="flex items-center gap-1 rounded border border-[#1E293B] bg-[#0F172A] px-2 py-0.5 text-[10px] text-slate-200 hover:border-[#2EC4B6]"
+            className="flex items-center gap-1 rounded border border-[#1E293B] bg-[#0F172A] px-2 py-0.5 text-[11px] text-slate-200 hover:border-[#2EC4B6]"
           >
             <Plus className="h-3 w-3" /> Filter
           </button>
@@ -119,7 +119,7 @@ const GroupEditor: React.FC<GroupEditorProps> = ({ group, depth = 0, onChange, o
                   items: [...group.items, createEmptyFilterGroup(group.logic === 'AND' ? 'OR' : 'AND')],
                 })
               }
-              className="flex items-center gap-1 rounded border border-[#1E293B] bg-[#0F172A] px-2 py-0.5 text-[10px] text-slate-300 hover:border-[#2EC4B6]"
+              className="flex items-center gap-1 rounded border border-[#1E293B] bg-[#0F172A] px-2 py-0.5 text-[11px] text-slate-300 hover:border-[#2EC4B6]"
             >
               <Plus className="h-3 w-3" /> Group
             </button>
@@ -212,7 +212,7 @@ const GroupEditor: React.FC<GroupEditorProps> = ({ group, depth = 0, onChange, o
                     />
                     {item.op === 'between' && (
                       <>
-                        <span className="text-[10px] text-slate-500">and</span>
+                        <span className="text-[11px] text-slate-400">and</span>
                         <input
                           type="number"
                           step="any"
@@ -235,7 +235,7 @@ const GroupEditor: React.FC<GroupEditorProps> = ({ group, depth = 0, onChange, o
                   />
                 )}
 
-                <span className="text-[9px] font-mono text-slate-500 hidden md:inline">{meta.description}</span>
+                <span className="text-[11px] font-mono text-slate-400 hidden md:inline">{meta.description}</span>
 
                 <button
                   type="button"
@@ -261,7 +261,7 @@ export const FilterBuilder: React.FC<{
   return (
     <div className="space-y-2">
       <GroupEditor group={group} onChange={onChange} />
-      <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] font-mono text-slate-400 px-1">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-slate-400 px-1">
         <span className="truncate max-w-[75%]">Logic: {describeFilterGroup(group)}</span>
         <span className="text-amber-300/90">Missing/unavailable data never silently matches.</span>
       </div>

@@ -69,37 +69,37 @@ function downloadFile(filename: string, content: string, mime: string) {
 
 const BucketTable: React.FC<{ title: string; buckets: AnalyticsBucket[] }> = ({ title, buckets }) => (
   <div className="border-t border-white/[0.08] pt-3">
-    <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-300 mb-2">{title}</div>
+    <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-300 mb-2">{title}</div>
     {buckets.length === 0 ? (
-      <div className="text-[10px] text-slate-500">No closed trades in this breakdown.</div>
+      <div className="text-[12px] text-slate-500">No closed trades in this breakdown.</div>
     ) : (
       <div className="overflow-x-auto">
-        <table className="w-full text-left border-collapse text-[10.5px]">
+        <table className="w-full text-left border-collapse text-[12px] tabular-nums">
           <thead>
-            <tr className="border-b border-white/[0.08] text-slate-500 mono text-[9px] uppercase">
-              <th className="py-1 pr-2">Segment</th>
-              <th className="py-1 pr-2 text-right">Closed</th>
-              <th className="py-1 pr-2 text-right">Win%</th>
-              <th className="py-1 pr-2 text-right">PF</th>
-              <th className="py-1 pr-2 text-right">Avg R</th>
-              <th className="py-1 text-right">Net PnL</th>
+            <tr className="border-b border-white/[0.08] text-slate-400 mono text-[11px] uppercase">
+              <th className="py-1.5 pr-2 font-medium">Segment</th>
+              <th className="py-1.5 pr-2 text-right font-medium">Closed</th>
+              <th className="py-1.5 pr-2 text-right font-medium">Win%</th>
+              <th className="py-1.5 pr-2 text-right font-medium">PF</th>
+              <th className="py-1.5 pr-2 text-right font-medium">Avg R</th>
+              <th className="py-1.5 text-right font-medium">Net PnL</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-white/[0.04]">
             {buckets.slice(0, 12).map((b) => (
               <tr key={b.key} className="hover:bg-white/[0.02]">
-                <td className="py-1 pr-2 text-slate-200 font-medium">{b.key}</td>
-                <td className="py-1 pr-2 mono text-right text-slate-300">{b.trades}</td>
-                <td className="py-1 pr-2 mono text-right text-slate-300">
+                <td className="py-1.5 pr-2 text-slate-200 font-medium">{b.key}</td>
+                <td className="py-1.5 pr-2 mono tabular-nums text-right text-slate-300">{b.trades}</td>
+                <td className="py-1.5 pr-2 mono tabular-nums text-right text-slate-300">
                   {b.winRatePct != null ? `${b.winRatePct.toFixed(1)}%` : '—'}
                 </td>
-                <td className="py-1 pr-2 mono text-right text-slate-300">
+                <td className="py-1.5 pr-2 mono tabular-nums text-right text-slate-300">
                   {b.profitFactor != null ? b.profitFactor.toFixed(2) : '—'}
                 </td>
-                <td className="py-1 pr-2 mono text-right text-slate-300">
+                <td className="py-1.5 pr-2 mono tabular-nums text-right text-slate-300">
                   {b.avgR != null ? `${b.avgR.toFixed(2)}R` : '—'}
                 </td>
-                <td className={`py-1 mono text-right font-semibold ${b.netPnl >= 0 ? 'text-emerald-300' : 'text-rose-300'}`}>
+                <td className={`py-1.5 mono tabular-nums text-right font-semibold ${b.netPnl >= 0 ? 'text-emerald-300' : 'text-rose-300'}`}>
                   {b.netPnl >= 0 ? '+' : ''}${b.netPnl.toFixed(2)}
                 </td>
               </tr>
@@ -362,42 +362,42 @@ export const JournalWorkspaceModal: React.FC<JournalWorkspaceModalProps> = ({
     /* biome-ignore lint/a11y/noStaticElementInteractions: modal backdrop dismisses dialog when clicking outside panel */
     <div
       role="presentation"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-3"
+      className="mevo-module-overlay fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-3"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
       <div className="w-full max-w-[1320px] h-[90vh] flex flex-col rounded-lg bg-[#08090E] border border-white/10 shadow-[0_28px_90px_rgba(0,0,0,0.9),0_0_50px_rgba(124,58,237,0.1)] overflow-hidden text-slate-200">
         {/* Header */}
-        <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 border-b border-white/[0.08] bg-[#0C0D13]">
+        <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 border-b border-white/[0.08] bg-[#0C0D13]">
           <div className="flex items-center gap-3">
             <div>
-              <div className="flex items-center gap-2">
-                <span className="font-bold text-xs tracking-wider uppercase text-emerald-300">
+              <div className="flex items-center gap-2.5">
+                <h2 className="font-semibold text-[16px] tracking-tight text-emerald-300">
                   Trading Journal &amp; Research Lab
-                </span>
-                <span className="mono text-[9.5px] px-1.5 py-0.5 rounded bg-white/[0.06] text-slate-300">
+                </h2>
+                <span className="mono tabular-nums text-[11px] px-2 py-0.5 rounded bg-white/[0.06] text-slate-300">
                   {trades.length} records · {(storageInfo.totalBytes / 1024).toFixed(1)} KB
                 </span>
               </div>
-              <p className="text-[10px] text-slate-500">
+              <p className="text-[12px] text-slate-400 mt-0.5">
                 Actual imported, manual historical, hypothetical replay, and research observations remain strictly classified.
               </p>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
               onClick={handleCreateNewTrade}
-              className="px-2.5 py-1 rounded bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/45 text-emerald-200 text-[10.5px] font-semibold"
+              className="px-3 py-1.5 rounded bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/45 text-emerald-200 text-[12px] font-medium"
             >
               + New Trade
             </button>
             <button
               type="button"
               onClick={() => csvFileRef.current?.click()}
-              className="px-2.5 py-1 rounded bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/35 text-amber-200 text-[10.5px]"
+              className="px-3 py-1.5 rounded bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/35 text-amber-200 text-[12px] font-medium"
             >
               Import CSV
             </button>
@@ -421,7 +421,7 @@ export const JournalWorkspaceModal: React.FC<JournalWorkspaceModalProps> = ({
                   'text/csv'
                 )
               }
-              className="px-2 py-1 rounded bg-white/[0.04] hover:bg-white/[0.1] border border-white/10 text-[10px]"
+              className="px-2.5 py-1.5 rounded bg-white/[0.04] hover:bg-white/[0.1] border border-white/10 text-[12px] font-medium"
             >
               Export CSV
             </button>
@@ -434,14 +434,14 @@ export const JournalWorkspaceModal: React.FC<JournalWorkspaceModalProps> = ({
                   'application/json'
                 )
               }
-              className="px-2 py-1 rounded bg-white/[0.04] hover:bg-white/[0.1] border border-white/10 text-[10px]"
+              className="px-2.5 py-1.5 rounded bg-white/[0.04] hover:bg-white/[0.1] border border-white/10 text-[12px] font-medium"
             >
               Backup JSON
             </button>
             <button
               type="button"
               onClick={() => jsonBackupRef.current?.click()}
-              className="px-2 py-1 rounded bg-purple-500/15 hover:bg-purple-500/25 border border-purple-400/35 text-purple-200 text-[10px]"
+              className="px-2.5 py-1.5 rounded bg-purple-500/15 hover:bg-purple-500/25 border border-purple-400/35 text-purple-200 text-[12px] font-medium"
             >
               Restore JSON
             </button>
@@ -459,7 +459,7 @@ export const JournalWorkspaceModal: React.FC<JournalWorkspaceModalProps> = ({
             <button
               type="button"
               onClick={onClose}
-              className="px-2 py-1 text-slate-400 hover:text-white text-base"
+              className="px-2.5 py-1 text-slate-400 hover:text-white text-base"
             >
               ×
             </button>
@@ -467,7 +467,7 @@ export const JournalWorkspaceModal: React.FC<JournalWorkspaceModalProps> = ({
         </div>
 
         {/* Navigation Tabs */}
-        <div className="flex items-center gap-1 px-4 pt-1.5 border-b border-white/[0.08] bg-[#0A0B10]">
+        <div className="flex items-center gap-1 px-4 pt-2 border-b border-white/[0.08] bg-[#0A0B10]">
           {(
             [
               ['trades', `Trades (${filteredTrades.length})`],
@@ -481,7 +481,7 @@ export const JournalWorkspaceModal: React.FC<JournalWorkspaceModalProps> = ({
               key={id}
               type="button"
               onClick={() => setTab(id)}
-              className={`px-3 py-1.5 text-[11px] font-medium border-b-2 transition-colors ${
+              className={`px-3 py-2 text-[12.5px] font-medium border-b-2 transition-colors ${
                 tab === id
                   ? 'border-emerald-400 text-emerald-200'
                   : 'border-transparent text-slate-400 hover:text-slate-200'
@@ -494,7 +494,7 @@ export const JournalWorkspaceModal: React.FC<JournalWorkspaceModalProps> = ({
 
         {/* Classification Warning Banner */}
         {analytics.isMixedActualAndHypothetical && (
-          <div className="px-4 py-1.5 bg-amber-500/10 border-b border-amber-500/30 text-amber-200 text-[10.5px] flex items-center justify-between gap-2">
+          <div className="px-4 py-2 bg-amber-500/10 border-b border-amber-500/30 text-amber-200 text-[12px] flex items-center justify-between gap-2">
             <span>
               Notice: Current filter mixes <strong>Actual Imported</strong> and <strong>Hypothetical Replay</strong> trades. Filter classifications separately for uncontaminated performance evaluation.
             </span>
@@ -504,7 +504,7 @@ export const JournalWorkspaceModal: React.FC<JournalWorkspaceModalProps> = ({
                 setFilter((f) => ({ ...f, classifications: ['actual_imported', 'manual_historical'] }));
                 setPage(0);
               }}
-              className="px-2 py-0.5 rounded bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/40 text-[9.5px] font-semibold whitespace-nowrap"
+              className="px-2.5 py-1 rounded bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/40 text-[11px] font-semibold whitespace-nowrap"
             >
               Exclude Hypothetical
             </button>
@@ -513,7 +513,7 @@ export const JournalWorkspaceModal: React.FC<JournalWorkspaceModalProps> = ({
 
         {/* Shared Filter Strip (for Trades / Calendar / Analytics / Compare) */}
         {tab !== 'notes' && (
-          <div className="px-4 py-2 border-b border-white/[0.06] bg-[#0A0B10] flex flex-wrap items-center gap-2 text-[10.5px]">
+          <div className="px-4 py-2.5 border-b border-white/[0.06] bg-[#0A0B10] flex flex-wrap items-center gap-2 text-[12px]">
             <input
               value={filter.search}
               onChange={(e) => {
@@ -521,7 +521,7 @@ export const JournalWorkspaceModal: React.FC<JournalWorkspaceModalProps> = ({
                 setPage(0);
               }}
               placeholder="Search symbol, strategy, thesis, lessons, mistakes…"
-              className="flex-1 min-w-[200px] px-2.5 py-1 rounded bg-[#12131A] border border-white/10 text-[10.5px]"
+              className="flex-1 min-w-[200px] px-3 py-1.5 rounded bg-[#12131A] border border-white/10 text-[12px]"
             />
             <div className="flex items-center gap-1">
               {(Object.keys(CLASSIFICATION_LABELS) as TradeClassification[]).map((cls) => {
@@ -540,14 +540,14 @@ export const JournalWorkspaceModal: React.FC<JournalWorkspaceModalProps> = ({
                     type="button"
                     onClick={() => toggleClassification(cls)}
                     title={CLASSIFICATION_LABELS[cls]}
-                    className={`px-2 py-0.5 rounded text-[9.5px] border ${
+                    className={`px-2.5 py-1 rounded text-[11px] font-medium border ${
                       on
                         ? cls === 'hypothetical_replay'
                           ? 'bg-amber-500/20 border-amber-400/45 text-amber-200'
                           : cls === 'actual_imported'
                             ? 'bg-emerald-500/20 border-emerald-400/45 text-emerald-200'
                             : 'bg-purple-500/20 border-purple-400/45 text-purple-200'
-                        : 'bg-white/[0.02] border-white/10 text-slate-500'
+                        : 'bg-white/[0.02] border-white/10 text-slate-400'
                     }`}
                   >
                     {short}
@@ -558,7 +558,7 @@ export const JournalWorkspaceModal: React.FC<JournalWorkspaceModalProps> = ({
             <select
               value={filter.direction}
               onChange={(e) => setFilter((f) => ({ ...f, direction: e.target.value as JournalFilterState['direction'] }))}
-              className="px-2 py-1 rounded bg-[#12131A] border border-white/10 text-[10px]"
+              className="px-2.5 py-1.5 rounded bg-[#12131A] border border-white/10 text-[12px]"
             >
               <option value="ALL">All Sides</option>
               <option value="long">Long</option>
@@ -567,7 +567,7 @@ export const JournalWorkspaceModal: React.FC<JournalWorkspaceModalProps> = ({
             <select
               value={filter.outcome}
               onChange={(e) => setFilter((f) => ({ ...f, outcome: e.target.value as JournalFilterState['outcome'] }))}
-              className="px-2 py-1 rounded bg-[#12131A] border border-white/10 text-[10px]"
+              className="px-2.5 py-1.5 rounded bg-[#12131A] border border-white/10 text-[12px]"
             >
               <option value="ALL">All Outcomes</option>
               <option value="win">Win</option>
@@ -579,7 +579,7 @@ export const JournalWorkspaceModal: React.FC<JournalWorkspaceModalProps> = ({
             <select
               value={filter.groupBy}
               onChange={(e) => setFilter((f) => ({ ...f, groupBy: e.target.value as JournalGroupBy }))}
-              className="px-2 py-1 rounded bg-[#12131A] border border-white/10 text-[10px]"
+              className="px-2.5 py-1.5 rounded bg-[#12131A] border border-white/10 text-[12px]"
             >
               <option value="none">No Grouping</option>
               <option value="strategy">Group: Strategy</option>
@@ -590,7 +590,7 @@ export const JournalWorkspaceModal: React.FC<JournalWorkspaceModalProps> = ({
             <select
               value={filter.sortBy}
               onChange={(e) => setFilter((f) => ({ ...f, sortBy: e.target.value as JournalSortBy }))}
-              className="px-2 py-1 rounded bg-[#12131A] border border-white/10 text-[10px]"
+              className="px-2.5 py-1.5 rounded bg-[#12131A] border border-white/10 text-[12px]"
             >
               <option value="entryTimestampMs">Sort: Entry Time</option>
               <option value="realizedPnl">Sort: Net PnL</option>
@@ -601,7 +601,7 @@ export const JournalWorkspaceModal: React.FC<JournalWorkspaceModalProps> = ({
             <button
               type="button"
               onClick={() => setFilter((f) => ({ ...f, sortDir: f.sortDir === 'desc' ? 'asc' : 'desc' }))}
-              className="px-2 py-1 rounded bg-[#12131A] border border-white/10 mono text-[10px]"
+              className="px-2.5 py-1.5 rounded bg-[#12131A] border border-white/10 mono text-[12px]"
               title="Toggle sort direction"
             >
               {filter.sortDir === 'desc' ? '↓' : '↑'}
@@ -612,7 +612,7 @@ export const JournalWorkspaceModal: React.FC<JournalWorkspaceModalProps> = ({
                 setFilter(DEFAULT_JOURNAL_FILTER);
                 setPage(0);
               }}
-              className="px-2 py-1 rounded text-slate-400 hover:text-white text-[10px]"
+              className="px-2.5 py-1.5 rounded text-slate-400 hover:text-white text-[12px]"
             >
               Reset
             </button>
@@ -621,11 +621,11 @@ export const JournalWorkspaceModal: React.FC<JournalWorkspaceModalProps> = ({
 
         {/* CSV Import Preview Panel */}
         {csvPreview && (
-          <div className="mx-4 mt-3 p-3 rounded border border-amber-500/40 bg-[#12101A] space-y-2 text-[11px]">
+          <div className="mx-4 mt-3 p-3 rounded border border-amber-500/40 bg-[#12101A] space-y-2 text-[12.5px]">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <span className="font-semibold text-amber-200">CSV Import Preview</span>
-                <span className="ml-2 mono text-[10px] text-slate-400">
+                <span className="ml-2 mono tabular-nums text-[11px] text-slate-400">
                   Format: {csvPreview.detectedFormat} · Valid: {csvPreview.validTrades.length} · Duplicates skipped: {csvPreview.duplicateRows.length} · Errors: {csvPreview.errorRows.length}
                 </span>
               </div>
@@ -633,7 +633,7 @@ export const JournalWorkspaceModal: React.FC<JournalWorkspaceModalProps> = ({
                 <select
                   value={csvDefaultClass}
                   onChange={(e) => setCsvDefaultClass(e.target.value as TradeClassification)}
-                  className="px-2 py-0.5 rounded bg-[#14151C] border border-white/10 text-[10px]"
+                  className="px-2.5 py-1 rounded bg-[#14151C] border border-white/10 text-[12px]"
                 >
                   <option value="actual_imported">Tag as Actual Imported</option>
                   <option value="manual_historical">Tag as Manual Historical</option>
@@ -649,21 +649,21 @@ export const JournalWorkspaceModal: React.FC<JournalWorkspaceModalProps> = ({
                     );
                     setCsvPreview(null);
                   }}
-                  className="px-3 py-1 rounded bg-emerald-500/25 border border-emerald-400/50 text-emerald-100 text-[10px] font-semibold disabled:opacity-40"
+                  className="px-3 py-1 rounded bg-emerald-500/25 border border-emerald-400/50 text-emerald-100 text-[12px] font-semibold disabled:opacity-40"
                 >
                   Commit {csvPreview.validTrades.length} Trades
                 </button>
                 <button
                   type="button"
                   onClick={() => setCsvPreview(null)}
-                  className="px-2 py-1 text-slate-400 hover:text-white text-[10px]"
+                  className="px-2.5 py-1 text-slate-400 hover:text-white text-[12px]"
                 >
                   Cancel
                 </button>
               </div>
             </div>
             {csvPreview.errorRows.length > 0 && (
-              <div className="max-h-20 overflow-y-auto text-[10px] text-rose-300 mono">
+              <div className="max-h-20 overflow-y-auto text-[11px] text-rose-300 mono">
                 {csvPreview.errorRows.slice(0, 6).map((er) => (
                   <div key={`${er.row}_${er.reason}`}>Row {er.row}: {er.reason}</div>
                 ))}
@@ -677,34 +677,34 @@ export const JournalWorkspaceModal: React.FC<JournalWorkspaceModalProps> = ({
           {tab === 'trades' && (
             <div className="space-y-3">
               {filteredTrades.length === 0 ? (
-                <div className="text-center py-16 text-slate-500 text-xs">
+                <div className="text-center py-16 text-slate-400 text-[13px]">
                   No trades logged yet. Use <strong>+ New Trade</strong>, <strong>Import CSV</strong>, or log a hypothetical trade directly from the <strong>Replay</strong> bar.
                 </div>
               ) : (
                 <>
                   {groupedTrades.map((group) => (
-                    <div key={group.key} className="space-y-1">
+                    <div key={group.key} className="space-y-1.5">
                       {filter.groupBy !== 'none' && (
-                        <div className="text-[10px] uppercase tracking-wider font-semibold text-purple-300 pt-2 pb-1 border-b border-white/[0.08]">
+                        <div className="text-[11px] uppercase tracking-wider font-semibold text-purple-300 pt-2 pb-1 border-b border-white/[0.08]">
                           {group.key} ({group.items.length})
                         </div>
                       )}
                       <div className="overflow-x-auto">
-                        <table className="w-full text-left border-collapse text-[10.5px]">
+                        <table className="w-full text-left border-collapse text-[12px] tabular-nums">
                           <thead>
-                            <tr className="border-b border-white/[0.08] text-slate-500 mono text-[9px] uppercase">
-                              <th className="py-1.5 pr-2">Entry (UTC)</th>
-                              <th className="py-1.5 pr-2">Symbol</th>
-                              <th className="py-1.5 pr-2">Side</th>
-                              <th className="py-1.5 pr-2">Class</th>
-                              <th className="py-1.5 pr-2">Status</th>
-                              <th className="py-1.5 pr-2 text-right">Entry Px</th>
-                              <th className="py-1.5 pr-2 text-right">Exit Px</th>
-                              <th className="py-1.5 pr-2 text-right">Size</th>
-                              <th className="py-1.5 pr-2 text-right">R</th>
-                              <th className="py-1.5 pr-2 text-right">Net PnL</th>
-                              <th className="py-1.5 pr-2">Strategy</th>
-                              <th className="py-1.5 text-right">Hold</th>
+                            <tr className="border-b border-white/[0.08] text-slate-400 mono text-[11px] uppercase">
+                              <th className="py-2 pr-2 font-medium">Entry (UTC)</th>
+                              <th className="py-2 pr-2 font-medium">Symbol</th>
+                              <th className="py-2 pr-2 font-medium">Side</th>
+                              <th className="py-2 pr-2 font-medium">Class</th>
+                              <th className="py-2 pr-2 font-medium">Status</th>
+                              <th className="py-2 pr-2 text-right font-medium">Entry Px</th>
+                              <th className="py-2 pr-2 text-right font-medium">Exit Px</th>
+                              <th className="py-2 pr-2 text-right font-medium">Size</th>
+                              <th className="py-2 pr-2 text-right font-medium">R</th>
+                              <th className="py-2 pr-2 text-right font-medium">Net PnL</th>
+                              <th className="py-2 pr-2 font-medium">Strategy</th>
+                              <th className="py-2 text-right font-medium">Hold</th>
                             </tr>
                           </thead>
                           <tbody className="divide-y divide-white/[0.04]">
@@ -714,18 +714,18 @@ export const JournalWorkspaceModal: React.FC<JournalWorkspaceModalProps> = ({
                                 onClick={() => setEditingTrade(t)}
                                 className="hover:bg-white/[0.03] cursor-pointer"
                               >
-                                <td className="py-1.5 pr-2 mono text-slate-400 whitespace-nowrap">
+                                <td className="py-2 pr-2 mono tabular-nums text-slate-400 whitespace-nowrap">
                                   {new Date(t.entryTimestampMs).toISOString().slice(0, 16).replace('T', ' ')}
                                 </td>
-                                <td className="py-1.5 pr-2 mono font-semibold text-slate-100">
-                                  {t.symbol} <span className="text-[9px] text-slate-500">{t.timeframe}</span>
+                                <td className="py-2 pr-2 mono font-semibold text-slate-100">
+                                  {t.symbol} <span className="text-[11px] text-slate-400 font-normal">{t.timeframe}</span>
                                 </td>
-                                <td className={`py-1.5 pr-2 mono font-bold uppercase ${t.direction === 'long' ? 'text-emerald-300' : 'text-rose-300'}`}>
+                                <td className={`py-2 pr-2 mono font-semibold uppercase ${t.direction === 'long' ? 'text-emerald-300' : 'text-rose-300'}`}>
                                   {t.direction}
                                 </td>
-                                <td className="py-1.5 pr-2">
+                                <td className="py-2 pr-2">
                                   <span
-                                    className={`mono text-[9px] px-1.5 py-0.5 rounded ${
+                                    className={`mono text-[11px] px-1.5 py-0.5 rounded ${
                                       t.classification === 'hypothetical_replay'
                                         ? 'bg-amber-500/15 text-amber-200'
                                         : t.classification === 'actual_imported'
@@ -742,20 +742,20 @@ export const JournalWorkspaceModal: React.FC<JournalWorkspaceModalProps> = ({
                                           : 'OBS'}
                                   </span>
                                 </td>
-                                <td className="py-1.5 pr-2 mono text-[9.5px] uppercase text-slate-300">{t.status}</td>
-                                <td className="py-1.5 pr-2 mono text-right text-slate-200">{t.entryPrice.toPrecision(6)}</td>
-                                <td className="py-1.5 pr-2 mono text-right text-slate-300">{t.exitPrice != null ? t.exitPrice.toPrecision(6) : '—'}</td>
-                                <td className="py-1.5 pr-2 mono text-right text-slate-300">{t.positionSize.toFixed(4)}</td>
-                                <td className="py-1.5 pr-2 mono text-right text-amber-200">
+                                <td className="py-2 pr-2 mono text-[11px] uppercase text-slate-300">{t.status}</td>
+                                <td className="py-2 pr-2 mono tabular-nums text-right text-slate-200">{t.entryPrice.toPrecision(6)}</td>
+                                <td className="py-2 pr-2 mono tabular-nums text-right text-slate-300">{t.exitPrice != null ? t.exitPrice.toPrecision(6) : '—'}</td>
+                                <td className="py-2 pr-2 mono tabular-nums text-right text-slate-300">{t.positionSize.toFixed(4)}</td>
+                                <td className="py-2 pr-2 mono tabular-nums text-right text-amber-200">
                                   {t.realizedRMultiple != null ? `${t.realizedRMultiple.toFixed(2)}R` : '—'}
                                 </td>
-                                <td className={`py-1.5 pr-2 mono text-right font-semibold ${t.realizedPnl >= 0 ? 'text-emerald-300' : 'text-rose-300'}`}>
+                                <td className={`py-2 pr-2 mono tabular-nums text-right font-semibold ${t.realizedPnl >= 0 ? 'text-emerald-300' : 'text-rose-300'}`}>
                                   {t.realizedPnl >= 0 ? '+' : ''}${t.realizedPnl.toFixed(2)}
                                 </td>
-                                <td className="py-1.5 pr-2 text-slate-300 truncate max-w-[140px]">
+                                <td className="py-2 pr-2 text-slate-300 truncate max-w-[140px]">
                                   {t.strategyName || '—'}
                                 </td>
-                                <td className="py-1.5 mono text-right text-slate-400">
+                                <td className="py-2 mono tabular-nums text-right text-slate-400">
                                   {formatDurationCompact(t.holdingTimeMs)}
                                 </td>
                               </tr>
@@ -766,16 +766,16 @@ export const JournalWorkspaceModal: React.FC<JournalWorkspaceModalProps> = ({
                     </div>
                   ))}
                   {totalPages > 1 && (
-                    <div className="flex items-center justify-between pt-2 border-t border-white/[0.06] text-[10.5px]">
-                      <span className="text-slate-400">
+                    <div className="flex items-center justify-between pt-3 border-t border-white/[0.06] text-[12px]">
+                      <span className="text-slate-400 mono tabular-nums">
                         Page {safePage + 1} of {totalPages} ({filteredTrades.length} total)
                       </span>
-                      <div className="flex gap-1.5">
+                      <div className="flex gap-2">
                         <button
                           type="button"
                           disabled={safePage <= 0}
                           onClick={() => setPage((p) => Math.max(0, p - 1))}
-                          className="px-2.5 py-1 rounded bg-white/[0.04] hover:bg-white/[0.1] disabled:opacity-40"
+                          className="px-3 py-1 rounded bg-white/[0.04] hover:bg-white/[0.1] disabled:opacity-40"
                         >
                           Prev
                         </button>
@@ -783,7 +783,7 @@ export const JournalWorkspaceModal: React.FC<JournalWorkspaceModalProps> = ({
                           type="button"
                           disabled={safePage >= totalPages - 1}
                           onClick={() => setPage((p) => Math.min(totalPages - 1, p + 1))}
-                          className="px-2.5 py-1 rounded bg-white/[0.04] hover:bg-white/[0.1] disabled:opacity-40"
+                          className="px-3 py-1 rounded bg-white/[0.04] hover:bg-white/[0.1] disabled:opacity-40"
                         >
                           Next
                         </button>
@@ -798,7 +798,7 @@ export const JournalWorkspaceModal: React.FC<JournalWorkspaceModalProps> = ({
           {tab === 'calendar' && (
             <div className="space-y-4">
               {analytics.dailyCalendar.length === 0 ? (
-                <div className="text-center py-14 text-slate-500 text-xs">
+                <div className="text-center py-14 text-slate-400 text-[13px]">
                   No closed trade days available for calendar heatmap.
                 </div>
               ) : (
@@ -813,7 +813,7 @@ export const JournalWorkspaceModal: React.FC<JournalWorkspaceModalProps> = ({
                           key={cell.dateKey}
                           type="button"
                           onClick={() => setSelectedDay(active ? null : cell.dateKey)}
-                          className={`p-2 rounded text-left border transition-colors ${
+                          className={`p-2.5 rounded text-left border transition-colors ${
                             active
                               ? 'border-amber-400 bg-amber-500/15'
                               : pos
@@ -823,11 +823,11 @@ export const JournalWorkspaceModal: React.FC<JournalWorkspaceModalProps> = ({
                                   : 'border-white/10 bg-white/[0.03]'
                           }`}
                         >
-                          <div className="mono text-[9.5px] text-slate-400">{cell.dateKey}</div>
-                          <div className={`mono text-xs font-bold mt-0.5 ${pos ? 'text-emerald-300' : neg ? 'text-rose-300' : 'text-slate-300'}`}>
+                          <div className="mono tabular-nums text-[11px] text-slate-400">{cell.dateKey}</div>
+                          <div className={`mono tabular-nums text-[14px] font-bold mt-0.5 ${pos ? 'text-emerald-300' : neg ? 'text-rose-300' : 'text-slate-300'}`}>
                             {cell.netPnl >= 0 ? '+' : ''}${cell.netPnl.toFixed(2)}
                           </div>
-                          <div className="mono text-[9px] text-slate-400 mt-0.5">
+                          <div className="mono tabular-nums text-[11px] text-slate-400 mt-0.5">
                             {cell.trades}T ({cell.wins}W/{cell.losses}L)
                           </div>
                         </button>
@@ -837,8 +837,8 @@ export const JournalWorkspaceModal: React.FC<JournalWorkspaceModalProps> = ({
                   {selectedDay && (
                     <div className="border-t border-white/[0.08] pt-3 space-y-2">
                       <div className="flex items-center justify-between">
-                        <span className="text-[11px] font-semibold text-amber-200">Trades on {selectedDay}</span>
-                        <button type="button" onClick={() => setSelectedDay(null)} className="text-[10px] text-slate-400">Clear</button>
+                        <span className="text-[12.5px] font-semibold text-amber-200">Trades on {selectedDay}</span>
+                        <button type="button" onClick={() => setSelectedDay(null)} className="text-[11.5px] text-slate-400 hover:text-white">Clear</button>
                       </div>
                       <div className="divide-y divide-white/[0.05]">
                         {dayTrades.map((t) => (
@@ -846,10 +846,10 @@ export const JournalWorkspaceModal: React.FC<JournalWorkspaceModalProps> = ({
                             key={t.id}
                             type="button"
                             onClick={() => setEditingTrade(t)}
-                            className="w-full py-1.5 px-0 border-0 flex items-center justify-between hover:bg-white/[0.03] cursor-pointer text-[10.5px]"
+                            className="w-full py-2 px-0 border-0 flex items-center justify-between hover:bg-white/[0.03] cursor-pointer text-[12px]"
                           >
                             <span className="mono">{t.symbol} · {t.direction.toUpperCase()} · {CLASSIFICATION_LABELS[t.classification]}</span>
-                            <span className={`mono font-semibold ${t.realizedPnl >= 0 ? 'text-emerald-300' : 'text-rose-300'}`}>
+                            <span className={`mono tabular-nums font-semibold ${t.realizedPnl >= 0 ? 'text-emerald-300' : 'text-rose-300'}`}>
                               {t.realizedPnl >= 0 ? '+' : ''}${t.realizedPnl.toFixed(2)}
                             </span>
                           </button>
@@ -865,7 +865,7 @@ export const JournalWorkspaceModal: React.FC<JournalWorkspaceModalProps> = ({
           {tab === 'analytics' && (
             <div className="space-y-4">
               {analytics.insufficientDataWarning && (
-                <div className="px-3 py-2 rounded bg-purple-500/10 border border-purple-400/30 text-purple-200 text-[10.5px]">
+                <div className="px-3 py-2 rounded bg-purple-500/10 border border-purple-400/30 text-purple-200 text-[12px]">
                   {analytics.insufficientDataWarning}
                 </div>
               )}
@@ -886,9 +886,9 @@ export const JournalWorkspaceModal: React.FC<JournalWorkspaceModalProps> = ({
                   ['Fees + Funding', `$${(analytics.totalFees + analytics.totalFunding).toFixed(2)}`, 'text-slate-300'],
                   ['Avg Planned R:R', analytics.avgPlannedRR != null ? `${analytics.avgPlannedRR.toFixed(2)}R` : '—', 'text-purple-200'],
                 ].map(([label, val, cls]) => (
-                  <div key={label} className="p-2.5 rounded bg-white/[0.025] border border-white/[0.07]">
-                    <div className="text-[9px] text-slate-500 uppercase tracking-wide">{label}</div>
-                    <div className={`mono text-xs font-bold mt-1 ${cls}`}>{val}</div>
+                  <div key={label} className="px-3 py-2.5 rounded bg-white/[0.025] border border-white/[0.07]">
+                    <div className="text-[11px] text-slate-400 uppercase tracking-wider font-medium">{label}</div>
+                    <div className={`mono tabular-nums text-[16px] font-bold mt-1 ${cls}`}>{val}</div>
                   </div>
                 ))}
               </div>
@@ -897,9 +897,9 @@ export const JournalWorkspaceModal: React.FC<JournalWorkspaceModalProps> = ({
               {equitySvg && (
                 <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 border-t border-white/[0.08] pt-3">
                   <div className="rounded bg-[#0C0D13] border border-white/[0.07] p-3">
-                    <div className="flex justify-between text-[10px] mb-1">
-                      <span className="font-semibold text-slate-300 uppercase">Cumulative Realized PnL</span>
-                      <span className={`mono ${equitySvg.lastVal >= 0 ? 'text-emerald-300' : 'text-rose-300'}`}>
+                    <div className="flex justify-between text-[11.5px] mb-1">
+                      <span className="font-semibold text-slate-300 uppercase tracking-wider">Cumulative Realized PnL</span>
+                      <span className={`mono tabular-nums ${equitySvg.lastVal >= 0 ? 'text-emerald-300' : 'text-rose-300'}`}>
                         {equitySvg.lastVal >= 0 ? '+' : ''}${equitySvg.lastVal.toFixed(2)}
                       </span>
                     </div>
@@ -915,9 +915,9 @@ export const JournalWorkspaceModal: React.FC<JournalWorkspaceModalProps> = ({
                     </svg>
                   </div>
                   <div className="rounded bg-[#0C0D13] border border-white/[0.07] p-3">
-                    <div className="flex justify-between text-[10px] mb-1">
-                      <span className="font-semibold text-slate-300 uppercase">Drawdown Curve</span>
-                      <span className="mono text-rose-300">Max ${equitySvg.minDd.toFixed(2)}</span>
+                    <div className="flex justify-between text-[11.5px] mb-1">
+                      <span className="font-semibold text-slate-300 uppercase tracking-wider">Drawdown Curve</span>
+                      <span className="mono tabular-nums text-rose-300">Max ${equitySvg.minDd.toFixed(2)}</span>
                     </div>
                     <svg viewBox={`0 0 ${equitySvg.width} 60`} className="w-full h-24">
                       <title>Journal drawdown curve</title>
@@ -926,7 +926,7 @@ export const JournalWorkspaceModal: React.FC<JournalWorkspaceModalProps> = ({
                     </svg>
                     {analytics.pnlDistribution.length > 0 && (
                       <div className="mt-2 pt-2 border-t border-white/[0.06]">
-                        <div className="text-[9.5px] text-slate-400 uppercase mb-1">PnL Distribution</div>
+                        <div className="text-[11px] text-slate-400 uppercase tracking-wider mb-1">PnL Distribution</div>
                         <div className="flex items-end gap-1 h-14">
                           {analytics.pnlDistribution.map((bin) => {
                             const maxC = Math.max(1, ...analytics.pnlDistribution.map((b) => b.count));
@@ -936,7 +936,7 @@ export const JournalWorkspaceModal: React.FC<JournalWorkspaceModalProps> = ({
                                   className={`w-full rounded-t ${bin.isPositive ? 'bg-emerald-400/70' : 'bg-rose-400/70'}`}
                                   style={{ height: `${Math.max(3, (bin.count / maxC) * 38)}px` }}
                                 />
-                                <span className="mono text-[8px] text-slate-500 truncate w-full text-center">{bin.label}</span>
+                                <span className="mono text-[11px] text-slate-400 truncate w-full text-center">{bin.label}</span>
                               </div>
                             );
                           })}
@@ -963,14 +963,14 @@ export const JournalWorkspaceModal: React.FC<JournalWorkspaceModalProps> = ({
 
           {tab === 'notes' && (
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-              <form onSubmit={handleAddNote} className="space-y-2.5 rounded bg-white/[0.025] border border-white/[0.08] p-3 h-fit">
-                <div className="text-[10.5px] font-semibold uppercase tracking-wide text-purple-200">
+              <form onSubmit={handleAddNote} className="space-y-3 rounded bg-white/[0.025] border border-white/[0.08] p-3.5 h-fit">
+                <div className="text-[12px] font-semibold uppercase tracking-wider text-purple-200">
                   Add Research Note
                 </div>
                 <select
                   value={noteTargetType}
                   onChange={(e) => setNoteTargetType(e.target.value as JournalNoteTargetType)}
-                  className="w-full px-2 py-1 rounded bg-[#12131A] border border-white/10 text-[10.5px]"
+                  className="w-full px-2.5 py-1.5 rounded bg-[#12131A] border border-white/10 text-[12px]"
                 >
                   <option value="general">General Note</option>
                   <option value="replay_session">Replay Session</option>
@@ -983,79 +983,79 @@ export const JournalWorkspaceModal: React.FC<JournalWorkspaceModalProps> = ({
                   value={noteTargetRef}
                   onChange={(e) => setNoteTargetRef(e.target.value)}
                   placeholder="Reference (e.g. BTCUSDT, session ID, CPI)…"
-                  className="w-full px-2 py-1 rounded bg-[#12131A] border border-white/10 text-[10.5px]"
+                  className="w-full px-2.5 py-1.5 rounded bg-[#12131A] border border-white/10 text-[12px]"
                 />
                 <input
                   value={noteTitle}
                   onChange={(e) => setNoteTitle(e.target.value)}
                   placeholder="Note headline…"
-                  className="w-full px-2 py-1 rounded bg-[#12131A] border border-white/10 text-[10.5px]"
+                  className="w-full px-2.5 py-1.5 rounded bg-[#12131A] border border-white/10 text-[12px]"
                 />
                 <textarea
                   rows={5}
                   value={noteBody}
                   onChange={(e) => setNoteBody(e.target.value)}
                   placeholder="Record objective observations, regime hypotheses, or risk notes…"
-                  className="w-full px-2 py-1.5 rounded bg-[#12131A] border border-white/10 text-[11px]"
+                  className="w-full px-2.5 py-2 rounded bg-[#12131A] border border-white/10 text-[12.5px] leading-relaxed"
                 />
                 <input
                   value={noteTags}
                   onChange={(e) => setNoteTags(e.target.value)}
                   placeholder="Tags (comma-separated)…"
-                  className="w-full px-2 py-1 rounded bg-[#12131A] border border-white/10 text-[10px]"
+                  className="w-full px-2.5 py-1.5 rounded bg-[#12131A] border border-white/10 text-[12px]"
                 />
                 <button
                   type="submit"
-                  className="w-full py-1.5 rounded bg-purple-500/20 hover:bg-purple-500/30 border border-purple-400/45 text-purple-100 text-[11px] font-semibold"
+                  className="w-full py-2 rounded bg-purple-500/20 hover:bg-purple-500/30 border border-purple-400/45 text-purple-100 text-[12.5px] font-semibold"
                 >
                   Save Note
                 </button>
               </form>
 
-              <div className="lg:col-span-2 space-y-2.5">
+              <div className="lg:col-span-2 space-y-3">
                 <input
                   value={noteSearch}
                   onChange={(e) => setNoteSearch(e.target.value)}
                   placeholder="Search standalone notes & tags…"
-                  className="w-full px-2.5 py-1 rounded bg-[#12131A] border border-white/10 text-[11px]"
+                  className="w-full px-3 py-1.5 rounded bg-[#12131A] border border-white/10 text-[12.5px]"
                 />
                 {filteredNotes.length === 0 ? (
-                  <div className="text-center py-12 text-slate-500 text-xs">No notes recorded.</div>
+                  <div className="text-center py-12 text-slate-400 text-[13px]">No notes recorded.</div>
                 ) : (
                   <div className="divide-y divide-white/[0.06] border-t border-b border-white/[0.06]">
                     {filteredNotes.map((n) => (
-                      <div key={n.id} className="py-2.5 space-y-1">
+                      <div key={n.id} className="py-3 space-y-1.5">
                         <div className="flex items-start justify-between gap-2">
                           <div>
-                            <div className="flex items-center gap-2">
-                              <span className="font-semibold text-xs text-slate-100">{n.title}</span>
-                              <span className="mono text-[9px] px-1.5 py-0.5 rounded bg-white/[0.05] text-purple-200 uppercase">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className="font-semibold text-[13.5px] text-slate-100">{n.title}</span>
+                              <span className="mono text-[11px] px-1.5 py-0.5 rounded bg-white/[0.05] text-purple-200 uppercase">
                                 {n.targetType.replace('_', ' ')}
                               </span>
                               {n.targetRef && (
-                                <span className="mono text-[9.5px] text-amber-200">{n.targetRef}</span>
+                                <span className="mono text-[11px] text-amber-200">{n.targetRef}</span>
                               )}
                               {n.isAiDraft && (
-                                <span className="mono text-[9px] px-1 rounded bg-purple-500/20 text-purple-200">AI DRAFT</span>
+                                <span className="mono text-[11px] px-1.5 py-0.5 rounded bg-purple-500/20 text-purple-200">AI DRAFT</span>
                               )}
                             </div>
-                            <div className="mono text-[9px] text-slate-500">
+                            <div className="mono tabular-nums text-[11px] text-slate-400 mt-0.5">
                               {n.updatedAt.slice(0, 16).replace('T', ' ')} UTC
                             </div>
                           </div>
                           <button
                             type="button"
                             onClick={() => onDeleteNote(n.id)}
-                            className="text-[10px] text-rose-300 hover:text-rose-200"
+                            className="text-[11.5px] text-rose-300 hover:text-rose-200"
                           >
                             Delete
                           </button>
                         </div>
-                        <p className="text-[11px] text-slate-300 whitespace-pre-wrap">{n.body}</p>
+                        <p className="text-[13px] leading-relaxed text-slate-300 whitespace-pre-wrap">{n.body}</p>
                         {n.tags.length > 0 && (
-                          <div className="flex flex-wrap gap-1">
+                          <div className="flex flex-wrap gap-1.5">
                             {n.tags.map((tg) => (
-                              <span key={tg} className="text-[9px] px-1.5 py-0.2 rounded bg-white/[0.05] text-slate-300">
+                              <span key={tg} className="text-[11px] px-2 py-0.5 rounded bg-white/[0.05] text-slate-300">
                                 #{tg}
                               </span>
                             ))}
@@ -1087,7 +1087,7 @@ export const JournalWorkspaceModal: React.FC<JournalWorkspaceModalProps> = ({
                       key={dim}
                       type="button"
                       onClick={() => setCompareDim(dim)}
-                      className={`px-2.5 py-1 rounded text-[10.5px] border ${
+                      className={`px-3 py-1.5 rounded text-[12px] border ${
                         compareDim === dim
                           ? 'bg-amber-500/20 border-amber-400/50 text-amber-200 font-semibold'
                           : 'bg-white/[0.03] border-white/10 text-slate-400 hover:text-slate-200'
@@ -1097,7 +1097,7 @@ export const JournalWorkspaceModal: React.FC<JournalWorkspaceModalProps> = ({
                     </button>
                   ))}
                 </div>
-                <div className="flex items-center gap-1.5">
+                <div className="flex items-center gap-2">
                   <button
                     type="button"
                     onClick={() => {
@@ -1105,7 +1105,7 @@ export const JournalWorkspaceModal: React.FC<JournalWorkspaceModalProps> = ({
                       navigator.clipboard?.writeText(md);
                       onToast('Research comparison report copied as Markdown.');
                     }}
-                    className="px-2.5 py-1 rounded bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 text-[10px]"
+                    className="px-3 py-1.5 rounded bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 text-[12px]"
                   >
                     Copy Markdown
                   </button>
@@ -1118,7 +1118,7 @@ export const JournalWorkspaceModal: React.FC<JournalWorkspaceModalProps> = ({
                         'text/markdown'
                       )
                     }
-                    className="px-2.5 py-1 rounded bg-purple-500/15 hover:bg-purple-500/25 border border-purple-400/35 text-purple-200 text-[10px]"
+                    className="px-3 py-1.5 rounded bg-purple-500/15 hover:bg-purple-500/25 border border-purple-400/35 text-purple-200 text-[12px]"
                   >
                     Download MD
                   </button>
@@ -1131,7 +1131,7 @@ export const JournalWorkspaceModal: React.FC<JournalWorkspaceModalProps> = ({
                         'application/json'
                       )
                     }
-                    className="px-2.5 py-1 rounded bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 text-[10px]"
+                    className="px-3 py-1.5 rounded bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 text-[12px]"
                   >
                     Download JSON
                   </button>
@@ -1139,38 +1139,38 @@ export const JournalWorkspaceModal: React.FC<JournalWorkspaceModalProps> = ({
               </div>
 
               <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse text-[10.5px]">
+                <table className="w-full text-left border-collapse text-[12px] tabular-nums">
                   <thead>
-                    <tr className="border-b border-white/10 text-slate-400 mono text-[9.5px] uppercase">
-                      <th className="py-2 pr-3">Group</th>
-                      <th className="py-2 pr-3">Classification Scope</th>
-                      <th className="py-2 pr-3 text-right">Closed</th>
-                      <th className="py-2 pr-3 text-right">Win%</th>
-                      <th className="py-2 pr-3 text-right">PF</th>
-                      <th className="py-2 pr-3 text-right">Avg R</th>
-                      <th className="py-2 pr-3 text-right">Max DD</th>
-                      <th className="py-2 text-right">Net PnL</th>
+                    <tr className="border-b border-white/10 text-slate-400 mono text-[11px] uppercase">
+                      <th className="py-2 pr-3 font-medium">Group</th>
+                      <th className="py-2 pr-3 font-medium">Classification Scope</th>
+                      <th className="py-2 pr-3 text-right font-medium">Closed</th>
+                      <th className="py-2 pr-3 text-right font-medium">Win%</th>
+                      <th className="py-2 pr-3 text-right font-medium">PF</th>
+                      <th className="py-2 pr-3 text-right font-medium">Avg R</th>
+                      <th className="py-2 pr-3 text-right font-medium">Max DD</th>
+                      <th className="py-2 text-right font-medium">Net PnL</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-white/[0.05]">
                     {comparisonReport.groups.map((g) => (
                       <tr key={g.label} className="hover:bg-white/[0.02]">
                         <td className="py-2 pr-3 font-medium text-slate-100">{g.label}</td>
-                        <td className="py-2 pr-3 mono text-[9.5px] text-amber-200/90">{g.classificationNote}</td>
-                        <td className="py-2 pr-3 mono text-right">{g.analytics.closedCount}</td>
-                        <td className="py-2 pr-3 mono text-right">
+                        <td className="py-2 pr-3 mono text-[11px] text-amber-200/90">{g.classificationNote}</td>
+                        <td className="py-2 pr-3 mono tabular-nums text-right">{g.analytics.closedCount}</td>
+                        <td className="py-2 pr-3 mono tabular-nums text-right">
                           {g.analytics.winRatePct != null ? `${g.analytics.winRatePct.toFixed(1)}%` : 'Insufficient'}
                         </td>
-                        <td className="py-2 pr-3 mono text-right">
+                        <td className="py-2 pr-3 mono tabular-nums text-right">
                           {g.analytics.profitFactor != null ? g.analytics.profitFactor.toFixed(2) : '—'}
                         </td>
-                        <td className="py-2 pr-3 mono text-right">
+                        <td className="py-2 pr-3 mono tabular-nums text-right">
                           {g.analytics.avgRealizedR != null ? `${g.analytics.avgRealizedR.toFixed(2)}R` : '—'}
                         </td>
-                        <td className="py-2 pr-3 mono text-right text-rose-300">
+                        <td className="py-2 pr-3 mono tabular-nums text-right text-rose-300">
                           {g.analytics.maxDrawdown != null ? `-$${g.analytics.maxDrawdown.toFixed(2)}` : '—'}
                         </td>
-                        <td className={`py-2 mono text-right font-semibold ${g.analytics.netRealizedPnl >= 0 ? 'text-emerald-300' : 'text-rose-300'}`}>
+                        <td className={`py-2 mono tabular-nums text-right font-semibold ${g.analytics.netRealizedPnl >= 0 ? 'text-emerald-300' : 'text-rose-300'}`}>
                           {g.analytics.netRealizedPnl >= 0 ? '+' : ''}${g.analytics.netRealizedPnl.toFixed(2)}
                         </td>
                       </tr>
@@ -1179,8 +1179,8 @@ export const JournalWorkspaceModal: React.FC<JournalWorkspaceModalProps> = ({
                 </table>
               </div>
 
-              <div className="border-t border-white/[0.08] pt-3 space-y-1 text-[10px] text-slate-400">
-                <div className="font-semibold text-slate-300 uppercase">Limitations &amp; Integrity Notes</div>
+              <div className="border-t border-white/[0.08] pt-3 space-y-1 text-[12px] text-slate-400">
+                <div className="font-semibold text-slate-300 uppercase tracking-wider text-[11px]">Limitations &amp; Integrity Notes</div>
                 {comparisonReport.limitations.map((lim) => (
                   <div key={lim}>• {lim}</div>
                 ))}

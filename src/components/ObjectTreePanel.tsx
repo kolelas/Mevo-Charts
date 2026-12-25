@@ -83,7 +83,7 @@ export const ObjectTreePanel: React.FC<ObjectTreePanelProps> = ({
         key={d.id}
         role="button"
         tabIndex={0}
-        className={`flex items-center gap-1.5 px-2 py-1 rounded cursor-pointer text-[10.5px] group ${
+        className={`flex items-center gap-2 px-2 py-1.5 rounded cursor-pointer text-[12px] group ${
           indented ? 'pl-5' : ''
         } ${isSel ? 'bg-[var(--brass)]/20 border border-[var(--brass)]/60' : 'hover:bg-white/5 border border-transparent'}`}
         onClick={(e) => onSelectDrawing(d.id, e.shiftKey)}
@@ -112,7 +112,7 @@ export const ObjectTreePanel: React.FC<ObjectTreePanelProps> = ({
               if (e.key === 'Escape') setEditingDrawingId(null);
             }}
             onClick={(e) => e.stopPropagation()}
-            className="flex-1 min-w-0 px-1 py-0 bg-black/40 border rounded text-[10px]"
+            className="flex-1 min-w-0 px-1.5 py-0.5 bg-black/40 border rounded text-[11.5px]"
             style={{ borderColor: 'var(--brass)' }}
           />
         ) : (
@@ -147,21 +147,21 @@ export const ObjectTreePanel: React.FC<ObjectTreePanelProps> = ({
   };
 
   return (
-    <div className="space-y-3 text-[11px]">
+    <div className="space-y-4 text-[12px]">
       {/* Drawings & Groups Section */}
       <div>
-        <div className="flex items-center justify-between mb-1">
-          <div className="flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-[var(--text-muted)]">
-            <Layers size={11} /> Drawings ({drawings.length})
+        <div className="flex items-center justify-between mb-1.5">
+          <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+            <Layers size={12} /> Drawings ({drawings.length})
           </div>
         </div>
-        <div className="flex gap-1 mb-1.5">
+        <div className="flex gap-1.5 mb-2">
           <input
             type="text"
             value={newGroupName}
             onChange={(e) => setNewGroupName(e.target.value)}
             placeholder="New group..."
-            className="flex-1 min-w-0 px-1.5 py-1 rounded border bg-black/25 text-[10px]"
+            className="flex-1 min-w-0 px-2 py-1 rounded border bg-black/25 text-[11.5px]"
             style={{ borderColor: 'var(--border)' }}
             onKeyDown={(e) => {
               if (e.key === 'Enter' && newGroupName.trim()) {
@@ -171,7 +171,7 @@ export const ObjectTreePanel: React.FC<ObjectTreePanelProps> = ({
             }}
           />
           <button type="button"
-            className="px-2 py-1 rounded border text-[10px] hover:bg-white/10 flex items-center gap-1"
+            className="px-2 py-1 rounded border text-[11.5px] hover:bg-white/10 flex items-center gap-1"
             style={{ borderColor: 'var(--border-strong)' }}
             onClick={() => {
               if (newGroupName.trim()) {
@@ -190,7 +190,7 @@ export const ObjectTreePanel: React.FC<ObjectTreePanelProps> = ({
             const members = drawings.filter((d) => d.groupId === g.id);
             return (
               <div key={g.id} className="rounded border bg-black/15" style={{ borderColor: 'var(--border)' }}>
-                <div className="flex items-center gap-1 px-1.5 py-1 text-[10.5px] font-semibold">
+                <div className="flex items-center gap-1 px-2 py-1.5 text-[12px] font-semibold">
                   <button type="button"
                     className="p-0.5 text-[var(--text-muted)]"
                     onClick={() => onUpdateGroup(g.id, { collapsed: !g.collapsed })}
@@ -209,7 +209,7 @@ export const ObjectTreePanel: React.FC<ObjectTreePanelProps> = ({
                         if (e.key === 'Enter') commitGroupRename(g.id);
                         if (e.key === 'Escape') setEditingGroupId(null);
                       }}
-                      className="flex-1 min-w-0 px-1 py-0 bg-black/40 border rounded text-[10px]"
+                      className="flex-1 min-w-0 px-1 py-0 bg-black/40 border rounded text-[11.5px]"
                       style={{ borderColor: 'var(--brass)' }}
                     />
                   ) : (
@@ -234,7 +234,7 @@ export const ObjectTreePanel: React.FC<ObjectTreePanelProps> = ({
                     </span>
                   )}
                   <button type="button"
-                    className="px-1 py-0.5 hover:bg-white/10 rounded text-[9px] text-[var(--text-muted)]"
+                    className="px-1 py-0.5 hover:bg-white/10 rounded text-[11px] text-[var(--text-muted)]"
                     title="Rename group"
                     onClick={() => {
                       setEditingGroupId(g.id);
@@ -268,7 +268,7 @@ export const ObjectTreePanel: React.FC<ObjectTreePanelProps> = ({
                 {!g.collapsed && (
                   <div className="pb-1 space-y-0.5">
                     {members.length === 0 ? (
-                      <div className="pl-6 py-0.5 text-[9.5px] text-[var(--text-muted)]">Empty group</div>
+                      <div className="pl-6 py-1 text-[11px] text-[var(--text-muted)]">Empty group</div>
                     ) : (
                       members.map((d) => renderDrawingRow(d, true))
                     )}
@@ -281,7 +281,7 @@ export const ObjectTreePanel: React.FC<ObjectTreePanelProps> = ({
             ungrouped.map((d) => renderDrawingRow(d))
           ) : (
             groups.length === 0 && (
-              <div className="text-[10px] text-[var(--text-muted)] px-1 py-1.5">
+              <div className="text-[11.5px] text-[var(--text-muted)] px-1 py-2 leading-relaxed">
                 No drawings on {chart.symbol}. Select a tool from the left rail to draw.
               </div>
             )
@@ -290,15 +290,15 @@ export const ObjectTreePanel: React.FC<ObjectTreePanelProps> = ({
       </div>
 
       {/* Built-in Indicators Section */}
-      <div className="pt-2 border-t" style={{ borderColor: 'var(--border)' }}>
-        <div className="text-[10px] font-bold uppercase tracking-wider text-[var(--text-muted)] mb-1">
+      <div className="pt-3 border-t" style={{ borderColor: 'var(--border)' }}>
+        <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)] mb-1.5">
           Built-in Indicators ({builtinInds.length})
         </div>
         <div className="space-y-0.5">
           {builtinInds.map((ind) => (
             <div
               key={ind.uid}
-              className="flex items-center gap-1.5 px-2 py-1 rounded hover:bg-white/5 text-[10.5px]"
+              className="flex items-center gap-2 px-2 py-1.5 rounded hover:bg-white/5 text-[12px]"
             >
               <span className="w-2 h-2 rounded-sm shrink-0" style={{ backgroundColor: ind.color }} />
               <span className="flex-1 truncate font-mono uppercase">
@@ -333,22 +333,22 @@ export const ObjectTreePanel: React.FC<ObjectTreePanelProps> = ({
       </div>
 
       {/* MEVO Script Outputs Section */}
-      <div className="pt-2 border-t" style={{ borderColor: 'var(--border)' }}>
-        <div className="flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-[var(--text-muted)] mb-1">
-          <Code2 size={11} /> MEVO Script Outputs ({scriptInds.length})
+      <div className="pt-3 border-t" style={{ borderColor: 'var(--border)' }}>
+        <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)] mb-1.5">
+          <Code2 size={12} /> MEVO Script Outputs ({scriptInds.length})
         </div>
         {scriptInds.length === 0 ? (
-          <div className="text-[10px] text-[var(--text-muted)] px-1">No custom scripts attached.</div>
+          <div className="text-[11.5px] text-[var(--text-muted)] px-1">No custom scripts attached.</div>
         ) : (
           <div className="space-y-0.5">
             {scriptInds.map((ind) => (
               <div
                 key={ind.uid}
-                className="flex items-center gap-1.5 px-2 py-1 rounded hover:bg-white/5 text-[10.5px]"
+                className="flex items-center gap-2 px-2 py-1.5 rounded hover:bg-white/5 text-[12px]"
               >
                 <span className="w-2 h-2 rounded-sm shrink-0" style={{ backgroundColor: ind.color }} />
                 <span className="flex-1 truncate">{ind.scriptName || 'MEVO Script'}</span>
-                <span className="text-[8.5px] font-mono text-[var(--text-muted)]">
+                <span className="text-[11px] font-mono text-[var(--text-muted)]">
                   {ind.scriptOverlay !== false ? 'OVL' : 'SUB'}
                 </span>
                 {onConfigureIndicator && (

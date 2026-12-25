@@ -492,6 +492,23 @@ describe('Rendering, Hit-Testing, Handles, Persistence, Undo/Redo & Multi-Chart 
       const hit = hitTestDrawing(item.testPt.x, item.testPt.y, item.drawing, bars, TEST_GEOM);
       assert.equal(hit, true, `Expected hitTestDrawing=true for ${item.drawing.tool}`);
     }
+
+    const sectorEntry = drawings.find((d) => d.drawing.tool === 'sector');
+    assert.ok(sectorEntry, 'Sector drawing fixture should exist');
+    const sectorDrawing = sectorEntry.drawing;
+    const sectorCenter = pxAt(10, 120);
+    // Point strictly inside wedge interior (mid-radius, mid-angle away from radial edges)
+    assert.equal(
+      hitTestDrawing(sectorCenter.x + 36, sectorCenter.y - 18, sectorDrawing, bars, TEST_GEOM),
+      true,
+      'Interior of circular sector wedge should be selectable'
+    );
+    // Point on opposite side outside sector sweep angle
+    assert.equal(
+      hitTestDrawing(sectorCenter.x - 45, sectorCenter.y + 30, sectorDrawing, bars, TEST_GEOM),
+      false,
+      'Coordinates outside sector wedge sweep angle must not hit'
+    );
   });
 
   it('round-trips all new fields through serialize/deserialize, supports undo/redo, and isolates multi-chart state', () => {
