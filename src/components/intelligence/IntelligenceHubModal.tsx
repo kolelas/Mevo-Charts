@@ -78,6 +78,7 @@ interface IntelligenceHubModalProps {
   onJumpToChart: (symbol: string, timeframe: Timeframe) => void;
   onAskAi: (prompt: string) => void;
   onToast: (msg: string) => void;
+  headerDockActions?: React.ReactNode;
 }
 
 const QUALITY_COLORS: Record<DataQualityState, { bg: string; fg: string; bd: string }> = {
@@ -166,6 +167,7 @@ export const IntelligenceHubModal: React.FC<IntelligenceHubModalProps> = ({
   onJumpToChart,
   onAskAi,
   onToast,
+  headerDockActions,
 }) => {
   const [tab, setTab] = useState<IntelligenceTab>(initialTab);
   const [pkgImportFeedback, setPkgImportFeedback] = useState<{
@@ -496,6 +498,7 @@ export const IntelligenceHubModal: React.FC<IntelligenceHubModalProps> = ({
             >
               ✦ Brief AI Agent
             </button>
+            {headerDockActions}
             <button type="button" onClick={onClose} style={{ fontSize: 15, padding: '4px 10px' }}>
               ✕
             </button>

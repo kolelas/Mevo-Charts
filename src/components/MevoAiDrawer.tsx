@@ -1,5 +1,4 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { calcEMA, calcRSI } from '../engine/indicators';
 import {
   fmtPx,
   inferDecimalsFromSymbol,
@@ -8,15 +7,36 @@ import {
   MarketDataAdapter,
 } from '../engine/marketData';
 import { buildAlertDraftProposalFromPrompt, type InstitutionalAlert } from '../engine/alerts';
+import {
+  buildStructureTelemetryForAi,
+  type ChatModuleTarget,
+  type ChatOverlayKey,
+  extractMevoActionsFromText,
+  type MevoChatAction,
+  resolveDrawingFromAction,
+  summarizeActionLabel,
+} from '../engine/ai/chatActions';
+import {
+  MevoActionInlineCard,
+  MevoScriptInlineCard,
+  MevoStrategyInlineCard,
+} from './ai/MevoAiStudioCards';
 import { runQuantAnalysis } from '../engine/quant/agents';
 import type {
+  AdapterMeta,
   AiAttachment,
   AiConversation,
   AiMessage,
   Bar,
   ChartConfig,
+  ChartType,
   ConnectedAiModel,
+  DrawingObject,
+  DrawingTool,
+  IndicatorConfig,
+  MarketType,
   RightTab,
+  Timeframe,
 } from '../types/mevo';
 
 interface MevoAiDrawerProps {
@@ -26,6 +46,9 @@ interface MevoAiDrawerProps {
   bars: Bar[];
   adapter: MarketDataAdapter;
   rightTab: RightTab;
+  showVP?: boolean;
+  showSessions?: boolean;
+  showDrawings?: boolean;
   externalPrompt: string | null;
   onConsumeExternalPrompt: () => void;
   onClose: () => void;
@@ -37,6 +60,17 @@ interface MevoAiDrawerProps {
   onOpenAlertBuilderDraft?: (alert: InstitutionalAlert) => void;
   onToast: (msg: string) => void;
   onOpenScriptStudio?: (scriptSource?: string) => void;
+  onApplyScriptToChart?: (cfg: IndicatorConfig) => void;
+  onAddIndicator?: (indicatorId: string, opts?: { period?: number; color?: string; width?: number }) => void;
+  onToggleIndicator?: (indicatorIdOrUid: string, visible?: boolean) => void;
+  onRemoveIndicator?: (indicatorIdOrUid: string) => void;
+  onSetOverlay?: (overlay: ChatOverlayKey, enabled?: boolean) => void;
+  onAddDrawing?: (drawing: DrawingObject) => void;
+  onDeleteLastDrawing?: (tool?: DrawingTool) => void;
+  onClearDrawings?: (tool?: DrawingTool) => void;
+  onChangeTf?: (tf: Timeframe) => void;
+  onChangeChartType?: (type: ChartType) => void;
+  onOpenModule?: (module: ChatModuleTarget) => void;
   replayContextSummary?: string;
   journalContextSummary?: string;
   intelligenceContextSummary?: string;
@@ -44,23 +78,29 @@ interface MevoAiDrawerProps {
 }
 
 function formatInlineMarkdown(line: string, keyPrefix: string): React.ReactNode {
-  const tokens = line.split(/(\*\*[^*]+\*\*|`[^`]+`)/g);
+  const tokens = line.split(/(\*\*[^*]+\*\*|\*[^*\n]+\*|`[^`]+`)/g);
+  const nodes: React.ReactNode[] = [];
   let offset = 0;
-  return tokens.map((part) => {
-    const k = `${keyPrefix}_${offset}`;
+  let seq = 0;
+  for (const part of tokens) {
+    if (!part) continue;
+    const k = `${keyPrefix}_${offset}_${seq++}`;
     offset += part.length;
     if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
-      return <strong key={k}>{part.slice(2, -2)}</strong>;
-    }
-    if (part.startsWith('`') && part.endsWith('`') && part.length > 2) {
-      return (
+      nodes.push(<strong key={k}>{part.slice(2, -2)}</strong>);
+    } else if (part.startsWith('*') && part.endsWith('*') && !part.startsWith('**') && part.length > 2) {
+      nodes.push(<em key={k}>{part.slice(1, -1)}</em>);
+    } else if (part.startsWith('`') && part.endsWith('`') && part.length > 2) {
+      nodes.push(
         <code key={k} className="mai-inline-code">
           {part.slice(1, -1)}
         </code>
       );
+    } else {
+      nodes.push(<React.Fragment key={k}>{part}</React.Fragment>);
     }
-    return <React.Fragment key={k}>{part}</React.Fragment>;
-  });
+  }
+  return nodes;
 }
 
 function isTableSeparatorLine(line: string): boolean {
@@ -246,17 +286,30 @@ function formatMessageText(text: string): React.ReactNode {
   return blocks.length > 0 ? blocks : <p>{text}</p>;
 }
 
-function formatMessageContent(
-  text: string,
-  onOpenScriptStudio?: (code: string) => void,
-  onToast?: (msg: string) => void
-): React.ReactNode {
+interface MessageRenderContext {
+  msgId: string;
+  bars: Bar[];
+  chart: ChartConfig;
+  marketType: MarketType;
+  meta?: AdapterMeta;
+  appliedActionKeys: Record<string, boolean>;
+  onOpenScriptStudio?: (code: string) => void;
+  onApplyScriptToChart?: (cfg: IndicatorConfig) => void;
+  onOpenModule?: (module: ChatModuleTarget) => void;
+  onExecuteAction: (action: MevoChatAction, actionKey: string) => void;
+  onExecuteAllActions: (actions: Array<{ action: MevoChatAction; key: string }>) => void;
+  onFixWithAi?: (prompt: string) => void;
+  onToast?: (msg: string) => void;
+}
+
+function formatMessageContent(text: string, ctx: MessageRenderContext): React.ReactNode {
   if (!text.includes('```')) {
     return formatMessageText(text);
   }
 
   const codeBlockRegex = /```([a-zA-Z0-9_-]*)\n([\s\S]*?)```/g;
   let lastIndex = 0;
+  let blockSeq = 0;
   const elements: React.ReactNode[] = [];
   for (let match = codeBlockRegex.exec(text); match !== null; match = codeBlockRegex.exec(text)) {
     if (match.index > lastIndex) {
@@ -267,54 +320,71 @@ function formatMessageContent(
     }
     const lang = match[1]?.toLowerCase() || '';
     const code = match[2];
+    const seq = blockSeq++;
+    const isMevoAction = lang === 'mevo-action';
+    const isMevoStrategy = lang === 'mevo-strategy';
     const isMevoScript =
-      lang === 'mevoscript' ||
-      lang === 'pine' ||
-      lang === 'pinescript' ||
-      code.includes('//@version=1') ||
-      code.includes('indicator(');
+      !isMevoAction &&
+      !isMevoStrategy &&
+      lang !== 'mevo-alert' &&
+      lang !== 'mevo-scan' &&
+      (lang === 'mevoscript' ||
+        lang === 'pine' ||
+        lang === 'pinescript' ||
+        code.includes('//@version=1') ||
+        /^\s*indicator\s*\(/m.test(code));
 
-    elements.push(
-      <div
-        key={`code-${match.index}`}
-        style={{
-          margin: '12px 0',
-          borderRadius: 6,
-          backgroundColor: '#070B14',
-          border: '1px solid var(--border-strong)',
-          overflow: 'hidden',
-        }}
-      >
+    if (isMevoAction) {
+      const cardId = `${ctx.msgId}_act_${seq}`;
+      elements.push(
+        <MevoActionInlineCard
+          key={cardId}
+          cardId={cardId}
+          rawJson={code}
+          appliedKeys={ctx.appliedActionKeys}
+          onExecuteAction={ctx.onExecuteAction}
+          onExecuteAll={ctx.onExecuteAllActions}
+        />
+      );
+    } else if (isMevoStrategy) {
+      elements.push(
+        <MevoStrategyInlineCard
+          key={`${ctx.msgId}_strat_${seq}`}
+          rawJson={code}
+          bars={ctx.bars}
+          chart={ctx.chart}
+          marketType={ctx.marketType}
+          meta={ctx.meta}
+          onOpenQuantLab={ctx.onOpenModule ? () => ctx.onOpenModule?.('quant_lab') : undefined}
+          onToast={ctx.onToast}
+        />
+      );
+    } else if (isMevoScript) {
+      elements.push(
+        <MevoScriptInlineCard
+          key={`${ctx.msgId}_scr_${seq}`}
+          code={code}
+          onApplyScriptToChart={ctx.onApplyScriptToChart}
+          onOpenScriptStudio={ctx.onOpenScriptStudio}
+          onFixWithAi={ctx.onFixWithAi}
+          onToast={ctx.onToast}
+        />
+      );
+    } else {
+      elements.push(
         <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            padding: '6px 12px',
-            backgroundColor: '#0D1526',
-            borderBottom: '1px solid var(--border)',
-            fontSize: 11,
-            fontWeight: 500,
-            fontFamily: 'var(--font-mono)',
-            color: 'var(--text-secondary)',
-          }}
+          key={`code-${match.index}-${seq}`}
+          className="mai-code-block"
         >
-          <span>{isMevoScript ? 'λ MEVO Script' : (lang || 'code')}</span>
-          <div style={{ display: 'flex', gap: 8 }}>
+          <div className="mai-code-hdr">
+            <span>{lang || 'code'}</span>
             <button
               type="button"
-              style={{
-                background: 'transparent',
-                border: 'none',
-                color: '#60A5FA',
-                cursor: 'pointer',
-                fontSize: 11,
-                fontWeight: 500,
-              }}
+              className="mai-code-copy"
               onClick={() => {
                 try {
                   navigator.clipboard?.writeText(code);
-                  onToast?.('Code copied to clipboard');
+                  ctx.onToast?.('Code copied to clipboard');
                 } catch {
                   // ignore
                 }
@@ -322,45 +392,13 @@ function formatMessageContent(
             >
               Copy
             </button>
-            {isMevoScript && onOpenScriptStudio && (
-              <button
-                type="button"
-                style={{
-                  background: 'rgba(46,196,182,0.15)',
-                  border: '1px solid rgba(46,196,182,0.4)',
-                  borderRadius: 4,
-                  color: '#2EC4B6',
-                  cursor: 'pointer',
-                  fontSize: 11,
-                  padding: '2px 8px',
-                  fontWeight: 600,
-                }}
-                onClick={() => {
-                  onOpenScriptStudio(code.trim());
-                  onToast?.('Loaded indicator into MEVO Script Studio');
-                }}
-              >
-                Open in Studio ↗
-              </button>
-            )}
           </div>
+          <pre className="mai-code-pre">
+            <code>{code}</code>
+          </pre>
         </div>
-        <pre
-          style={{
-            margin: 0,
-            padding: '10px 12px',
-            fontSize: 12,
-            lineHeight: 1.55,
-            fontFamily: 'var(--font-mono)',
-            color: '#E2E8F0',
-            overflowX: 'auto',
-            whiteSpace: 'pre',
-          }}
-        >
-          <code>{code}</code>
-        </pre>
-      </div>
-    );
+      );
+    }
     lastIndex = match.index + match[0].length;
   }
 
@@ -373,25 +411,6 @@ function formatMessageContent(
   return elements.length > 0 ? elements : formatMessageText(text);
 }
 
-function extractEntities(text: string, adapter: MarketDataAdapter): string[] {
-  const hits: string[] = [];
-  const catalog = [
-    ...adapter.getSymbolCatalog('spot'),
-    ...adapter.getSymbolCatalog('usdm'),
-    ...adapter.getSymbolCatalog('coinm'),
-  ];
-  for (const s of catalog) {
-    if (text.includes(s.symbol) && !hits.includes(s.symbol)) {
-      hits.push(s.symbol);
-      if (hits.length >= 4) return hits;
-    }
-  }
-  INSTRUMENTS.forEach((i) => {
-    if (text.includes(i.symbol) && !hits.includes(i.symbol) && hits.length < 4) hits.push(i.symbol);
-  });
-  return hits;
-}
-
 export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
   open,
   minimized,
@@ -399,6 +418,9 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
   bars,
   adapter,
   rightTab,
+  showVP,
+  showSessions,
+  showDrawings,
   externalPrompt,
   onConsumeExternalPrompt,
   onClose,
@@ -410,17 +432,30 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
   onOpenAlertBuilderDraft,
   onToast,
   onOpenScriptStudio,
+  onApplyScriptToChart,
+  onAddIndicator,
+  onToggleIndicator,
+  onRemoveIndicator,
+  onSetOverlay,
+  onAddDrawing,
+  onDeleteLastDrawing,
+  onClearDrawings,
+  onChangeTf,
+  onChangeChartType,
+  onOpenModule,
   replayContextSummary,
   journalContextSummary,
   intelligenceContextSummary,
   onOpenIntelligence,
 }) => {
-  const [authed, setAuthed] = useState(false);
-  const [role, setRole] = useState<'analyst' | 'operator'>('analyst');
-  const [autoSync, setAutoSync] = useState(true);
-  const [detailMode, setDetailMode] = useState<'summary' | 'full'>('summary');
+  void minimized;
+  void onRestore;
   const [streaming, setStreaming] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+  const [expandedWorkedIds, setExpandedWorkedIds] = useState<Record<string, boolean>>({});
+  const [showScrollDown, setShowScrollDown] = useState(false);
+  const [nowTick, setNowTick] = useState(() => Date.now());
   const [histSearch, setHistSearch] = useState('');
   const [editingHistId, setEditingHistId] = useState<string | null>(null);
   const [editHistTitle, setEditHistTitle] = useState('');
@@ -439,12 +474,34 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
       return 'auto';
     }
   });
+  const [autoApply, setAutoApply] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem('mevo_ai_auto_apply');
+      return saved === null ? true : saved === 'true';
+    } catch {
+      return true;
+    }
+  });
+  const [appliedActionKeys, setAppliedActionKeys] = useState<Record<string, boolean>>({});
   const [listening, setListening] = useState(false);
 
   const [conversations, setConversations] = useState<AiConversation[]>(() => {
     try {
       const saved = JSON.parse(localStorage.getItem('mevo_ai_convs') || 'null');
-      if (Array.isArray(saved) && saved.length) return saved;
+      if (Array.isArray(saved) && saved.length) {
+        return saved.map((c: AiConversation) => ({
+          ...c,
+          messages: Array.isArray(c.messages)
+            ? c.messages.filter((m) => {
+                if (!m || !m.text) return false;
+                if (m.id === 'welcome' || m.id.startsWith('welcome_')) return false;
+                if (m.text.includes('chartContext exceeds')) return false;
+                if (m.text.includes('Test strategy on')) return false;
+                return true;
+              })
+            : [],
+        }));
+      }
     } catch {
       // ignore
     }
@@ -452,29 +509,40 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
     return [
       {
         id: 'conv_' + Date.now(),
-        title: `${chart.symbol} (${chart.tf}) Briefing`,
+        title: `${chart.symbol} (${chart.tf})`,
         symbol: chart.symbol,
         updatedAt: ts,
-        messages: [
-          {
-            id: 'welcome',
-            role: 'assistant',
-            status: 'complete',
-            text: `MEVO AI is attached to ${chart.symbol} (${chart.tf}). I strictly separate observed chart/adapter data from analytical interpretations and never fabricate live prices or broker executions.`,
-            timestamp: ts,
-          },
-        ],
+        messages: [],
       },
     ];
   });
   const [activeConvId, setActiveConvId] = useState<string | null>(() => conversations[0]?.id || null);
 
+  const deleteMessage = (msgId: string) => {
+    if (!activeConv) return;
+    setConversations((prev) =>
+      prev.map((c) =>
+        c.id === activeConv.id
+          ? { ...c, messages: c.messages.filter((m) => m.id !== msgId) }
+          : c
+      )
+    );
+  };
+
+  const clearCurrentChat = () => {
+    if (!activeConv) return;
+    setConversations((prev) =>
+      prev.map((c) => (c.id === activeConv.id ? { ...c, messages: [] } : c))
+    );
+  };
+
   const abortControllerRef = useRef<AbortController | null>(null);
-  const lastCtxKeyRef = useRef<string>('');
   const msgEndRef = useRef<HTMLDivElement>(null);
+  const bodyScrollRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const modeAnchorRef = useRef<HTMLDivElement>(null);
+  const moreMenuRef = useRef<HTMLDivElement>(null);
 
   const activeConv = conversations.find((c) => c.id === activeConvId) || conversations[0];
 
@@ -508,6 +576,13 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
   }, [open, fetchConnectedModels]);
 
   useEffect(() => {
+    if (!streaming) return;
+    setNowTick(Date.now());
+    const id = window.setInterval(() => setNowTick(Date.now()), 500);
+    return () => window.clearInterval(id);
+  }, [streaming]);
+
+  useEffect(() => {
     try {
       localStorage.setItem('mevo_ai_model', selectedModelId);
     } catch {
@@ -527,6 +602,17 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
   }, [modeOpen]);
 
   useEffect(() => {
+    if (!moreMenuOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (moreMenuRef.current && !moreMenuRef.current.contains(e.target as Node)) {
+        setMoreMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onDown);
+    return () => document.removeEventListener('mousedown', onDown);
+  }, [moreMenuOpen]);
+
+  useEffect(() => {
     try {
       localStorage.setItem('mevo_ai_convs', JSON.stringify(conversations.slice(0, 30)));
     } catch {
@@ -534,74 +620,22 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
     }
   }, [conversations]);
 
-  const ctxSyncRef = useRef({ chart, bars, adapter, activeConv, detailMode });
-  ctxSyncRef.current = { chart, bars, adapter, activeConv, detailMode };
+  const handleBodyScroll = useCallback(() => {
+    const el = bodyScrollRef.current;
+    if (!el) return;
+    const distFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    setShowScrollDown(distFromBottom > 64);
+  }, []);
+
+  const scrollToBottom = useCallback((behavior: ScrollBehavior = 'smooth') => {
+    msgEndRef.current?.scrollIntoView({ behavior });
+  }, []);
 
   useEffect(() => {
     void activeConv?.messages.length;
     void streaming;
     msgEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [activeConv?.messages.length, streaming]);
-
-  // Auto-sync context briefing when authenticated & switching symbols/timeframes
-  useEffect(() => {
-    const key = `${chart.symbol}|${chart.tf}|${chart.marketType || 'spot'}|${rightTab}`;
-    const snap = ctxSyncRef.current;
-    if (open && autoSync && authed && lastCtxKeyRef.current && lastCtxKeyRef.current !== key && snap.activeConv) {
-      const curBars = snap.bars;
-      const curChart = snap.chart;
-      const closes = curBars.map((b) => b.c);
-      const last = curBars[curBars.length - 1];
-      const meta = snap.adapter.getMeta(
-        curChart.symbol,
-        curChart.tf,
-        curChart.marketType,
-        curChart.seriesType,
-        curChart.contractType,
-        curChart.pair
-      );
-      let summary = `No OHLCV data available for ${curChart.symbol} (${curChart.tf}) — ${meta.status}.`;
-      let full = `${summary} Reconnect Binance feed or import CSV/JSON to run deterministic quant analysis.`;
-      if (curBars.length && last) {
-        const report = runQuantAnalysis({ chart: curChart, bars: curBars, meta });
-        const slice = curBars.slice(-30);
-        const hi = Math.max(...slice.map((b) => b.h));
-        const lo = Math.min(...slice.map((b) => b.l));
-        const ema20 = calcEMA(closes, 20).slice(-1)[0];
-        const rsi14 = calcRSI(closes, 14).slice(-1)[0];
-        const pos = ((last.c - lo) / (hi - lo || 1)) * 100;
-        summary = `${curChart.symbol} (${curChart.tf} · ${meta.exchange}): Close ${fmtPx(last.c, curChart.symbol)} · EMA20 ${fmtPx(
-          ema20,
-          curChart.symbol
-        )} · RSI14 ${rsi14 != null ? rsi14.toFixed(1) : 'N/A'} (${pos.toFixed(0)}% of 30-bar range) · Regime ${report.structure.regime}.`;
-        full = `${summary}\n\n30-bar range spans ${fmtPx(lo, curChart.symbol)} to ${fmtPx(hi, curChart.symbol)} (${(
-          ((hi - lo) / (lo || 1)) *
-          100
-        ).toFixed(2)}%). Stats: p=${report.stats.twoSidedPValue != null ? report.stats.twoSidedPValue.toFixed(4) : 'N/A'}, EWMA σ=${
-          report.stats.ewmaVolPct != null ? report.stats.ewmaVolPct.toFixed(2) : 'N/A'
-        }%, POC=${report.volumeProfile ? fmtPx(report.volumeProfile.poc, curChart.symbol) : 'N/A'}. Data layers: ${
-          meta.layersLoaded?.join('+') || 'none'
-        }.`;
-      }
-      const targetConvId = snap.activeConv.id;
-      const ctxMsg: AiMessage = {
-        id: 'ctx_' + Date.now(),
-        role: 'assistant',
-        isContext: true,
-        status: 'complete',
-        label: `${curChart.symbol} › ${curChart.tf}`,
-        summaryText: summary,
-        fullText: full,
-        displayMode: snap.detailMode,
-        text: snap.detailMode === 'full' ? full : summary,
-        timestamp: new Date().toISOString().slice(11, 16),
-      };
-      setConversations((prev) =>
-        prev.map((c) => (c.id === targetConvId ? { ...c, messages: [...c.messages, ctxMsg] } : c))
-      );
-    }
-    lastCtxKeyRef.current = key;
-  }, [chart.symbol, chart.tf, chart.marketType, rightTab, open, autoSync, authed]);
 
   const stopStream = () => {
     if (abortControllerRef.current) {
@@ -610,12 +644,19 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
     }
     setStreaming(false);
     if (!activeConv) return;
+    const endedAt = Date.now();
     setConversations((prev) =>
       prev.map((c) => {
         if (c.id !== activeConv.id) return c;
         const msgs = c.messages.map((m, idx) =>
           idx === c.messages.length - 1 && m.streaming
-            ? { ...m, streaming: false, toolUsed: null, status: 'interrupted' as const }
+            ? {
+                ...m,
+                streaming: false,
+                toolUsed: null,
+                workedMs: m.startedAtMs ? Math.max(0, endedAt - m.startedAtMs) : m.workedMs,
+                status: 'interrupted' as const,
+              }
             : m
         );
         return { ...c, messages: msgs };
@@ -623,26 +664,123 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
     );
   };
 
-  const buildQuantPayload = () => {
-    const meta = adapter.getMeta(
+  useEffect(() => {
+    try {
+      localStorage.setItem('mevo_ai_auto_apply', String(autoApply));
+    } catch {
+      // ignore
+    }
+  }, [autoApply]);
+
+  const activeMeta = useMemo(
+    () =>
+      adapter.getMeta(
+        chart.symbol,
+        chart.tf,
+        chart.marketType,
+        chart.seriesType,
+        chart.contractType,
+        chart.pair
+      ),
+    [adapter, chart.symbol, chart.tf, chart.marketType, chart.seriesType, chart.contractType, chart.pair]
+  );
+
+  const activeMarketType: MarketType = adapter.getEffectiveMarket(chart.marketType);
+
+  const executeChatAction = useCallback(
+    (action: MevoChatAction, actionKey: string, silent = false) => {
+      switch (action.type) {
+        case 'add_indicator':
+          onAddIndicator?.(action.indicatorId, {
+            period: action.period,
+            color: action.color,
+            width: action.width,
+          });
+          break;
+        case 'toggle_indicator':
+          onToggleIndicator?.(action.uid || action.indicatorId, action.visible);
+          break;
+        case 'remove_indicator':
+          onRemoveIndicator?.(action.uid || action.indicatorId);
+          break;
+        case 'set_overlay':
+          onSetOverlay?.(action.overlay, action.enabled);
+          break;
+        case 'add_drawing': {
+          if (!onAddDrawing) break;
+          const drawing = resolveDrawingFromAction(action, bars);
+          onAddDrawing(drawing);
+          break;
+        }
+        case 'delete_last_drawing':
+          onDeleteLastDrawing?.(action.tool);
+          break;
+        case 'clear_drawings':
+          onClearDrawings?.(action.tool);
+          break;
+        case 'set_chart':
+          if (action.symbol && action.symbol !== chart.symbol) onJumpSymbol(action.symbol);
+          if (action.timeframe && action.timeframe !== chart.tf) onChangeTf?.(action.timeframe);
+          if (action.chartType && action.chartType !== chart.type) onChangeChartType?.(action.chartType);
+          break;
+        case 'open_module':
+          onOpenModule?.(action.module);
+          break;
+      }
+      setAppliedActionKeys((prev) => ({ ...prev, [actionKey]: true }));
+      if (!silent) {
+        onToast(`Applied: ${summarizeActionLabel(action)}`);
+      }
+    },
+    [
+      bars,
       chart.symbol,
       chart.tf,
-      chart.marketType,
-      chart.seriesType,
-      chart.contractType,
-      chart.pair
-    );
+      chart.type,
+      onAddDrawing,
+      onAddIndicator,
+      onChangeChartType,
+      onChangeTf,
+      onClearDrawings,
+      onDeleteLastDrawing,
+      onJumpSymbol,
+      onOpenModule,
+      onRemoveIndicator,
+      onSetOverlay,
+      onToast,
+      onToggleIndicator,
+    ]
+  );
+
+  const executeAllChatActions = useCallback(
+    (items: Array<{ action: MevoChatAction; key: string }>) => {
+      if (!items.length) return;
+      for (const item of items) {
+        executeChatAction(item.action, item.key, true);
+      }
+      onToast(`Applied ${items.length} chart action${items.length === 1 ? '' : 's'}`);
+    },
+    [executeChatAction, onToast]
+  );
+
+  const buildQuantPayload = () => {
+    const meta = activeMeta;
     const report = runQuantAnalysis({ chart, bars, meta });
     const activeInds =
       chart.indicators
         .filter((i) => i.visible)
         .map((i) => `${i.id.toUpperCase()}(${i.period || 'auto'})`)
         .join(', ') || 'None';
+    const structureTelemetry = buildStructureTelemetryForAi(bars, chart, {
+      showVP,
+      showSessions,
+      showDrawings,
+    });
 
     if (!bars.length) {
       return {
         report,
-        telemetry: `Symbol: ${chart.symbol} | Market: ${(chart.marketType || meta.marketType || 'spot').toUpperCase()} | Timeframe: ${chart.tf} | Chart Mode: ${chart.type} | Dock Tab: ${rightTab} | Feed Status: ${meta.status} (NO OHLCV BARS LOADED) | Active Indicators: ${activeInds}`,
+        telemetry: `Symbol: ${chart.symbol} | Market: ${(chart.marketType || meta.marketType || 'spot').toUpperCase()} | Timeframe: ${chart.tf} | Chart Mode: ${chart.type} | Dock Tab: ${rightTab} | Feed Status: ${meta.status} (NO OHLCV BARS LOADED) | Active Indicators: ${activeInds}\n${structureTelemetry}`,
       };
     }
 
@@ -673,15 +811,17 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
       );
     }
 
-    const telemetry = [
+    const headerLines = [
       `Symbol: ${chart.symbol} (${instOf(chart.symbol).name}) | Market: ${(meta.marketType || 'spot').toUpperCase()} | Series: ${chart.seriesType || 'kline'} | Timeframe: ${chart.tf} | Chart Mode: ${chart.type} | Dock Tab: ${rightTab}`,
       `Feed: ${meta.provider} (${meta.status}) | Layers: ${meta.layersLoaded?.join(' + ') || 'none'} | Timestamp Unit: ${report.dataQuality.timestampUnit} | Bars Loaded: ${bars.length} | Missing Base Bars: ${report.dataQuality.missingBarsDetected} | Incomplete Trailing: ${report.dataQuality.incompleteTrailingBar}`,
       `Volume Provenance: ${report.dataQuality.volumeProvenance} | Last Close=${fmtPx(last.c, chart.symbol)} O=${fmtPx(last.o, chart.symbol)} H=${fmtPx(last.h, chart.symbol)} L=${fmtPx(last.l, chart.symbol)} V=${last.v.toLocaleString()} (Quote=${last.quoteAssetVolume ?? 'N/A'}, Trades=${last.numberOfTrades ?? 'N/A'})`,
       `Active Indicators: ${activeInds}`,
-      ...specialistLines,
-      challengesLine,
-      ...batch9Lines,
+      structureTelemetry,
     ].join('\n');
+
+    const bodyLines = [...specialistLines, challengesLine, ...batch9Lines].join('\n');
+    const maxBody = Math.max(200, 3800 - headerLines.length - 1);
+    const telemetry = `${headerLines}\n${bodyLines.length > maxBody ? bodyLines.slice(0, maxBody) : bodyLines}`;
 
     return { report, telemetry };
   };
@@ -745,12 +885,19 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
     const aMsgId = 'a_' + (Date.now() + 1);
     const requestedModel = selectedModelId || 'auto';
 
+    const startedAtMs = Date.now();
+    const initialNotes = bars.length
+      ? [`Inspecting ${bars.length} observed bars on ${chart.symbol} (${chart.tf}) · ${chart.type} mode.`]
+      : [`Checking ${chart.symbol} (${chart.tf}) feed & adapter status.`];
+
     const aMsg: AiMessage = {
       id: aMsgId,
       role: 'assistant',
       text: '',
       streaming: true,
       toolUsed: bars.length ? `quant_agents(${chart.symbol}, ${chart.tf})` : 'adapter_status',
+      startedAtMs,
+      processNotes: initialNotes,
       timestamp: ts,
       status: 'complete',
       proposedAction,
@@ -811,6 +958,7 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
           text: errText,
           streaming: false,
           toolUsed: null,
+          workedMs: Math.max(0, Date.now() - startedAtMs),
           status: 'error',
         }));
         setStreaming(false);
@@ -855,10 +1003,14 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
                     : evt.message || 'AI request failed.',
                   streaming: false,
                   toolUsed: null,
+                  workedMs: Math.max(0, Date.now() - startedAtMs),
                   status: 'error',
                 }));
               } else if (evt.type === 'done') {
+                let completedText = '';
+                const finishedWorkedMs = Math.max(0, Date.now() - startedAtMs);
                 updateAssistantMsg((m) => {
+                  completedText = m.text;
                   let nextAction = m.proposedAction;
                   if (m.text.includes('```mevo-alert')) {
                     const parsed = buildAlertDraftProposalFromPrompt({
@@ -887,9 +1039,36 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
                     ...m,
                     streaming: false,
                     toolUsed: null,
+                    workedMs: finishedWorkedMs,
                     proposedAction: nextAction,
                   };
                 });
+                if (autoApply && completedText.includes('```mevo-action')) {
+                  const blocks = extractMevoActionsFromText(completedText);
+                  const safeToRun: Array<{ action: MevoChatAction; key: string }> = [];
+                  blocks.forEach((blk, blkSeq) => {
+                    blk.actions.forEach((act, actIdx) => {
+                      if (act.type !== 'open_module' && act.type !== 'clear_drawings') {
+                        safeToRun.push({
+                          action: act,
+                          key: `${aMsgId}_act_${blkSeq}_${act.type}_${actIdx}`,
+                        });
+                      }
+                    });
+                  });
+                  if (safeToRun.length > 0) {
+                    const appliedLabels = safeToRun.map((item) => summarizeActionLabel(item.action));
+                    updateAssistantMsg((m) => ({
+                      ...m,
+                      chartUpdated: true,
+                      processNotes: [
+                        ...(m.processNotes || []),
+                        `Applied ${safeToRun.length} chart action${safeToRun.length === 1 ? '' : 's'}: ${appliedLabels.join(', ')}.`,
+                      ],
+                    }));
+                    setTimeout(() => executeAllChatActions(safeToRun), 0);
+                  }
+                }
               }
             } catch {
               // ignore malformed SSE chunk
@@ -902,13 +1081,16 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
         ...m,
         streaming: false,
         toolUsed: null,
+        workedMs: m.workedMs ?? Math.max(0, Date.now() - startedAtMs),
       }));
     } catch (err) {
+      const errWorkedMs = Math.max(0, Date.now() - startedAtMs);
       if ((err as Error)?.name === 'AbortError') {
         updateAssistantMsg((m) => ({
           ...m,
           streaming: false,
           toolUsed: null,
+          workedMs: errWorkedMs,
           status: 'interrupted',
         }));
       } else {
@@ -920,6 +1102,7 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
               : 'Network error while communicating with MEVO AI server.',
           streaming: false,
           toolUsed: null,
+          workedMs: errWorkedMs,
           status: 'error',
         }));
       }
@@ -943,18 +1126,10 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
     const ts = new Date().toISOString().slice(11, 16);
     const cv: AiConversation = {
       id: 'conv_' + Date.now(),
-      title: `${chart.symbol} (${chart.tf}) Briefing`,
+      title: `${chart.symbol} (${chart.tf})`,
       symbol: chart.symbol,
       updatedAt: ts,
-      messages: [
-        {
-          id: 'welcome_' + Date.now(),
-          role: 'assistant',
-          status: 'complete',
-          text: `MEVO AI is attached to ${chart.symbol} (${chart.tf}). I strictly separate observed chart/adapter data from analytical interpretations and never fabricate live prices or broker executions.`,
-          timestamp: ts,
-        },
-      ],
+      messages: [],
     };
     setConversations((prev) => [cv, ...prev]);
     setActiveConvId(cv.id);
@@ -1083,13 +1258,18 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
 
     const primary = [
       {
-        label: '8-Agent Quant Audit',
-        prompt: `Run a full 8-specialist quantitative audit on ${sym} (${tf}, ${modeLabel} mode): separate observed metrics vs interpretation, cite exact p-value, walk-forward OOS Sharpe/DD, structure (BOS/CHoCH/FVG), and validation challenges.`,
+        label: 'Build & test strategy',
+        prompt: `Create a rule-based trading strategy for ${sym} (${tf}) with EMA/RSI entry, ATR stop-loss, and 2R target. Emit a valid \`\`\`mevo-strategy JSON block so I can backtest it right here in chat.`,
         featured: true,
       },
       {
-        label: 'Walk-Forward Backtest',
-        prompt: `Evaluate the walk-forward out-of-sample backtest for ${sym} (${tf}) with next-bar-open execution, 13 bps round-trip friction, and check for overfitting or regime instability.`,
+        label: 'Draw trendline & S/R',
+        prompt: `Using the observed swing highs and lows on ${sym} (${tf}), emit a \`\`\`mevo-action block to draw a trendline connecting recent swings and mark key horizontal support and resistance levels directly on the chart.`,
+        featured: false,
+      },
+      {
+        label: 'Create custom indicator',
+        prompt: `Write a causal //@version=1 MEVO Script indicator for ${sym} (${tf}) with clean inputs, non-repainting logic, and plot output inside a \`\`\`mevoscript block so I can compile and attach it straight to the chart.`,
         featured: false,
       },
       { ...modeChip, featured: false },
@@ -1210,366 +1390,505 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
         <aside className="mevo-ai-drawer" aria-label="MEVO AI Copilot">
           <div className="mai-hdr">
             <div className="mai-hdr-top">
-              <div className="mai-brand">
-                <span
-                  style={{
-                    display: 'inline-flex',
-                    width: 22,
-                    height: 22,
-                    borderRadius: 6,
-                    background: 'linear-gradient(135deg,#3B82F6,#1E3A8A)',
-                    color: '#fff',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    fontSize: 12,
+              <div className="mai-brand" title={activeConv?.title || `${chart.symbol} (${chart.tf})`}>
+                <span className="mai-brand-glyph" aria-hidden="true">✦</span>
+                <span className="mai-brand-title">
+                  {activeConv?.title || `${chart.symbol} (${chart.tf})`}
+                </span>
+              </div>
+              <div className="mai-hdr-actions" ref={moreMenuRef}>
+                <button
+                  type="button"
+                  className={`mai-allchats-btn ${historyOpen ? 'active' : ''}`}
+                  onClick={() => {
+                    setMoreMenuOpen(false);
+                    setHistoryOpen((v) => !v);
                   }}
+                  title="All saved conversations"
                 >
-                  ✦
-                </span>
-                <span>MEVO AI</span>
-                <span className="mai-health" title="Connected AI Engine status">
-                  {connectedModels.length > 0
-                    ? `● ${connectedModels.length} AI Connected`
-                    : modelsLoading
-                      ? '● Probing AI…'
-                      : '● AI Offline'}
-                </span>
-              </div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
-                {onOpenIntelligence && (
-                  <button type="button"
-                    onClick={onOpenIntelligence}
-                    title="Open Institutional Intelligence Hub"
-                    style={{ color: 'var(--accent-purple)', fontSize: 11.5, fontWeight: 500 }}
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+                  </svg>
+                  <span>All chats</span>
+                </button>
+                <div className="mai-more-wrap">
+                  <button
+                    type="button"
+                    className="mai-hdr-icon-btn"
+                    onClick={() => setMoreMenuOpen((v) => !v)}
+                    title="Chat options"
+                    aria-label="Chat options"
+                    aria-expanded={moreMenuOpen}
                   >
-                    ◆ Intel
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                      <circle cx="12" cy="5" r="1.7" />
+                      <circle cx="12" cy="12" r="1.7" />
+                      <circle cx="12" cy="19" r="1.7" />
+                    </svg>
                   </button>
-                )}
-                <button type="button" onClick={() => setHistoryOpen((v) => !v)} title="Conversation History">
-                  Hist
-                </button>
-                <button type="button" onClick={createNewConversation} title="New Conversation">
-                  + New
-                </button>
-                <button type="button" onClick={onMinimize} title="Minimize to Dock Pill">
-                  −
-                </button>
-                <button type="button" onClick={onClose} title="Close (Esc)">
-                  ✕
-                </button>
-              </div>
-            </div>
-
-            <div className="mai-live-bar">
-              <span>
-                Live View:{' '}
-                <strong>
-                  {chart.symbol} › {chart.tf} ({rightTab})
-                </strong>
-              </span>
-              <span style={{ fontFamily: 'var(--font-mono)', fontSize: 11, color: 'var(--text-primary)' }}>
-                {authed ? (role === 'operator' ? 'OPERATOR · LOCAL' : 'ANALYST (READ-ONLY)') : 'PUBLIC'}
-              </span>
-            </div>
-
-            <div className="mai-ctrl-row">
-              <button type="button" className={`mai-pill ${autoSync ? 'on' : ''}`} onClick={() => setAutoSync((v) => !v)}>
-                Auto-Sync: {autoSync ? 'ON' : 'OFF'}
-              </button>
-              <button type="button" className={`mai-pill ${detailMode === 'summary' ? 'on' : ''}`} onClick={() => setDetailMode('summary')}>
-                Summary
-              </button>
-              <button type="button" className={`mai-pill ${detailMode === 'full' ? 'on' : ''}`} onClick={() => setDetailMode('full')}>
-                Explain in Full
-              </button>
-              <button type="button" className="mai-pill" onClick={() => setAuthed((v) => !v)} style={{ marginLeft: 'auto' }}>
-                {authed ? 'Sign Out' : 'Sign In (Sim)'}
-              </button>
-            </div>
-          </div>
-
-          <div className="mai-auth-banner">
-            <span>
-              {authed
-                ? `Signed in (${role === 'operator' ? 'Operator Sim' : 'Read-Only Analyst'}) — ${connectedModels.length} AI model${connectedModels.length === 1 ? '' : 's'} connected.`
-                : connectedModels.length > 0
-                  ? `Connected to ${connectedModels.length} server AI model${connectedModels.length === 1 ? '' : 's'} (${selectedModelId === 'auto' ? 'Auto · best model for task' : connectedModels.find((m) => m.id === selectedModelId)?.shortLabel || selectedModelId}).`
-                  : modelsError || 'Public Mode — connect GEMINI_API_KEY in Settings > Secrets for live AI.'}
-            </span>
-            {authed && (
-              <button type="button"
-                onClick={() => setRole((r) => (r === 'operator' ? 'analyst' : 'operator'))}
-                style={{ fontSize: 11, fontWeight: 600, color: '#60A5FA', textDecoration: 'underline' }}
-              >
-                Switch Role
-              </button>
-            )}
-          </div>
-
-          <div className="mai-body">
-            {activeConv?.messages.map((m, idx) => {
-              const ents = m.role === 'assistant' ? extractEntities(m.text, adapter) : [];
-              const act = m.proposedAction;
-              return (
-                <div key={m.id} className={`mai-msg ${m.role} ${m.isContext ? 'ctx' : ''}`}>
-                  <div className="mai-msg-meta">
-                    <span>{m.isContext ? `Context Sync · ${m.label}` : m.role === 'user' ? 'You' : 'MEVO AI'}</span>
-                    <span>
-                      {m.timestamp}
-                      {m.status === 'interrupted' && (
-                        <>
-                          {' '}
-                          · <strong>Stopped</strong>
-                        </>
-                      )}
-                      {m.status === 'error' && (
-                        <>
-                          {' '}
-                          · <strong style={{ color: 'var(--bear)' }}>Error</strong>
-                        </>
-                      )}
-                    </span>
-                  </div>
-                  {m.toolUsed && (
-                    <>
-                      <div className="mai-tool-pill">⚙ {m.toolUsed}…</div>
-                      <br />
-                    </>
-                  )}
-                  <div className="mai-prose">
-                    {formatMessageContent(m.text, onOpenScriptStudio, onToast)}
-                    {m.streaming && <span className="mai-cursor" />}
-                  </div>
-                  {m.isContext && (
-                    <div style={{ display: 'flex', gap: 4, marginTop: 6 }}>
-                      <button type="button"
-                        className={`mai-pill ${m.displayMode === 'summary' ? 'on' : ''}`}
-                        onClick={() =>
-                          setConversations((prev) =>
-                            prev.map((c) =>
-                              c.id === activeConv.id
-                                ? {
-                                    ...c,
-                                    messages: c.messages.map((msg) =>
-                                      msg.id === m.id
-                                        ? { ...msg, displayMode: 'summary', text: msg.summaryText || msg.text }
-                                        : msg
-                                    ),
-                                  }
-                                : c
-                            )
-                          )
-                        }
+                  {moreMenuOpen && (
+                    <div className="mai-more-pop" role="menu">
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          createNewConversation();
+                          setMoreMenuOpen(false);
+                        }}
                       >
-                        Summary
+                        <span>+ New chat</span>
                       </button>
-                      <button type="button"
-                        className={`mai-pill ${m.displayMode === 'full' ? 'on' : ''}`}
-                        onClick={() =>
-                          setConversations((prev) =>
-                            prev.map((c) =>
-                              c.id === activeConv.id
-                                ? {
-                                    ...c,
-                                    messages: c.messages.map((msg) =>
-                                      msg.id === m.id
-                                        ? { ...msg, displayMode: 'full', text: msg.fullText || msg.text }
-                                        : msg
-                                    ),
-                                  }
-                                : c
-                            )
-                          )
-                        }
-                      >
-                        Explain in Full
-                      </button>
-                    </div>
-                  )}
-                  {ents.length > 0 && (
-                    <div className="mai-entity-row">
-                      {ents.map((sym) => (
-                        <button type="button" key={sym} className="mai-entity-pill" onClick={() => onJumpSymbol(sym)}>
-                          {sym} →
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                  {act && (
-                    <div className="mai-action-card">
-                      <div className="mai-action-hdr">
-                        <span>{act.title}</span>
-                        <span
-                          className={`mai-status ${
-                            act.status === 'Completed' ? 'ok' : act.status === 'Rejected' || act.status === 'Cancelled' ? 'bad' : ''
-                          }`}
+                      {activeConv && activeConv.messages.length > 0 && (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            clearCurrentChat();
+                            setMoreMenuOpen(false);
+                          }}
                         >
-                          {act.status}
-                        </span>
-                      </div>
-                      <div style={{ color: 'var(--text-secondary)', marginBottom: 4 }}>{act.rationale}</div>
-                      {act.unsupportedClauses && act.unsupportedClauses.length > 0 && (
-                        <div style={{ fontSize: 11.5, color: '#FDE68A', marginBottom: 4 }}>
-                          ⚠ Unsupported: {act.unsupportedClauses.join(' ')}
-                        </div>
+                          <span>Clear messages</span>
+                        </button>
                       )}
-                      {act.validationErrors && act.validationErrors.length > 0 && (
-                        <div style={{ fontSize: 11.5, color: '#FCA5A5', marginBottom: 4 }}>
-                          ✕ Validation: {act.validationErrors.join(' ')}
-                        </div>
+                      {onOpenIntelligence && (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            onOpenIntelligence();
+                            setMoreMenuOpen(false);
+                          }}
+                        >
+                          <span>Intelligence Hub</span>
+                        </button>
                       )}
-                      <div style={{ fontSize: 11, fontFamily: 'var(--font-mono)', color: 'var(--text-muted)' }}>
-                        Guard: {act.guard} · brokerExecutionSent: false
-                      </div>
-                      {act.status === 'Pending Approval' ? (
-                        <div className="mai-action-btns">
-                          <button type="button"
-                            className="approve"
-                            disabled={Boolean(act.validationErrors && act.validationErrors.length > 0)}
-                            onClick={() => {
-                              const ticket = 'ALT-' + Math.random().toString(36).slice(2, 7).toUpperCase();
-                              setConversations((prev) =>
-                                prev.map((c) =>
-                                  c.id === activeConv.id
-                                    ? {
-                                        ...c,
-                                        messages: c.messages.map((msg) =>
-                                          msg.id === m.id && msg.proposedAction
-                                            ? {
-                                                ...msg,
-                                                proposedAction: { ...msg.proposedAction, status: 'Completed', ticket },
-                                              }
-                                            : msg
-                                        ),
-                                      }
-                                    : c
-                                )
-                              );
-                              if (act.alertDraft && onApproveStructuredAlert) {
-                                onApproveStructuredAlert(act.alertDraft);
-                              } else {
-                                onApproveAlert(chart.symbol, act.price);
-                              }
-                            }}
-                          >
-                            Confirm &amp; Activate
-                          </button>
-                          {act.alertDraft && onOpenAlertBuilderDraft && (
-                            <button type="button"
-                              onClick={() => {
-                                onOpenAlertBuilderDraft(act.alertDraft!);
-                              }}
-                            >
-                              Inspect in Builder
-                            </button>
-                          )}
-                          <button type="button"
-                            onClick={() =>
-                              setConversations((prev) =>
-                                prev.map((c) =>
-                                  c.id === activeConv.id
-                                    ? {
-                                        ...c,
-                                        messages: c.messages.map((msg) =>
-                                          msg.id === m.id && msg.proposedAction
-                                            ? { ...msg, proposedAction: { ...msg.proposedAction, status: 'Rejected' } }
-                                            : msg
-                                        ),
-                                      }
-                                    : c
-                                )
-                              )
-                            }
-                          >
-                            Reject
-                          </button>
-                          <button type="button"
-                            onClick={() =>
-                              setConversations((prev) =>
-                                prev.map((c) =>
-                                  c.id === activeConv.id
-                                    ? {
-                                        ...c,
-                                        messages: c.messages.map((msg) =>
-                                          msg.id === m.id && msg.proposedAction
-                                            ? { ...msg, proposedAction: { ...msg.proposedAction, status: 'Cancelled' } }
-                                            : msg
-                                        ),
-                                      }
-                                    : c
-                                )
-                              )
-                            }
-                          >
-                            Cancel
-                          </button>
-                        </div>
-                      ) : (
-                        act.ticket && (
-                          <div style={{ marginTop: 6, fontFamily: 'var(--font-mono)', fontSize: 11, color: 'var(--bull)' }}>
-                            Ticket: {act.ticket}
-                          </div>
-                        )
-                      )}
-                    </div>
-                  )}
-                  {m.role === 'assistant' && !m.streaming && (
-                    <div className="mai-msg-actions">
-                      <button type="button"
+                      <button
+                        type="button"
+                        role="menuitem"
                         onClick={() => {
-                          try {
-                            navigator.clipboard?.writeText(m.text);
-                          } catch {
-                            // ignore
-                          }
-                          setCopiedId(m.id);
-                          setTimeout(() => setCopiedId(null), 1200);
+                          setAutoApply((v) => !v);
+                          setMoreMenuOpen(false);
                         }}
                       >
-                        {copiedId === m.id ? '✓ Copied' : 'Copy'}
+                        <span>Auto-Apply actions: {autoApply ? 'ON' : 'OFF'}</span>
                       </button>
-                      <button type="button"
+                      <button
+                        type="button"
+                        role="menuitem"
                         onClick={() => {
-                          const prevUser = activeConv.messages
-                            .slice(0, idx)
-                            .reverse()
-                            .find((x) => x.role === 'user');
-                          if (prevUser) sendPrompt(prevUser.text);
+                          setMoreMenuOpen(false);
+                          onMinimize();
                         }}
                       >
-                        ↻ Regenerate
+                        <span>Minimize</span>
                       </button>
-                      {(() => {
-                        const codeMatch = m.text.match(/```(?:mevoscript|pine|pinescript)?\s*([\s\S]*?)```/);
-                        const detectedCode = codeMatch
-                          ? codeMatch[1].trim()
-                          : m.text.includes('//@version=1')
-                            ? m.text.trim()
-                            : null;
-                        if (!detectedCode || !onOpenScriptStudio) return null;
-                        return (
-                          <button type="button"
-                            style={{
-                              color: '#2EC4B6',
-                              borderColor: 'rgba(46,196,182,0.4)',
-                              fontWeight: 600,
-                            }}
-                            onClick={() => {
-                              onOpenScriptStudio(detectedCode);
-                              onToast('Loaded indicator into MEVO Script Studio');
-                            }}
-                            title="Open script in MEVO Script Studio"
-                          >
-                            λ Open in Studio
-                          </button>
-                        );
-                      })()}
                     </div>
                   )}
                 </div>
-              );
-            })}
-            <div ref={msgEndRef} />
+                <button
+                  type="button"
+                  className="mai-hdr-icon-btn"
+                  onClick={onClose}
+                  title="Close (Esc)"
+                  aria-label="Close chat"
+                >
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+                    <path d="M18 6 6 18M6 6l12 12" />
+                  </svg>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div className="mai-body-wrap">
+            <div className="mai-body" ref={bodyScrollRef} onScroll={handleBodyScroll}>
+              {(!activeConv || activeConv.messages.length === 0) && (
+                <div className="mai-empty-state">
+                  <p>Ask about {chart.symbol} ({chart.tf}), structure, scripts, or strategies.</p>
+                </div>
+              )}
+              {activeConv?.messages.map((m, idx) => {
+                const act = m.proposedAction;
+                const liveElapsedSec = m.streaming && m.startedAtMs
+                  ? Math.max(1, Math.round((nowTick - m.startedAtMs) / 1000))
+                  : m.workedMs !== undefined
+                    ? Math.max(1, Math.round(m.workedMs / 1000))
+                    : null;
+                const isWorkedExpanded = Boolean(expandedWorkedIds[m.id]);
+                const hasInlineAppliedActions = Object.keys(appliedActionKeys).some((k) =>
+                  k.startsWith(`${m.id}_act_`) && appliedActionKeys[k]
+                );
+                const chartWasUpdated = Boolean(m.chartUpdated || hasInlineAppliedActions);
+                const showWorkedBar =
+                  m.role === 'assistant' &&
+                  !m.isContext &&
+                  (m.streaming || liveElapsedSec !== null || chartWasUpdated || (m.processNotes && m.processNotes.length > 0));
+
+                return (
+                  <div key={m.id} className={`mai-msg ${m.role} ${m.isContext ? 'ctx' : ''}`}>
+                    {m.role === 'user' ? (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => deleteMessage(m.id)}
+                          title="Remove this message"
+                          aria-label="Remove message"
+                          className="mai-msg-del-btn user-del"
+                        >
+                          ✕
+                        </button>
+                        <div className="mai-user-text">
+                          {formatMessageContent(m.text, {
+                            msgId: m.id,
+                            bars,
+                            chart,
+                            marketType: activeMarketType,
+                            meta: activeMeta,
+                            appliedActionKeys,
+                            onToast,
+                            onExecuteAction: (action, key) => executeChatAction(action, key, false),
+                            onExecuteAllActions: executeAllChatActions,
+                          })}
+                        </div>
+                      </>
+                    ) : (
+                      <>
+                        {m.isContext && (
+                          <div className="mai-msg-meta">
+                            <span>Context · {m.label}</span>
+                            <span>{m.timestamp}</span>
+                          </div>
+                        )}
+                        {showWorkedBar && (
+                          <div className="mai-worked-block">
+                            <button
+                              type="button"
+                              className="mai-worked-toggle"
+                              onClick={() =>
+                                setExpandedWorkedIds((prev) => ({
+                                  ...prev,
+                                  [m.id]: !prev[m.id],
+                                }))
+                              }
+                              aria-expanded={m.streaming || isWorkedExpanded}
+                            >
+                              <svg
+                                width="12"
+                                height="12"
+                                viewBox="0 0 24 24"
+                                fill="none"
+                                stroke="currentColor"
+                                strokeWidth="2.1"
+                                strokeLinecap="round"
+                                strokeLinejoin="round"
+                                className={`mai-worked-chev ${m.streaming || isWorkedExpanded ? 'open' : ''}`}
+                                aria-hidden="true"
+                              >
+                                <path d="m9 18 6-6-6-6" />
+                              </svg>
+                              <span>
+                                {m.streaming
+                                  ? `Working…${liveElapsedSec ? ` ${liveElapsedSec}s` : ''}`
+                                  : `Worked for ${liveElapsedSec ?? 1}s`}
+                                {chartWasUpdated ? ' · chart updated' : ''}
+                                {m.status === 'interrupted' ? ' · stopped' : ''}
+                                {m.status === 'error' ? ' · error' : ''}
+                              </span>
+                            </button>
+                            {(m.streaming || isWorkedExpanded) && (
+                              <div className="mai-worked-notes">
+                                {(() => {
+                                  const notes =
+                                    m.processNotes && m.processNotes.length > 0
+                                      ? m.processNotes
+                                      : [
+                                          bars.length
+                                            ? `Reading observed ${chart.symbol} (${chart.tf}) bars and structure.`
+                                            : `Checking ${chart.symbol} (${chart.tf}) feed status.`,
+                                        ];
+                                  const seen = new Map<string, number>();
+                                  return notes.map((note) => {
+                                    const count = (seen.get(note) || 0) + 1;
+                                    seen.set(note, count);
+                                    return <p key={`${m.id}_${note}_${count}`}>{note}</p>;
+                                  });
+                                })()}
+                              </div>
+                            )}
+                          </div>
+                        )}
+                        <div className="mai-prose">
+                          {formatMessageContent(m.text, {
+                            msgId: m.id,
+                            bars,
+                            chart,
+                            marketType: activeMarketType,
+                            meta: activeMeta,
+                            appliedActionKeys,
+                            onOpenScriptStudio,
+                            onApplyScriptToChart,
+                            onOpenModule,
+                            onExecuteAction: (action, key) => executeChatAction(action, key, false),
+                            onExecuteAllActions: executeAllChatActions,
+                            onFixWithAi: (fixPrompt) => void sendPrompt(fixPrompt),
+                            onToast,
+                          })}
+                          {m.streaming && <span className="mai-cursor" />}
+                        </div>
+                        {m.isContext && (
+                          <div style={{ display: 'flex', gap: 4, marginTop: 6 }}>
+                            <button
+                              type="button"
+                              className={`mai-pill ${m.displayMode === 'summary' ? 'on' : ''}`}
+                              onClick={() =>
+                                setConversations((prev) =>
+                                  prev.map((c) =>
+                                    c.id === activeConv.id
+                                      ? {
+                                          ...c,
+                                          messages: c.messages.map((msg) =>
+                                            msg.id === m.id
+                                              ? { ...msg, displayMode: 'summary', text: msg.summaryText || msg.text }
+                                              : msg
+                                          ),
+                                        }
+                                      : c
+                                  )
+                                )
+                              }
+                            >
+                              Summary
+                            </button>
+                            <button
+                              type="button"
+                              className={`mai-pill ${m.displayMode === 'full' ? 'on' : ''}`}
+                              onClick={() =>
+                                setConversations((prev) =>
+                                  prev.map((c) =>
+                                    c.id === activeConv.id
+                                      ? {
+                                          ...c,
+                                          messages: c.messages.map((msg) =>
+                                            msg.id === m.id
+                                              ? { ...msg, displayMode: 'full', text: msg.fullText || msg.text }
+                                              : msg
+                                          ),
+                                        }
+                                      : c
+                                  )
+                                )
+                              }
+                            >
+                              Explain in Full
+                            </button>
+                          </div>
+                        )}
+                        {act && (
+                          <div className="mai-action-card">
+                            <div className="mai-action-hdr">
+                              <span>{act.title}</span>
+                              <span
+                                className={`mai-status ${
+                                  act.status === 'Completed' ? 'ok' : act.status === 'Rejected' || act.status === 'Cancelled' ? 'bad' : ''
+                                }`}
+                              >
+                                {act.status}
+                              </span>
+                            </div>
+                            <div style={{ color: 'var(--text-secondary)', marginBottom: 4 }}>{act.rationale}</div>
+                            {act.unsupportedClauses && act.unsupportedClauses.length > 0 && (
+                              <div style={{ fontSize: 11.5, color: '#FDE68A', marginBottom: 4 }}>
+                                ⚠ Unsupported: {act.unsupportedClauses.join(' ')}
+                              </div>
+                            )}
+                            {act.validationErrors && act.validationErrors.length > 0 && (
+                              <div style={{ fontSize: 11.5, color: '#FCA5A5', marginBottom: 4 }}>
+                                ✕ Validation: {act.validationErrors.join(' ')}
+                              </div>
+                            )}
+                            <div style={{ fontSize: 11, fontFamily: 'var(--font-mono)', color: 'var(--text-muted)' }}>
+                              Guard: {act.guard} · brokerExecutionSent: false
+                            </div>
+                            {act.status === 'Pending Approval' ? (
+                              <div className="mai-action-btns">
+                                <button
+                                  type="button"
+                                  className="approve"
+                                  disabled={Boolean(act.validationErrors && act.validationErrors.length > 0)}
+                                  onClick={() => {
+                                    const ticket = 'ALT-' + Math.random().toString(36).slice(2, 7).toUpperCase();
+                                    setConversations((prev) =>
+                                      prev.map((c) =>
+                                        c.id === activeConv.id
+                                          ? {
+                                              ...c,
+                                              messages: c.messages.map((msg) =>
+                                                msg.id === m.id && msg.proposedAction
+                                                  ? {
+                                                      ...msg,
+                                                      proposedAction: { ...msg.proposedAction, status: 'Completed', ticket },
+                                                    }
+                                                  : msg
+                                              ),
+                                            }
+                                          : c
+                                      )
+                                    );
+                                    if (act.alertDraft && onApproveStructuredAlert) {
+                                      onApproveStructuredAlert(act.alertDraft);
+                                    } else {
+                                      onApproveAlert(chart.symbol, act.price);
+                                    }
+                                  }}
+                                >
+                                  Confirm &amp; Activate
+                                </button>
+                                {act.alertDraft && onOpenAlertBuilderDraft && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      onOpenAlertBuilderDraft(act.alertDraft!);
+                                    }}
+                                  >
+                                    Inspect in Builder
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setConversations((prev) =>
+                                      prev.map((c) =>
+                                        c.id === activeConv.id
+                                          ? {
+                                              ...c,
+                                              messages: c.messages.map((msg) =>
+                                                msg.id === m.id && msg.proposedAction
+                                                  ? { ...msg, proposedAction: { ...msg.proposedAction, status: 'Rejected' } }
+                                                  : msg
+                                              ),
+                                            }
+                                          : c
+                                      )
+                                    )
+                                  }
+                                >
+                                  Reject
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setConversations((prev) =>
+                                      prev.map((c) =>
+                                        c.id === activeConv.id
+                                          ? {
+                                              ...c,
+                                              messages: c.messages.map((msg) =>
+                                                msg.id === m.id && msg.proposedAction
+                                                  ? { ...msg, proposedAction: { ...msg.proposedAction, status: 'Cancelled' } }
+                                                  : msg
+                                              ),
+                                            }
+                                          : c
+                                      )
+                                    )
+                                  }
+                                >
+                                  Cancel
+                                </button>
+                              </div>
+                            ) : (
+                              act.ticket && (
+                                <div style={{ marginTop: 6, fontFamily: 'var(--font-mono)', fontSize: 11, color: 'var(--bull)' }}>
+                                  Ticket: {act.ticket}
+                                </div>
+                              )
+                            )}
+                          </div>
+                        )}
+                        {m.status === 'error' && !m.streaming && (
+                          <div className="mai-msg-actions always">
+                            <button
+                              type="button"
+                              onClick={() => deleteMessage(m.id)}
+                              style={{ color: '#FCA5A5' }}
+                              title="Remove error message from chat"
+                            >
+                              ✕ Remove
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const prevUser = activeConv.messages
+                                  .slice(0, idx)
+                                  .reverse()
+                                  .find((x) => x.role === 'user');
+                                if (prevUser) {
+                                  deleteMessage(m.id);
+                                  sendPrompt(prevUser.text);
+                                }
+                              }}
+                            >
+                              ↻ Retry
+                            </button>
+                          </div>
+                        )}
+                        {m.role === 'assistant' && m.status !== 'error' && !m.streaming && (
+                          <div className="mai-msg-actions">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                try {
+                                  navigator.clipboard?.writeText(m.text);
+                                } catch {
+                                  // ignore
+                                }
+                                setCopiedId(m.id);
+                                setTimeout(() => setCopiedId(null), 1200);
+                              }}
+                            >
+                              {copiedId === m.id ? '✓ Copied' : 'Copy'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const prevUser = activeConv.messages
+                                  .slice(0, idx)
+                                  .reverse()
+                                  .find((x) => x.role === 'user');
+                                if (prevUser) sendPrompt(prevUser.text);
+                              }}
+                            >
+                              ↻ Regenerate
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => deleteMessage(m.id)}
+                              title="Remove message from chat"
+                            >
+                              ✕ Remove
+                            </button>
+                          </div>
+                        )}
+                      </>
+                    )}
+                  </div>
+                );
+              })}
+              <div ref={msgEndRef} />
+            </div>
+            {showScrollDown && (
+              <button
+                type="button"
+                className="mai-scroll-bottom-btn"
+                onClick={() => scrollToBottom('smooth')}
+                title="Scroll to latest message"
+                aria-label="Scroll to latest message"
+              >
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M12 5v14M5 12l7 7 7-7" />
+                </svg>
+              </button>
+            )}
           </div>
 
           {attachment && (
@@ -1632,21 +1951,22 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
                   </svg>
                   <span>New chat</span>
                 </button>
-                <button type="button"
-                  className="mai-subbar-btn test-strategy"
-                  onClick={() => {
-                    setModeOpen(false);
-                    sendPrompt(
-                      `Test strategy on ${chart.symbol} (${chart.tf}, ${chart.type} mode): evaluate bias, ATR stop, 2R target, and lookback alignment.`
-                    );
-                  }}
-                  title={`Run strategy diagnostics on ${chart.symbol} (${chart.tf})`}
+                {activeConv && activeConv.messages.length > 0 && (
+                  <button type="button"
+                    className="mai-subbar-btn"
+                    onClick={clearCurrentChat}
+                    title="Clear all messages in this chat"
+                  >
+                    <span>Clear chat</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className={`mai-subbar-btn mai-auto-apply-btn ${autoApply ? 'on' : ''}`}
+                  onClick={() => setAutoApply((v) => !v)}
+                  title="Automatically apply safe chart actions (indicators, drawings, trendlines) emitted by MEVO AI"
                 >
-                  <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
-                    <title>Test strategy</title>
-                    <polygon points="6 3 20 12 6 21 6 3" />
-                  </svg>
-                  <span>Test strategy</span>
+                  <span>{autoApply ? '⚡ Auto-Apply: ON' : 'Auto-Apply: OFF'}</span>
                 </button>
               </div>
 
@@ -1773,15 +2093,9 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
                     <button type="button"
                       className="mai-icon-sq"
                       onClick={() => {
-                        if (authed && role === 'analyst') {
-                          onToast('Uploads disabled in Read-Only Analyst role');
-                          return;
-                        }
                         fileInputRef.current?.click();
                       }}
-                      disabled={authed && role !== 'operator'}
                       title="Attach .csv, .json, .txt, .log, .pdf (max 5 MB)"
-                      style={{ opacity: authed && role !== 'operator' ? 0.45 : 1 }}
                     >
                       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
                         <title>Attach file</title>
@@ -1993,12 +2307,6 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
         </aside>
       )}
 
-      {!open && minimized && (
-        <button type="button" className="mai-dock-pill" onClick={onRestore} title="Restore MEVO AI Copilot">
-          <span className="mai-dock-dot" />
-          <span>MEVO AI</span>
-        </button>
-      )}
     </>
   );
 };

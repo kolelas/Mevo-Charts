@@ -126,13 +126,16 @@ export const IND_CATALOG: IndicatorMeta[] = [
     color: '#38BDF8',
     spec: {
       formula: 'AVWAP_t = Σ_{i=anchor}^{t} (TP_i · V_i) / Σ_{i=anchor}^{t} V_i',
-      calculation: 'Automatically anchors to the lowest structural low within the lookback window and accumulates volume-weighted fair value forward.',
-      parameters: [{ name: 'period', defaultValue: 60, description: 'Lookback window to locate structural anchor low' }],
+      calculation: 'Automatically anchors to the lowest structural low within the lookback window (or user-selected anchorTime / anchorMode) and accumulates volume-weighted fair value forward.',
+      parameters: [
+        { name: 'period', defaultValue: 60, description: 'Lookback window to locate structural anchor low/high' },
+        { name: 'anchorMode', defaultValue: 'swing-low', description: 'swing-low, swing-high, or custom timestamp' },
+      ],
       outputs: ['avwap'],
-      rendering: 'Cyan dotted execution curve starting at anchor bar',
+      rendering: 'Cyan dotted execution curve with anchor candle marker',
       historicalBehavior: 'Null prior to anchor index; strictly causal forward accumulation.',
-      realtimeBehavior: 'Re-anchors only if a lower low forms within the lookback window.',
-      errorHandling: 'Handles zero-volume anchor candles cleanly.',
+      realtimeBehavior: 'Re-anchors only if a new extreme forms within the lookback window or locked anchorTime is set.',
+      errorHandling: 'Returns null/N/A if bars are empty or explicit anchorTime lies beyond loaded data.',
     },
   },
   {
@@ -240,13 +243,13 @@ export const IND_CATALOG: IndicatorMeta[] = [
     color: '#9AA5B4',
     spec: {
       formula: 'PP = (H + L + C)/3; R1 = 2·PP - L; S1 = 2·PP - H',
-      calculation: 'Computed over the preceding closed prior block window (non-repainting prior-block range).',
-      parameters: [{ name: 'period', defaultValue: 24, description: 'Prior reference block length' }],
+      calculation: 'Computed strictly over the preceding completed aligned block window (excluding the active forming block for non-repainting stability).',
+      parameters: [{ name: 'period', defaultValue: 24, description: 'Completed reference block length' }],
       outputs: ['pp', 'r1', 's1'],
-      rendering: 'Horizontal dashed structural levels on price pane',
-      historicalBehavior: 'Uses prior completed window rather than forward bars.',
-      realtimeBehavior: 'Static across active block.',
-      errorHandling: 'Requires at least 2 bars.',
+      rendering: 'Horizontal dashed structural levels with PP/R1/S1 labels on price pane',
+      historicalBehavior: 'Uses prior completed aligned block rather than current or forward bars.',
+      realtimeBehavior: 'Static across the entire active block; rolls only when a new block begins.',
+      errorHandling: 'Returns null/N/A until at least period + 1 bars exist.',
     },
   },
   {
@@ -471,6 +474,92 @@ export const IND_DESC: Record<string, { tag: string; date: string; desc: string 
   ])
 );
 
+const LEGACY_INDICATOR_ID_ALIASES: Record<string, string> = {
+  donchian: 'dc',
+};
+
+/**
+ * Canonicalizes legacy built-in indicator IDs (e.g. 'donchian' -> 'dc')
+ * without modifying unknown or custom script IDs.
+ */
+export function normalizeIndicatorId(id: string): string {
+  const trimmed = String(id || '').trim();
+  const lower = trimmed.toLowerCase();
+  return LEGACY_INDICATOR_ID_ALIASES[lower] || trimmed;
+}
+
+const INDICATOR_ALPHA_COLLATOR = new Intl.Collator('en', {
+  sensitivity: 'base',
+  numeric: true,
+});
+
+/**
+ * Deterministically sorts built-in indicator catalogue entries A–Z by full display name,
+ * using locale-aware case-insensitive comparison with canonical ID as tie-breaker.
+ */
+export function sortIndicatorsAlphabetically<T extends Pick<IndicatorMeta, 'id' | 'full'>>(items: readonly T[]): T[] {
+  return [...items].sort((a, b) => {
+    const byName = INDICATOR_ALPHA_COLLATOR.compare(a.full, b.full);
+    if (byName !== 0) return byName;
+    return INDICATOR_ALPHA_COLLATOR.compare(a.id, b.id);
+  });
+}
+
+export interface SubPaneLayout {
+  visibleCount: number;
+  hiddenCount: number;
+  eachSubH: number;
+  totalSubH: number;
+  mainH: number;
+}
+
+/**
+ * Dynamically computes sub-pane heights for a given chart viewport height.
+ * Allows more than 3 simultaneous sub-panes when vertical space permits while
+ * keeping the main price pane legible and reporting exact overflow count honestly.
+ */
+export function computeSubPaneLayout(
+  chartHeight: number,
+  axisB: number,
+  totalSubCount: number,
+  paneGap = 4
+): SubPaneLayout {
+  const usableH = Math.max(60, chartHeight - axisB);
+  if (totalSubCount <= 0) {
+    return { visibleCount: 0, hiddenCount: 0, eachSubH: 0, totalSubH: 0, mainH: usableH };
+  }
+
+  const minMainH = Math.max(90, Math.floor(usableH * 0.38));
+  const minSubH = 38;
+  const maxSubTotalRatio = Math.floor(usableH * 0.58);
+  const availableSubSpace = Math.max(0, Math.min(usableH - minMainH, maxSubTotalRatio));
+
+  const maxPanesByHeight =
+    availableSubSpace >= minSubH + paneGap
+      ? Math.floor(availableSubSpace / (minSubH + paneGap))
+      : 0;
+
+  const visibleCount = Math.min(totalSubCount, maxPanesByHeight);
+  const hiddenCount = Math.max(0, totalSubCount - visibleCount);
+
+  if (visibleCount === 0) {
+    return { visibleCount: 0, hiddenCount, eachSubH: 0, totalSubH: 0, mainH: usableH };
+  }
+
+  const targetTotalForPreferred = Math.max(
+    visibleCount * (minSubH + paneGap),
+    Math.min(availableSubSpace, Math.floor(usableH * Math.min(0.56, 0.24 + visibleCount * 0.08)))
+  );
+  const eachSubH = Math.min(
+    84,
+    Math.max(minSubH, Math.floor((targetTotalForPreferred - visibleCount * paneGap) / visibleCount))
+  );
+  const totalSubH = visibleCount * (eachSubH + paneGap);
+  const mainH = Math.max(60, usableH - totalSubH);
+
+  return { visibleCount, hiddenCount, eachSubH, totalSubH, mainH };
+}
+
 export function calcSMA(arr: number[], p: number): (number | null)[] {
   const out: (number | null)[] = new Array(arr.length).fill(null);
   if (p < 1 || arr.length < p) return out;
@@ -674,6 +763,88 @@ export function calcVWAP(bars: Bar[]): number[] {
   return calcSessionVWAP(bars).vwap;
 }
 
+export interface AnchoredVwapResolution {
+  anchorIdx: number;
+  anchorTime: number | null;
+  anchorPrice: number | null;
+  mode: 'custom' | 'swing-low' | 'swing-high' | 'first-bar';
+}
+
+/**
+ * Resolves the anchor index for Anchored VWAP:
+ * - Honors an explicit finite `params.anchorTime` if provided (returns anchorIdx = -1 if past loaded data).
+ * - Supports `params.anchorMode` ('swing-low' default, 'swing-high', or 'first-bar').
+ * - In 'swing-low'/'swing-high' mode, scans the lookback window of `lookbackPeriod` bars.
+ */
+export function resolveAnchoredVwapAnchor(
+  bars: Bar[],
+  lookbackPeriod = 60,
+  params?: Record<string, number | string | boolean>
+): AnchoredVwapResolution {
+  if (!bars.length) {
+    return { anchorIdx: -1, anchorTime: null, anchorPrice: null, mode: 'swing-low' };
+  }
+
+  const rawAnchorTime = params?.anchorTime;
+  if (typeof rawAnchorTime === 'number' && Number.isFinite(rawAnchorTime) && rawAnchorTime > 0) {
+    const foundIdx = bars.findIndex((b) => b.t >= rawAnchorTime);
+    if (foundIdx < 0) {
+      return { anchorIdx: -1, anchorTime: rawAnchorTime, anchorPrice: null, mode: 'custom' };
+    }
+    return {
+      anchorIdx: foundIdx,
+      anchorTime: bars[foundIdx].t,
+      anchorPrice: bars[foundIdx].l,
+      mode: 'custom',
+    };
+  }
+
+  const rawMode = params?.anchorMode;
+  if (rawMode === 'first-bar') {
+    return {
+      anchorIdx: 0,
+      anchorTime: bars[0].t,
+      anchorPrice: bars[0].l,
+      mode: 'first-bar',
+    };
+  }
+
+  const win = Math.max(2, Math.min(bars.length, Math.round(lookbackPeriod || 60)));
+  const start = Math.max(0, bars.length - win);
+
+  if (rawMode === 'swing-high') {
+    let bestIdx = start;
+    let bestHigh = -Infinity;
+    for (let i = start; i < bars.length; i++) {
+      if (bars[i].h > bestHigh) {
+        bestHigh = bars[i].h;
+        bestIdx = i;
+      }
+    }
+    return {
+      anchorIdx: bestIdx,
+      anchorTime: bars[bestIdx].t,
+      anchorPrice: bars[bestIdx].h,
+      mode: 'swing-high',
+    };
+  }
+
+  let bestIdx = start;
+  let bestLow = Infinity;
+  for (let i = start; i < bars.length; i++) {
+    if (bars[i].l < bestLow) {
+      bestLow = bars[i].l;
+      bestIdx = i;
+    }
+  }
+  return {
+    anchorIdx: bestIdx,
+    anchorTime: bars[bestIdx].t,
+    anchorPrice: bars[bestIdx].l,
+    mode: 'swing-low',
+  };
+}
+
 export function calcAnchoredVWAP(bars: Bar[], anchorIdx: number): (number | null)[] {
   const out: (number | null)[] = new Array(bars.length).fill(null);
   if (!bars.length || anchorIdx < 0 || anchorIdx >= bars.length) return out;
@@ -723,11 +894,14 @@ export function calcDonchian(bars: Bar[], p = 20) {
   return { upper, mid, lower };
 }
 
-export function calcMACD(closes: number[]) {
-  const e12 = calcEMA(closes, 12);
-  const e26 = calcEMA(closes, 26);
-  const macd = closes.map((_, i) => (e12[i] != null && e26[i] != null ? e12[i]! - e26[i]! : null));
-  const sig = calcEMA(macd, 9);
+export function calcMACD(closes: number[], fast = 12, slow = 26, signal = 9) {
+  const f = Math.max(1, Math.round(fast || 12));
+  const s = Math.max(f + 1, Math.round(slow || 26));
+  const sigP = Math.max(1, Math.round(signal || 9));
+  const eFast = calcEMA(closes, f);
+  const eSlow = calcEMA(closes, s);
+  const macd = closes.map((_, i) => (eFast[i] != null && eSlow[i] != null ? eFast[i]! - eSlow[i]! : null));
+  const sig = calcEMA(macd, sigP);
   const hist = macd.map((m, i) => (m != null && sig[i] != null ? m - sig[i]! : null));
   return { macd, sig, hist };
 }
@@ -769,16 +943,92 @@ export function calcStoch(bars: Bar[], p = 14): (number | null)[] {
 export function calcMFI(bars: Bar[], p = 14): (number | null)[] {
   const tp = bars.map((b) => (b.h + b.l + b.c) / 3);
   return bars.map((_, i) => {
-    if (i < p) return null;
+    if (p < 1 || i < p) return null;
     let pos = 0;
     let neg = 0;
     for (let j = i - p + 1; j <= i; j++) {
-      const mf = tp[j] * bars[j].v;
-      if (tp[j] >= tp[j - 1]) pos += mf;
-      else neg += mf;
+      const vol = Math.max(0, bars[j].v);
+      const mf = tp[j] * vol;
+      if (tp[j] > tp[j - 1]) pos += mf;
+      else if (tp[j] < tp[j - 1]) neg += mf;
     }
-    return neg === 0 ? 100 : 100 - 100 / (1 + pos / neg);
+    if (pos === 0 && neg === 0) return 50;
+    if (neg === 0) return 100;
+    return 100 - 100 / (1 + pos / neg);
   });
+}
+
+export interface IchimokuResult {
+  conv: (number | null)[];
+  base: (number | null)[];
+  spanA: (number | null)[];
+  spanB: (number | null)[];
+}
+
+/**
+ * Causal Ichimoku equilibrium lines (Tenkan/Kijun/SpanA/SpanB) plotted at exact bar indices.
+ */
+export function calcIchimoku(bars: Bar[], convP = 9, baseP = 26, spanBP = 52): IchimokuResult {
+  const len = bars.length;
+  const calcMid = (period: number): (number | null)[] => {
+    const out: (number | null)[] = new Array(len).fill(null);
+    const p = Math.max(1, Math.round(period));
+    if (len < p) return out;
+    for (let i = p - 1; i < len; i++) {
+      let hi = -Infinity;
+      let lo = Infinity;
+      for (let k = i - p + 1; k <= i; k++) {
+        if (bars[k].h > hi) hi = bars[k].h;
+        if (bars[k].l < lo) lo = bars[k].l;
+      }
+      out[i] = (hi + lo) / 2;
+    }
+    return out;
+  };
+  const conv = calcMid(convP);
+  const base = calcMid(baseP);
+  const spanA = conv.map((v, i) => (v != null && base[i] != null ? (v + base[i]!) / 2 : null));
+  const spanB = calcMid(spanBP);
+  return { conv, base, spanA, spanB };
+}
+
+export interface CompletedBlockPivotsResult {
+  pp: number;
+  r1: number;
+  s1: number;
+  blockLen: number;
+  refStart: number;
+  refEnd: number;
+  activeBlockStart: number;
+}
+
+/**
+ * Computes Floor Pivot Levels (PP / R1 / S1) strictly from the preceding
+ * COMPLETED aligned block of length `blockPeriod`, excluding the active forming block.
+ * Remains completely static (non-repainting) across all bars inside the active block.
+ */
+export function calcCompletedBlockPivots(bars: Bar[], blockPeriod = 24): CompletedBlockPivotsResult | null {
+  const blockLen = Math.max(2, Math.round(blockPeriod || 24));
+  if (bars.length < blockLen + 1) return null;
+
+  const activeBlockStart = Math.floor((bars.length - 1) / blockLen) * blockLen;
+  const refStart = activeBlockStart - blockLen;
+  const refEnd = activeBlockStart;
+  if (refStart < 0 || refEnd <= refStart) return null;
+
+  let ph = -Infinity;
+  let pl = Infinity;
+  for (let i = refStart; i < refEnd; i++) {
+    if (bars[i].h > ph) ph = bars[i].h;
+    if (bars[i].l < pl) pl = bars[i].l;
+  }
+  const pc = bars[refEnd - 1].c;
+  if (!Number.isFinite(ph) || !Number.isFinite(pl) || !Number.isFinite(pc)) return null;
+
+  const pp = (ph + pl + pc) / 3;
+  const r1 = 2 * pp - pl;
+  const s1 = 2 * pp - ph;
+  return { pp, r1, s1, blockLen, refStart, refEnd, activeBlockStart };
 }
 
 /**
@@ -1818,4 +2068,13 @@ export function drawIndPreview(canvas: HTMLCanvasElement | null, id: string): vo
     }
     ctx.stroke();
   }
+
+  // Honest preview disclosure so seeded illustrations are never mistaken for live market data
+  ctx.save();
+  ctx.font = '600 8px "Geist Mono", ui-monospace, monospace';
+  ctx.textAlign = 'right';
+  ctx.textBaseline = 'bottom';
+  ctx.fillStyle = 'rgba(148, 163, 184, 0.55)';
+  ctx.fillText('SCHEMATIC', w - 5, h - 4);
+  ctx.restore();
 }

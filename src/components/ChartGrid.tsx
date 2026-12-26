@@ -122,6 +122,8 @@ interface ChartCellProps {
   isReplayActive?: boolean;
   replayMarkers?: ChartReplayMarkerOverlay[];
   onInspectReplayMarker?: (marker: ChartReplayMarkerOverlay) => void;
+  showOhlc?: boolean;
+  showSpread?: boolean;
 }
 
 interface ChartOhlcDisplayProps {
@@ -260,6 +262,8 @@ const ChartCell: React.FC<ChartCellProps> = React.memo(({
   isReplayActive = false,
   replayMarkers = [],
   onInspectReplayMarker,
+  showOhlc = true,
+  showSpread = true,
 }) => {
   const wrapRef = useRef<HTMLDivElement>(null);
   const canvasLayer0Ref = useRef<HTMLCanvasElement>(null);
@@ -1570,7 +1574,7 @@ const ChartCell: React.FC<ChartCellProps> = React.memo(({
             </span>
           )}
           {sState?.loadingMore && <span className="muted" style={{ fontSize: 11 }}>Loading history…</span>}
-          {statusVisible && (
+          {statusVisible && showOhlc && (
             <ChartOhlcDisplay
               chartId={chart.id}
               symbol={chart.symbol}
@@ -1579,7 +1583,7 @@ const ChartCell: React.FC<ChartCellProps> = React.memo(({
               adapterMode={adapter.mode}
               isReplayActive={isReplayActive}
               liveOrderBook={liveOrderBook}
-              showRealQuote={Boolean(showRealQuote)}
+              showRealQuote={Boolean(showSpread && showRealQuote)}
               showDataQualityFlags={showDataQualityFlags}
             />
           )}
@@ -1863,6 +1867,8 @@ interface ChartGridProps {
   isReplayActive?: boolean;
   getReplayMarkers?: (chart: ChartConfig) => ChartReplayMarkerOverlay[];
   onInspectReplayMarker?: (marker: ChartReplayMarkerOverlay) => void;
+  showOhlc?: boolean;
+  showSpread?: boolean;
 }
 
 export const ChartGrid: React.FC<ChartGridProps> = ({
@@ -1914,6 +1920,8 @@ export const ChartGrid: React.FC<ChartGridProps> = ({
   isReplayActive = false,
   getReplayMarkers,
   onInspectReplayMarker,
+  showOhlc = true,
+  showSpread = true,
 }) => {
   const gridRef = useRef<HTMLDivElement>(null);
   const [colWidthsByCols, setColWidthsByCols] = useState<Record<number, number[]>>({
@@ -1923,7 +1931,7 @@ export const ChartGrid: React.FC<ChartGridProps> = ({
   });
   const [rowSplit, setRowSplit] = useState<number>(50);
 
-  const visible = charts.slice(0, layout);
+  const visible = layout === 1 ? [charts[focusedIdx] || charts[0]].filter(Boolean) : charts.slice(0, layout);
   const maxChart = maximizedChartId ? visible.find((c) => c.id === maximizedChartId) : null;
   const displayCharts = maxChart ? [maxChart] : visible;
 
@@ -2069,6 +2077,8 @@ export const ChartGrid: React.FC<ChartGridProps> = ({
             isReplayActive={isReplayActive}
             replayMarkers={getReplayMarkers ? getReplayMarkers(chart) : undefined}
             onInspectReplayMarker={onInspectReplayMarker}
+            showOhlc={showOhlc}
+            showSpread={showSpread}
           />
         );
       })}

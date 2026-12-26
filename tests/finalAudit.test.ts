@@ -498,7 +498,6 @@ describe('Final engineering audit regression tests', () => {
     for (const eagerImport of [
       "import { ChartGrid } from './components/ChartGrid';",
       "import { TopBar } from './components/TopBar';",
-      "import { SubBar } from './components/SubBar';",
       "import { LeftRail } from './components/LeftRail';",
       "import { RightDock } from './components/RightDock';",
       "import { BottomDock } from './components/BottomDock';",

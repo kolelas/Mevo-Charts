@@ -1,5 +1,15 @@
 import React, { useEffect, useState } from 'react';
-import { Crosshair, RefreshCw, RotateCcw, Settings, Star, X } from 'lucide-react';
+import {
+  ArrowDownToLine,
+  Crosshair,
+  ExternalLink,
+  Monitor,
+  RefreshCw,
+  RotateCcw,
+  Settings,
+  Star,
+  X,
+} from 'lucide-react';
 import { fmtPx, MarketDataAdapter } from '../engine/marketData';
 import { analyzeOrderFlowSignals, computeOrderFlowAnalytics } from '../engine/orderflow/cvdAndSignals';
 import {
@@ -79,6 +89,10 @@ interface RightDockProps {
   onOpenJournal?: () => void;
   onLogPaperTradeToJournal?: (side: 'LONG' | 'SHORT', qty: number, note: string) => void;
   onClose?: () => void;
+  isUndocked?: boolean;
+  onToggleUndock?: () => void;
+  onPopoutToScreen?: () => void;
+  onOpenSettings?: () => void;
 }
 
 export const RightDock: React.FC<RightDockProps> = ({
@@ -113,6 +127,10 @@ export const RightDock: React.FC<RightDockProps> = ({
   onOpenJournal,
   onLogPaperTradeToJournal,
   onClose,
+  isUndocked = false,
+  onToggleUndock,
+  onPopoutToScreen,
+  onOpenSettings,
 }) => {
   const [watchlistSettingsOpen, setWatchlistSettingsOpen] = useState(false);
   const [initialWlPrefs] = useState(() => loadWatchlistPrefs());
@@ -1780,37 +1798,89 @@ export const RightDock: React.FC<RightDockProps> = ({
   );
 
   return (
-    <aside className={`mevo-right-dock ${collapsed ? 'collapsed' : ''}`} style={{ width }}>
+    <aside
+      className={`mevo-right-dock ${collapsed && !isUndocked ? 'collapsed' : ''} ${isUndocked ? 'is-undocked' : ''}`}
+      style={isUndocked ? { width: '100%', height: '100%', border: 'none' } : { width }}
+    >
       <div className="right-tabs">
-        {(
-          [
-            ['scanner', 'Scan', 'Exchange Symbol Scanner & Watchlist'],
-            ['footprint', 'Flow', 'Order Flow & Taker Volume Delta'],
-            ['book', 'Book', 'Live Order Book / DOM & Time and Sales'],
-            ['data', 'Data', 'Normalized Kline Data Window & Object Tree'],
-            ['journal', 'Sim', 'Paper Trading Simulation & Journal'],
-          ] as const
-        ).map(([id, label, title]) => (
-          <button type="button"
-            key={id}
-            className={`r-tab ${activeTab === id ? 'active' : ''}`}
-            onClick={() => onTabChange(id)}
-            title={title}
-          >
-            {label}
-          </button>
-        ))}
-        {onClose && (
-          <button
-            type="button"
-            className="r-tab dock-mobile-exit"
-            onClick={onClose}
-            title="Exit Sidebar"
-            aria-label="Exit Sidebar"
-          >
-            <X size={13} />
-          </button>
-        )}
+        <div className="right-tab-list">
+          {(
+            [
+              ['scanner', 'Scan', 'Exchange Symbol Scanner & Watchlist'],
+              ['footprint', 'Flow', 'Order Flow & Taker Volume Delta'],
+              ['book', 'Book', 'Live Order Book / DOM & Time and Sales'],
+              ['data', 'Data', 'Normalized Kline Data Window & Object Tree'],
+              ['journal', 'Sim', 'Paper Trading Simulation & Journal'],
+            ] as const
+          ).map(([id, label, title]) => (
+            <button
+              type="button"
+              key={id}
+              className={`r-tab ${activeTab === id ? 'active' : ''}`}
+              onClick={() => onTabChange(id)}
+              title={title}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        <div className="right-tab-actions">
+          {onOpenSettings && (
+            <button
+              type="button"
+              className="r-tab-action"
+              onClick={onOpenSettings}
+              title="Sidebar & Dock Settings"
+              aria-label="Sidebar & Dock Settings"
+            >
+              <Settings size={12} />
+            </button>
+          )}
+          {!isUndocked && onToggleUndock && (
+            <button
+              type="button"
+              className="r-tab-action"
+              onClick={onToggleUndock}
+              title="Undock Sidebar to floating window"
+              aria-label="Undock Sidebar to floating window"
+            >
+              <ExternalLink size={12} />
+            </button>
+          )}
+          {!isUndocked && onPopoutToScreen && (
+            <button
+              type="button"
+              className="r-tab-action"
+              onClick={onPopoutToScreen}
+              title="Pop out Sidebar to separate screen"
+              aria-label="Pop out Sidebar to separate screen"
+            >
+              <Monitor size={12} />
+            </button>
+          )}
+          {isUndocked && onToggleUndock && (
+            <button
+              type="button"
+              className="r-tab-action"
+              onClick={onToggleUndock}
+              title="Dock Sidebar back into terminal"
+              aria-label="Dock Sidebar back"
+            >
+              <ArrowDownToLine size={12} />
+            </button>
+          )}
+          {onClose && !isUndocked && (
+            <button
+              type="button"
+              className="r-tab-action dock-mobile-exit"
+              onClick={onClose}
+              title="Close Sidebar"
+              aria-label="Close Sidebar"
+            >
+              <X size={13} />
+            </button>
+          )}
+        </div>
       </div>
       <div className="right-body">
         {activeTab === 'scanner' && renderScanner()}

@@ -1,60 +1,95 @@
-import React, { useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
-  BarChart3,
   Bell,
-  BookOpen,
-  CalendarDays,
-  Code2,
-  Crosshair,
-  HelpCircle,
-  Layers,
+  Bookmark,
+  CandlestickChart,
+  ChevronDown,
   LayoutGrid,
+  Maximize2,
+  Minimize2,
+  MoreHorizontal,
   Pin,
   PinOff,
+  PlusCircle,
+  Redo2,
+  Rewind,
+  Search,
   Settings,
-  Sigma,
   Sparkles,
+  Square,
+  TrendingUp,
+  Undo2,
   X,
 } from 'lucide-react';
-import type { FeedMode, MarketType, SeriesType, UiThemeId } from '../types/mevo';
+import { CHART_TYPE_DOCS, isTransformedChartType } from '../engine/chartTypes';
+import {
+  ALL_TIMEFRAMES,
+  CUSTOM_RESAMPLED_TIMEFRAMES,
+  PRIMARY_UI_TIMEFRAMES,
+} from '../engine/timeframes';
+import type {
+  ChartType,
+  FeedMode,
+  MagnetMode,
+  MarketType,
+  PriceScaleMode,
+  Timeframe,
+  UiThemeId,
+} from '../types/mevo';
 
 interface TopBarProps {
   activeSymbol: string;
   activeMarket: MarketType;
-  seriesType?: SeriesType;
+  activeTf: Timeframe;
+  chartType: ChartType;
   feedMode: FeedMode;
   wsConnected?: boolean;
   replayActive: boolean;
-  bottomCollapsed: boolean;
-  rightCollapsed: boolean;
   aiOpen: boolean;
   insertOpen?: boolean;
   insertBtnRef: React.RefObject<HTMLButtonElement | null>;
+  canUndo?: boolean;
+  canRedo?: boolean;
+  showFeedWidget?: boolean;
+  logScale?: boolean;
+  scaleMode?: PriceScaleMode;
+  autoScale?: boolean;
+  showVP?: boolean;
+  showSessions?: boolean;
+  showFootprint?: boolean;
+  magnetMode?: MagnetMode;
+  isMaximized?: boolean;
+  chartConfigOpen?: boolean;
+  showUtcClock?: boolean;
   onOpenSymbolSearch: () => void;
+  onOpenCompare?: () => void;
+  onTfChange: (tf: Timeframe) => void;
+  onTypeChange: (type: ChartType) => void;
   onFeedModeChange: (mode: FeedMode) => void;
   onToggleInsert: () => void;
   onOpenIndicators: () => void;
   onToggleReplay: () => void;
+  onUndoDraw?: () => void;
+  onRedoDraw?: () => void;
+  onToggleLog?: () => void;
+  onScaleModeChange?: (mode: PriceScaleMode) => void;
+  onResetAutoScale?: () => void;
+  onToggleVP?: () => void;
+  onToggleSessions?: () => void;
+  onToggleFootprint?: () => void;
+  onOpenChartConfig?: () => void;
+  onToggleMaximize?: () => void;
   onImportFile: (file: File) => void;
   onSaveWorkspace: () => void;
   onOpenWorkspaces?: () => void;
   onOpenSettings?: () => void;
   onOpenShortcuts: () => void;
-  onOpenScriptStudio?: () => void;
-  onOpenQuantLab?: () => void;
-  onOpenScanner?: () => void;
-  onOpenCalendar?: () => void;
-  onOpenFundamentals?: () => void;
-  onOpenJournal?: () => void;
-  onOpenIntelligence?: () => void;
   uiTheme?: UiThemeId;
   onToggleTheme?: () => void;
   onOpenNotificationCentre?: () => void;
   unreadNotificationsCount?: number;
   notificationCentreOpen?: boolean;
-  onToggleBottom: () => void;
   onToggleAi: () => void;
-  onToggleRight: () => void;
   mobileModulesOpen?: boolean;
   activeModuleCount?: number;
   mobileChartOnTop?: boolean;
@@ -63,43 +98,80 @@ interface TopBarProps {
   onExitActiveModule?: () => void;
 }
 
+const UtcClock: React.FC = () => {
+  const [clock, setClock] = useState(() => 'UTC ' + new Date().toISOString().slice(11, 19));
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      setClock('UTC ' + new Date().toISOString().slice(11, 19));
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, []);
+  return (
+    <span className="mono muted whitespace-nowrap shrink-0" style={{ fontSize: 11 }}>
+      {clock}
+    </span>
+  );
+};
+
+interface FixedPopoverPos {
+  top: number;
+  left?: number;
+  right?: number;
+}
+
 export const TopBar: React.FC<TopBarProps> = ({
   activeSymbol,
   activeMarket,
-  seriesType,
+  activeTf,
+  chartType,
   feedMode,
   wsConnected = false,
   replayActive,
-  bottomCollapsed,
-  rightCollapsed,
   aiOpen,
   insertOpen = false,
   insertBtnRef,
+  canUndo = false,
+  canRedo = false,
+  showFeedWidget = false,
+  logScale = false,
+  scaleMode,
+  autoScale = true,
+  showVP = true,
+  showSessions = true,
+  showFootprint = false,
+  magnetMode = 'off',
+  isMaximized = false,
+  chartConfigOpen = false,
+  showUtcClock = true,
   onOpenSymbolSearch,
+  onOpenCompare,
+  onTfChange,
+  onTypeChange,
   onFeedModeChange,
   onToggleInsert,
   onOpenIndicators,
   onToggleReplay,
+  onUndoDraw,
+  onRedoDraw,
+  onToggleLog,
+  onScaleModeChange,
+  onResetAutoScale,
+  onToggleVP,
+  onToggleSessions,
+  onToggleFootprint,
+  onOpenChartConfig,
+  onToggleMaximize,
   onImportFile,
   onSaveWorkspace,
   onOpenWorkspaces,
   onOpenSettings,
   onOpenShortcuts,
-  onOpenScriptStudio,
-  onOpenQuantLab,
-  onOpenScanner,
-  onOpenCalendar,
-  onOpenFundamentals,
-  onOpenJournal,
-  onOpenIntelligence,
   uiTheme = 'modern',
   onToggleTheme,
   onOpenNotificationCentre,
   unreadNotificationsCount = 0,
   notificationCentreOpen = false,
-  onToggleBottom,
   onToggleAi,
-  onToggleRight,
   mobileModulesOpen = false,
   activeModuleCount = 0,
   mobileChartOnTop = true,
@@ -108,17 +180,42 @@ export const TopBar: React.FC<TopBarProps> = ({
   onExitActiveModule,
 }) => {
   const fileRef = useRef<HTMLInputElement>(null);
+  const tfMenuRef = useRef<HTMLDivElement>(null);
+  const tfBtnRef = useRef<HTMLButtonElement>(null);
+  const styleMenuRef = useRef<HTMLDivElement>(null);
+  const styleBtnRef = useRef<HTMLButtonElement>(null);
+  const moreMenuRef = useRef<HTMLDivElement>(null);
+  const moreBtnRef = useRef<HTMLButtonElement>(null);
 
-  const mktTag =
-    activeMarket === 'usdm'
-      ? 'USD-M'
-      : activeMarket === 'coinm'
-        ? 'COIN-M'
-        : activeMarket === 'synthetic'
-          ? 'DEMO'
-          : activeMarket === 'csv'
-            ? 'CSV'
-            : 'SPOT';
+  const [tfOpen, setTfOpen] = useState(false);
+  const [styleOpen, setStyleOpen] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const [tfPos, setTfPos] = useState<FixedPopoverPos>({ top: 78, left: 120 });
+  const [stylePos, setStylePos] = useState<FixedPopoverPos>({ top: 78, left: 180 });
+  const [morePos, setMorePos] = useState<FixedPopoverPos>({ top: 78, right: 16 });
+
+  useEffect(() => {
+    if (!tfOpen && !styleOpen && !moreOpen) return;
+    const onDown = (e: MouseEvent) => {
+      const target = e.target as Node;
+      if (tfOpen && !tfMenuRef.current?.contains(target)) setTfOpen(false);
+      if (styleOpen && !styleMenuRef.current?.contains(target)) setStyleOpen(false);
+      if (moreOpen && !moreMenuRef.current?.contains(target)) setMoreOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setTfOpen(false);
+        setStyleOpen(false);
+        setMoreOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onDown);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDown);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [tfOpen, styleOpen, moreOpen]);
 
   const dotClass =
     feedMode === 'disconnected'
@@ -129,175 +226,341 @@ export const TopBar: React.FC<TopBarProps> = ({
           ? ''
           : 'sim';
 
+  const effectiveMode: PriceScaleMode = scaleMode || (logScale ? 'log' : 'normal');
+  const isResampledActive = CUSTOM_RESAMPLED_TIMEFRAMES.includes(activeTf);
+  const transformed = isTransformedChartType(chartType);
+
+  const computeLeftPos = (btn: HTMLButtonElement | null, minW: number): FixedPopoverPos => {
+    if (!btn) return { top: 78, left: 120 };
+    const rect = btn.getBoundingClientRect();
+    const maxLeft = Math.max(8, window.innerWidth - minW - 12);
+    return {
+      top: rect.bottom + 6,
+      left: Math.min(Math.max(8, rect.left), maxLeft),
+    };
+  };
+
+  const computeRightPos = (btn: HTMLButtonElement | null): FixedPopoverPos => {
+    if (!btn) return { top: 78, right: 16 };
+    const rect = btn.getBoundingClientRect();
+    return {
+      top: rect.bottom + 6,
+      right: Math.max(8, window.innerWidth - rect.right),
+    };
+  };
+
   return (
-    <header className="mevo-topbar">
+    <header className="mevo-topbar mevo-topbar-clean">
       <div className="tb-group tb-group-left">
-        <div className="brand">
-          <svg viewBox="0 0 24 24" fill="none" stroke="#2563EB" strokeWidth="2">
-            <title>MEVO logo</title>
-            <path d="M3 17l5-9 4 6 4-8 5 11" strokeLinecap="round" strokeLinejoin="round" />
-            <path d="M3 20h18" strokeOpacity="0.45" />
-          </svg>
-          <span className="brand-word">MEVO</span>
-        </div>
-        <button type="button"
-          className="tb-symbol-btn"
+        {/* Symbol Search + Compare Overlay */}
+        <button
+          type="button"
+          className="tb-cmd-btn tb-sym-search-btn"
           onClick={onOpenSymbolSearch}
-          title="Search Binance Spot, USD-M, COIN-M or Synthetic Symbols"
-          style={{
-            fontFamily: 'var(--font-mono)',
-            fontWeight: 600,
-            minWidth: 138,
-            justifyContent: 'space-between',
-            border: '1px solid var(--border-strong)',
-            background: '#090D16',
-            color: 'var(--text-primary)',
-          }}
+          title="Search Symbols (Alt+K)"
         >
-          <span className="tb-symbol-label">
-            {activeSymbol} · <span style={{ color: 'var(--brass-bright)', fontSize: 11 }}>{mktTag}</span>
-            {seriesType === 'continuous' && <span className="muted" style={{ fontSize: 11 }}> CONT</span>}
-          </span>
-          <span className="muted">⌄</span>
+          <Search size={13} className="tb-cmd-ico-muted" />
+          <span className="tb-sym-txt">{activeSymbol}</span>
         </button>
+
+        {onOpenCompare && (
+          <button
+            type="button"
+            className="tb-cmd-icon-btn tb-desktop-only"
+            onClick={onOpenCompare}
+            title="Compare or Add Overlay Symbol"
+            aria-label="Compare Symbol"
+          >
+            <PlusCircle size={14} />
+          </button>
+        )}
+
         <div className="divider-v tb-desktop-only" />
-        <button type="button"
+
+        {/* Collapsible Timeframe Box */}
+        <div className="tb-pop-anchor tb-desktop-only" ref={tfMenuRef}>
+          <button
+            ref={tfBtnRef}
+            type="button"
+            className={`tb-cmd-btn tb-tf-box-btn ${tfOpen ? 'active' : ''}`}
+            onClick={() => {
+              setStyleOpen(false);
+              setMoreOpen(false);
+              setTfPos(computeLeftPos(tfBtnRef.current, 260));
+              setTfOpen((v) => !v);
+            }}
+            title="Collapsible Timeframe Selector"
+            aria-expanded={tfOpen}
+          >
+            <span className="mono">{activeTf}</span>
+            <ChevronDown size={12} className="tb-cmd-ico-muted" />
+          </button>
+
+          {tfOpen && (
+            <div
+              className="tb-dropdown-menu tb-tf-menu"
+              style={{ position: 'fixed', top: tfPos.top, left: tfPos.left }}
+            >
+              <div className="tb-dd-hdr">Quick Timeframes</div>
+              <div className="tb-tf-grid">
+                {PRIMARY_UI_TIMEFRAMES.map((tf) => (
+                  <button
+                    key={tf}
+                    type="button"
+                    className={`tb-tf-opt featured ${activeTf === tf ? 'active' : ''}`}
+                    onClick={() => {
+                      onTfChange(tf);
+                      setTfOpen(false);
+                    }}
+                    title={`Switch timeframe to ${tf}`}
+                  >
+                    {tf}
+                  </button>
+                ))}
+              </div>
+              <div className="mpm-sep" />
+              <div className="tb-dd-hdr">All Timeframes</div>
+              <div className="tb-tf-grid">
+                {ALL_TIMEFRAMES.map((tf) => {
+                  const disabled = tf === '1s' && activeMarket !== 'spot';
+                  const resampled = CUSTOM_RESAMPLED_TIMEFRAMES.includes(tf);
+                  return (
+                    <button
+                      key={`all-${tf}`}
+                      type="button"
+                      disabled={disabled}
+                      className={`tb-tf-opt ${activeTf === tf ? 'active' : ''}`}
+                      onClick={() => {
+                        onTfChange(tf);
+                        setTfOpen(false);
+                      }}
+                      title={resampled ? `${tf} (Resampled)` : tf}
+                    >
+                      {tf}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+        </div>
+
+        <div className="divider-v tb-desktop-only" />
+
+        {/* Chart Style Icon Button */}
+        <div className="tb-pop-anchor tb-desktop-only" ref={styleMenuRef}>
+          <button
+            ref={styleBtnRef}
+            type="button"
+            className={`tb-cmd-icon-btn ${styleOpen ? 'active' : ''}`}
+            onClick={() => {
+              setTfOpen(false);
+              setMoreOpen(false);
+              setStylePos(computeLeftPos(styleBtnRef.current, 210));
+              setStyleOpen((v) => !v);
+            }}
+            title="Chart Style"
+            aria-label="Chart Style"
+          >
+            <CandlestickChart size={15} />
+          </button>
+
+          {styleOpen && (
+            <div
+              className="tb-dropdown-menu tb-style-menu"
+              style={{ position: 'fixed', top: stylePos.top, left: stylePos.left }}
+            >
+              <div className="tb-dd-hdr">Chart Style</div>
+              {CHART_TYPE_DOCS.map((doc) => (
+                <button
+                  key={doc.id}
+                  type="button"
+                  className={`tb-dd-item ${chartType === doc.id ? 'active' : ''}`}
+                  onClick={() => {
+                    onTypeChange(doc.id);
+                    setStyleOpen(false);
+                  }}
+                >
+                  <span>{doc.label}</span>
+                  {doc.isTransformed && <span className="tb-dd-tag">DERIVED</span>}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <div className="divider-v tb-desktop-only" />
+
+        {/* Layout Selector Square */}
+        <button
+          type="button"
           ref={insertBtnRef}
-          className={`btn-insert tb-desktop-only ${insertOpen ? 'active' : ''}`}
+          className={`tb-cmd-icon-btn tb-desktop-only ${insertOpen ? 'active' : ''}`}
           onClick={onToggleInsert}
-          title="Insert / Split / Load Chart (Alt+I)"
+          title="Multi-Chart Layout & Workspaces (Alt+I)"
+          aria-label="Multi-Chart Layout"
         >
-          + INSERT CHART
+          <Square size={13} />
         </button>
-        <button type="button" className="tb-desktop-only" onClick={onOpenIndicators} title="Indicator Engineering Library">
-          Indicators
+
+        <div className="divider-v tb-desktop-only" />
+
+        {/* Indicators Dropdown + Bookmark Save */}
+        <button
+          type="button"
+          className="tb-cmd-btn tb-desktop-only"
+          onClick={onOpenIndicators}
+          title="Indicators & Strategies"
+        >
+          <TrendingUp size={14} />
+          <span>Indicators</span>
+          <ChevronDown size={12} className="tb-cmd-ico-muted" />
         </button>
-        {onOpenScriptStudio && (
-          <button type="button"
-            className="tb-desktop-only"
-            onClick={onOpenScriptStudio}
-            title="MEVO Script Studio — Custom Indicator Development Environment"
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: 5,
-              color: '#2EC4B6',
-              fontWeight: 600,
-            }}
-          >
-            <Code2 size={12} style={{ color: '#2EC4B6' }} /> Script Studio
-          </button>
-        )}
-        {onOpenQuantLab && (
-          <button type="button"
-            className="tb-desktop-only"
-            onClick={onOpenQuantLab}
-            title="MEVO Quant Research Lab — Backtesting, Optimization, Walk-Forward & Monte Carlo"
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: 5,
-              color: '#60A5FA',
-              fontWeight: 600,
-            }}
-          >
-            <Sigma size={12} style={{ color: '#60A5FA' }} /> Quant Lab
-          </button>
-        )}
-        {onOpenScanner && (
-          <button type="button"
-            className="tb-desktop-only"
-            onClick={onOpenScanner}
-            title="MEVO Market Scanner, Multi-Market Screener & Intelligence Engine"
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: 5,
-              color: '#F59E0B',
-              fontWeight: 600,
-            }}
-          >
-            <Crosshair size={12} style={{ color: '#F59E0B' }} /> Scanner
-          </button>
-        )}
-        {onOpenCalendar && (
-          <button type="button"
-            className="tb-desktop-only"
-            onClick={onOpenCalendar}
-            title="Institutional Macroeconomic Calendar & Surprise Engine"
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: 5,
-              color: '#34D399',
-              fontWeight: 600,
-            }}
-          >
-            <CalendarDays size={12} /> Calendar
-          </button>
-        )}
-        {onOpenFundamentals && (
-          <button type="button"
-            className="tb-desktop-only"
-            onClick={onOpenFundamentals}
-            title="Multi-Asset Fundamental Intelligence & Valuation Terminal"
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: 5,
-              color: '#A78BFA',
-              fontWeight: 600,
-            }}
-          >
-            <BarChart3 size={12} /> Fundamentals
-          </button>
-        )}
-        {onOpenJournal && (
-          <button type="button"
-            className="tb-desktop-only"
-            onClick={onOpenJournal}
-            title="Trading Journal, Trade Import, Calendar Heatmap & Performance Analytics"
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: 5,
-              color: '#FBBF24',
-              fontWeight: 600,
-            }}
-          >
-            <BookOpen size={12} /> Journal
-          </button>
-        )}
-        {onOpenIntelligence && (
-          <button type="button"
-            className="tb-desktop-only"
-            onClick={onOpenIntelligence}
-            title="Institutional Intelligence Hub — Evidence Engine, Regime, AI Chart Builder, Cross-Market & Research Packages"
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: 5,
-              color: 'var(--accent-purple)',
-              fontWeight: 600,
-            }}
-          >
-            <Layers size={12} style={{ color: 'var(--brass)' }} /> Intelligence
-          </button>
-        )}
-        <button type="button"
-          className={`tb-desktop-only ${replayActive ? 'active' : ''}`}
+
+        <button
+          type="button"
+          className="tb-cmd-icon-btn tb-desktop-only"
+          onClick={onSaveWorkspace}
+          title="Save Current Workspace"
+          aria-label="Save Workspace"
+        >
+          <Bookmark size={14} />
+        </button>
+
+        <div className="divider-v tb-desktop-only" />
+
+        {/* Replay */}
+        <button
+          type="button"
+          className={`tb-cmd-btn tb-desktop-only ${replayActive ? 'active' : ''}`}
           onClick={onToggleReplay}
-          title="Historical Market Replay Engine (Timestamp-Synced, No Look-Ahead)"
+          title="Historical Market Replay Engine (Timestamp-Synced)"
         >
-          Replay
+          <Rewind size={13} />
+          <span>Replay</span>
         </button>
-        <button type="button"
-          className="tb-desktop-only"
-          onClick={() => fileRef.current?.click()}
-          title="Import Binance 12-col CSV archive (ms or µs) or OHLCV JSON/CSV"
-        >
-          Import CSV
-        </button>
+
+        <div className="divider-v tb-desktop-only" />
+
+        {/* Undo / Redo */}
+        {onUndoDraw && (
+          <button
+            type="button"
+            className="tb-cmd-icon-btn tb-desktop-only"
+            onClick={onUndoDraw}
+            disabled={!canUndo}
+            title="Undo Drawing (Ctrl+Z)"
+            aria-label="Undo"
+          >
+            <Undo2 size={14} />
+          </button>
+        )}
+        {onRedoDraw && (
+          <button
+            type="button"
+            className="tb-cmd-icon-btn tb-desktop-only"
+            onClick={onRedoDraw}
+            disabled={!canRedo}
+            title="Redo Drawing (Ctrl+Y)"
+            aria-label="Redo"
+          >
+            <Redo2 size={14} />
+          </button>
+        )}
+
+        <div className="divider-v tb-desktop-only" />
+
+        {/* Consolidated Chart Axis & Overlays (moved from SubBar) */}
+        {onScaleModeChange ? (
+          <select
+            className="tb-desktop-only tb-scale-select"
+            value={effectiveMode}
+            onChange={(e) => onScaleModeChange(e.target.value as PriceScaleMode)}
+            title="Price Scale Mode"
+            aria-label="Price Scale Mode"
+          >
+            <option value="normal">Lin</option>
+            <option value="log">Log</option>
+            <option value="percent">%</option>
+            <option value="indexed100">Idx100</option>
+          </select>
+        ) : (
+          onToggleLog && (
+            <button
+              type="button"
+              className={`tb-cmd-btn tb-compact-btn tb-desktop-only ${logScale ? 'active' : ''}`}
+              onClick={onToggleLog}
+              title="Toggle Logarithmic Scale"
+            >
+              Log
+            </button>
+          )
+        )}
+
+        {onResetAutoScale && (
+          <button
+            type="button"
+            className={`tb-cmd-btn tb-compact-btn tb-desktop-only ${autoScale ? 'active' : ''}`}
+            onClick={onResetAutoScale}
+            title="Fit & Auto Scale Price Axis"
+          >
+            Auto
+          </button>
+        )}
+
+        <div className="divider-v tb-desktop-only" />
+
+        {onToggleVP && (
+          <button
+            type="button"
+            className={`tb-cmd-btn tb-compact-btn tb-desktop-only ${showVP ? 'active' : ''}`}
+            onClick={onToggleVP}
+            title="Volume Profile (POC / VAH / VAL)"
+          >
+            VP
+          </button>
+        )}
+
+        {onToggleSessions && (
+          <button
+            type="button"
+            className={`tb-cmd-btn tb-compact-btn tb-desktop-only ${showSessions ? 'active' : ''}`}
+            onClick={onToggleSessions}
+            title="Session Overlays"
+          >
+            Sessions
+          </button>
+        )}
+
+        {onToggleFootprint && (
+          <button
+            type="button"
+            className={`tb-cmd-btn tb-compact-btn tb-desktop-only ${showFootprint ? 'active' : ''}`}
+            onClick={onToggleFootprint}
+            title="Trade-Derived Footprint Overlay"
+          >
+            FP
+          </button>
+        )}
+
+        {(isResampledActive || transformed) && (
+          <span
+            className="mono muted tb-desktop-only whitespace-nowrap shrink-0"
+            style={{ fontSize: 10.5, marginLeft: 4 }}
+            title={
+              isResampledActive && transformed
+                ? 'Deterministically resampled bars · Derived price transform'
+                : isResampledActive
+                  ? 'Deterministically aggregated from Binance base candles'
+                  : 'Derived/transformed price series — non-native fills'
+            }
+          >
+            {[isResampledActive ? 'Resampled' : '', transformed ? 'Derived' : '']
+              .filter(Boolean)
+              .join(' · ')}
+          </span>
+        )}
+
         <input
           ref={fileRef}
           type="file"
@@ -312,91 +575,221 @@ export const TopBar: React.FC<TopBarProps> = ({
       </div>
 
       <div className="tb-group tb-group-right">
-        <div className="feed-pill tb-desktop-only" title="Select Active Market Data Source">
-          <span className={`feed-dot ${dotClass}`} />
-          <select
-            value={feedMode}
-            onChange={(e) => onFeedModeChange(e.target.value as FeedMode)}
-            style={{
-              background: 'transparent',
-              border: 'none',
-              padding: 0,
-              fontFamily: 'var(--font-mono)',
-              fontSize: 11,
-              fontWeight: 500,
-              color: 'var(--text-primary)',
-              cursor: 'pointer',
-            }}
+        {magnetMode !== 'off' && (
+          <span
+            className="mono tb-desktop-only whitespace-nowrap shrink-0"
+            style={{ fontSize: 11, color: '#2EC4B6', marginRight: 2 }}
+            title="Active Drawing Magnet Snap"
           >
-            <option value="binance-spot">BINANCE SPOT {wsConnected && feedMode === 'binance-spot' ? '· WS LIVE' : '· ARCHIVE+REST'}</option>
-            <option value="binance-usdm">BINANCE USDⓈ-M FUTURES</option>
-            <option value="binance-coinm">BINANCE COIN-M FUTURES</option>
-            <option value="synthetic">SYNTHETIC RESEARCH DEMO (SIM)</option>
-            <option value="disconnected">FEED DISCONNECTED · N/A</option>
-          </select>
-        </div>
-        <button type="button" className="tb-desktop-only" onClick={onSaveWorkspace} title="Save Current Workspace State">
-          Save WS
-        </button>
-        {onOpenWorkspaces && (
-          <button type="button" className="tb-desktop-only" onClick={onOpenWorkspaces} title="Manage Saved Workspaces">
-            Workspaces
-          </button>
+            MAG · {magnetMode.toUpperCase()}
+          </span>
         )}
-        {onToggleTheme && (
-          <button type="button"
-            onClick={onToggleTheme}
-            title={`Switch UI Theme (Current: ${uiTheme === 'legacy' ? 'Legacy Theme' : 'Modern Theme'})`}
-            className="mono tb-desktop-only"
-            style={{
-              fontSize: 11,
-              fontWeight: 500,
-              borderColor: 'var(--border-strong)',
-              color: uiTheme === 'legacy' ? '#93C5FD' : 'var(--brass-bright)',
-              padding: '4px 8px',
-            }}
+
+        {onOpenChartConfig && (
+          <button
+            type="button"
+            className={`tb-cmd-btn tb-compact-btn tb-desktop-only ${chartConfigOpen ? 'active' : ''}`}
+            onClick={onOpenChartConfig}
+            aria-label="Chart Settings Centre"
+            title="Chart Settings Centre (Style, Scales, Sessions, Events & Appearances)"
           >
-            {uiTheme === 'legacy' ? 'Legacy' : 'Modern'}
+            <Settings size={12} />
+            <span className="tb-hide-sm">Chart</span>
           </button>
         )}
-        {onOpenSettings && (
-          <button type="button" className="tb-desktop-only" onClick={onOpenSettings} title="Global Application Settings" aria-label="Global Settings">
-            <Settings size={13} />
+
+        {onToggleMaximize && (
+          <button
+            type="button"
+            className={`tb-cmd-icon-btn tb-desktop-only ${isMaximized ? 'active' : ''}`}
+            onClick={onToggleMaximize}
+            aria-label={isMaximized ? 'Restore Layout' : 'Maximize Active Chart'}
+            title={isMaximized ? 'Restore Grid Layout (Alt+Enter)' : 'Maximize Active Chart (Alt+Enter)'}
+          >
+            {isMaximized ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
           </button>
         )}
-        <button type="button" className="tb-desktop-only" onClick={onOpenShortcuts} title="Keyboard Shortcuts" aria-label="Keyboard Shortcuts">
-          <HelpCircle size={13} />
-        </button>
-        {onOpenNotificationCentre && (
-          <button type="button"
-            className={`tb-desktop-only ${notificationCentreOpen ? 'active' : ''}`}
+
+        {showUtcClock && (
+          <div className="tb-desktop-only" style={{ display: 'inline-flex', alignItems: 'center' }}>
+            <div className="divider-v" />
+            <UtcClock />
+          </div>
+        )}
+
+        {/* Optional Feed Widget toggled from "+" -> Widgets */}
+        {showFeedWidget && (
+          <div className="feed-pill tb-desktop-only" title="Select Active Market Data Source">
+            <span className={`feed-dot ${dotClass}`} />
+            <select
+              value={feedMode}
+              onChange={(e) => onFeedModeChange(e.target.value as FeedMode)}
+              style={{
+                background: 'transparent',
+                border: 'none',
+                padding: 0,
+                fontFamily: 'var(--font-mono)',
+                fontSize: 11,
+                fontWeight: 500,
+                color: 'var(--text-primary)',
+                cursor: 'pointer',
+              }}
+            >
+              <option value="binance-spot">SPOT {wsConnected && feedMode === 'binance-spot' ? '· LIVE' : '· REST'}</option>
+              <option value="binance-usdm">USD-M</option>
+              <option value="binance-coinm">COIN-M</option>
+              <option value="synthetic">DEMO (SIM)</option>
+              <option value="disconnected">OFFLINE</option>
+            </select>
+          </div>
+        )}
+
+        {onOpenNotificationCentre && unreadNotificationsCount > 0 && (
+          <button
+            type="button"
+            className={`tb-cmd-icon-btn tb-desktop-only ${notificationCentreOpen ? 'active' : ''}`}
             onClick={onOpenNotificationCentre}
-            title="Notification Centre & Alert Delivery Preferences"
-            aria-label="Notification Centre"
+            title="Unread Notifications"
+            aria-label="Notifications"
             style={{ position: 'relative' }}
           >
             <Bell size={13} />
-            {unreadNotificationsCount > 0 && (
-              <span
-                className="mono"
-                style={{
-                  background: '#EF4444',
-                  color: '#FFFFFF',
-                  fontSize: 11,
-                  fontWeight: 600,
-                  borderRadius: 8,
-                  padding: '0 5px',
-                  lineHeight: '15px',
-                }}
-              >
-                {unreadNotificationsCount > 99 ? '99+' : unreadNotificationsCount}
-              </span>
-            )}
+            <span
+              className="mono"
+              style={{
+                background: '#EF4444',
+                color: '#FFFFFF',
+                fontSize: 10,
+                fontWeight: 600,
+                borderRadius: 8,
+                padding: '0 4px',
+                lineHeight: '14px',
+                marginLeft: 2,
+              }}
+            >
+              {unreadNotificationsCount > 99 ? '99+' : unreadNotificationsCount}
+            </span>
           </button>
         )}
-        <button type="button" className={`tb-desktop-only ${!bottomCollapsed ? 'active' : ''}`} onClick={onToggleBottom} title="Toggle Bottom Dock">
-          Dock
-        </button>
+
+        {/* Overflow Utilities Menu (CSV, Workspaces, Theme, Shortcuts, Settings) */}
+        <div className="tb-pop-anchor tb-desktop-only" ref={moreMenuRef}>
+          <button
+            ref={moreBtnRef}
+            type="button"
+            className={`tb-cmd-icon-btn ${moreOpen ? 'active' : ''}`}
+            onClick={() => {
+              setTfOpen(false);
+              setStyleOpen(false);
+              setMorePos(computeRightPos(moreBtnRef.current));
+              setMoreOpen((v) => !v);
+            }}
+            title="Feed, Workspaces, CSV Import & Settings"
+            aria-label="More options"
+          >
+            <MoreHorizontal size={15} />
+          </button>
+
+          {moreOpen && (
+            <div
+              className="tb-dropdown-menu tb-more-menu"
+              style={{ position: 'fixed', top: morePos.top, right: morePos.right, left: 'auto' }}
+            >
+              <div className="tb-dd-hdr">Market Feed</div>
+              <div className="tb-dd-feed-wrap">
+                <span className={`feed-dot ${dotClass}`} />
+                <select
+                  value={feedMode}
+                  onChange={(e) => {
+                    onFeedModeChange(e.target.value as FeedMode);
+                    setMoreOpen(false);
+                  }}
+                >
+                  <option value="binance-spot">BINANCE SPOT</option>
+                  <option value="binance-usdm">BINANCE USDⓈ-M</option>
+                  <option value="binance-coinm">BINANCE COIN-M</option>
+                  <option value="synthetic">SYNTHETIC DEMO</option>
+                  <option value="disconnected">DISCONNECTED</option>
+                </select>
+              </div>
+              <div className="mpm-sep" />
+              {onOpenWorkspaces && (
+                <button
+                  type="button"
+                  className="tb-dd-item"
+                  onClick={() => {
+                    setMoreOpen(false);
+                    onOpenWorkspaces();
+                  }}
+                >
+                  <span>Workspaces Manager…</span>
+                </button>
+              )}
+              <button
+                type="button"
+                className="tb-dd-item"
+                onClick={() => {
+                  setMoreOpen(false);
+                  fileRef.current?.click();
+                }}
+              >
+                <span>Import CSV / JSON Archive…</span>
+              </button>
+              {onOpenNotificationCentre && (
+                <button
+                  type="button"
+                  className="tb-dd-item"
+                  onClick={() => {
+                    setMoreOpen(false);
+                    onOpenNotificationCentre();
+                  }}
+                >
+                  <span>Notification Centre</span>
+                  {unreadNotificationsCount > 0 && (
+                    <span className="tb-dd-tag">{unreadNotificationsCount}</span>
+                  )}
+                </button>
+              )}
+              {onToggleTheme && (
+                <button
+                  type="button"
+                  className="tb-dd-item"
+                  onClick={() => {
+                    setMoreOpen(false);
+                    onToggleTheme();
+                  }}
+                >
+                  <span>Theme: {uiTheme === 'legacy' ? 'Legacy' : 'Modern'}</span>
+                </button>
+              )}
+              <button
+                type="button"
+                className="tb-dd-item"
+                onClick={() => {
+                  setMoreOpen(false);
+                  onOpenShortcuts();
+                }}
+              >
+                <span>Keyboard Shortcuts</span>
+              </button>
+              {onOpenSettings && (
+                <button
+                  type="button"
+                  className="tb-dd-item"
+                  onClick={() => {
+                    setMoreOpen(false);
+                    onOpenSettings();
+                  }}
+                >
+                  <span>Settings</span>
+                  <Settings size={12} className="tb-cmd-ico-muted" />
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* Mobile quick controls */}
         {onToggleMobileChartOnTop && (
           <button
             type="button"
@@ -437,6 +830,7 @@ export const TopBar: React.FC<TopBarProps> = ({
             <X size={13} />
           </button>
         )}
+
         <button
           type="button"
           className={`btn-insert tb-ai-btn ${aiOpen ? 'active' : ''}`}
@@ -447,9 +841,6 @@ export const TopBar: React.FC<TopBarProps> = ({
           <Sparkles size={12} />
           <span className="tb-ai-label-full">MEVO AI</span>
           <span className="tb-ai-label-short">AI</span>
-        </button>
-        <button type="button" className={`tb-desktop-only ${!rightCollapsed ? 'active' : ''}`} onClick={onToggleRight} title="Toggle Right Sidebar">
-          Sidebar
         </button>
       </div>
     </header>

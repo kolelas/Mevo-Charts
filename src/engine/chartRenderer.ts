@@ -31,10 +31,12 @@ import {
   calcAnchoredVWAP,
   calcBB,
   calcCCI,
+  calcCompletedBlockPivots,
   calcDonchian,
   calcEMA,
   calcHMA,
   calcHeikinAshi,
+  calcIchimoku,
   calcKAMA,
   calcMACD,
   calcMFI,
@@ -46,8 +48,12 @@ import {
   calcSupertrend,
   calcVolumeProfile,
   calcWMA,
+  computeSubPaneLayout,
+  normalizeIndicatorId,
+  resolveAnchoredVwapAnchor,
 } from './indicators';
 import { fmtPx, MarketDataAdapter, seriesKeyOf } from './marketData';
+import { computeOrderFlowAnalytics } from './orderflow/cvdAndSignals';
 import { aggregateFootprintBars, DEFAULT_FOOTPRINT_SETTINGS } from './orderflow/footprint';
 import { computeBarsSignature, perfDiagnostics, sharedIndicatorCache } from './perfCache';
 import { analyzeMarketStructure } from './quant/structure';
@@ -152,6 +158,8 @@ export interface ChartRenderResult {
   alertHitboxes?: AlertOverlayHitbox[];
   economicEventHitboxes?: EconomicEventHitbox[];
   replayMarkerHitboxes?: ReplayMarkerHitbox[];
+  hiddenSubPaneCount?: number;
+  hiddenSubPaneNames?: string[];
   geom?: ChartGeometry;
 }
 
@@ -266,6 +274,7 @@ export interface PreparedChartData {
   tradeQuality: any;
   tradesSig: string;
   subInds: IndicatorConfig[];
+  hiddenSubInds: IndicatorConfig[];
   scaleMode: PriceScaleMode;
   scaleVisible: boolean;
   scaleInverted: boolean;
@@ -450,6 +459,7 @@ export function prepareChartGeometryAndData(
       tradeQuality: {},
       tradesSig: '',
       subInds: [],
+      hiddenSubInds: [],
       scaleMode: 'normal',
       scaleVisible: false,
       scaleInverted: false,
@@ -540,13 +550,14 @@ export function prepareChartGeometryAndData(
   const stepMs = TF_MS[chart.tf] || 3_600_000;
   const trades = adapter.getTrades(chart.symbol, chart.marketType);
   const tradeQuality = adapter.getTradeDataQuality(chart.symbol, chart.marketType);
-  const tradesSig = `${trades.length}:${trades[0]?.id ?? 0}:${trades[trades.length - 1]?.id ?? 0}:${tradeQuality.connectionState}`;
+  const tradesSig = `${trades.length}:${trades[0]?.id ?? 0}:${trades[trades.length - 1]?.id ?? 0}:${tradeQuality.connectionState}:${tradeQuality.completeness}`;
 
   const isIndicatorOverlay = (ind: IndicatorConfig): boolean => {
     if (ind.kind === 'mevo-script') {
       return ind.scriptOverlay !== false;
     }
-    return Boolean(IND_CATALOG.find((c) => c.id === ind.id)?.overlay);
+    const cid = normalizeIndicatorId(ind.id);
+    return Boolean(IND_CATALOG.find((c) => c.id === cid)?.overlay);
   };
 
   const getMevoScriptResult = (ind: IndicatorConfig): ScriptExecutionResult | null => {
@@ -563,9 +574,7 @@ export function prepareChartGeometryAndData(
     });
   };
 
-  const subInds = chart.indicators
-    .filter((i) => i.visible && !isIndicatorOverlay(i))
-    .slice(0, 3);
+  const allVisibleSubInds = chart.indicators.filter((i) => i.visible && !isIndicatorOverlay(i));
   const scaleCfg = chart.scaleConfig || {};
   const scaleMode: PriceScaleMode = scaleCfg.mode || (chart.logScale ? 'log' : 'normal');
   const scaleVisible = scaleCfg.visible !== false;
@@ -578,11 +587,12 @@ export function prepareChartGeometryAndData(
   const axisB = showTimeAxis ? 22 : 4;
   const plotW = Math.max(40, w - axisR);
   const paneGap = 4;
-  const eachSubH = subInds.length
-    ? Math.min(84, Math.max(46, Math.floor(((h - axisB) * 0.34) / subInds.length)))
-    : 0;
-  const totalSubH = subInds.length ? subInds.length * (eachSubH + paneGap) : 0;
-  const mainH = Math.max(60, h - axisB - totalSubH);
+  const subLayout = computeSubPaneLayout(h, axisB, allVisibleSubInds.length, paneGap);
+  const subInds = allVisibleSubInds.slice(0, subLayout.visibleCount);
+  const hiddenSubInds = allVisibleSubInds.slice(subLayout.visibleCount);
+  const eachSubH = subLayout.eachSubH;
+  const totalSubH = subLayout.totalSubH;
+  const mainH = subLayout.mainH;
 
   const rightMarginBars = Math.max(0, Math.min(60, chart.timeAxisConfig?.rightMarginBars ?? 4));
   const futureOffsetBars = Math.max(0, Math.min(100, chart.futureOffsetBars ?? 0));
@@ -774,6 +784,7 @@ export function prepareChartGeometryAndData(
     tradeQuality,
     tradesSig,
     subInds,
+    hiddenSubInds,
     scaleMode,
     scaleVisible,
     scaleInverted,
@@ -905,26 +916,22 @@ export function renderLayer0Background(
       bgGrad.addColorStop(0, '#0E1628');
       bgGrad.addColorStop(0.45, '#090E1B');
       bgGrad.addColorStop(1, '#050810');
-    } else {
-      // Approved Modern obsidian/deep charcoal canvas gradient matching src/index.css
-      bgGrad.addColorStop(0, '#0E0F1B');
-      bgGrad.addColorStop(0.45, '#0B0C14');
-      bgGrad.addColorStop(1, '#07080E');
-    }
-    ctx.fillStyle = bgGrad;
-    ctx.fillRect(0, 0, w, h);
+      ctx.fillStyle = bgGrad;
+      ctx.fillRect(0, 0, w, h);
 
-    const sheen = ctx.createLinearGradient(0, 0, 0, Math.min(120, h * 0.35));
-    if (isLegacyTheme) {
+      const sheen = ctx.createLinearGradient(0, 0, 0, Math.min(120, h * 0.35));
       sheen.addColorStop(0, 'rgba(147, 197, 253, 0.08)');
       sheen.addColorStop(1, 'rgba(147, 197, 253, 0)');
+      ctx.fillStyle = sheen;
+      ctx.fillRect(0, 0, w, Math.min(120, h * 0.35));
     } else {
-      // Restrained violet top sheen aligned with --accent-purple
-      sheen.addColorStop(0, 'rgba(129, 140, 248, 0.075)');
-      sheen.addColorStop(1, 'rgba(129, 140, 248, 0)');
+      // Smoked obsidian-indigo default canvas matching src/index.css
+      bgGrad.addColorStop(0, '#0D0E17');
+      bgGrad.addColorStop(0.5, '#0B0C14');
+      bgGrad.addColorStop(1, '#090A10');
+      ctx.fillStyle = bgGrad;
+      ctx.fillRect(0, 0, w, h);
     }
-    ctx.fillStyle = sheen;
-    ctx.fillRect(0, 0, w, Math.min(120, h * 0.35));
   }
 
   if (rawBarsEmpty && emptyNotice) {
@@ -1173,6 +1180,7 @@ export function renderLayer1Data(
     prevB,
     lastB,
     subInds,
+    hiddenSubInds,
     paneGap,
     eachSubH,
     getMevoScriptResult,
@@ -1600,7 +1608,32 @@ export function renderLayer1Data(
       ctx.fillStyle = fvg.direction === 'BULLISH' ? 'rgba(56,189,248,0.12)' : 'rgba(244,114,182,0.12)';
       ctx.fillRect(x1, Math.min(y1, y2), Math.max(2, x2 - x1), Math.abs(y2 - y1));
     }
+    for (const ev of struct.events) {
+      if (ev.type !== 'BOS' && ev.type !== 'CHoCH' && ev.type !== 'MSS') continue;
+      if (ev.index < startIdx || ev.brokenSwingIndex >= endIdx) continue;
+      const x1 = Math.max(0, iToX(Math.max(startIdx, ev.brokenSwingIndex) - startIdx));
+      const x2 = Math.min(plotW, iToX(Math.min(endIdx - 1, ev.index) - startIdx));
+      const y = yToPx(ev.level);
+      const col = ev.direction === 'BULLISH' ? bullColor : bearColor;
+      ctx.strokeStyle = hexToRgba(col, 0.78);
+      ctx.lineWidth = 1;
+      ctx.setLineDash(ev.type === 'BOS' ? [3, 2] : [5, 2]);
+      ctx.beginPath();
+      ctx.moveTo(x1, y);
+      ctx.lineTo(Math.max(x1 + 2, x2), y);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = col;
+      ctx.font = canvasFont(600, 10, 'mono');
+      ctx.textAlign = 'center';
+      ctx.fillText(ev.type, (x1 + Math.max(x1 + 2, x2)) * 0.5, ev.direction === 'BULLISH' ? y - 3 : y + 10);
+    }
     ctx.restore();
+    badgeLines.push({
+      name: `SMC(${swingLen})`,
+      val: struct.regime,
+      color: bullColor,
+    });
   };
 
   // Overlay Indicators Loop
@@ -1646,40 +1679,62 @@ export function renderLayer1Data(
       return;
     }
 
-    if (ind.id === 'sma') {
+    const indId = normalizeIndicatorId(ind.id);
+
+    if (indId === 'sma') {
       const s = cachedCalc(`sma:${p}`, barSig, () => calcSMA(closes, p));
       drawLine(s, ind.color);
       badgeLines.push({ name: `SMA(${p})`, val: fmtPx(s[endIdx - 1], chart.symbol, overrideDec), color: ind.color });
-    } else if (ind.id === 'ema') {
+    } else if (indId === 'ema') {
       const s = cachedCalc(`ema:${p}`, barSig, () => calcEMA(closes, p));
       drawLine(s, ind.color);
       badgeLines.push({ name: `EMA(${p})`, val: fmtPx(s[endIdx - 1], chart.symbol, overrideDec), color: ind.color });
-    } else if (ind.id === 'wma') {
+    } else if (indId === 'wma') {
       const s = cachedCalc(`wma:${p}`, barSig, () => calcWMA(closes, p));
       drawLine(s, ind.color);
       badgeLines.push({ name: `WMA(${p})`, val: fmtPx(s[endIdx - 1], chart.symbol, overrideDec), color: ind.color });
-    } else if (ind.id === 'hma') {
+    } else if (indId === 'hma') {
       const s = cachedCalc(`hma:${p}`, barSig, () => calcHMA(closes, p));
       drawLine(s, ind.color);
       badgeLines.push({ name: `HMA(${p})`, val: fmtPx(s[endIdx - 1], chart.symbol, overrideDec), color: ind.color });
-    } else if (ind.id === 'kama') {
+    } else if (indId === 'kama') {
       const s = cachedCalc(`kama:${p}`, barSig, () => calcKAMA(closes, p));
       drawLine(s, ind.color);
       badgeLines.push({ name: `KAMA(${p})`, val: fmtPx(s[endIdx - 1], chart.symbol, overrideDec), color: ind.color });
-    } else if (ind.id === 'vwap') {
+    } else if (indId === 'vwap') {
       const s = cachedCalc('vwap', barSig, () => calcSessionVWAP(bars));
       drawLine(s.vwap, ind.color, 1.5);
       drawLine(s.upper1, ind.color, 0.9, [2, 3]);
       drawLine(s.lower1, ind.color, 0.9, [2, 3]);
+      drawLine(s.upper2, hexToRgba(ind.color, 0.55), 0.85, [4, 4]);
+      drawLine(s.lower2, hexToRgba(ind.color, 0.55), 0.85, [4, 4]);
       badgeLines.push({ name: 'VWAP', val: fmtPx(s.vwap[endIdx - 1], chart.symbol, overrideDec), color: ind.color });
-    } else if (ind.id === 'avwap') {
-      const anchorTs = (ind.params?.anchorTime as number) || (bars[0]?.t ?? 0);
-      const foundIdx = bars.findIndex((b) => b.t >= anchorTs);
-      const anchorIdx = foundIdx >= 0 ? foundIdx : Math.max(0, bars.length - Math.max(10, p));
-      const s = cachedCalc(`avwap:${anchorIdx}`, barSig, () => calcAnchoredVWAP(bars, anchorIdx));
-      drawLine(s, ind.color, 1.5, [4, 2]);
-      badgeLines.push({ name: 'Anchored VWAP', val: fmtPx(s[endIdx - 1], chart.symbol, overrideDec), color: ind.color });
-    } else if (ind.id === 'bb') {
+    } else if (indId === 'avwap') {
+      const res = resolveAnchoredVwapAnchor(bars, p, ind.params);
+      if (res.anchorIdx < 0) {
+        badgeLines.push({ name: 'AVWAP', val: 'N/A', color: '#E2A856' });
+      } else {
+        const s = cachedCalc(`avwap:${res.anchorIdx}:${res.mode}`, barSig, () => calcAnchoredVWAP(bars, res.anchorIdx));
+        drawLine(s, ind.color, 1.5, [4, 2]);
+        if (res.anchorIdx >= startIdx && res.anchorIdx < endIdx) {
+          const ax = iToX(res.anchorIdx - startIdx);
+          const ay = yToPx(res.anchorPrice ?? bars[res.anchorIdx].l);
+          ctx.save();
+          ctx.fillStyle = ind.color;
+          ctx.strokeStyle = '#090D16';
+          ctx.lineWidth = 1.2;
+          ctx.beginPath();
+          ctx.arc(ax, ay, 4, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+          ctx.font = canvasFont(600, 10, 'mono');
+          ctx.textAlign = 'center';
+          ctx.fillText('AVWAP', ax, res.mode === 'swing-high' ? ay - 8 : ay + 13);
+          ctx.restore();
+        }
+        badgeLines.push({ name: 'AVWAP', val: fmtPx(s[endIdx - 1], chart.symbol, overrideDec), color: ind.color });
+      }
+    } else if (indId === 'bb') {
       const bb = cachedCalc(`bb:${p}:2`, barSig, () => calcBB(closes, p, 2));
       drawLine(bb.mid, ind.color);
       drawLine(bb.up, ind.color, 1, [2, 2]);
@@ -1706,13 +1761,13 @@ export function renderLayer1Data(
       ctx.fill();
       ctx.restore();
       badgeLines.push({ name: `BB(${p},2)`, val: fmtPx(bb.mid[endIdx - 1], chart.symbol, overrideDec), color: ind.color });
-    } else if (ind.id === 'donchian') {
+    } else if (indId === 'dc') {
       const dc = cachedCalc(`dc:${p}`, barSig, () => calcDonchian(bars, p));
       drawLine(dc.upper, ind.color, 1.1);
       drawLine(dc.lower, ind.color, 1.1);
       drawLine(dc.mid, ind.color, 1, [2, 2]);
       badgeLines.push({ name: `DC(${p})`, val: fmtPx(dc.mid[endIdx - 1], chart.symbol, overrideDec), color: ind.color });
-    } else if (ind.id === 'kc') {
+    } else if (indId === 'kc') {
       const kc = cachedCalc(`kc:${p}:14:1.5`, barSig, () => {
         const mid = calcEMA(closes, p);
         const atr = calcATR(bars, 14);
@@ -1720,10 +1775,11 @@ export function renderLayer1Data(
         const dn = mid.map((m, i) => (m != null && atr[i] != null ? m - atr[i]! * 1.5 : null));
         return { mid, up, dn };
       });
+      drawLine(kc.mid, hexToRgba(ind.color, 0.7), 0.9, [2, 3]);
       drawLine(kc.up, ind.color, 1.1, [3, 2]);
       drawLine(kc.dn, ind.color, 1.1, [3, 2]);
       badgeLines.push({ name: `KC(${p})`, val: fmtPx(kc.mid[endIdx - 1], chart.symbol, overrideDec), color: ind.color });
-    } else if (ind.id === 'supertrend') {
+    } else if (indId === 'supertrend') {
       const { st, dir } = cachedCalc(`st:${p}:3`, barSig, () => calcSupertrend(bars, p, 3));
       ctx.save();
       ctx.lineWidth = 1.6;
@@ -1741,30 +1797,8 @@ export function renderLayer1Data(
         val: fmtPx(st[endIdx - 1], chart.symbol, overrideDec),
         color: dir[endIdx - 1] === 1 ? bullColor : bearColor,
       });
-    } else if (ind.id === 'ichimoku') {
-      const { conv, base, spanA, spanB } = cachedCalc('ichimoku:9:26:52', barSig, () => {
-        const len = bars.length;
-        const calcMid = (period: number): (number | null)[] => {
-          const out: (number | null)[] = new Array(len).fill(null);
-          for (let i = period - 1; i < len; i++) {
-            let hi = -Infinity;
-            let lo = Infinity;
-            for (let k = i - period + 1; k <= i; k++) {
-              const bh = bars[k].h;
-              const bl = bars[k].l;
-              if (bh > hi) hi = bh;
-              if (bl < lo) lo = bl;
-            }
-            out[i] = (hi + lo) / 2;
-          }
-          return out;
-        };
-        const c = calcMid(9);
-        const b = calcMid(26);
-        const sA = c.map((v, i) => (v != null && b[i] != null ? (v + b[i]!) / 2 : null));
-        const sB = calcMid(52);
-        return { conv: c, base: b, spanA: sA, spanB: sB };
-      });
+    } else if (indId === 'ichimoku') {
+      const { conv, base, spanA, spanB } = cachedCalc('ichimoku:9:26:52', barSig, () => calcIchimoku(bars, 9, 26, 52));
       ctx.save();
       for (let i = startIdx + 1; i < endIdx; i++) {
         if (spanA[i] == null || spanB[i] == null || spanA[i - 1] == null || spanB[i - 1] == null) continue;
@@ -1780,29 +1814,43 @@ export function renderLayer1Data(
       ctx.restore();
       drawLine(conv, '#2EC4B6', 1.1);
       drawLine(base, '#E05A5A', 1.1);
-      badgeLines.push({ name: 'Ichimoku', val: fmtPx(base[endIdx - 1], chart.symbol), color: ind.color });
-    } else if (ind.id === 'pivots') {
-      const segStart = Math.max(0, endIdx - Math.max(4, p));
-      const seg = bars.slice(segStart, endIdx);
-      const ph = Math.max(...seg.map((x) => x.h));
-      const pl = Math.min(...seg.map((x) => x.l));
-      const pc = seg[seg.length - 1].c;
-      const pp = (ph + pl + pc) / 3;
-      const r1 = 2 * pp - pl;
-      const s1 = 2 * pp - ph;
-      [pp, r1, s1].forEach((lv, k) => {
-        const y = yToPx(lv);
-        ctx.save();
-        ctx.strokeStyle = k === 0 ? '#2563EB' : k === 1 ? 'rgba(224,90,90,.55)' : 'rgba(46,196,182,.55)';
-        ctx.setLineDash([4, 4]);
-        ctx.beginPath();
-        ctx.moveTo(0, y);
-        ctx.lineTo(plotW, y);
-        ctx.stroke();
-        ctx.restore();
-      });
-      badgeLines.push({ name: 'Pivot', val: fmtPx(pp, chart.symbol), color: '#2563EB' });
-    } else if (ind.id === 'structure') {
+      badgeLines.push({ name: 'Ichimoku', val: fmtPx(base[endIdx - 1], chart.symbol, overrideDec), color: ind.color });
+    } else if (indId === 'pivots') {
+      const blockLen = Math.max(2, Math.round(p));
+      const piv = cachedCalc(`pivots:${blockLen}:${endIdx}`, barSig, () =>
+        calcCompletedBlockPivots(bars.slice(0, endIdx), blockLen)
+      );
+      if (!piv) {
+        badgeLines.push({ name: `Pivot(${blockLen})`, val: 'N/A', color: '#E2A856' });
+      } else {
+        const levels: Array<{ lv: number; tag: string; col: string }> = [
+          { lv: piv.pp, tag: 'PP', col: '#2563EB' },
+          { lv: piv.r1, tag: 'R1', col: 'rgba(224,90,90,.75)' },
+          { lv: piv.s1, tag: 'S1', col: 'rgba(46,196,182,.75)' },
+        ];
+        levels.forEach(({ lv, tag, col }) => {
+          const y = yToPx(lv);
+          ctx.save();
+          ctx.strokeStyle = col;
+          ctx.setLineDash([4, 4]);
+          ctx.beginPath();
+          ctx.moveTo(0, y);
+          ctx.lineTo(plotW, y);
+          ctx.stroke();
+          ctx.setLineDash([]);
+          ctx.fillStyle = col;
+          ctx.font = canvasFont(600, 10, 'mono');
+          ctx.textAlign = 'right';
+          ctx.fillText(tag, plotW - 6, y - 3);
+          ctx.restore();
+        });
+        badgeLines.push({
+          name: `Pivot(${blockLen})`,
+          val: fmtPx(piv.pp, chart.symbol, overrideDec),
+          color: '#2563EB',
+        });
+      }
+    } else if (indId === 'structure') {
       drawStructureOverlay(Math.max(2, Math.min(8, p || 3)));
     }
   });
@@ -2075,10 +2123,28 @@ export function renderLayer1Data(
     });
   }
 
-  // Multi-Pane Sub-Indicators (renders all active sub-panes cleanly up to 3)
+  // Multi-Pane Sub-Indicators (dynamic height layout; honest overflow disclosure when constrained)
+  if (hiddenSubInds.length > 0) {
+    const names = hiddenSubInds
+      .map((hi) => (hi.kind === 'mevo-script' ? hi.scriptName || 'Script' : normalizeIndicatorId(hi.id).toUpperCase()))
+      .join(', ');
+    badgeLines.push({
+      name: `+${hiddenSubInds.length} sub-pane`,
+      val: 'RESIZE TO SHOW',
+      color: '#F59E0B',
+    });
+    ctx.save();
+    ctx.font = canvasFont(600, 10, 'mono');
+    ctx.fillStyle = '#F59E0B';
+    ctx.textAlign = 'right';
+    ctx.fillText(`+${hiddenSubInds.length} hidden (${names}) · Resize to show`, plotW - 8, mainH - 6);
+    ctx.restore();
+  }
+
   subInds.forEach((si, paneIdx) => {
     const top = mainH + paneGap + paneIdx * (eachSubH + paneGap);
     const subH = eachSubH;
+    const sid = normalizeIndicatorId(si.id);
 
     ctx.fillStyle = 'rgba(7, 11, 20, 0.72)';
     ctx.fillRect(0, top, plotW, subH);
@@ -2092,15 +2158,32 @@ export function renderLayer1Data(
     let sData: (number | null)[] = [];
     let sMin = 0;
     let sMax = 100;
-    let label = si.id.toUpperCase();
+    let label = sid.toUpperCase();
     let skipLineStroke = false;
     let unavailableNote: string | null = null;
+    let customReadout: string | null = null;
+    let hideAxisBounds = false;
+
+    const drawSubHLine = (lv: number, color = 'rgba(148, 180, 230, 0.2)', dash: number[] = [2, 3]) => {
+      const ly = top + subH - ((lv - sMin) / (sMax - sMin || 1)) * subH;
+      if (ly < top || ly > top + subH) return;
+      ctx.save();
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 1;
+      ctx.setLineDash(dash);
+      ctx.beginPath();
+      ctx.moveTo(0, ly);
+      ctx.lineTo(plotW, ly);
+      ctx.stroke();
+      ctx.restore();
+    };
 
     if (si.kind === 'mevo-script') {
       const res = getMevoScriptResult(si);
       if (!res || !res.success) {
         unavailableNote = res ? 'EXECUTION ERROR' : 'COMPILATION ERROR';
         label = si.scriptName || 'MEVO Script';
+        hideAxisBounds = true;
       } else {
         label = `${si.scriptName || 'MEVO Script'} [${res.repaintAudit.rating === 'CONFIRMED_CAUSAL' ? '🛡' : '⏱'}]`;
         let pLo = Infinity;
@@ -2162,38 +2245,27 @@ export function renderLayer1Data(
         }
         skipLineStroke = true;
       }
-    } else if (si.id === 'rsi') {
-      sData = cachedCalc(`rsi:${si.period || 14}`, barSig, () => calcRSI(closes, si.period || 14));
+    } else if (sid === 'rsi') {
+      const rp = Math.max(2, Math.round(si.period || 14));
+      sData = cachedCalc(`rsi:${rp}`, barSig, () => calcRSI(closes, rp));
       sMin = 0;
       sMax = 100;
-      label = `RSI(${si.period || 14})`;
-      [30, 70].forEach((lv) => {
-        const ly = top + subH - (lv / 100) * subH;
-        ctx.strokeStyle = 'rgba(148, 180, 230, 0.2)';
-        ctx.setLineDash([2, 3]);
-        ctx.beginPath();
-        ctx.moveTo(0, ly);
-        ctx.lineTo(plotW, ly);
-        ctx.stroke();
-      });
-      ctx.setLineDash([]);
-    } else if (si.id === 'stoch') {
-      sData = cachedCalc(`stoch:${si.period || 14}`, barSig, () => calcStoch(bars, si.period || 14));
+      label = `RSI(${rp})`;
+      drawSubHLine(30);
+      drawSubHLine(70);
+    } else if (sid === 'stoch') {
+      const sp = Math.max(2, Math.round(si.period || 14));
+      sData = cachedCalc(`stoch:${sp}`, barSig, () => calcStoch(bars, sp));
       sMin = 0;
       sMax = 100;
-      label = `STOCH(${si.period || 14})`;
-      [20, 80].forEach((lv) => {
-        const ly = top + subH - (lv / 100) * subH;
-        ctx.strokeStyle = 'rgba(148, 180, 230, 0.2)';
-        ctx.setLineDash([2, 3]);
-        ctx.beginPath();
-        ctx.moveTo(0, ly);
-        ctx.lineTo(plotW, ly);
-        ctx.stroke();
-      });
-      ctx.setLineDash([]);
-    } else if (si.id === 'macd') {
-      const m = cachedCalc('macd:12:26:9', barSig, () => calcMACD(closes));
+      label = `STOCH(${sp})`;
+      drawSubHLine(20);
+      drawSubHLine(80);
+    } else if (sid === 'macd') {
+      const fast = Math.max(1, Math.round(si.period || 12));
+      const slow = Math.max(fast + 1, 26);
+      const sigP = 9;
+      const m = cachedCalc(`macd:${fast}:${slow}:${sigP}`, barSig, () => calcMACD(closes, fast, slow, sigP));
       sData = m.macd;
       let minM = 0;
       let maxM = 0;
@@ -2201,6 +2273,10 @@ export function renderLayer1Data(
         if (m.macd[i] != null) {
           minM = Math.min(minM, m.macd[i]!);
           maxM = Math.max(maxM, m.macd[i]!);
+        }
+        if (m.sig[i] != null) {
+          minM = Math.min(minM, m.sig[i]!);
+          maxM = Math.max(maxM, m.sig[i]!);
         }
         if (m.hist[i] != null) {
           minM = Math.min(minM, m.hist[i]!);
@@ -2210,14 +2286,10 @@ export function renderLayer1Data(
       const span = maxM - minM || 1;
       sMin = minM - span * 0.1;
       sMax = maxM + span * 0.1;
-      label = 'MACD(12,26,9)';
+      label = `MACD(${fast},${slow},${sigP})`;
 
       const zeroY = top + subH - ((0 - sMin) / (sMax - sMin || 1)) * subH;
-      ctx.strokeStyle = 'rgba(148, 180, 230, 0.2)';
-      ctx.beginPath();
-      ctx.moveTo(0, zeroY);
-      ctx.lineTo(plotW, zeroY);
-      ctx.stroke();
+      drawSubHLine(0, 'rgba(148, 180, 230, 0.25)', []);
 
       for (let i = startIdx; i < endIdx; i++) {
         const hv = m.hist[i];
@@ -2227,40 +2299,291 @@ export function renderLayer1Data(
         ctx.fillStyle = hv >= 0 ? bullColor : bearColor;
         ctx.fillRect(x - Math.max(1, stepX * 0.35), Math.min(zeroY, hy), Math.max(1, stepX * 0.7), Math.abs(hy - zeroY));
       }
-    } else if (si.id === 'atr') {
-      sData = cachedCalc(`atr:${si.period || 14}`, barSig, () => calcATR(bars, si.period || 14));
-      const valid = sData.slice(startIdx, endIdx).filter((v): v is number => v != null);
-      sMin = valid.length ? Math.min(...valid) * 0.9 : 0;
-      sMax = valid.length ? Math.max(...valid) * 1.1 : 1;
-      label = `ATR(${si.period || 14})`;
-    } else if (si.id === 'cci') {
-      sData = cachedCalc(`cci:${si.period || 20}`, barSig, () => calcCCI(bars, si.period || 20));
-      sMin = -200;
-      sMax = 200;
-      label = `CCI(${si.period || 20})`;
-    } else if (si.id === 'mfi') {
-      sData = cachedCalc(`mfi:${si.period || 14}`, barSig, () => calcMFI(bars, si.period || 14));
+
+      ctx.save();
+      ctx.strokeStyle = '#F59E0B';
+      ctx.lineWidth = 1.15;
+      ctx.beginPath();
+      let sigStarted = false;
+      for (let i = startIdx; i < endIdx; i++) {
+        const sv = m.sig[i];
+        if (sv == null || !Number.isFinite(sv)) continue;
+        const x = iToX(i - startIdx);
+        const y = top + subH - ((sv - sMin) / (sMax - sMin || 1)) * subH;
+        if (!sigStarted) {
+          ctx.moveTo(x, y);
+          sigStarted = true;
+        } else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+      ctx.restore();
+
+      const lastMacd = m.macd[endIdx - 1];
+      const lastSig = m.sig[endIdx - 1];
+      const lastHist = m.hist[endIdx - 1];
+      customReadout = `${label}: ${lastMacd != null && Number.isFinite(lastMacd) ? lastMacd.toFixed(2) : 'N/A'} / SIG ${lastSig != null && Number.isFinite(lastSig) ? lastSig.toFixed(2) : 'N/A'} / H ${lastHist != null && Number.isFinite(lastHist) ? lastHist.toFixed(2) : 'N/A'}`;
+    } else if (sid === 'atr') {
+      const ap = Math.max(1, Math.round(si.period || 14));
+      sData = cachedCalc(`atr:${ap}`, barSig, () => calcATR(bars, ap));
+      const valid = sData.slice(startIdx, endIdx).filter((v): v is number => v != null && Number.isFinite(v));
+      let lo = valid.length ? Math.min(...valid) * 0.9 : 0;
+      let hi = valid.length ? Math.max(...valid) * 1.1 : 1;
+      if (hi <= lo) {
+        const pad = Math.abs(lo) * 0.05 || 1;
+        lo -= pad;
+        hi += pad;
+      }
+      sMin = lo;
+      sMax = hi;
+      label = `ATR(${ap})`;
+    } else if (sid === 'cci') {
+      const cp = Math.max(2, Math.round(si.period || 20));
+      sData = cachedCalc(`cci:${cp}`, barSig, () => calcCCI(bars, cp));
+      let lo = -200;
+      let hi = 200;
+      for (let i = startIdx; i < endIdx; i++) {
+        const v = sData[i];
+        if (v == null || !Number.isFinite(v)) continue;
+        if (v < lo) lo = v;
+        if (v > hi) hi = v;
+      }
+      if (lo < -200 || hi > 200) {
+        const pad = (hi - lo) * 0.08;
+        lo -= pad;
+        hi += pad;
+      }
+      sMin = lo;
+      sMax = hi;
+      label = `CCI(${cp})`;
+      drawSubHLine(-100);
+      drawSubHLine(100);
+    } else if (sid === 'mfi') {
+      const mp = Math.max(1, Math.round(si.period || 14));
+      sData = cachedCalc(`mfi:${mp}`, barSig, () => calcMFI(bars, mp));
       sMin = 0;
       sMax = 100;
-      label = `MFI(${si.period || 14})`;
-    } else if (si.id === 'obv') {
+      label = `MFI(${mp})`;
+      drawSubHLine(20);
+      drawSubHLine(80);
+    } else if (sid === 'obv') {
       sData = cachedCalc('obv', barSig, () => calcOBV(bars));
-      const valid = sData.slice(startIdx, endIdx).filter((v): v is number => v != null);
-      sMin = valid.length ? Math.min(...valid) : 0;
-      sMax = valid.length ? Math.max(...valid) : 1;
+      const valid = sData.slice(startIdx, endIdx).filter((v): v is number => v != null && Number.isFinite(v));
+      let lo = valid.length ? Math.min(...valid) : 0;
+      let hi = valid.length ? Math.max(...valid) : 1;
+      if (hi <= lo) {
+        const pad = Math.abs(lo) * 0.05 || 1;
+        lo -= pad;
+        hi += pad;
+      }
+      sMin = lo;
+      sMax = hi;
       label = 'OBV';
-    } else if (si.id === 'adx') {
-      const a = cachedCalc(`adx:${si.period || 14}`, barSig, () => calcADX(bars, si.period || 14));
+    } else if (sid === 'adx') {
+      const ap = Math.max(2, Math.round(si.period || 14));
+      const a = cachedCalc(`adx:${ap}`, barSig, () => calcADX(bars, ap));
       sData = a.adx;
       sMin = 0;
       sMax = 100;
-      label = `ADX(${si.period || 14})`;
+      label = `ADX(${ap})`;
+      drawSubHLine(20);
+      drawSubHLine(25);
+      const drawDiSeries = (series: (number | null)[], col: string) => {
+        ctx.save();
+        ctx.strokeStyle = col;
+        ctx.lineWidth = 1.1;
+        ctx.beginPath();
+        let started = false;
+        for (let i = startIdx; i < endIdx; i++) {
+          const v = series[i];
+          if (v == null || !Number.isFinite(v)) continue;
+          const x = iToX(i - startIdx);
+          const y = top + subH - ((v - sMin) / (sMax - sMin || 1)) * subH;
+          if (!started) {
+            ctx.moveTo(x, y);
+            started = true;
+          } else ctx.lineTo(x, y);
+        }
+        ctx.stroke();
+        ctx.restore();
+      };
+      drawDiSeries(a.pdi, bullColor);
+      drawDiSeries(a.mdi, bearColor);
+      const lastAdx = a.adx[endIdx - 1];
+      const lastPdi = a.pdi[endIdx - 1];
+      const lastMdi = a.mdi[endIdx - 1];
+      customReadout = `${label}: ${lastAdx != null && Number.isFinite(lastAdx) ? lastAdx.toFixed(1) : 'N/A'} / +DI ${lastPdi != null && Number.isFinite(lastPdi) ? lastPdi.toFixed(1) : 'N/A'} / -DI ${lastMdi != null && Number.isFinite(lastMdi) ? lastMdi.toFixed(1) : 'N/A'}`;
+    } else if (sid === 'cvd') {
+      const rawReset = si.params?.resetMode;
+      const resetMode =
+        rawReset === 'exchange-session' || rawReset === 'none' || rawReset === 'custom-session' || rawReset === 'daily-utc'
+          ? rawReset
+          : 'daily-utc';
+      const maPeriod = Math.max(2, Math.round(si.period || 14));
+      const ofSig = `${barSig}|${tradesSig}|${effMkt}`;
+      const ofRes = cachedCalc(`cvd:${resetMode}:${maPeriod}`, ofSig, () =>
+        computeOrderFlowAnalytics({
+          bars,
+          trades,
+          stepMs,
+          marketType: effMkt,
+          symbol: chart.symbol,
+          baseQuality: tradeQuality,
+          config: { resetMode, maPeriod, anomalyZThreshold: 2.2 },
+        })
+      );
+      const isSynth = ofRes.quality.isSynthetic || ofRes.quality.classification === 'synthetic';
+      const provTag = isSynth ? ' [SYNTHETIC]' : ofRes.quality.completeness === 'partial' ? ' [PARTIAL]' : '';
+      label = `CVD(${resetMode}, MA${maPeriod})${provTag}`;
+      if (ofRes.quality.completeness === 'unavailable' || !ofRes.points.length) {
+        unavailableNote = `${label}: UNAVAILABLE — ${(ofRes.quality.notes[0] || 'No verified trade delta').slice(0, 56)}`;
+        skipLineStroke = true;
+        hideAxisBounds = true;
+      } else {
+        sData = ofRes.points.map((pt) => pt.cvd);
+        let lo = Infinity;
+        let hi = -Infinity;
+        for (let i = startIdx; i < endIdx; i++) {
+          const pt = ofRes.points[i];
+          if (!pt) continue;
+          if (Number.isFinite(pt.cvd)) {
+            if (pt.cvd < lo) lo = pt.cvd;
+            if (pt.cvd > hi) hi = pt.cvd;
+          }
+          if (pt.cvdMa != null && Number.isFinite(pt.cvdMa)) {
+            if (pt.cvdMa < lo) lo = pt.cvdMa;
+            if (pt.cvdMa > hi) hi = pt.cvdMa;
+          }
+        }
+        if (!Number.isFinite(lo) || !Number.isFinite(hi)) {
+          lo = -1;
+          hi = 1;
+        } else if (hi <= lo) {
+          const pad = Math.abs(lo) * 0.1 || 1;
+          lo -= pad;
+          hi += pad;
+        } else {
+          const pad = (hi - lo) * 0.08;
+          lo -= pad;
+          hi += pad;
+        }
+        sMin = lo;
+        sMax = hi;
+
+        // Session-reset vertical dividers
+        ctx.save();
+        ctx.strokeStyle = 'rgba(148, 180, 230, 0.22)';
+        ctx.setLineDash([2, 3]);
+        ctx.lineWidth = 1;
+        for (let i = startIdx; i < endIdx; i++) {
+          if (ofRes.points[i]?.sessionBoundary) {
+            const bx = iToX(i - startIdx);
+            ctx.beginPath();
+            ctx.moveTo(bx, top);
+            ctx.lineTo(bx, top + subH);
+            ctx.stroke();
+          }
+        }
+        ctx.restore();
+
+        if (sMin <= 0 && sMax >= 0) {
+          drawSubHLine(0, 'rgba(148, 180, 230, 0.25)', [3, 3]);
+        }
+
+        // CVD moving average overlay line
+        ctx.save();
+        ctx.strokeStyle = '#F59E0B';
+        ctx.lineWidth = 1;
+        ctx.setLineDash([3, 3]);
+        ctx.beginPath();
+        let maStarted = false;
+        for (let i = startIdx; i < endIdx; i++) {
+          const v = ofRes.points[i]?.cvdMa;
+          if (v == null || !Number.isFinite(v)) continue;
+          const x = iToX(i - startIdx);
+          const y = top + subH - ((v - sMin) / (sMax - sMin || 1)) * subH;
+          if (!maStarted) {
+            ctx.moveTo(x, y);
+            maStarted = true;
+          } else ctx.lineTo(x, y);
+        }
+        ctx.stroke();
+        ctx.restore();
+
+        const lastPt = ofRes.points[endIdx - 1];
+        customReadout = `${label}: ${lastPt && Number.isFinite(lastPt.cvd) ? lastPt.cvd.toFixed(2) : 'N/A'}`;
+      }
+    } else if (sid === 'bardelta') {
+      skipLineStroke = true;
+      const zLookback = Math.max(6, Math.round(si.period || 24));
+      const ofSig = `${barSig}|${tradesSig}|${effMkt}`;
+      const ofRes = cachedCalc(`bardelta:${zLookback}`, ofSig, () =>
+        computeOrderFlowAnalytics({
+          bars,
+          trades,
+          stepMs,
+          marketType: effMkt,
+          symbol: chart.symbol,
+          baseQuality: tradeQuality,
+          config: { resetMode: 'none', maPeriod: 14, anomalyZThreshold: 2.2, zLookback },
+        })
+      );
+      const isSynth = ofRes.quality.isSynthetic || ofRes.quality.classification === 'synthetic';
+      const provTag = isSynth ? ' [SYNTHETIC]' : ofRes.quality.completeness === 'partial' ? ' [PARTIAL]' : '';
+      label = `DELTA(Z${zLookback})${provTag}`;
+      if (ofRes.quality.completeness === 'unavailable' || !ofRes.points.length) {
+        unavailableNote = `${label}: UNAVAILABLE — ${(ofRes.quality.notes[0] || 'No verified trade delta').slice(0, 56)}`;
+        hideAxisBounds = true;
+      } else {
+        sData = ofRes.points.map((pt) => pt.barDelta);
+        let lo = 0;
+        let hi = 0;
+        for (let i = startIdx; i < endIdx; i++) {
+          const d = ofRes.points[i]?.barDelta;
+          if (d != null && Number.isFinite(d)) {
+            if (d < lo) lo = d;
+            if (d > hi) hi = d;
+          }
+        }
+        const maxAbs = Math.max(Math.abs(lo), Math.abs(hi));
+        const span = maxAbs > 0 ? maxAbs * 1.15 : 1;
+        sMin = -span;
+        sMax = span;
+
+        const zeroY = top + subH - ((0 - sMin) / (sMax - sMin || 1)) * subH;
+        drawSubHLine(0, 'rgba(148, 180, 230, 0.25)', []);
+
+        const bw = Math.max(1, stepX * 0.7);
+        for (let i = startIdx; i < endIdx; i++) {
+          const pt = ofRes.points[i];
+          if (!pt || !Number.isFinite(pt.barDelta)) continue;
+          const x = iToX(i - startIdx);
+          const dy = top + subH - ((pt.barDelta - sMin) / (sMax - sMin || 1)) * subH;
+          const rectTop = Math.min(zeroY, dy);
+          const rectH = Math.max(1, Math.abs(dy - zeroY));
+          ctx.fillStyle = pt.barDelta >= 0 ? bullColor : bearColor;
+          ctx.fillRect(x - bw * 0.5, rectTop, bw, rectH);
+          if (pt.isAnomaly) {
+            ctx.save();
+            ctx.strokeStyle = '#F59E0B';
+            ctx.lineWidth = 1.2;
+            ctx.strokeRect(x - bw * 0.5, rectTop, bw, rectH);
+            ctx.fillStyle = '#F59E0B';
+            ctx.beginPath();
+            ctx.arc(x, pt.barDelta >= 0 ? Math.max(top + 3, dy - 3) : Math.min(top + subH - 3, dy + 3), 2, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.restore();
+          }
+        }
+        const lastPt = ofRes.points[endIdx - 1];
+        const zStr = lastPt?.deltaZScore != null && Number.isFinite(lastPt.deltaZScore) ? lastPt.deltaZScore.toFixed(2) : 'N/A';
+        customReadout = `${label}: ${lastPt && Number.isFinite(lastPt.barDelta) ? lastPt.barDelta.toFixed(2) : 'N/A'} / Z ${zStr}`;
+      }
     }
 
     if (!skipLineStroke && sData.length > 0) {
       ctx.save();
-      ctx.strokeStyle = si.color || '#38BDF8';
-      ctx.lineWidth = 1.3;
+      ctx.strokeStyle = sid === 'adx' ? si.color || '#E2A856' : si.color || '#38BDF8';
+      ctx.lineWidth = sid === 'adx' ? 1.4 : 1.3;
       ctx.beginPath();
       let started = false;
       for (let i = startIdx; i < endIdx; i++) {
@@ -2279,17 +2602,22 @@ export function renderLayer1Data(
 
     const lastS = sData[endIdx - 1];
     ctx.font = canvasFont(600, 11, 'mono');
-    ctx.fillStyle = si.color || '#38BDF8';
+    ctx.fillStyle = unavailableNote ? '#F59E0B' : si.color || '#38BDF8';
     ctx.textAlign = 'left';
     ctx.fillText(
       unavailableNote ||
+        customReadout ||
         `${label}: ${lastS != null && !Number.isNaN(lastS) ? lastS.toFixed(2) : 'N/A'}`,
       8,
       top + 12
     );
     ctx.fillStyle = '#6E7A8A';
-    ctx.fillText(sMax.toFixed(1), plotW + 6, top + 11);
-    ctx.fillText(sMin.toFixed(1), plotW + 6, top + subH - 4);
+    if (hideAxisBounds) {
+      ctx.fillText('N/A', plotW + 6, top + 11);
+    } else {
+      ctx.fillText(sMax.toFixed(1), plotW + 6, top + 11);
+      ctx.fillText(sMin.toFixed(1), plotW + 6, top + subH - 4);
+    }
   });
 
   return { alertHitboxes, economicEventHitboxes, replayMarkerHitboxes };
@@ -2665,6 +2993,10 @@ export function renderLayeredChart(
   return {
     ...interactiveRes,
     ...hitboxes,
+    hiddenSubPaneCount: prep.hiddenSubInds.length,
+    hiddenSubPaneNames: prep.hiddenSubInds.map((i) =>
+      i.kind === 'mevo-script' ? i.scriptName || 'Script' : normalizeIndicatorId(i.id)
+    ),
     geom: prep.geom,
   };
 }
@@ -2734,6 +3066,10 @@ export function renderChartCanvas(
   return {
     ...interactiveRes,
     ...hitboxes,
+    hiddenSubPaneCount: prep.hiddenSubInds.length,
+    hiddenSubPaneNames: prep.hiddenSubInds.map((i) =>
+      i.kind === 'mevo-script' ? i.scriptName || 'Script' : normalizeIndicatorId(i.id)
+    ),
     geom: prep.geom,
   };
 }

@@ -118,6 +118,7 @@ export interface QuantLabModalProps {
   adapter: MarketDataAdapter;
   onAskAi: (prompt: string) => void;
   onToast: (msg: string) => void;
+  headerDockActions?: React.ReactNode;
 }
 
 const TABS: Array<{ id: LabTab; label: string; icon: React.ComponentType<{ className?: string }> }> = [
@@ -266,6 +267,7 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
   adapter,
   onAskAi,
   onToast,
+  headerDockActions,
 }) => {
   const [tab, setTab] = useState<LabTab>('library');
   const [strategies, setStrategies] = useState<StrategyDefinition[]>(() => loadStrategies());
@@ -1099,6 +1101,7 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
                 <Sparkles className="h-3.5 w-3.5" /> Ask MEVO AI
               </button>
             )}
+            {headerDockActions}
             <button
               type="button"
               onClick={() => {

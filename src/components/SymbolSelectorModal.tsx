@@ -1,26 +1,141 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { MarketDataAdapter, registerSymbolPrecision } from '../engine/marketData';
+import { Filter, Plus, RefreshCw, Search, X } from 'lucide-react';
+import { fmtPx, MarketDataAdapter, registerSymbolPrecision } from '../engine/marketData';
 import type { ContinuousContractType, MarketType, SeriesType, SymbolMetadata } from '../types/mevo';
+
+type SymbolCategory =
+  | 'All'
+  | 'Stocks'
+  | 'ETFs'
+  | 'Crypto'
+  | 'Memecoins'
+  | 'Indices'
+  | 'Futures'
+  | 'Forex'
+  | 'Commodities'
+  | 'Economy';
+
+type VenueFilter = 'all' | 'spot' | 'usdm' | 'coinm' | 'synthetic';
+
+const CATEGORIES: SymbolCategory[] = [
+  'All',
+  'Stocks',
+  'ETFs',
+  'Crypto',
+  'Memecoins',
+  'Indices',
+  'Futures',
+  'Forex',
+  'Commodities',
+  'Economy',
+];
+
+const MEMECOIN_BASES = new Set([
+  'DOGE',
+  'SHIB',
+  'PEPE',
+  'BONK',
+  'FLOKI',
+  'WIF',
+  'MEME',
+  'BOME',
+  'POPCAT',
+  'NEIRO',
+  'TURBO',
+  'PNUT',
+  'PENGU',
+]);
+
+interface SymbolSelectionPayload {
+  symbol: string;
+  pair: string;
+  marketType: MarketType;
+  seriesType: SeriesType;
+  contractType: ContinuousContractType;
+  openInNewTab?: boolean;
+}
 
 interface SymbolSelectorModalProps {
   open: boolean;
+  newTabMode?: boolean;
   currentSymbol: string;
   currentMarket: MarketType;
   currentSeriesType: SeriesType;
   currentContractType: ContinuousContractType;
   adapter: MarketDataAdapter;
   onClose: () => void;
-  onSelect: (selection: {
-    symbol: string;
-    pair: string;
-    marketType: MarketType;
-    seriesType: SeriesType;
-    contractType: ContinuousContractType;
-  }) => void;
+  onSelect: (selection: SymbolSelectionPayload) => void;
+}
+
+function classifySymbol(item: SymbolMetadata): { primaryType: string; cats: SymbolCategory[] } {
+  const sym = item.symbol.toUpperCase();
+  const base = (item.baseAsset || '').toUpperCase();
+  const cats: SymbolCategory[] = ['All'];
+
+  if (item.marketType === 'synthetic') {
+    if (sym.includes('SPX')) {
+      cats.push('Indices');
+      return { primaryType: 'INDEX · SIM', cats };
+    }
+    if (sym.includes('XAU')) {
+      cats.push('Commodities');
+      return { primaryType: 'COMMODITY · SIM', cats };
+    }
+    if (sym.includes('EUR') || sym.includes('ZAR')) {
+      cats.push('Forex');
+      return { primaryType: 'FOREX · SIM', cats };
+    }
+    cats.push('Crypto');
+    return { primaryType: 'CRYPTO · SIM', cats };
+  }
+
+  if (item.marketType === 'usdm' || item.marketType === 'coinm') {
+    cats.push('Futures');
+    cats.push('Crypto');
+    if (MEMECOIN_BASES.has(base)) cats.push('Memecoins');
+    return {
+      primaryType: item.contractType === 'PERPETUAL' ? 'PERP' : item.contractType,
+      cats,
+    };
+  }
+
+  cats.push('Crypto');
+  if (MEMECOIN_BASES.has(base)) {
+    cats.push('Memecoins');
+    return { primaryType: 'MEMECOIN · SPOT', cats };
+  }
+  return { primaryType: 'CRYPTO · SPOT', cats };
+}
+
+function getSymbolMonogram(item: SymbolMetadata): { label: string; bg: string; fg: string } {
+  const s = item.symbol.toUpperCase();
+  const base = (item.baseAsset || '').toUpperCase();
+  if (base === 'BTC' || s.startsWith('BTC') || s.includes('BTC')) {
+    return { label: '₿', bg: '#F7931A', fg: '#FFFFFF' };
+  }
+  if (base === 'ETH' || s.startsWith('ETH') || s.includes('ETH')) {
+    return { label: 'Ξ', bg: '#627EEA', fg: '#FFFFFF' };
+  }
+  if (base === 'SOL' || s.startsWith('SOL')) {
+    return { label: 'S', bg: '#14F195', fg: '#0B0C10' };
+  }
+  if (base === 'BNB' || s.startsWith('BNB')) {
+    return { label: 'B', bg: '#F3BA2F', fg: '#0B0C10' };
+  }
+  if (base === 'XRP' || s.startsWith('XRP')) {
+    return { label: 'X', bg: '#3B82F6', fg: '#FFFFFF' };
+  }
+  if (s.includes('XAU')) return { label: 'Au', bg: '#D97706', fg: '#FFFFFF' };
+  if (s.includes('EUR')) return { label: '€', bg: '#2563EB', fg: '#FFFFFF' };
+  if (s.includes('ZAR')) return { label: 'R', bg: '#10B981', fg: '#0B0C10' };
+  if (s.includes('SPX')) return { label: 'SP', bg: '#F3F4F6', fg: '#111827' };
+  const clean = (base || s.replace(/^SYNTH-/, '')).slice(0, 3);
+  return { label: clean, bg: '#262830', fg: '#F3F4F6' };
 }
 
 export const SymbolSelectorModal: React.FC<SymbolSelectorModalProps> = ({
   open,
+  newTabMode = false,
   currentSymbol,
   currentMarket,
   currentSeriesType,
@@ -29,16 +144,13 @@ export const SymbolSelectorModal: React.FC<SymbolSelectorModalProps> = ({
   onClose,
   onSelect,
 }) => {
-  const [marketTab, setMarketTab] = useState<'spot' | 'usdm' | 'coinm' | 'synthetic'>(
-    currentMarket === 'usdm' || currentMarket === 'coinm' || currentMarket === 'synthetic'
-      ? currentMarket
-      : 'spot'
-  );
+  const [category, setCategory] = useState<SymbolCategory>('All');
+  const [venueFilter, setVenueFilter] = useState<VenueFilter>('all');
   const [query, setQuery] = useState('');
-  const [contractFilter, setContractFilter] = useState<string>('ALL');
   const [seriesType, setSeriesType] = useState<SeriesType>(currentSeriesType || 'kline');
   const [contractType, setContractType] = useState<ContinuousContractType>(currentContractType || 'PERPETUAL');
   const [refreshing, setRefreshing] = useState(false);
+  const [highlightedKey, setHighlightedKey] = useState<string>(`${currentMarket}:${currentSymbol}`);
   const [, setRev] = useState(0);
 
   const searchRef = useRef<HTMLInputElement>(null);
@@ -46,39 +158,70 @@ export const SymbolSelectorModal: React.FC<SymbolSelectorModalProps> = ({
   useEffect(() => {
     if (!open) return;
     setTimeout(() => searchRef.current?.focus(), 40);
-    if (marketTab === 'spot' || marketTab === 'usdm' || marketTab === 'coinm') {
-      void adapter.loadSymbolCatalog(marketTab, false).then(() => setRev((r) => r + 1));
-    }
-  }, [open, marketTab, adapter]);
+    setHighlightedKey(`${currentMarket}:${currentSymbol}`);
+    const loadTargets: Array<'spot' | 'usdm' | 'coinm'> =
+      venueFilter === 'spot' || venueFilter === 'usdm' || venueFilter === 'coinm'
+        ? [venueFilter]
+        : ['spot', 'usdm', 'coinm'];
+    void Promise.all(loadTargets.map((m) => adapter.loadSymbolCatalog(m, false))).then(() =>
+      setRev((r) => r + 1)
+    );
+  }, [open, venueFilter, adapter, currentMarket, currentSymbol]);
 
-  const list = useMemo(() => {
-    const raw = adapter.getSymbolCatalog(marketTab);
+  const combinedCatalog = useMemo(() => {
+    const venues: VenueFilter[] =
+      venueFilter === 'all' ? ['spot', 'usdm', 'coinm', 'synthetic'] : [venueFilter];
+    const items: Array<SymbolMetadata & { primaryType: string; cats: SymbolCategory[] }> = [];
+    for (const v of venues) {
+      if (v === 'all') continue;
+      const cat = adapter.getSymbolCatalog(v);
+      for (const s of cat) {
+        const cls = classifySymbol(s);
+        items.push({ ...s, ...cls });
+      }
+    }
+    return items;
+  }, [adapter, venueFilter]);
+
+  const filteredList = useMemo(() => {
     const q = query.trim().toUpperCase();
-    return raw
+    return combinedCatalog
       .filter((s) => {
-        if (contractFilter !== 'ALL' && s.contractType !== contractFilter) return false;
+        if (category !== 'All' && !s.cats.includes(category)) return false;
         if (!q) return true;
         return (
-          s.symbol.includes(q) ||
-          s.pair.includes(q) ||
-          s.baseAsset.includes(q) ||
-          s.quoteAsset.includes(q)
+          s.symbol.toUpperCase().includes(q) ||
+          s.name.toUpperCase().includes(q) ||
+          s.pair.toUpperCase().includes(q) ||
+          s.baseAsset.toUpperCase().includes(q) ||
+          s.quoteAsset.toUpperCase().includes(q) ||
+          s.exchange.toUpperCase().includes(q)
         );
       })
-      .slice(0, 140);
-  }, [adapter, marketTab, query, contractFilter]);
+      .slice(0, 160);
+  }, [combinedCatalog, category, query]);
+
+  const highlightedItem = useMemo(() => {
+    return (
+      filteredList.find((s) => `${s.marketType}:${s.symbol}` === highlightedKey) ||
+      filteredList[0] ||
+      null
+    );
+  }, [filteredList, highlightedKey]);
 
   if (!open) return null;
 
   const handleRefresh = async () => {
-    if (marketTab === 'synthetic') return;
+    if (venueFilter === 'synthetic') return;
     setRefreshing(true);
-    await adapter.loadSymbolCatalog(marketTab, true);
+    const targets: Array<'spot' | 'usdm' | 'coinm'> =
+      venueFilter === 'all' ? ['spot', 'usdm', 'coinm'] : [venueFilter];
+    await Promise.all(targets.map((m) => adapter.loadSymbolCatalog(m, true)));
     setRefreshing(false);
     setRev((r) => r + 1);
   };
 
-  const pickSymbol = (item: SymbolMetadata) => {
+  const pickSymbol = (item: SymbolMetadata, forceNewTab?: boolean) => {
     registerSymbolPrecision(item.symbol, item.pricePrecision);
     const isFutures = item.marketType === 'usdm' || item.marketType === 'coinm';
     const nextSeriesType: SeriesType = isFutures ? seriesType : 'kline';
@@ -94,9 +237,19 @@ export const SymbolSelectorModal: React.FC<SymbolSelectorModalProps> = ({
       marketType: item.marketType,
       seriesType: nextSeriesType,
       contractType: nextContract,
+      openInNewTab: forceNewTab ?? newTabMode,
     });
     onClose();
   };
+
+  const highlightedMono = highlightedItem ? getSymbolMonogram(highlightedItem) : null;
+  const highlightedTicker =
+    highlightedItem &&
+    (highlightedItem.marketType === 'spot' ||
+      highlightedItem.marketType === 'usdm' ||
+      highlightedItem.marketType === 'coinm')
+      ? adapter.getTicker24h(highlightedItem.marketType, highlightedItem.symbol)
+      : null;
 
   return (
     /* biome-ignore lint/a11y/noStaticElementInteractions: modal backdrop dismisses dialog when clicking outside panel */
@@ -107,127 +260,282 @@ export const SymbolSelectorModal: React.FC<SymbolSelectorModalProps> = ({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="modal" style={{ maxWidth: 740, maxHeight: '82vh' }}>
-        <div className="modal-hdr">
-          <h3>Instrument &amp; Exchange Metadata Search</h3>
-          <button type="button" onClick={onClose}>✕</button>
-        </div>
-
-        <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
-            {(
-              [
-                ['spot', 'Binance Spot'],
-                ['usdm', 'USDⓈ-M Futures'],
-                ['coinm', 'COIN-M Futures'],
-                ['synthetic', 'Synthetic Demo'],
-              ] as const
-            ).map(([m, lbl]) => (
-              <button type="button"
-                key={m}
-                className={marketTab === m ? 'active' : ''}
-                onClick={() => {
-                  setMarketTab(m);
-                  setContractFilter('ALL');
-                }}
-              >
-                {lbl}
-              </button>
-            ))}
-
-            {marketTab !== 'synthetic' && (
-              <button type="button" onClick={() => void handleRefresh()} style={{ marginLeft: 'auto' }}>
-                {refreshing ? 'Refreshing…' : '↻ Sync ExchangeInfo'}
-              </button>
-            )}
-          </div>
-
-          <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+      <div className="sym-modal">
+        {/* Top Search Pill Row */}
+        <div className="sym-search-hdr">
+          <div className="sym-search-pill">
+            <Search size={15} className="sym-search-ico" />
             <input
               ref={searchRef}
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search symbol, pair, base or quote asset (e.g. BTCUSDT, SOL, BTCUSD_PERP)…"
-              style={{ flex: 1, minWidth: 220 }}
+              placeholder={
+                newTabMode
+                  ? 'New chart tab — search symbol (e.g. BTCUSDT, ETHUSDT, SYNTH-XAU)...'
+                  : 'Search symbol...'
+              }
             />
-            {(marketTab === 'usdm' || marketTab === 'coinm') && (
-              <>
-                <select
-                  value={contractFilter}
-                  onChange={(e) => setContractFilter(e.target.value)}
-                  title="Contract Status Filter"
+            {query && (
+              <button
+                type="button"
+                className="sym-clear-btn"
+                onClick={() => setQuery('')}
+                aria-label="Clear search"
+              >
+                <X size={13} />
+              </button>
+            )}
+          </div>
+          <button
+            type="button"
+            className="sym-close-btn"
+            onClick={onClose}
+            aria-label="Close symbol search"
+            title="Close (Esc)"
+          >
+            <X size={15} />
+          </button>
+        </div>
+
+        {/* Category Tabs + Venue Filter */}
+        <div className="sym-tabs-bar">
+          <div className="sym-cat-list" role="tablist" aria-label="Asset categories">
+            {CATEGORIES.map((cat) => (
+              <button
+                key={cat}
+                type="button"
+                role="tab"
+                aria-selected={category === cat}
+                className={`sym-cat-tab ${category === cat ? 'active' : ''}`}
+                onClick={() => setCategory(cat)}
+              >
+                {cat}
+              </button>
+            ))}
+          </div>
+
+          <div className="sym-venue-wrap">
+            <Filter size={12} className="sym-venue-ico" />
+            <select
+              value={venueFilter}
+              onChange={(e) => setVenueFilter(e.target.value as VenueFilter)}
+              className="sym-venue-select"
+              aria-label="Filter by exchange venue"
+            >
+              <option value="all">All venues</option>
+              <option value="spot">Binance Spot</option>
+              <option value="usdm">Binance USD-M</option>
+              <option value="coinm">Binance COIN-M</option>
+              <option value="synthetic">Synthetic Demo</option>
+            </select>
+            {venueFilter !== 'synthetic' && (
+              <button
+                type="button"
+                className="sym-sync-btn"
+                onClick={() => void handleRefresh()}
+                title="Sync Exchange Metadata"
+                aria-label="Sync Exchange Metadata"
+              >
+                <RefreshCw size={12} className={refreshing ? 'animate-spin' : undefined} />
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Two-Column Instrument List + Detail Inspector */}
+        <div className="sym-body">
+          <div className="sym-list-col">
+            {filteredList.map((s) => {
+              const rowKey = `${s.marketType}:${s.symbol}`;
+              const isSelected = highlightedItem
+                ? `${highlightedItem.marketType}:${highlightedItem.symbol}` === rowKey
+                : s.symbol === currentSymbol && s.marketType === currentMarket;
+              const mono = getSymbolMonogram(s);
+              return (
+                /* biome-ignore lint/a11y/useSemanticElements: row container includes nested add-in-tab button */
+                <div
+                  key={rowKey}
+                  role="button"
+                  tabIndex={0}
+                  className={`sym-row ${isSelected ? 'selected' : ''}`}
+                  onMouseEnter={() => setHighlightedKey(rowKey)}
+                  onClick={() => pickSymbol(s)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      pickSymbol(s);
+                    }
+                  }}
                 >
-                  <option value="ALL">All Contracts</option>
-                  <option value="PERPETUAL">PERPETUAL</option>
-                  <option value="CURRENT_QUARTER">CURRENT_QUARTER</option>
-                  <option value="NEXT_QUARTER">NEXT_QUARTER</option>
-                </select>
-                <select
-                  value={seriesType}
-                  onChange={(e) => setSeriesType(e.target.value as SeriesType)}
-                  title="Kline vs Continuous Futures Endpoint"
-                >
-                  <option value="kline">Contract Klines</option>
-                  <option value="continuous">Continuous Contract</option>
-                </select>
-                {seriesType === 'continuous' && (
-                  <select
-                    value={contractType}
-                    onChange={(e) => setContractType(e.target.value as ContinuousContractType)}
-                    title="Continuous Contract Type"
+                  <div className="sym-row-left">
+                    <span
+                      className="sym-monogram"
+                      style={{ background: mono.bg, color: mono.fg }}
+                      aria-hidden="true"
+                    >
+                      {mono.label}
+                    </span>
+                    <div className="sym-row-titles">
+                      <span className="sym-row-code">{s.symbol}</span>
+                      <span className="sym-row-name">{s.name}</span>
+                    </div>
+                  </div>
+                  <div className="sym-row-right">
+                    <div className="sym-row-venue">
+                      <span className="sym-venue-name">{s.exchange}</span>
+                      <span className="sym-venue-type">{s.primaryType}</span>
+                    </div>
+                    <button
+                      type="button"
+                      className="sym-plus-btn"
+                      title={`Open ${s.symbol} in new chart tab`}
+                      aria-label={`Open ${s.symbol} in new chart tab`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        pickSymbol(s, true);
+                      }}
+                    >
+                      <Plus size={14} />
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+
+            {!filteredList.length && (
+              <div className="sym-empty">
+                <div className="sym-empty-title">
+                  {category === 'Stocks' || category === 'ETFs' || category === 'Economy'
+                    ? `No ${category} instruments in connected feeds`
+                    : 'No matching symbols found'}
+                </div>
+                <div className="sym-empty-sub">
+                  {category === 'Stocks' || category === 'ETFs' || category === 'Economy'
+                    ? 'Connected feeds provide live Binance Spot, USD-M, COIN-M futures and Synthetic FX/Commodities/Indices. Switch to All or import OHLCV CSV via the top menu.'
+                    : 'Try adjusting your query or changing the venue filter.'}
+                </div>
+                {category !== 'All' && (
+                  <button
+                    type="button"
+                    className="sym-empty-reset"
+                    onClick={() => setCategory('All')}
                   >
-                    <option value="PERPETUAL">PERPETUAL</option>
-                    <option value="CURRENT_QUARTER">CURRENT_QUARTER</option>
-                    <option value="NEXT_QUARTER">NEXT_QUARTER</option>
-                  </select>
+                    Show All Connected Symbols
+                  </button>
                 )}
-              </>
+              </div>
             )}
           </div>
 
-          <div style={{ overflow: 'auto', maxHeight: '48vh', border: '1px solid var(--border)', borderRadius: 4 }}>
-            <table className="dt">
-              <thead>
-                <tr>
-                  <th>Symbol</th>
-                  <th>Pair / Assets</th>
-                  <th>Market</th>
-                  <th>Contract</th>
-                  <th>Precision</th>
-                  <th className="r">Status</th>
-                </tr>
-              </thead>
-              <tbody>
-                {list.map((s) => (
-                  <tr
-                    key={`${s.marketType}:${s.symbol}`}
-                    className={s.symbol === currentSymbol && s.marketType === currentMarket ? 'sel' : ''}
-                    onClick={() => pickSymbol(s)}
-                    style={{ cursor: 'pointer' }}
+          {/* Right Preview Column */}
+          <aside className="sym-detail-col">
+            {highlightedItem && highlightedMono ? (
+              <>
+                <div className="sym-detail-head">
+                  <span
+                    className="sym-monogram lg"
+                    style={{ background: highlightedMono.bg, color: highlightedMono.fg }}
                   >
-                    <td>
-                      <strong style={{ color: 'var(--text-primary)' }}>{s.symbol}</strong>
-                    </td>
-                    <td className="muted">
-                      {s.baseAsset} / {s.quoteAsset}
-                      {s.marginAsset ? ` (${s.marginAsset})` : ''}
-                    </td>
-                    <td>{s.exchange}</td>
-                    <td>{s.contractType}</td>
-                    <td>{s.pricePrecision} dp</td>
-                    <td className="r bull">{s.status}</td>
-                  </tr>
-                ))}
-                {!list.length && (
-                  <tr>
-                    <td colSpan={6} className="muted" style={{ textAlign: 'center', padding: 14 }}>
-                      No matching active symbols found.
-                    </td>
-                  </tr>
+                    {highlightedMono.label}
+                  </span>
+                  <div className="sym-detail-titles">
+                    <div className="sym-detail-sym">{highlightedItem.symbol}</div>
+                    <div className="sym-detail-name">{highlightedItem.name}</div>
+                  </div>
+                </div>
+
+                {highlightedTicker && (
+                  <div className="sym-detail-quote">
+                    <span className="sym-detail-px mono">
+                      {fmtPx(highlightedTicker.lastPrice, highlightedItem.symbol, highlightedItem.pricePrecision)}
+                    </span>
+                    <span
+                      className={`sym-detail-chg mono ${
+                        highlightedTicker.priceChangePercent >= 0 ? 'bull' : 'bear'
+                      }`}
+                    >
+                      {highlightedTicker.priceChangePercent >= 0 ? '+' : ''}
+                      {highlightedTicker.priceChangePercent.toFixed(2)}%
+                    </span>
+                  </div>
                 )}
-              </tbody>
-            </table>
-          </div>
+
+                <div className="sym-detail-grid">
+                  <div className="sym-detail-kv">
+                    <span>Venue</span>
+                    <span className="mono">{highlightedItem.exchange}</span>
+                  </div>
+                  <div className="sym-detail-kv">
+                    <span>Classification</span>
+                    <span className="mono">{highlightedItem.primaryType}</span>
+                  </div>
+                  <div className="sym-detail-kv">
+                    <span>Pair</span>
+                    <span className="mono">
+                      {highlightedItem.baseAsset} / {highlightedItem.quoteAsset}
+                    </span>
+                  </div>
+                  <div className="sym-detail-kv">
+                    <span>Price Precision</span>
+                    <span className="mono">{highlightedItem.pricePrecision} dp</span>
+                  </div>
+                  <div className="sym-detail-kv">
+                    <span>Feed Status</span>
+                    <span className="mono bull">{highlightedItem.status}</span>
+                  </div>
+                </div>
+
+                {(highlightedItem.marketType === 'usdm' || highlightedItem.marketType === 'coinm') && (
+                  <div className="sym-detail-opts">
+                    <label>
+                      <span>Series Endpoint</span>
+                      <select
+                        value={seriesType}
+                        onChange={(e) => setSeriesType(e.target.value as SeriesType)}
+                      >
+                        <option value="kline">Contract Klines</option>
+                        <option value="continuous">Continuous Contract</option>
+                      </select>
+                    </label>
+                    {seriesType === 'continuous' && (
+                      <label>
+                        <span>Contract Roll</span>
+                        <select
+                          value={contractType}
+                          onChange={(e) => setContractType(e.target.value as ContinuousContractType)}
+                        >
+                          <option value="PERPETUAL">PERPETUAL</option>
+                          <option value="CURRENT_QUARTER">CURRENT_QUARTER</option>
+                          <option value="NEXT_QUARTER">NEXT_QUARTER</option>
+                        </select>
+                      </label>
+                    )}
+                  </div>
+                )}
+
+                <div className="sym-detail-actions">
+                  <button
+                    type="button"
+                    className="sym-act-primary"
+                    onClick={() => pickSymbol(highlightedItem)}
+                  >
+                    {newTabMode ? 'Open in New Tab' : 'Load Symbol'}
+                  </button>
+                  {!newTabMode && (
+                    <button
+                      type="button"
+                      className="sym-act-secondary"
+                      onClick={() => pickSymbol(highlightedItem, true)}
+                    >
+                      <Plus size={13} /> Open in New Tab
+                    </button>
+                  )}
+                </div>
+              </>
+            ) : (
+              <div className="sym-detail-empty">Select a symbol to inspect details.</div>
+            )}
+          </aside>
         </div>
       </div>
     </div>

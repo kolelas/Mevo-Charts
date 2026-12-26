@@ -4,7 +4,6 @@ import { ChartGrid } from './components/ChartGrid';
 import { LazyModuleBoundary, OpenedOnceGate } from './components/LazyModuleBoundary';
 import { LeftRail } from './components/LeftRail';
 import { RightDock } from './components/RightDock';
-import { SubBar } from './components/SubBar';
 import { computeMarketRegimeReport, REGIME_LABELS } from './engine/intelligence/regime';
 import { evaluateSymbolDataQuality, QUALITY_STATE_LABELS } from './engine/intelligence/dataQuality';
 import { loadEvidenceRecords, MAX_EVIDENCE_RECORDS, saveEvidenceRecords } from './engine/intelligence/evidence';
@@ -101,6 +100,9 @@ const IntelligenceHubModal = lazy(() =>
 const ReplayControlBar = lazy(() =>
   import('./components/replay/ReplayControlBar').then((m) => ({ default: m.ReplayControlBar }))
 );
+const CalendarWorkspace = lazy(() =>
+  import('./components/calendar/CalendarWorkspace').then((m) => ({ default: m.CalendarWorkspace }))
+);
 import {
   buildReplayDataSourceIdentity,
   buildReplayEventMarkers,
@@ -146,7 +148,27 @@ import {
   Upload,
 } from 'lucide-react';
 import { MobileModulesSheet, type MobileModuleItem } from './components/MobileModulesSheet';
+import { MevoAiFloatingButton } from './components/MevoAiFloatingButton';
+import { RightToolRail } from './components/RightToolRail';
+import { UndockedContainer } from './components/docking/UndockedContainer';
+import {
+  DockableModuleOverlay,
+  ModuleDockIcons,
+} from './components/docking/DockableModuleOverlay';
+import {
+  DOCKABLE_MODULE_META,
+  loadDockingStates,
+  saveDockingStates,
+  type DockLocation,
+  type DockingStateMap,
+} from './engine/docking/dockingManager';
 import { TopBar } from './components/TopBar';
+import {
+  ChartTabBar,
+  type ClosedChartTabEntry,
+  type HeaderWidgetPrefs,
+  type TabMenuViewId,
+} from './components/ChartTabBar';
 import {
   AlertEngineManager,
   createQuickPriceAlert,
@@ -517,10 +539,21 @@ export default function App() {
   const [editingAlert, setEditingAlert] = useState<InstitutionalAlert | null>(null);
   const [builderPresetPrice, setBuilderPresetPrice] = useState<number | null>(null);
 
-  const [showEconomicEvents, setShowEconomicEvents] = useState<boolean>(true);
+  const showEconomicEvents = true;
   const [clearDrawingsConfirmOpen, setClearDrawingsConfirmOpen] = useState<boolean>(false);
   const [selectedCalendarEvent, setSelectedCalendarEvent] = useState<CalendarEvent | null>(null);
   const [isFundamentalModalOpen, setIsFundamentalModalOpen] = useState<boolean>(false);
+  const [calendarFloatOpen, setCalendarFloatOpen] = useState<boolean>(false);
+  const [dockingStates, setDockingStates] = useState<DockingStateMap>(() => loadDockingStates());
+
+  const setModuleDockLocation = useCallback((id: string, loc: DockLocation) => {
+    setDockingStates((prev) => {
+      const next = { ...prev, [id]: loc };
+      saveDockingStates(next);
+      return next;
+    });
+  }, []);
+
   const [calendarEventsList, setCalendarEventsList] = useState<CalendarEvent[]>(() =>
     calendarEngineManager.getAllEvents()
   );
@@ -553,6 +586,26 @@ export default function App() {
 
   const [insertOpen, setInsertOpen] = useState(false);
   const [symbolModalOpen, setSymbolModalOpen] = useState(false);
+  const [symbolModalNewTabMode, setSymbolModalNewTabMode] = useState(false);
+  const [closedTabs, setClosedTabs] = useState<ClosedChartTabEntry[]>([]);
+  const [headerWidgetPrefs, setHeaderWidgetPrefs] = useState<HeaderWidgetPrefs>(() => {
+    try {
+      const raw = window.localStorage.getItem('mevo.header.widgets');
+      if (raw) {
+        const parsed = JSON.parse(raw) as Partial<HeaderWidgetPrefs>;
+        return {
+          ohlc: parsed.ohlc ?? true,
+          spread: parsed.spread ?? true,
+          feedStatus: parsed.feedStatus ?? false,
+          utcClock: parsed.utcClock ?? true,
+        };
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return { ohlc: true, spread: true, feedStatus: false, utcClock: true };
+  });
+  const tabThumbnailsRef = useRef<Record<string, { dataUrl: string; seenAt: number }>>({});
   const [indOpen, setIndOpen] = useState(false);
   const [scriptStudioOpen, setScriptStudioOpen] = useState(false);
   const [quantLabOpen, setQuantLabOpen] = useState(false);
@@ -560,7 +613,7 @@ export default function App() {
   const [scriptStudioInitialId, setScriptStudioInitialId] = useState<string | undefined>(undefined);
   const [scriptStudioInitialSource, setScriptStudioInitialSource] = useState<string | undefined>(undefined);
 
-  const handleOpenScriptStudio = (idOrSource?: string) => {
+  const handleOpenScriptStudio = useCallback((idOrSource?: string) => {
     setIndOpen(false);
     if (
       idOrSource &&
@@ -573,7 +626,7 @@ export default function App() {
       setScriptStudioInitialSource(undefined);
     }
     setScriptStudioOpen(true);
-  };
+  }, []);
   const [alertOpen, setAlertOpen] = useState(false);
   const [compareOpen, setCompareOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
@@ -659,6 +712,67 @@ export default function App() {
     toastTimerRef.current = window.setTimeout(() => setToastMsg(null), 2600);
   }, []);
 
+  const handleUndockModule = useCallback(
+    (id: string, mode: 'floating' | 'popout') => {
+      setModuleDockLocation(id, mode);
+      switch (id) {
+        case 'rightDock':
+          setRightCollapsed(false);
+          break;
+        case 'bottomDock':
+          setBottomCollapsed(false);
+          break;
+        case 'scanner':
+          setScannerOpen(true);
+          break;
+        case 'quant':
+          setQuantLabOpen(true);
+          break;
+        case 'script':
+          handleOpenScriptStudio(undefined);
+          break;
+        case 'calendar':
+          setCalendarFloatOpen(true);
+          break;
+        case 'fundamentals':
+          setIsFundamentalModalOpen(true);
+          break;
+        case 'journal':
+          setJournalOpen(true);
+          break;
+        case 'intelligence':
+          setIntelligenceOpen(true);
+          break;
+        case 'replay':
+          setReplaySessionsOpen(true);
+          break;
+      }
+      const label =
+        DOCKABLE_MODULE_META[id as keyof typeof DOCKABLE_MODULE_META]?.label || id;
+      showToast(
+        mode === 'popout'
+          ? `Popped out "${label}" to separate screen`
+          : `Undocked "${label}" as floating window`
+      );
+    },
+    [setModuleDockLocation, handleOpenScriptStudio, showToast]
+  );
+
+  const handleDockModule = useCallback(
+    (id: string) => {
+      setModuleDockLocation(id, 'docked');
+      if (id === 'calendar') {
+        setCalendarFloatOpen(false);
+        setBottomTab('calendar');
+        setBottomCollapsed(false);
+      }
+      const label =
+        DOCKABLE_MODULE_META[id as keyof typeof DOCKABLE_MODULE_META]?.label || id;
+      showToast(`Docked "${label}" back into terminal`);
+    },
+    [setModuleDockLocation, showToast]
+  );
+
   useEffect(() => {
     if (!packageBootToastRef.current && packagesBoot.warning) {
       packageBootToastRef.current = true;
@@ -690,7 +804,40 @@ export default function App() {
     else canvasRegistryRef.current.delete(chartId);
   }, []);
 
-  const safeFocusedIdx = focusedIdx < layout ? focusedIdx : 0;
+  const captureChartThumbnail = useCallback((chartId: string) => {
+    const entry = canvasRegistryRef.current.get(chartId) ?? null;
+    if (!entry) return;
+    const composite = compositeChartLayers(entry);
+    if (!composite || composite.width === 0 || composite.height === 0) return;
+    try {
+      const thumb = document.createElement('canvas');
+      thumb.width = 256;
+      thumb.height = 140;
+      const tctx = thumb.getContext('2d');
+      if (!tctx) return;
+      tctx.drawImage(composite, 0, 0, thumb.width, thumb.height);
+      tabThumbnailsRef.current[chartId] = {
+        dataUrl: thumb.toDataURL('image/png'),
+        seenAt: Date.now(),
+      };
+    } catch {
+      // ignore thumbnail encoding error
+    }
+  }, []);
+
+  const handleToggleHeaderWidget = useCallback((key: keyof HeaderWidgetPrefs) => {
+    setHeaderWidgetPrefs((prev) => {
+      const next = { ...prev, [key]: !prev[key] };
+      try {
+        window.localStorage.setItem('mevo.header.widgets', JSON.stringify(next));
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  }, []);
+
+  const safeFocusedIdx = focusedIdx >= 0 && focusedIdx < charts.length ? focusedIdx : 0;
   const activeChart = charts[safeFocusedIdx] || charts[0];
   const activeMarket: MarketType = activeChart.marketType || feedModeToMarketType(feedMode);
 
@@ -812,9 +959,9 @@ export default function App() {
     };
   }, [adapter]);
 
-  // Trigger Binance historical archive + REST gap-fill + WS live stream whenever visible charts change
-  const visibleSeriesSignature = charts
-    .slice(0, layout)
+  // Trigger Binance historical archive + REST gap-fill + WS live stream whenever visible charts or open tabs change
+  const feedCharts = layout === 1 ? charts.slice(0, 8) : charts.slice(0, layout);
+  const visibleSeriesSignature = feedCharts
     .map(
       (c) =>
         `${c.marketType || 'spot'}:${c.seriesType || 'kline'}:${c.contractType || 'PERPETUAL'}:${c.pair || c.symbol}:${c.symbol}:${c.tf}:${c.compareSym || ''}`
@@ -890,10 +1037,10 @@ export default function App() {
 
   // Shared Order-Flow WebSocket reconciliation (aggTrades & @depth@100ms diff-depth)
   const heatmapCaptureEnabled = adapter.getLiquidityStore().getConfig().enabled;
-  const orderFlowDemandSignature = charts
-    .slice(0, layout)
-    .map((c, idx) => {
-      const isFocused = idx === safeFocusedIdx;
+  const orderFlowCharts = layout === 1 ? [activeChart] : charts.slice(0, layout);
+  const orderFlowDemandSignature = orderFlowCharts
+    .map((c) => {
+      const isFocused = c.id === activeChart.id;
       const hasCvdOrDelta = c.indicators.some(
         (ind) => ind.visible && (ind.id === 'cvd' || ind.id === 'bardelta')
       );
@@ -2083,10 +2230,36 @@ export default function App() {
 
     const onKeyDown = (e: KeyboardEvent) => {
       if (isEditableTarget(e.target) || isEditableTarget(document.activeElement)) return;
+      if (e.altKey && e.shiftKey && e.key.toLowerCase() === 't') {
+        e.preventDefault();
+        setClosedTabs((prev) => {
+          if (!prev.length) return prev;
+          const [latest, ...rest] = prev;
+          setCharts((cur) => {
+            const exists = cur.some((c) => c.id === latest.chart.id);
+            const restored = exists
+              ? { ...latest.chart, id: `ch_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}` }
+              : latest.chart;
+            const next = [...cur, restored];
+            setFocusedIdx(next.length - 1);
+            return next;
+          });
+          showToast(`Reopened ${latest.chart.symbol} tab`);
+          return rest;
+        });
+        return;
+      }
+      if (e.altKey && !e.shiftKey && e.key.toLowerCase() === 't') {
+        e.preventDefault();
+        setSymbolModalNewTabMode(true);
+        setSymbolModalOpen(true);
+        return;
+      }
       if (e.key === 'Escape') {
         setTool('cursor');
         setInsertOpen(false);
         setSymbolModalOpen(false);
+        setSymbolModalNewTabMode(false);
         setIndOpen(false);
         setAlertOpen(false);
         setNotifCentreOpen(false);
@@ -2296,7 +2469,7 @@ export default function App() {
   const handleLayoutChange = (nextLayout: LayoutCount) => {
     setCharts((prev) => ensureChartsForLayout(nextLayout, prev));
     setLayout(nextLayout);
-    if (focusedIdx >= nextLayout) setFocusedIdx(0);
+    if (nextLayout > 1 && focusedIdx >= nextLayout) setFocusedIdx(0);
     showToast(`Switched to ${nextLayout}-chart layout`);
   };
 
@@ -2319,11 +2492,22 @@ export default function App() {
     setLayout(nextLayout);
   };
 
-  const handleDuplicateChart = (idx: number) => {
+  const handleDuplicateChart = (idx: number, asNewTabOnly = false) => {
     const src = charts[idx];
     if (!src) return;
+    captureChartThumbnail(src.id);
     const nextLayout: LayoutCount =
-      layout < 8 ? (layout === 1 ? 2 : layout === 2 ? 4 : layout === 4 ? 6 : 8) : 8;
+      asNewTabOnly && layout === 1
+        ? 1
+        : layout < 8
+          ? layout === 1
+            ? 2
+            : layout === 2
+              ? 4
+              : layout === 4
+                ? 6
+                : 8
+          : 8;
     const dup = makeChart(src.symbol, src.tf, {
       marketType: src.marketType,
       seriesType: src.seriesType,
@@ -2346,7 +2530,7 @@ export default function App() {
     setCharts((prev) => {
       const next = prev.slice();
       next.splice(idx + 1, 0, dup);
-      return ensureChartsForLayout(nextLayout, next);
+      return nextLayout > 1 ? ensureChartsForLayout(nextLayout, next) : next;
     });
     setLayout(nextLayout);
     setFocusedIdx(idx + 1);
@@ -2354,29 +2538,125 @@ export default function App() {
   };
 
   const handleCloseChart = (idx: number) => {
-    if (layout <= 1) return;
-    const removedId = charts[idx]?.id;
-    if (removedId) {
-      evictChartPerformanceState(removedId);
-      historyRef.current.clearChart(removedId);
-      if (maximizedChartId === removedId) setMaximizedChartId(null);
+    if (charts.length <= 1) return;
+    const removed = charts[idx];
+    if (removed) {
+      captureChartThumbnail(removed.id);
+      setClosedTabs((prev) => [{ chart: removed, closedAt: Date.now() }, ...prev].slice(0, 15));
+      evictChartPerformanceState(removed.id);
+      historyRef.current.clearChart(removed.id);
+      if (maximizedChartId === removed.id) setMaximizedChartId(null);
       setSelectedDrawingIdsByChart((prev) => {
-        if (!(removedId in prev)) return prev;
+        if (!(removed.id in prev)) return prev;
         const copy = { ...prev };
-        delete copy[removedId];
+        delete copy[removed.id];
         return copy;
       });
     }
     setCharts((prev) => {
       const next = prev.filter((_, i) => i !== idx);
-      const sizes: LayoutCount[] = [8, 6, 4, 2, 1];
-      const nl = sizes.find((s) => s <= next.length) || 1;
-      setLayout(nl);
-      const nextIds = next.slice(0, nl).map((c) => c.id);
+      let nl: LayoutCount = layout;
+      if (layout > 1) {
+        const sizes: LayoutCount[] = [8, 6, 4, 2, 1];
+        nl = sizes.find((s) => s <= next.length) || 1;
+        setLayout(nl);
+      }
+      const nextIds = (nl === 1 ? next : next.slice(0, nl)).map((c) => c.id);
       setSharedCrosshair((cur) => sanitizeSharedCrosshair(cur, nextIds));
       return next;
     });
-    setFocusedIdx(Math.max(0, idx - 1));
+    setFocusedIdx((cur) => {
+      const nextLen = Math.max(1, charts.length - 1);
+      if (cur > idx) return cur - 1;
+      if (cur >= nextLen) return nextLen - 1;
+      return cur;
+    });
+  };
+
+  const handleSelectChartTab = (idx: number) => {
+    if (idx === safeFocusedIdx) return;
+    captureChartThumbnail(activeChart.id);
+    setFocusedIdx(idx);
+  };
+
+  const handleReopenClosedTab = () => {
+    if (!closedTabs.length) {
+      showToast('No recently closed chart tabs');
+      return;
+    }
+    captureChartThumbnail(activeChart.id);
+    const [latest, ...rest] = closedTabs;
+    setClosedTabs(rest);
+    setCharts((prev) => {
+      const exists = prev.some((c) => c.id === latest.chart.id);
+      const restored = exists
+        ? { ...latest.chart, id: `ch_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}` }
+        : latest.chart;
+      const next = [...prev, restored];
+      setFocusedIdx(next.length - 1);
+      return next;
+    });
+    showToast(`Reopened ${latest.chart.symbol} tab`);
+  };
+
+  const handleSelectTabMenuView = (viewId: TabMenuViewId) => {
+    switch (viewId) {
+      case 'portfolio':
+      case 'journal':
+        setJournalOpen(true);
+        if (viewId === 'portfolio') showToast('Opened Portfolio & Journal Analytics');
+        break;
+      case 'watchlist':
+        setAiOpen(false);
+        setRightTab('scanner');
+        setRightCollapsed(false);
+        break;
+      case 'calendar':
+        setBottomTab('calendar');
+        setBottomCollapsed(false);
+        break;
+      case 'trade_copier':
+        setAiOpen(false);
+        setRightTab('journal');
+        setRightCollapsed(false);
+        break;
+      case 'brokers_deals':
+        setBottomTab('depth');
+        setBottomCollapsed(false);
+        break;
+      case 'scanner':
+        setScannerOpen(true);
+        break;
+      case 'quant_lab':
+        setQuantLabOpen(true);
+        break;
+      case 'script_studio':
+        handleOpenScriptStudio(undefined);
+        break;
+      case 'intelligence':
+        setIntelligenceOpen(true);
+        break;
+      case 'fundamentals':
+        setIsFundamentalModalOpen(true);
+        break;
+      case 'toggle_right_dock':
+        if (dockingStates.rightDock === 'docked' && aiOpen) {
+          setAiOpen(false);
+          setAiMinimized(true);
+          setRightCollapsed(false);
+        } else {
+          setRightCollapsed((v) => !v);
+        }
+        break;
+      case 'toggle_bottom_dock':
+        setBottomCollapsed((v) => !v);
+        break;
+      case 'backtest_walkforward':
+      case 'backtest_montecarlo':
+      case 'backtest_sweep':
+        setQuantLabOpen(true);
+        break;
+    }
   };
 
   const handleSymbolChange = (sym: string, marketOverride?: MarketType) => {
@@ -2404,6 +2684,7 @@ export default function App() {
     marketType: MarketType;
     seriesType: SeriesType;
     contractType: ContinuousContractType;
+    openInNewTab?: boolean;
   }) => {
     if (sel.marketType === 'spot' && feedMode !== 'binance-spot') {
       adapter.mode = 'binance-spot';
@@ -2420,6 +2701,26 @@ export default function App() {
       setFeedMode('synthetic');
     }
 
+    if (sel.openInNewTab) {
+      captureChartThumbnail(activeChart.id);
+      const safeTf = isTimeframeSupportedOnMarket(activeChart.tf, sel.marketType) ? activeChart.tf : '1m';
+      const created = makeChart(sel.symbol, safeTf, {
+        pair: sel.pair,
+        marketType: sel.marketType,
+        seriesType: sel.seriesType,
+        contractType: sel.contractType,
+      });
+      setCharts((prev) => {
+        const next = [...prev, created];
+        setFocusedIdx(next.length - 1);
+        return next;
+      });
+      setSymbolModalNewTabMode(false);
+      showToast(`Opened ${sel.symbol} in new tab`);
+      return;
+    }
+
+    setSymbolModalNewTabMode(false);
     setCharts((prev) =>
       prev.map((c, i) => {
         if (!sync.symbol && i !== safeFocusedIdx) return c;
@@ -3354,32 +3655,52 @@ export default function App() {
         mobileChartOnTop ? 'mobile-chart-on-top' : ''
       } ${hasOverlayModuleOpen ? 'has-active-module' : ''} chart-h-${mobileChartHeightPct}`}
     >
+      <ChartTabBar
+        charts={charts}
+        focusedIdx={safeFocusedIdx}
+        adapter={adapter}
+        closedTabsCount={closedTabs.length}
+        widgetPrefs={headerWidgetPrefs}
+        getTabThumbnail={(chartId) => tabThumbnailsRef.current[chartId] || null}
+        getTabBars={getDisplayBars}
+        onSelectTab={handleSelectChartTab}
+        onCloseTab={handleCloseChart}
+        onNewChart={() => {
+          setSymbolModalNewTabMode(true);
+          setSymbolModalOpen(true);
+        }}
+        onDuplicateChart={() => handleDuplicateChart(safeFocusedIdx, true)}
+        onReopenClosedTab={handleReopenClosedTab}
+        onSelectView={handleSelectTabMenuView}
+        onToggleWidgetPref={handleToggleHeaderWidget}
+      />
+
       <TopBar
         activeSymbol={activeChart.symbol}
         activeMarket={activeMarket}
-        seriesType={activeChart.seriesType}
+        activeTf={activeChart.tf}
+        chartType={activeChart.type}
         feedMode={feedMode}
         wsConnected={Boolean(activeMeta.wsConnected)}
         replayActive={replay.active}
-        bottomCollapsed={bottomCollapsed}
-        rightCollapsed={rightCollapsed || aiOpen}
         aiOpen={aiOpen}
         insertOpen={insertOpen}
         insertBtnRef={insertBtnRef}
-        onOpenSymbolSearch={() => setSymbolModalOpen(true)}
+        canUndo={canUndoDraw}
+        canRedo={canRedoDraw}
+        showFeedWidget={headerWidgetPrefs.feedStatus}
+        onOpenSymbolSearch={() => {
+          setSymbolModalNewTabMode(false);
+          setSymbolModalOpen(true);
+        }}
+        onOpenCompare={() => setCompareOpen(true)}
+        onTfChange={handleTfChange}
+        onTypeChange={handleTypeChange}
         onFeedModeChange={handleFeedModeChange}
         onToggleInsert={() => setInsertOpen((v) => !v)}
         onOpenIndicators={() => setIndOpen(true)}
-        onOpenScriptStudio={() => handleOpenScriptStudio(undefined)}
-        onOpenQuantLab={() => setQuantLabOpen(true)}
-        onOpenScanner={() => setScannerOpen(true)}
-        onOpenCalendar={() => {
-          setBottomTab('calendar');
-          setBottomCollapsed(false);
-        }}
-        onOpenFundamentals={() => setIsFundamentalModalOpen(true)}
-        onOpenJournal={() => setJournalOpen(true)}
-        onOpenIntelligence={() => setIntelligenceOpen(true)}
+        onUndoDraw={handleUndoDraw}
+        onRedoDraw={handleRedoDraw}
         uiTheme={uiTheme}
         onToggleTheme={handleToggleTheme}
         onOpenNotificationCentre={() => setNotifCentreOpen((v) => !v)}
@@ -3414,20 +3735,10 @@ export default function App() {
           setSettingsOpen(true);
         }}
         onOpenShortcuts={() => setShortcutsOpen(true)}
-        onToggleBottom={() => setBottomCollapsed((v) => !v)}
         onToggleAi={() => {
           setMobileModulesOpen(false);
           setAiOpen((v) => !v);
           setAiMinimized(false);
-        }}
-        onToggleRight={() => {
-          if (aiOpen) {
-            setAiOpen(false);
-            setAiMinimized(true);
-            setRightCollapsed(false);
-          } else {
-            setRightCollapsed((v) => !v);
-          }
         }}
         mobileModulesOpen={mobileModulesOpen}
         activeModuleCount={activeMobileModuleCount}
@@ -3435,6 +3746,45 @@ export default function App() {
         onToggleMobileModules={() => setMobileModulesOpen((v) => !v)}
         onToggleMobileChartOnTop={toggleMobileChartOnTop}
         onExitActiveModule={exitTopActiveModule}
+        logScale={activeChart.logScale}
+        scaleMode={activeChart.scaleConfig?.mode || (activeChart.logScale ? 'log' : 'normal')}
+        autoScale={activeChart.autoScale}
+        showVP={showVP}
+        showSessions={showSessions}
+        showFootprint={Boolean(activeChart.showFootprint)}
+        magnetMode={magnetMode}
+        isMaximized={maximizedChartId === activeChart.id}
+        chartConfigOpen={chartConfigOpen}
+        showUtcClock={headerWidgetPrefs.utcClock}
+        onToggleLog={() =>
+          handlePatchScale({
+            mode: (activeChart.scaleConfig?.mode || (activeChart.logScale ? 'log' : 'normal')) === 'log' ? 'normal' : 'log',
+          })
+        }
+        onScaleModeChange={(mode: PriceScaleMode) => handlePatchScale({ mode })}
+        onResetAutoScale={handleResetScale}
+        onToggleVP={() => setShowVP((v) => !v)}
+        onToggleSessions={() => setShowSessions((v) => !v)}
+        onToggleFootprint={() => {
+          const nextOn = !activeChart.showFootprint;
+          setCharts((prev) =>
+            prev.map((c, i) => (i === safeFocusedIdx ? { ...c, showFootprint: nextOn } : c))
+          );
+          showToast(
+            nextOn
+              ? 'Footprint overlay enabled (streaming normalized aggTrades)'
+              : 'Footprint overlay hidden'
+          );
+        }}
+        onOpenChartConfig={() => {
+          setChartConfigTab(null);
+          setChartConfigIndicatorUid(null);
+          setChartConfigSettingId(null);
+          setChartConfigOpen((v) => !v);
+        }}
+        onToggleMaximize={() =>
+          setMaximizedChartId((cur) => (cur === activeChart.id ? null : activeChart.id))
+        }
       />
 
       <input
@@ -3447,70 +3797,6 @@ export default function App() {
           if (f) handleImportFile(f);
           e.target.value = '';
         }}
-      />
-
-      <SubBar
-        activeTf={activeChart.tf}
-        activeMarket={activeMarket}
-        chartType={activeChart.type}
-        logScale={activeChart.logScale}
-        scaleMode={activeChart.scaleConfig?.mode || (activeChart.logScale ? 'log' : 'normal')}
-        scaleInverted={Boolean(activeChart.scaleConfig?.inverted)}
-        autoScale={activeChart.autoScale}
-        showVP={showVP}
-        showSessions={showSessions}
-        showStructure={Boolean(activeChart.showStructure)}
-        showFootprint={Boolean(activeChart.showFootprint)}
-        magnetMode={magnetMode}
-        isMaximized={maximizedChartId === activeChart.id}
-        sync={sync}
-        onTfChange={handleTfChange}
-        onTypeChange={handleTypeChange}
-        onToggleLog={() =>
-          handlePatchScale({
-            mode: (activeChart.scaleConfig?.mode || (activeChart.logScale ? 'log' : 'normal')) === 'log' ? 'normal' : 'log',
-          })
-        }
-        onScaleModeChange={(mode: PriceScaleMode) => handlePatchScale({ mode })}
-        onToggleInvert={() => handlePatchScale({ inverted: !activeChart.scaleConfig?.inverted })}
-        onResetAutoScale={handleResetScale}
-        onToggleVP={() => setShowVP((v) => !v)}
-        onToggleSessions={() => setShowSessions((v) => !v)}
-        onToggleStructure={() =>
-          setCharts((prev) =>
-            prev.map((c, i) => (i === safeFocusedIdx ? { ...c, showStructure: !c.showStructure } : c))
-          )
-        }
-        onToggleFootprint={() => {
-          const nextOn = !activeChart.showFootprint;
-          setCharts((prev) =>
-            prev.map((c, i) => (i === safeFocusedIdx ? { ...c, showFootprint: nextOn } : c))
-          );
-          showToast(
-            nextOn
-              ? 'Footprint overlay enabled (streaming normalized aggTrades)'
-              : 'Footprint overlay hidden'
-          );
-        }}
-        showEconomicEvents={showEconomicEvents}
-        onToggleEconomicEvents={() => {
-          setShowEconomicEvents((v) => {
-            const next = !v;
-            showToast(next ? 'Macroeconomic event pins enabled' : 'Macroeconomic event pins hidden');
-            return next;
-          });
-        }}
-        onToggleSync={(k) => setSync((prev) => ({ ...prev, [k]: !prev[k] }))}
-        chartConfigOpen={chartConfigOpen}
-        onOpenChartConfig={() => {
-          setChartConfigTab(null);
-          setChartConfigIndicatorUid(null);
-          setChartConfigSettingId(null);
-          setChartConfigOpen((v) => !v);
-        }}
-        onToggleMaximize={() =>
-          setMaximizedChartId((cur) => (cur === activeChart.id ? null : activeChart.id))
-        }
       />
 
       <div className="mevo-workspace">
@@ -3708,6 +3994,8 @@ export default function App() {
             onInspectEconomicEvent={(event) => setSelectedCalendarEvent(event)}
             isReplayActive={replay.active}
             getReplayMarkers={getReplayMarkersForChart}
+            showOhlc={headerWidgetPrefs.ohlc}
+            showSpread={headerWidgetPrefs.spread}
             onInspectReplayMarker={(marker) => {
               if (marker.kind === 'trade_entry_long' || marker.kind === 'trade_entry_short' || marker.kind === 'trade_exit') {
                 setJournalOpen(true);
@@ -3822,69 +4110,111 @@ export default function App() {
             </LazyModuleBoundary>
           )}
 
-          {/* biome-ignore lint/a11y/useSemanticElements: interactive drag-to-resize ARIA splitter cannot use static hr */}
-          <div
-            className="resizer-h"
-            role="separator"
-            aria-orientation="horizontal"
-            onMouseDown={() => (dragModeRef.current = 'bottom')}
-          />
+          {(() => {
+            const bottomLoc = dockingStates.bottomDock || 'docked';
+            const bottomDockNode = (
+              <BottomDock
+                collapsed={bottomCollapsed}
+                height={bottomHeight}
+                activeTab={bottomTab}
+                chart={activeChart}
+                bars={activeBars}
+                adapter={adapter}
+                alerts={[]}
+                institutionalAlerts={alertSnap.alerts}
+                alertHistory={alertSnap.history}
+                alertStorageError={alertSnap.lastStorageError}
+                onTabChange={setBottomTab}
+                onCreateAlert={() => {
+                  setEditingAlert(null);
+                  setBuilderPresetPrice(activeBars[activeBars.length - 1]?.c ?? null);
+                  setAlertOpen(true);
+                }}
+                onDeleteAlert={() => {}}
+                onEditInstitutionalAlert={(alert) => {
+                  setEditingAlert(alert);
+                  setBuilderPresetPrice(null);
+                  setAlertOpen(true);
+                }}
+                onDeleteInstitutionalAlerts={(ids) => {
+                  alertEngineRef.current?.deleteAlerts(ids);
+                  showToast(`Deleted ${ids.length} alert${ids.length === 1 ? '' : 's'}`);
+                }}
+                onBulkSetAlertStatus={(ids, status) => {
+                  alertEngineRef.current?.bulkSetStatus(ids, status);
+                  showToast(`Updated ${ids.length} alert${ids.length === 1 ? '' : 's'} → ${status.toUpperCase()}`);
+                }}
+                onImportAlerts={(incoming, mode) => {
+                  alertEngineRef.current?.importAlerts(incoming, mode);
+                }}
+                onClearAlertHistory={() => {
+                  alertEngineRef.current?.clearHistory();
+                  showToast('Cleared alert trigger history');
+                }}
+                onJumpToAlertTarget={(sym, mkt, tf) => {
+                  handleSymbolChange(sym, mkt);
+                  if (tf && isTimeframeSupportedOnMarket(tf, mkt)) {
+                    handleTfChange(tf);
+                  }
+                  showToast(`Focused ${sym} (${tf})`);
+                }}
+                onOpenNotificationPrefs={() => {
+                  setSettingsInitialTab('notifications');
+                  setSettingsOpen(true);
+                }}
+                onToast={showToast}
+                onClose={() => setBottomCollapsed(true)}
+                isUndocked={bottomLoc !== 'docked'}
+                onToggleUndock={() =>
+                  bottomLoc === 'docked'
+                    ? handleUndockModule('bottomDock', 'floating')
+                    : handleDockModule('bottomDock')
+                }
+                onPopoutToScreen={() => handleUndockModule('bottomDock', 'popout')}
+                onOpenSettings={() => {
+                  setSettingsInitialTab('interface');
+                  setSettingsOpen(true);
+                }}
+              />
+            );
 
-          <BottomDock
-            collapsed={bottomCollapsed}
-            height={bottomHeight}
-            activeTab={bottomTab}
-            chart={activeChart}
-            bars={activeBars}
-            adapter={adapter}
-            alerts={[]}
-            institutionalAlerts={alertSnap.alerts}
-            alertHistory={alertSnap.history}
-            alertStorageError={alertSnap.lastStorageError}
-            onTabChange={setBottomTab}
-            onCreateAlert={() => {
-              setEditingAlert(null);
-              setBuilderPresetPrice(activeBars[activeBars.length - 1]?.c ?? null);
-              setAlertOpen(true);
-            }}
-            onDeleteAlert={() => {}}
-            onEditInstitutionalAlert={(alert) => {
-              setEditingAlert(alert);
-              setBuilderPresetPrice(null);
-              setAlertOpen(true);
-            }}
-            onDeleteInstitutionalAlerts={(ids) => {
-              alertEngineRef.current?.deleteAlerts(ids);
-              showToast(`Deleted ${ids.length} alert${ids.length === 1 ? '' : 's'}`);
-            }}
-            onBulkSetAlertStatus={(ids, status) => {
-              alertEngineRef.current?.bulkSetStatus(ids, status);
-              showToast(`Updated ${ids.length} alert${ids.length === 1 ? '' : 's'} → ${status.toUpperCase()}`);
-            }}
-            onImportAlerts={(incoming, mode) => {
-              alertEngineRef.current?.importAlerts(incoming, mode);
-            }}
-            onClearAlertHistory={() => {
-              alertEngineRef.current?.clearHistory();
-              showToast('Cleared alert trigger history');
-            }}
-            onJumpToAlertTarget={(sym, mkt, tf) => {
-              handleSymbolChange(sym, mkt);
-              if (tf && isTimeframeSupportedOnMarket(tf, mkt)) {
-                handleTfChange(tf);
-              }
-              showToast(`Focused ${sym} (${tf})`);
-            }}
-            onOpenNotificationPrefs={() => {
-              setSettingsInitialTab('notifications');
-              setSettingsOpen(true);
-            }}
-            onToast={showToast}
-            onClose={() => setBottomCollapsed(true)}
-          />
+            if (bottomLoc === 'docked') {
+              if (bottomCollapsed) return null;
+              return (
+                <>
+                  {/* biome-ignore lint/a11y/useSemanticElements: interactive drag-to-resize ARIA splitter cannot use static hr */}
+                  <div
+                    className="resizer-h"
+                    role="separator"
+                    aria-orientation="horizontal"
+                    onMouseDown={() => (dragModeRef.current = 'bottom')}
+                  />
+                  {bottomDockNode}
+                </>
+              );
+            }
+
+            if (bottomCollapsed) return null;
+
+            return (
+              <UndockedContainer
+                id="bottomDock"
+                title="Bottom Dock"
+                location={bottomLoc}
+                defaultWidth={DOCKABLE_MODULE_META.bottomDock.defaultWidth}
+                defaultHeight={DOCKABLE_MODULE_META.bottomDock.defaultHeight}
+                onLocationChange={(loc) => setModuleDockLocation('bottomDock', loc)}
+                onDockBack={() => handleDockModule('bottomDock')}
+                onClose={() => setBottomCollapsed(true)}
+                onToast={showToast}
+              >
+                {bottomDockNode}
+              </UndockedContainer>
+            );
+          })()}
         </div>
 
-        {!rightCollapsed && !aiOpen && (
+        {(dockingStates.rightDock || 'docked') === 'docked' && !rightCollapsed && !aiOpen && (
           /* biome-ignore lint/a11y/useSemanticElements: interactive drag-to-resize ARIA splitter cannot use static hr */
           <div
             className="resizer-v"
@@ -3894,120 +4224,158 @@ export default function App() {
           />
         )}
 
-        <RightDock
-          collapsed={rightCollapsed || aiOpen}
-          width={rightWidth}
-          activeTab={rightTab}
-          chart={activeChart}
-          bars={activeBars}
-          adapter={adapter}
-          paperTrades={paperTrades}
-          journalNotes={journalNotes}
-          onTabChange={setRightTab}
-          onSelectSymbol={(sym) => handleSymbolChange(sym)}
-          onOpenFullScanner={() => setScannerOpen(true)}
-          onToggleFootprint={() => {
-            const nextOn = !activeChart.showFootprint;
-            setCharts((prev) =>
-              prev.map((c, i) => (i === safeFocusedIdx ? { ...c, showFootprint: nextOn } : c))
-            );
-            showToast(nextOn ? 'Chart Footprint overlay enabled' : 'Chart Footprint overlay disabled');
-          }}
-          onUpdateFootprintSettings={(partial) =>
-            setCharts((prev) =>
-              prev.map((c, i) =>
-                i === safeFocusedIdx
-                  ? {
-                      ...c,
-                      footprintSettings: {
-                        ...DEFAULT_FOOTPRINT_SETTINGS,
-                        ...(c.footprintSettings || {}),
-                        ...partial,
-                      },
+        {(() => {
+          const rightLoc = dockingStates.rightDock || 'docked';
+          const rightDockNode = (
+            <RightDock
+              collapsed={rightLoc === 'docked' ? rightCollapsed || aiOpen : rightCollapsed}
+              width={rightWidth}
+              activeTab={rightTab}
+              chart={activeChart}
+              bars={activeBars}
+              adapter={adapter}
+              paperTrades={paperTrades}
+              journalNotes={journalNotes}
+              onTabChange={setRightTab}
+              onSelectSymbol={(sym) => handleSymbolChange(sym)}
+              onOpenFullScanner={() => setScannerOpen(true)}
+              onToggleFootprint={() => {
+                const nextOn = !activeChart.showFootprint;
+                setCharts((prev) =>
+                  prev.map((c, i) => (i === safeFocusedIdx ? { ...c, showFootprint: nextOn } : c))
+                );
+                showToast(nextOn ? 'Chart Footprint overlay enabled' : 'Chart Footprint overlay disabled');
+              }}
+              onUpdateFootprintSettings={(partial) =>
+                setCharts((prev) =>
+                  prev.map((c, i) =>
+                    i === safeFocusedIdx
+                      ? {
+                          ...c,
+                          footprintSettings: {
+                            ...DEFAULT_FOOTPRINT_SETTINGS,
+                            ...(c.footprintSettings || {}),
+                            ...partial,
+                          },
+                        }
+                      : c
+                  )
+                )
+              }
+              onDeleteDrawing={(drawIdx) =>
+                setCharts((prev) => {
+                  const target = prev[safeFocusedIdx];
+                  const drawId = target?.drawings[drawIdx]?.id;
+                  return prev.map((c, i) => {
+                    if (sync.drawings && target && c.symbol === target.symbol && drawId != null) {
+                      return { ...c, drawings: c.drawings.filter((d) => d.id !== drawId) };
                     }
-                  : c
-              )
-            )
-          }
-          onDeleteDrawing={(drawIdx) =>
-            setCharts((prev) => {
-              const target = prev[safeFocusedIdx];
-              const drawId = target?.drawings[drawIdx]?.id;
-              return prev.map((c, i) => {
-                if (sync.drawings && target && c.symbol === target.symbol && drawId != null) {
-                  return { ...c, drawings: c.drawings.filter((d) => d.id !== drawId) };
-                }
-                return i === safeFocusedIdx
-                  ? { ...c, drawings: c.drawings.filter((_, di) => di !== drawIdx) }
-                  : c;
-              });
-            })
-          }
-          onEditDrawingText={(drawIdx, newText) =>
-            setCharts((prev) => {
-              const target = prev[safeFocusedIdx];
-              const drawId = target?.drawings[drawIdx]?.id;
-              return prev.map((c, i) => {
-                if (sync.drawings && target && c.symbol === target.symbol && drawId != null) {
-                  return {
-                    ...c,
-                    drawings: c.drawings.map((d) => (d.id === drawId ? { ...d, text: newText } : d)),
-                  };
-                }
-                return i === safeFocusedIdx
-                  ? {
-                      ...c,
-                      drawings: c.drawings.map((d, di) =>
-                        di === drawIdx ? { ...d, text: newText } : d
-                      ),
+                    return i === safeFocusedIdx
+                      ? { ...c, drawings: c.drawings.filter((_, di) => di !== drawIdx) }
+                      : c;
+                  });
+                })
+              }
+              onEditDrawingText={(drawIdx, newText) =>
+                setCharts((prev) => {
+                  const target = prev[safeFocusedIdx];
+                  const drawId = target?.drawings[drawIdx]?.id;
+                  return prev.map((c, i) => {
+                    if (sync.drawings && target && c.symbol === target.symbol && drawId != null) {
+                      return {
+                        ...c,
+                        drawings: c.drawings.map((d) => (d.id === drawId ? { ...d, text: newText } : d)),
+                      };
                     }
-                  : c;
-              });
-            })
+                    return i === safeFocusedIdx
+                      ? {
+                          ...c,
+                          drawings: c.drawings.map((d, di) =>
+                            di === drawIdx ? { ...d, text: newText } : d
+                          ),
+                        }
+                      : c;
+                  });
+                })
+              }
+              selectedDrawingIds={activeSelectedIds}
+              onSelectDrawing={handleSelectDrawingSingle}
+              onUpdateDrawingById={handleUpdateDrawingById}
+              onDeleteDrawingById={handleDeleteDrawingById}
+              onAddGroup={handleAddGroup}
+              onUpdateGroup={handleUpdateGroup}
+              onDeleteGroup={handleDeleteGroup}
+              onToggleIndicator={handleToggleIndicator}
+              onConfigureIndicator={(uid) => {
+                setChartConfigTab('statusLine');
+                setChartConfigIndicatorUid(uid);
+                setChartConfigSettingId(null);
+                setChartConfigOpen(true);
+              }}
+              onRemoveIndicator={handleRemoveIndicator}
+              onAddPaperTrade={(side, qty, note) => {
+                const curPx = activeBars[activeBars.length - 1]?.c;
+                if (!curPx) {
+                  showToast('Feed unavailable — cannot price simulation');
+                  return;
+                }
+                setPaperTrades((prev) => [
+                  {
+                    id: Date.now(),
+                    sym: activeChart.symbol,
+                    side,
+                    qty,
+                    entry: curPx,
+                    note,
+                    ts: new Date().toISOString().slice(11, 16),
+                  },
+                  ...prev,
+                ]);
+                showToast(`Logged ${side} ${qty} ${activeChart.symbol} (Paper Sim)`);
+              }}
+              onClosePaperTrade={(idx) => setPaperTrades((prev) => prev.filter((_, i) => i !== idx))}
+              onUpdateJournal={setJournalNotes}
+              onOpenJournal={() => setJournalOpen(true)}
+              onLogPaperTradeToJournal={(side, qty, note) =>
+                handleQuickLogReplayTrade(side === 'SHORT' ? 'short' : 'long', note, qty)
+              }
+              onClose={() => setRightCollapsed(true)}
+              isUndocked={rightLoc !== 'docked'}
+              onToggleUndock={() =>
+                rightLoc === 'docked'
+                  ? handleUndockModule('rightDock', 'floating')
+                  : handleDockModule('rightDock')
+              }
+              onPopoutToScreen={() => handleUndockModule('rightDock', 'popout')}
+              onOpenSettings={() => {
+                setSettingsInitialTab('interface');
+                setSettingsOpen(true);
+              }}
+            />
+          );
+
+          if (rightLoc === 'docked') {
+            return rightDockNode;
           }
-          selectedDrawingIds={activeSelectedIds}
-          onSelectDrawing={handleSelectDrawingSingle}
-          onUpdateDrawingById={handleUpdateDrawingById}
-          onDeleteDrawingById={handleDeleteDrawingById}
-          onAddGroup={handleAddGroup}
-          onUpdateGroup={handleUpdateGroup}
-          onDeleteGroup={handleDeleteGroup}
-          onToggleIndicator={handleToggleIndicator}
-          onConfigureIndicator={(uid) => {
-            setChartConfigTab('statusLine');
-            setChartConfigIndicatorUid(uid);
-            setChartConfigSettingId(null);
-            setChartConfigOpen(true);
-          }}
-          onRemoveIndicator={handleRemoveIndicator}
-          onAddPaperTrade={(side, qty, note) => {
-            const curPx = activeBars[activeBars.length - 1]?.c;
-            if (!curPx) {
-              showToast('Feed unavailable — cannot price simulation');
-              return;
-            }
-            setPaperTrades((prev) => [
-              {
-                id: Date.now(),
-                sym: activeChart.symbol,
-                side,
-                qty,
-                entry: curPx,
-                note,
-                ts: new Date().toISOString().slice(11, 16),
-              },
-              ...prev,
-            ]);
-            showToast(`Logged ${side} ${qty} ${activeChart.symbol} (Paper Sim)`);
-          }}
-          onClosePaperTrade={(idx) => setPaperTrades((prev) => prev.filter((_, i) => i !== idx))}
-          onUpdateJournal={setJournalNotes}
-          onOpenJournal={() => setJournalOpen(true)}
-          onLogPaperTradeToJournal={(side, qty, note) =>
-            handleQuickLogReplayTrade(side === 'SHORT' ? 'short' : 'long', note, qty)
-          }
-          onClose={() => setRightCollapsed(true)}
-        />
+
+          if (rightCollapsed) return null;
+
+          return (
+            <UndockedContainer
+              id="rightDock"
+              title="Right Sidebar"
+              location={rightLoc}
+              defaultWidth={DOCKABLE_MODULE_META.rightDock.defaultWidth}
+              defaultHeight={DOCKABLE_MODULE_META.rightDock.defaultHeight}
+              onLocationChange={(loc) => setModuleDockLocation('rightDock', loc)}
+              onDockBack={() => handleDockModule('rightDock')}
+              onClose={() => setRightCollapsed(true)}
+              onToast={showToast}
+            >
+              {rightDockNode}
+            </UndockedContainer>
+          );
+        })()}
 
         <OpenedOnceGate open={aiOpen || aiMinimized}>
           <LazyModuleBoundary
@@ -4024,6 +4392,9 @@ export default function App() {
               bars={activeBars}
               adapter={adapter}
               rightTab={rightTab}
+              showVP={showVP}
+              showSessions={showSessions}
+              showDrawings={showDrawings}
               externalPrompt={externalAiPrompt}
               replayContextSummary={replayContextSummary}
               journalContextSummary={journalContextSummary}
@@ -4078,9 +4449,197 @@ export default function App() {
               }}
               onToast={showToast}
               onOpenScriptStudio={handleOpenScriptStudio}
+              onApplyScriptToChart={(newInd) => {
+                setCharts((prev) =>
+                  prev.map((c, i) =>
+                    i === safeFocusedIdx
+                      ? { ...c, indicators: [...c.indicators, newInd] }
+                      : c
+                  )
+                );
+                showToast(`Attached "${newInd.scriptName || 'MEVO Script'}" to ${activeChart.symbol}`);
+              }}
+              onAddIndicator={(indId, opts) => {
+                const m = IND_CATALOG.find((x) => x.id === indId);
+                if (!m) return;
+                const uid = 'i_' + Date.now() + Math.random().toString(36).slice(2, 5);
+                const baseInd = resolveNewIndicatorConfig(m, loadIndicatorDefaults(), uid);
+                const newInd = {
+                  ...baseInd,
+                  ...(opts?.period !== undefined ? { period: opts.period } : {}),
+                  ...(opts?.color ? { color: opts.color } : {}),
+                  ...(opts?.width !== undefined ? { width: opts.width } : {}),
+                };
+                setCharts((prev) =>
+                  prev.map((c, i) =>
+                    i === safeFocusedIdx ? { ...c, indicators: [...c.indicators, newInd] } : c
+                  )
+                );
+              }}
+              onToggleIndicator={(idOrUid, visible) => {
+                setCharts((prev) =>
+                  prev.map((c, i) => {
+                    if (i !== safeFocusedIdx) return c;
+                    return {
+                      ...c,
+                      indicators: c.indicators.map((ind) => {
+                        if (ind.uid === idOrUid || ind.id === idOrUid) {
+                          return { ...ind, visible: visible !== undefined ? visible : !ind.visible };
+                        }
+                        return ind;
+                      }),
+                    };
+                  })
+                );
+              }}
+              onRemoveIndicator={(idOrUid) => {
+                setCharts((prev) =>
+                  prev.map((c, i) => {
+                    if (i !== safeFocusedIdx) return c;
+                    if (idOrUid === 'all') return { ...c, indicators: [] };
+                    return {
+                      ...c,
+                      indicators: c.indicators.filter((ind) => ind.uid !== idOrUid && ind.id !== idOrUid),
+                    };
+                  })
+                );
+              }}
+              onSetOverlay={(overlay, enabled) => {
+                if (overlay === 'vp') {
+                  setShowVP((v) => (enabled !== undefined ? enabled : !v));
+                } else if (overlay === 'sessions') {
+                  setShowSessions((v) => (enabled !== undefined ? enabled : !v));
+                } else if (overlay === 'drawings') {
+                  setShowDrawings((v) => (enabled !== undefined ? enabled : !v));
+                } else if (overlay === 'footprint') {
+                  setCharts((prev) =>
+                    prev.map((c, i) =>
+                      i === safeFocusedIdx
+                        ? { ...c, showFootprint: enabled !== undefined ? enabled : !c.showFootprint }
+                        : c
+                    )
+                  );
+                } else if (overlay === 'logScale') {
+                  setCharts((prev) =>
+                    prev.map((c, i) =>
+                      i === safeFocusedIdx
+                        ? { ...c, logScale: enabled !== undefined ? enabled : !c.logScale }
+                        : c
+                    )
+                  );
+                } else if (overlay === 'autoScale') {
+                  setCharts((prev) =>
+                    prev.map((c, i) =>
+                      i === safeFocusedIdx
+                        ? { ...c, autoScale: enabled !== undefined ? enabled : !c.autoScale }
+                        : c
+                    )
+                  );
+                } else if (overlay === 'events') {
+                  setCalendarFloatOpen((v) => (enabled !== undefined ? enabled : !v));
+                }
+              }}
+              onAddDrawing={(drawing) => {
+                handleAddDrawing(safeFocusedIdx, drawing, false);
+              }}
+              onDeleteLastDrawing={(toolFilter) => {
+                const target = charts[safeFocusedIdx];
+                if (!target || !target.drawings.length) return;
+                const match = [...target.drawings]
+                  .reverse()
+                  .find((d) => (!toolFilter || d.tool === toolFilter));
+                if (!match) return;
+                historyRef.current.pushBeforeChange(
+                  target.id,
+                  target.drawings,
+                  target.drawingGroups || [],
+                  'Delete Last Drawing'
+                );
+                bumpHistory();
+                setCharts((prev) =>
+                  prev.map((c, i) =>
+                    i === safeFocusedIdx
+                      ? { ...c, drawings: c.drawings.filter((d) => d.id !== match.id) }
+                      : c
+                  )
+                );
+              }}
+              onClearDrawings={(toolFilter) => {
+                const target = charts[safeFocusedIdx];
+                if (!target || !target.drawings.length) return;
+                historyRef.current.pushBeforeChange(
+                  target.id,
+                  target.drawings,
+                  target.drawingGroups || [],
+                  'Clear Drawings'
+                );
+                bumpHistory();
+                setCharts((prev) =>
+                  prev.map((c, i) => {
+                    if (i !== safeFocusedIdx) return c;
+                    if (!toolFilter) return { ...c, drawings: [] };
+                    return { ...c, drawings: c.drawings.filter((d) => d.tool !== toolFilter) };
+                  })
+                );
+              }}
+              onChangeTf={handleTfChange}
+              onChangeChartType={handleTypeChange}
+              onOpenModule={(mod) => {
+                if (mod === 'script_studio') handleOpenScriptStudio();
+                else if (mod === 'quant_lab') setQuantLabOpen(true);
+                else if (mod === 'scanner') setScannerOpen(true);
+                else if (mod === 'journal') setJournalOpen(true);
+                else if (mod === 'calendar') setCalendarFloatOpen(true);
+                else if (mod === 'fundamentals') setIsFundamentalModalOpen(true);
+                else if (mod === 'intelligence') setIntelligenceOpen(true);
+                else if (mod === 'replay') setReplaySessionsOpen(true);
+                else if (mod === 'indicators') setIndOpen(true);
+              }}
             />
           </LazyModuleBoundary>
         </OpenedOnceGate>
+
+        <RightToolRail
+          rightOpen={!rightCollapsed && !(dockingStates.rightDock === 'docked' && aiOpen)}
+          bottomOpen={!bottomCollapsed}
+          scannerOpen={scannerOpen}
+          quantLabOpen={quantLabOpen}
+          scriptStudioOpen={scriptStudioOpen}
+          journalOpen={journalOpen}
+          intelligenceOpen={intelligenceOpen}
+          fundamentalsOpen={isFundamentalModalOpen}
+          unreadNotificationsCount={alertSnap.unreadCount}
+          dockingStates={dockingStates}
+          onToggleRight={() => {
+            if (dockingStates.rightDock === 'docked' && aiOpen) {
+              setAiOpen(false);
+              setAiMinimized(true);
+              setRightCollapsed(false);
+            } else {
+              setRightCollapsed((v) => !v);
+            }
+          }}
+          onToggleBottom={() => setBottomCollapsed((v) => !v)}
+          onOpenScanner={() => setScannerOpen(true)}
+          onOpenQuantLab={() => setQuantLabOpen(true)}
+          onOpenScriptStudio={() => handleOpenScriptStudio(undefined)}
+          onOpenCalendar={() => {
+            if (dockingStates.calendar === 'floating' || dockingStates.calendar === 'popout') {
+              setCalendarFloatOpen(true);
+            } else {
+              setBottomTab('calendar');
+              setBottomCollapsed(false);
+            }
+          }}
+          onOpenJournal={() => setJournalOpen(true)}
+          onOpenIntelligence={() => setIntelligenceOpen(true)}
+          onOpenFundamentals={() => setIsFundamentalModalOpen(true)}
+          onOpenNotifications={() => setNotifCentreOpen((v) => !v)}
+          onOpenSettings={() => {
+            setSettingsInitialTab('interface');
+            setSettingsOpen(true);
+          }}
+        />
       </div>
 
       {insertOpen && (
@@ -4103,15 +4662,25 @@ export default function App() {
       )}
 
       {symbolModalOpen && (
-        <LazyModuleBoundary label="Symbol Selector" onDismiss={() => setSymbolModalOpen(false)}>
+        <LazyModuleBoundary
+          label="Symbol Selector"
+          onDismiss={() => {
+            setSymbolModalOpen(false);
+            setSymbolModalNewTabMode(false);
+          }}
+        >
           <SymbolSelectorModal
             open={symbolModalOpen}
             currentSymbol={activeChart.symbol}
             currentMarket={activeMarket}
             currentSeriesType={activeChart.seriesType || 'kline'}
             currentContractType={activeChart.contractType || 'PERPETUAL'}
+            newTabMode={symbolModalNewTabMode}
             adapter={adapter}
-            onClose={() => setSymbolModalOpen(false)}
+            onClose={() => {
+              setSymbolModalOpen(false);
+              setSymbolModalNewTabMode(false);
+            }}
             onSelect={handleSymbolSelect}
           />
         </LazyModuleBoundary>
@@ -4212,69 +4781,129 @@ export default function App() {
 
       <OpenedOnceGate open={scriptStudioOpen}>
         <LazyModuleBoundary label="MEVO Script Studio" onDismiss={() => setScriptStudioOpen(false)}>
-          <ScriptStudioModal
-            isOpen={scriptStudioOpen}
+          <DockableModuleOverlay
+            id="script"
+            title="Script Studio"
+            open={scriptStudioOpen}
+            location={dockingStates.script || 'docked'}
+            defaultWidth={DOCKABLE_MODULE_META.script.defaultWidth}
+            defaultHeight={DOCKABLE_MODULE_META.script.defaultHeight}
+            onLocationChange={(loc) => setModuleDockLocation('script', loc)}
             onClose={() => setScriptStudioOpen(false)}
-            activeChart={activeChart}
-            activeBars={activeBars}
-            initialScriptId={scriptStudioInitialId}
-            initialScriptSource={scriptStudioInitialSource}
-            onApplyScriptToChart={(newInd) => {
-              setCharts((prev) =>
-                prev.map((c, i) =>
-                  i === safeFocusedIdx
-                    ? {
-                        ...c,
-                        indicators: [...c.indicators, newInd],
-                      }
-                    : c
-                )
-              );
-              showToast(`Attached "${newInd.scriptName}" to ${activeChart.symbol}`);
-            }}
-          />
+            onToast={showToast}
+          >
+            <ScriptStudioModal
+              isOpen={scriptStudioOpen}
+              onClose={() => setScriptStudioOpen(false)}
+              activeChart={activeChart}
+              activeBars={activeBars}
+              initialScriptId={scriptStudioInitialId}
+              initialScriptSource={scriptStudioInitialSource}
+              headerDockActions={
+                <ModuleDockIcons
+                  title="Script Studio"
+                  location={dockingStates.script || 'docked'}
+                  onLocationChange={(loc) => setModuleDockLocation('script', loc)}
+                  onToast={showToast}
+                />
+              }
+              onApplyScriptToChart={(newInd) => {
+                setCharts((prev) =>
+                  prev.map((c, i) =>
+                    i === safeFocusedIdx
+                      ? {
+                          ...c,
+                          indicators: [...c.indicators, newInd],
+                        }
+                      : c
+                  )
+                );
+                showToast(`Attached "${newInd.scriptName}" to ${activeChart.symbol}`);
+              }}
+            />
+          </DockableModuleOverlay>
         </LazyModuleBoundary>
       </OpenedOnceGate>
 
       <OpenedOnceGate open={quantLabOpen}>
         <LazyModuleBoundary label="Quant Research Lab" onDismiss={() => setQuantLabOpen(false)}>
-          <QuantLabModal
-            isOpen={quantLabOpen}
+          <DockableModuleOverlay
+            id="quant"
+            title="Quant Research Lab"
+            open={quantLabOpen}
+            location={dockingStates.quant || 'docked'}
+            defaultWidth={DOCKABLE_MODULE_META.quant.defaultWidth}
+            defaultHeight={DOCKABLE_MODULE_META.quant.defaultHeight}
+            onLocationChange={(loc) => setModuleDockLocation('quant', loc)}
             onClose={() => setQuantLabOpen(false)}
-            activeChart={activeChart}
-            activeBars={activeBars}
-            adapter={adapter}
-            onAskAi={(prompt) => {
-              setAiOpen(true);
-              setAiMinimized(false);
-              setExternalAiPrompt(prompt);
-            }}
             onToast={showToast}
-          />
+          >
+            <QuantLabModal
+              isOpen={quantLabOpen}
+              onClose={() => setQuantLabOpen(false)}
+              activeChart={activeChart}
+              activeBars={activeBars}
+              adapter={adapter}
+              headerDockActions={
+                <ModuleDockIcons
+                  title="Quant Research Lab"
+                  location={dockingStates.quant || 'docked'}
+                  onLocationChange={(loc) => setModuleDockLocation('quant', loc)}
+                  onToast={showToast}
+                />
+              }
+              onAskAi={(prompt) => {
+                setAiOpen(true);
+                setAiMinimized(false);
+                setExternalAiPrompt(prompt);
+              }}
+              onToast={showToast}
+            />
+          </DockableModuleOverlay>
         </LazyModuleBoundary>
       </OpenedOnceGate>
 
       <OpenedOnceGate open={scannerOpen}>
         <LazyModuleBoundary label="Market Scanner" onDismiss={() => setScannerOpen(false)}>
-          <MarketScannerModal
-            isOpen={scannerOpen}
+          <DockableModuleOverlay
+            id="scanner"
+            title="Market Scanner"
+            open={scannerOpen}
+            location={dockingStates.scanner || 'docked'}
+            defaultWidth={DOCKABLE_MODULE_META.scanner.defaultWidth}
+            defaultHeight={DOCKABLE_MODULE_META.scanner.defaultHeight}
+            onLocationChange={(loc) => setModuleDockLocation('scanner', loc)}
             onClose={() => setScannerOpen(false)}
-            activeChart={activeChart}
-            adapter={adapter}
-            onSelectInstrument={(sym, mkt, tf) => {
-              handleSymbolChange(sym, mkt);
-              if (tf && tf !== activeChart.tf) {
-                handleTfChange(tf);
-              }
-              setScannerOpen(false);
-            }}
-            onAskAi={(prompt) => {
-              setAiOpen(true);
-              setAiMinimized(false);
-              setExternalAiPrompt(prompt);
-            }}
             onToast={showToast}
-          />
+          >
+            <MarketScannerModal
+              isOpen={scannerOpen}
+              onClose={() => setScannerOpen(false)}
+              activeChart={activeChart}
+              adapter={adapter}
+              headerDockActions={
+                <ModuleDockIcons
+                  title="Market Scanner"
+                  location={dockingStates.scanner || 'docked'}
+                  onLocationChange={(loc) => setModuleDockLocation('scanner', loc)}
+                  onToast={showToast}
+                />
+              }
+              onSelectInstrument={(sym, mkt, tf) => {
+                handleSymbolChange(sym, mkt);
+                if (tf && tf !== activeChart.tf) {
+                  handleTfChange(tf);
+                }
+                setScannerOpen(false);
+              }}
+              onAskAi={(prompt) => {
+                setAiOpen(true);
+                setAiMinimized(false);
+                setExternalAiPrompt(prompt);
+              }}
+              onToast={showToast}
+            />
+          </DockableModuleOverlay>
         </LazyModuleBoundary>
       </OpenedOnceGate>
 
@@ -4681,178 +5310,280 @@ export default function App() {
 
       {replaySessionsOpen && (
         <LazyModuleBoundary label="Replay Sessions" onDismiss={() => setReplaySessionsOpen(false)}>
-          <ReplaySessionsModal
+          <DockableModuleOverlay
+            id="replay"
+            title="Replay Sessions"
             open={replaySessionsOpen}
-            sessions={replaySessions}
-            activeSessionId={replay.sessionId}
-            replayActive={replay.active}
+            location={dockingStates.replay || 'docked'}
+            defaultWidth={DOCKABLE_MODULE_META.replay.defaultWidth}
+            defaultHeight={DOCKABLE_MODULE_META.replay.defaultHeight}
+            onLocationChange={(loc) => setModuleDockLocation('replay', loc)}
             onClose={() => setReplaySessionsOpen(false)}
-            onSaveCurrentAsNew={(name, tags, notes) => handleSaveReplaySession(name, tags, notes, true)}
-            onUpdateActive={() => handleSaveReplaySession()}
-            onResumeSession={handleResumeReplaySession}
-            onRenameSession={(id, name) => {
-              const next = replaySessions.map((s) =>
-                s.id === id ? { ...s, name, updatedAt: new Date().toISOString() } : s
-              );
-              persistReplaySessions(next, `Renamed session to "${name}"`);
-            }}
-            onDuplicateSession={(id) => {
-              const src = replaySessions.find((s) => s.id === id);
-              if (!src) return;
-              const dup = duplicateReplaySession(src);
-              persistReplaySessions([dup, ...replaySessions], `Duplicated "${src.name}"`);
-            }}
-            onDeleteSession={(id) => {
-              const next = replaySessions.filter((s) => s.id !== id);
-              persistReplaySessions(next, 'Deleted replay session');
-              if (replay.sessionId === id) setReplay((prev) => ({ ...prev, sessionId: null }));
-            }}
-            onReplaceAllSessions={(sessions, message) => persistReplaySessions(sessions, message)}
-          />
+            onToast={showToast}
+          >
+            <ReplaySessionsModal
+              open={replaySessionsOpen}
+              sessions={replaySessions}
+              activeSessionId={replay.sessionId}
+              replayActive={replay.active}
+              headerDockActions={
+                <ModuleDockIcons
+                  title="Replay Sessions"
+                  location={dockingStates.replay || 'docked'}
+                  onLocationChange={(loc) => setModuleDockLocation('replay', loc)}
+                  onToast={showToast}
+                />
+              }
+              onClose={() => setReplaySessionsOpen(false)}
+              onSaveCurrentAsNew={(name, tags, notes) => handleSaveReplaySession(name, tags, notes, true)}
+              onUpdateActive={() => handleSaveReplaySession()}
+              onResumeSession={handleResumeReplaySession}
+              onRenameSession={(id, name) => {
+                const next = replaySessions.map((s) =>
+                  s.id === id ? { ...s, name, updatedAt: new Date().toISOString() } : s
+                );
+                persistReplaySessions(next, `Renamed session to "${name}"`);
+              }}
+              onDuplicateSession={(id) => {
+                const src = replaySessions.find((s) => s.id === id);
+                if (!src) return;
+                const dup = duplicateReplaySession(src);
+                persistReplaySessions([dup, ...replaySessions], `Duplicated "${src.name}"`);
+              }}
+              onDeleteSession={(id) => {
+                const next = replaySessions.filter((s) => s.id !== id);
+                persistReplaySessions(next, 'Deleted replay session');
+                if (replay.sessionId === id) setReplay((prev) => ({ ...prev, sessionId: null }));
+              }}
+              onReplaceAllSessions={(sessions, message) => persistReplaySessions(sessions, message)}
+            />
+          </DockableModuleOverlay>
         </LazyModuleBoundary>
       )}
 
       <OpenedOnceGate open={journalOpen}>
         <LazyModuleBoundary label="Trading Journal" onDismiss={() => setJournalOpen(false)}>
-          <JournalWorkspaceModal
+          <DockableModuleOverlay
+            id="journal"
+            title="Trading Journal"
             open={journalOpen}
-            trades={journalTrades}
-            notes={journalNotesList}
-            replaySessions={replaySessions}
-            activeSymbol={activeChart.symbol}
-            activeMarket={activeMarket}
-            activeTimeframe={activeChart.tf}
-            activePrice={activeBars[activeBars.length - 1]?.c ?? null}
-            activeReplaySessionId={replay.sessionId}
-            activeReplayTimestampMs={replay.active ? replay.currentTimestampMs : null}
+            location={dockingStates.journal || 'docked'}
+            defaultWidth={DOCKABLE_MODULE_META.journal.defaultWidth}
+            defaultHeight={DOCKABLE_MODULE_META.journal.defaultHeight}
+            onLocationChange={(loc) => setModuleDockLocation('journal', loc)}
             onClose={() => setJournalOpen(false)}
-            onUpsertTrade={(trade) => {
-              const exists = journalTrades.some((t) => t.id === trade.id);
-              const next = exists
-                ? journalTrades.map((t) => (t.id === trade.id ? trade : t))
-                : [trade, ...journalTrades];
-              persistJournalTrades(next, exists ? `Updated ${trade.symbol} trade record` : `Saved ${trade.symbol} trade record`);
-            }}
-            onDeleteTrade={(id) => {
-              persistJournalTrades(
-                journalTrades.filter((t) => t.id !== id),
-                'Deleted journal trade record'
-              );
-            }}
-            onBulkAddTrades={(newTrades, message) => {
-              persistJournalTrades([...newTrades, ...journalTrades], message);
-            }}
-            onReplaceAllJournal={(newTrades, newNotes, message) => {
-              persistJournalTrades(newTrades);
-              persistJournalNotes(newNotes, message);
-            }}
-            onUpsertNote={(note) => {
-              const exists = journalNotesList.some((n) => n.id === note.id);
-              const next = exists
-                ? journalNotesList.map((n) => (n.id === note.id ? note : n))
-                : [note, ...journalNotesList];
-              persistJournalNotes(next, 'Saved journal research note');
-            }}
-            onDeleteNote={(id) => {
-              persistJournalNotes(
-                journalNotesList.filter((n) => n.id !== id),
-                'Deleted research note'
-              );
-            }}
-            onJumpToReplay={(timestampMs, symbol, tf) => {
-              setCharts((prev) =>
-                prev.map((c, i) => (i === safeFocusedIdx ? { ...c, symbol, tf, offset: 0 } : c))
-              );
-              setReplay((prev) => ({
-                ...prev,
-                active: true,
-                playing: false,
-                currentTimestampMs: timestampMs,
-                startTimestampMs: prev.startTimestampMs ?? timestampMs,
-              }));
-              setJournalOpen(false);
-              showToast(`Jumped replay to ${symbol} (${tf}) entry bar`);
-            }}
-            onCaptureSnapshot={handleCaptureActiveChartSnapshot}
-            onAskAiDraft={(prompt) => {
-              setExternalAiPrompt(prompt);
-              setAiOpen(true);
-              setAiMinimized(false);
-              showToast('Draft review prompt sent to MEVO AI');
-            }}
             onToast={showToast}
-          />
+          >
+            <JournalWorkspaceModal
+              open={journalOpen}
+              trades={journalTrades}
+              notes={journalNotesList}
+              replaySessions={replaySessions}
+              activeSymbol={activeChart.symbol}
+              activeMarket={activeMarket}
+              activeTimeframe={activeChart.tf}
+              activePrice={activeBars[activeBars.length - 1]?.c ?? null}
+              activeReplaySessionId={replay.sessionId}
+              activeReplayTimestampMs={replay.active ? replay.currentTimestampMs : null}
+              headerDockActions={
+                <ModuleDockIcons
+                  title="Trading Journal"
+                  location={dockingStates.journal || 'docked'}
+                  onLocationChange={(loc) => setModuleDockLocation('journal', loc)}
+                  onToast={showToast}
+                />
+              }
+              onClose={() => setJournalOpen(false)}
+              onUpsertTrade={(trade) => {
+                const exists = journalTrades.some((t) => t.id === trade.id);
+                const next = exists
+                  ? journalTrades.map((t) => (t.id === trade.id ? trade : t))
+                  : [trade, ...journalTrades];
+                persistJournalTrades(next, exists ? `Updated ${trade.symbol} trade record` : `Saved ${trade.symbol} trade record`);
+              }}
+              onDeleteTrade={(id) => {
+                persistJournalTrades(
+                  journalTrades.filter((t) => t.id !== id),
+                  'Deleted journal trade record'
+                );
+              }}
+              onBulkAddTrades={(newTrades, message) => {
+                persistJournalTrades([...newTrades, ...journalTrades], message);
+              }}
+              onReplaceAllJournal={(newTrades, newNotes, message) => {
+                persistJournalTrades(newTrades);
+                persistJournalNotes(newNotes, message);
+              }}
+              onUpsertNote={(note) => {
+                const exists = journalNotesList.some((n) => n.id === note.id);
+                const next = exists
+                  ? journalNotesList.map((n) => (n.id === note.id ? note : n))
+                  : [note, ...journalNotesList];
+                persistJournalNotes(next, 'Saved journal research note');
+              }}
+              onDeleteNote={(id) => {
+                persistJournalNotes(
+                  journalNotesList.filter((n) => n.id !== id),
+                  'Deleted research note'
+                );
+              }}
+              onJumpToReplay={(timestampMs, symbol, tf) => {
+                setCharts((prev) =>
+                  prev.map((c, i) => (i === safeFocusedIdx ? { ...c, symbol, tf, offset: 0 } : c))
+                );
+                setReplay((prev) => ({
+                  ...prev,
+                  active: true,
+                  playing: false,
+                  currentTimestampMs: timestampMs,
+                  startTimestampMs: prev.startTimestampMs ?? timestampMs,
+                }));
+                setJournalOpen(false);
+                showToast(`Jumped replay to ${symbol} (${tf}) entry bar`);
+              }}
+              onCaptureSnapshot={handleCaptureActiveChartSnapshot}
+              onAskAiDraft={(prompt) => {
+                setExternalAiPrompt(prompt);
+                setAiOpen(true);
+                setAiMinimized(false);
+                showToast('Draft review prompt sent to MEVO AI');
+              }}
+              onToast={showToast}
+            />
+          </DockableModuleOverlay>
         </LazyModuleBoundary>
       </OpenedOnceGate>
 
       <OpenedOnceGate open={intelligenceOpen}>
         <LazyModuleBoundary label="Intelligence Hub" onDismiss={() => setIntelligenceOpen(false)}>
-          <IntelligenceHubModal
+          <DockableModuleOverlay
+            id="intelligence"
+            title="Intelligence Hub"
             open={intelligenceOpen}
-            activeChart={activeChart}
-            activeMarket={activeMarket}
-            activeBars={activeBars}
-            adapter={adapter}
-            evidenceRecords={evidenceRecords}
-            evidenceNotice={evidenceNotice}
-            researchPackages={researchPackages}
-            packageNotice={packageNotice}
-            activeRegimeReport={activeRegimeReport}
-            activeDataQuality={activeDataQuality}
-            replaySessionIds={replaySessions.map((s) => s.id)}
-            journalTradeIds={journalTrades.map((t) => t.id)}
+            location={dockingStates.intelligence || 'docked'}
+            defaultWidth={DOCKABLE_MODULE_META.intelligence.defaultWidth}
+            defaultHeight={DOCKABLE_MODULE_META.intelligence.defaultHeight}
+            onLocationChange={(loc) => setModuleDockLocation('intelligence', loc)}
             onClose={() => setIntelligenceOpen(false)}
-            onAddEvidence={(rec) => persistEvidenceRecords([rec, ...evidenceRecords])}
-            onDeleteEvidence={(id) => persistEvidenceRecords(evidenceRecords.filter((e) => e.id !== id))}
-            onReplaceEvidenceRecords={persistEvidenceRecords}
-            onReplacePackages={persistResearchPackages}
-            onAddApprovedIndicator={(ind, title) => {
-              setCharts((prev) =>
-                prev.map((c, i) =>
-                  i === safeFocusedIdx
-                    ? {
-                        ...c,
-                        indicators: [
-                          ...c.indicators,
-                          { ...ind, width: ind.width ?? 1.4, visible: true },
-                        ],
-                      }
-                    : c
-                )
-              );
-              showToast(`Approved & added ${title} to ${activeChart.symbol}`);
-            }}
-            onOpenScriptStudio={(source) => handleOpenScriptStudio(source)}
-            onJumpToChart={(symbol, tf) => {
-              setCharts((prev) =>
-                prev.map((c, i) => (i === safeFocusedIdx ? { ...c, symbol, tf, offset: 0 } : c))
-              );
-              setIntelligenceOpen(false);
-              showToast(`Focused ${symbol} (${tf})`);
-            }}
-            onAskAi={(prompt) => {
-              setExternalAiPrompt(prompt);
-              setAiOpen(true);
-              setAiMinimized(false);
-            }}
             onToast={showToast}
-          />
+          >
+            <IntelligenceHubModal
+              open={intelligenceOpen}
+              activeChart={activeChart}
+              activeMarket={activeMarket}
+              activeBars={activeBars}
+              adapter={adapter}
+              evidenceRecords={evidenceRecords}
+              evidenceNotice={evidenceNotice}
+              researchPackages={researchPackages}
+              packageNotice={packageNotice}
+              activeRegimeReport={activeRegimeReport}
+              activeDataQuality={activeDataQuality}
+              replaySessionIds={replaySessions.map((s) => s.id)}
+              journalTradeIds={journalTrades.map((t) => t.id)}
+              headerDockActions={
+                <ModuleDockIcons
+                  title="Intelligence Hub"
+                  location={dockingStates.intelligence || 'docked'}
+                  onLocationChange={(loc) => setModuleDockLocation('intelligence', loc)}
+                  onToast={showToast}
+                />
+              }
+              onClose={() => setIntelligenceOpen(false)}
+              onAddEvidence={(rec) => persistEvidenceRecords([rec, ...evidenceRecords])}
+              onDeleteEvidence={(id) => persistEvidenceRecords(evidenceRecords.filter((e) => e.id !== id))}
+              onReplaceEvidenceRecords={persistEvidenceRecords}
+              onReplacePackages={persistResearchPackages}
+              onAddApprovedIndicator={(ind, title) => {
+                setCharts((prev) =>
+                  prev.map((c, i) =>
+                    i === safeFocusedIdx
+                      ? {
+                          ...c,
+                          indicators: [
+                            ...c.indicators,
+                            { ...ind, width: ind.width ?? 1.4, visible: true },
+                          ],
+                        }
+                      : c
+                  )
+                );
+                showToast(`Approved & added ${title} to ${activeChart.symbol}`);
+              }}
+              onOpenScriptStudio={(source) => handleOpenScriptStudio(source)}
+              onJumpToChart={(symbol, tf) => {
+                setCharts((prev) =>
+                  prev.map((c, i) => (i === safeFocusedIdx ? { ...c, symbol, tf, offset: 0 } : c))
+                );
+                setIntelligenceOpen(false);
+                showToast(`Focused ${symbol} (${tf})`);
+              }}
+              onAskAi={(prompt) => {
+                setExternalAiPrompt(prompt);
+                setAiOpen(true);
+                setAiMinimized(false);
+              }}
+              onToast={showToast}
+            />
+          </DockableModuleOverlay>
         </LazyModuleBoundary>
       </OpenedOnceGate>
 
       {isFundamentalModalOpen && (
         <LazyModuleBoundary label="Fundamentals" onDismiss={() => setIsFundamentalModalOpen(false)}>
-          <FundamentalModal
-            isOpen={isFundamentalModalOpen}
+          <DockableModuleOverlay
+            id="fundamentals"
+            title="Fundamental Terminal"
+            open={isFundamentalModalOpen}
+            location={dockingStates.fundamentals || 'docked'}
+            defaultWidth={DOCKABLE_MODULE_META.fundamentals.defaultWidth}
+            defaultHeight={DOCKABLE_MODULE_META.fundamentals.defaultHeight}
+            onLocationChange={(loc) => setModuleDockLocation('fundamentals', loc)}
             onClose={() => setIsFundamentalModalOpen(false)}
-            activeSymbol={activeChart.symbol}
-            onSelectSymbol={(sym) => {
-              handleSymbolChange(sym);
-              setIsFundamentalModalOpen(false);
-            }}
-          />
+            onToast={showToast}
+          >
+            <FundamentalModal
+              isOpen={isFundamentalModalOpen}
+              onClose={() => setIsFundamentalModalOpen(false)}
+              activeSymbol={activeChart.symbol}
+              headerDockActions={
+                <ModuleDockIcons
+                  title="Fundamental Terminal"
+                  location={dockingStates.fundamentals || 'docked'}
+                  onLocationChange={(loc) => setModuleDockLocation('fundamentals', loc)}
+                  onToast={showToast}
+                />
+              }
+              onSelectSymbol={(sym) => {
+                handleSymbolChange(sym);
+                setIsFundamentalModalOpen(false);
+              }}
+            />
+          </DockableModuleOverlay>
         </LazyModuleBoundary>
       )}
+
+      {calendarFloatOpen &&
+        (dockingStates.calendar === 'floating' || dockingStates.calendar === 'popout') && (
+          <LazyModuleBoundary
+            label="Economic Calendar"
+            onDismiss={() => setCalendarFloatOpen(false)}
+          >
+            <UndockedContainer
+              id="calendar"
+              title="Economic Calendar"
+              location={dockingStates.calendar}
+              defaultWidth={DOCKABLE_MODULE_META.calendar.defaultWidth}
+              defaultHeight={DOCKABLE_MODULE_META.calendar.defaultHeight}
+              onLocationChange={(loc) => setModuleDockLocation('calendar', loc)}
+              onDockBack={() => handleDockModule('calendar')}
+              onClose={() => setCalendarFloatOpen(false)}
+              onToast={showToast}
+            >
+              <CalendarWorkspace activeSymbol={activeChart.symbol} />
+            </UndockedContainer>
+          </LazyModuleBoundary>
+        )}
 
       {selectedCalendarEvent && (
         <LazyModuleBoundary label="Event Detail" onDismiss={() => setSelectedCalendarEvent(null)}>
@@ -4932,6 +5663,14 @@ export default function App() {
         onChangeChartHeightPct={setMobileChartHeightPct}
         onExitAll={exitAllModules}
         onClose={() => setMobileModulesOpen(false)}
+      />
+
+      <MevoAiFloatingButton
+        open={aiOpen}
+        onClick={() => {
+          setAiOpen(true);
+          setAiMinimized(false);
+        }}
       />
 
       {toastMsg && <div className="mevo-toast">{toastMsg}</div>}

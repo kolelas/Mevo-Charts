@@ -30,6 +30,7 @@ import type {
   WorkspaceStorePayload,
 } from '../types/mevo';
 import { normalizeTableData, sanitizeImageDataUrl, sanitizePatternBars } from './drawings/compute';
+import { normalizeIndicatorId } from './indicators';
 import { marketTypeToProviderId } from './providers';
 import { isTimeframeSupportedOnMarket, normalizeTimeframe } from './timeframes';
 
@@ -377,7 +378,7 @@ export function createDefaultSettings(): MevoSettings {
     interface: {
       uiTheme: 'modern',
       defaultRightCollapsed: false,
-      defaultBottomCollapsed: false,
+      defaultBottomCollapsed: true,
       defaultRightTab: 'scanner',
       defaultBottomTab: 'depth',
       defaultRightWidth: 330,
@@ -615,10 +616,10 @@ function defaultIndicators(): IndicatorConfig[] {
   ];
 }
 
-function cloneIndicator(ind: IndicatorConfig): IndicatorConfig {
+export function cloneIndicator(ind: IndicatorConfig): IndicatorConfig {
   return {
     uid: String(ind.uid || `i_${Math.random().toString(36).slice(2, 7)}`),
-    id: String(ind.id || 'ema'),
+    id: normalizeIndicatorId(String(ind.id || 'ema')),
     period: isFiniteNum(ind.period) ? ind.period : 14,
     color: typeof ind.color === 'string' && ind.color.trim() ? ind.color : '#2563EB',
     width: isFiniteNum(ind.width) ? clamp(ind.width, 0.5, 5) : 1.3,

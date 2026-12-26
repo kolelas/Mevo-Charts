@@ -269,7 +269,7 @@ export const AI_REQUEST_LIMITS = {
   maxHistoryTurns: 12,
   maxHistoryMessageChars: 2_500,
   maxAttachmentChars: 12_000,
-  maxChartContextChars: 4_000,
+  maxChartContextChars: 16_000,
 } as const;
 
 export interface ValidatedAiChatInput {
@@ -371,14 +371,10 @@ export function validateAiChatRequest(body: unknown): AiValidationResult {
     if (typeof obj.chartContext !== 'string') {
       return { ok: false, status: 400, error: 'chartContext must be a string.' };
     }
-    if (obj.chartContext.length > AI_REQUEST_LIMITS.maxChartContextChars) {
-      return {
-        ok: false,
-        status: 413,
-        error: `chartContext exceeds maximum length of ${AI_REQUEST_LIMITS.maxChartContextChars} characters.`,
-      };
-    }
-    chartContext = obj.chartContext;
+    chartContext =
+      obj.chartContext.length > AI_REQUEST_LIMITS.maxChartContextChars
+        ? obj.chartContext.slice(0, AI_REQUEST_LIMITS.maxChartContextChars)
+        : obj.chartContext;
   }
 
   if (obj.quantReport !== undefined && obj.quantReport !== null && typeof obj.quantReport !== 'object') {

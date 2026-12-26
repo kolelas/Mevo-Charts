@@ -5,6 +5,7 @@
  */
 
 import type { IndicatorConfig, IndicatorMeta } from '../types/mevo';
+import { normalizeIndicatorId } from './indicators';
 
 export const INDICATOR_DEFAULTS_KEY = 'mevo_indicator_defaults_v1';
 
@@ -30,7 +31,8 @@ function safeStorage(): Storage | null {
 export function sanitizeIndicatorDefaults(raw: unknown): IndicatorDefaultsMap {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
   const out: IndicatorDefaultsMap = {};
-  for (const [id, val] of Object.entries(raw as Record<string, unknown>)) {
+  for (const [rawId, val] of Object.entries(raw as Record<string, unknown>)) {
+    const id = normalizeIndicatorId(rawId);
     if (!id || typeof val !== 'object' || !val || Array.isArray(val)) continue;
     const obj = val as Record<string, unknown>;
     const entry: IndicatorStyleDefault = {};
@@ -111,10 +113,11 @@ export function resolveNewIndicatorConfig(
   defaults: IndicatorDefaultsMap,
   uid: string
 ): IndicatorConfig {
-  const d = defaults[meta.id];
+  const canonId = normalizeIndicatorId(meta.id);
+  const d = defaults[canonId];
   return {
     uid,
-    id: meta.id,
+    id: canonId,
     period: meta.period > 0 ? (d?.period ?? meta.period) : 0,
     color: d?.color ?? meta.color,
     width: d?.width ?? 1.3,

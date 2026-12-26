@@ -1,5 +1,11 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { drawIndPreview, IND_CATALOG, IND_DESC } from '../engine/indicators';
+import {
+  drawIndPreview,
+  IND_CATALOG,
+  IND_DESC,
+  normalizeIndicatorId,
+  sortIndicatorsAlphabetically,
+} from '../engine/indicators';
 import { scriptLibrary } from '../engine/scriptStorage';
 import type { ChartConfig, IndicatorConfig } from '../types/mevo';
 
@@ -107,6 +113,9 @@ export const IndicatorModal: React.FC<IndicatorModalProps> = ({
           (IND_DESC[m.id]?.desc || '').toLowerCase().includes(q)
       );
     }
+    if (nav === 'az') {
+      return sortIndicatorsAlphabetically(list);
+    }
     return list;
   }, [nav, search, favs]);
 
@@ -152,6 +161,7 @@ export const IndicatorModal: React.FC<IndicatorModalProps> = ({
         { id: 'discover', label: 'Discover', cnt: '' },
         { id: 'templates', label: 'Templates', cnt: 3 },
         { id: 'all', label: 'All indicators', cnt: IND_CATALOG.length },
+        { id: 'az', label: 'A–Z', cnt: IND_CATALOG.length },
       ],
     },
     {
@@ -302,7 +312,8 @@ export const IndicatorModal: React.FC<IndicatorModalProps> = ({
                   {chart.indicators.length ? (
                     chart.indicators.map((ind, i) => {
                       const isCustom = ind.kind === 'mevo-script';
-                      const m = IND_CATALOG.find((x) => x.id === ind.id);
+                      const indId = normalizeIndicatorId(ind.id);
+                      const m = IND_CATALOG.find((x) => x.id === indId);
                       const name = isCustom ? ind.scriptName || 'MEVO Script' : m?.full || ind.id;
                       const cat = isCustom ? 'MEVO Script' : m?.cat || 'Custom';
                       const overlayLabel = isCustom
@@ -358,6 +369,54 @@ export const IndicatorModal: React.FC<IndicatorModalProps> = ({
                                   }}
                                   style={{ width: 54, padding: '2px 5px', marginLeft: 4 }}
                                 />
+                              </label>
+                            )}
+                            {!isCustom && indId === 'avwap' && (
+                              <label className="muted" style={{ fontSize: 11.5, marginLeft: 8 }}>
+                                Anchor{' '}
+                                <select
+                                  value={String(ind.params?.anchorMode || 'swing-low')}
+                                  onChange={(e) => {
+                                    const next = chart.indicators.map((x, idx) =>
+                                      idx === i
+                                        ? {
+                                            ...x,
+                                            params: { ...(x.params || {}), anchorMode: e.target.value },
+                                          }
+                                        : x
+                                    );
+                                    onUpdateIndicators(next);
+                                  }}
+                                  style={{ padding: '2px 5px', marginLeft: 4 }}
+                                >
+                                  <option value="swing-low">Swing Low</option>
+                                  <option value="swing-high">Swing High</option>
+                                  <option value="first-bar">First Bar</option>
+                                </select>
+                              </label>
+                            )}
+                            {!isCustom && indId === 'cvd' && (
+                              <label className="muted" style={{ fontSize: 11.5, marginLeft: 8 }}>
+                                Reset{' '}
+                                <select
+                                  value={String(ind.params?.resetMode || 'daily-utc')}
+                                  onChange={(e) => {
+                                    const next = chart.indicators.map((x, idx) =>
+                                      idx === i
+                                        ? {
+                                            ...x,
+                                            params: { ...(x.params || {}), resetMode: e.target.value },
+                                          }
+                                        : x
+                                    );
+                                    onUpdateIndicators(next);
+                                  }}
+                                  style={{ padding: '2px 5px', marginLeft: 4 }}
+                                >
+                                  <option value="daily-utc">Daily UTC</option>
+                                  <option value="exchange-session">Exchange Session</option>
+                                  <option value="none">Continuous</option>
+                                </select>
                               </label>
                             )}
                           </div>
@@ -704,7 +763,15 @@ export const IndicatorModal: React.FC<IndicatorModalProps> = ({
             ) : (
               <>
                 <div className="ind-sec-hdr">
-                  <span>{nav === 'all' ? 'All Indicators' : nav === 'favorites' ? 'Favorites' : nav}</span>
+                  <span>
+                    {nav === 'all'
+                      ? 'All Indicators'
+                      : nav === 'az'
+                      ? 'A–Z'
+                      : nav === 'favorites'
+                      ? 'Favorites'
+                      : nav}
+                  </span>
                   <span className="muted mono" style={{ fontSize: 11.5 }}>
                     {filteredList.length} items
                   </span>
@@ -726,6 +793,9 @@ export const IndicatorModal: React.FC<IndicatorModalProps> = ({
             <div className="ind-preview-scroll">
               <div className="ind-preview-canvas-wrap">
                 <canvas ref={previewCanvasRef} />
+              </div>
+              <div className="muted" style={{ fontSize: 10.5, letterSpacing: '0.02em', marginTop: -4 }}>
+                Schematic preview
               </div>
               <div className="muted" style={{ fontSize: 11.5 }}>
                 {sel.cat} · {sd.date} · {sel.overlay ? 'Overlay' : 'Sub-pane'}

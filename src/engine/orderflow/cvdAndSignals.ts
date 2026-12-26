@@ -219,8 +219,8 @@ export function computeOrderFlowAnalytics(params: {
 
     const deltaPct = totalVol > 0 && hasVerifiedDelta ? (barDelta / totalVol) * 100 : 0;
 
-    // Rolling MA & Z-scores over last min(24, maPeriod) verified bars
-    const zLookback = 24;
+    // Rolling MA & Z-scores over last zLookback verified bars
+    const zLookback = Math.max(6, Math.min(200, Math.round(cfg.zLookback ?? 24)));
     const zStart = Math.max(0, points.length - zLookback);
     const windowDeltas: number[] = [];
     const windowVols: number[] = [];

@@ -106,6 +106,7 @@ export interface MarketScannerModalProps {
   onSelectInstrument: (symbol: string, marketType: MarketType, tf?: Timeframe) => void;
   onAskAi: (prompt: string) => void;
   onToast: (msg: string) => void;
+  headerDockActions?: React.ReactNode;
 }
 
 const TABS: Array<{ id: ScannerTab; label: string; icon: React.ComponentType<{ className?: string }> }> = [
@@ -170,6 +171,7 @@ export const MarketScannerModal: React.FC<MarketScannerModalProps> = ({
   onSelectInstrument,
   onAskAi,
   onToast,
+  headerDockActions,
 }) => {
   const activeMarket: MarketType = adapter.getEffectiveMarket(activeChart.marketType);
   const [tab, setTab] = useState<ScannerTab>('screener');
@@ -601,6 +603,7 @@ export const MarketScannerModal: React.FC<MarketScannerModalProps> = ({
                 <Play className="h-3.5 w-3.5" /> Run Scan
               </button>
             )}
+            {headerDockActions}
             <button
               type="button"
               onClick={() => {

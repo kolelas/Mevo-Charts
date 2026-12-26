@@ -53,6 +53,7 @@ interface JournalWorkspaceModalProps {
   onCaptureSnapshot?: () => string | null;
   onAskAiDraft?: (prompt: string) => void;
   onToast: (msg: string) => void;
+  headerDockActions?: React.ReactNode;
 }
 
 const PAGE_SIZE = 50;
@@ -133,6 +134,7 @@ export const JournalWorkspaceModal: React.FC<JournalWorkspaceModalProps> = ({
   onCaptureSnapshot,
   onAskAiDraft,
   onToast,
+  headerDockActions,
 }) => {
   const [tab, setTab] = useState<'trades' | 'calendar' | 'analytics' | 'notes' | 'compare'>('trades');
   const [filter, setFilter] = useState<JournalFilterState>(DEFAULT_JOURNAL_FILTER);
@@ -456,6 +458,7 @@ export const JournalWorkspaceModal: React.FC<JournalWorkspaceModalProps> = ({
                 e.target.value = '';
               }}
             />
+            {headerDockActions}
             <button
               type="button"
               onClick={onClose}

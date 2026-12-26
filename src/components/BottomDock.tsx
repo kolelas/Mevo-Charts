@@ -1,5 +1,5 @@
 import React, { lazy, useEffect, useMemo, useRef, useState } from 'react';
-import { X } from 'lucide-react';
+import { ArrowDownToLine, ChevronDown, ExternalLink, Monitor, Settings } from 'lucide-react';
 import { calcVolumeProfile } from '../engine/indicators';
 import { fmtPx, MarketDataAdapter } from '../engine/marketData';
 import { computeOrderFlowAnalytics, DEFAULT_CVD_CONFIG } from '../engine/orderflow/cvdAndSignals';
@@ -42,6 +42,10 @@ interface BottomDockProps {
   onOpenNotificationPrefs?: () => void;
   onToast?: (msg: string) => void;
   onClose?: () => void;
+  isUndocked?: boolean;
+  onToggleUndock?: () => void;
+  onPopoutToScreen?: () => void;
+  onOpenSettings?: () => void;
 }
 
 export const BottomDock: React.FC<BottomDockProps> = ({
@@ -67,6 +71,10 @@ export const BottomDock: React.FC<BottomDockProps> = ({
   onOpenNotificationPrefs,
   onToast,
   onClose,
+  isUndocked = false,
+  onToggleUndock,
+  onPopoutToScreen,
+  onOpenSettings,
 }) => {
   const last = bars[bars.length - 1];
   const meta = adapter.getMeta(
@@ -178,7 +186,7 @@ export const BottomDock: React.FC<BottomDockProps> = ({
     if (!ctx) return;
 
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.fillStyle = '#070B14';
+    ctx.fillStyle = document.documentElement.dataset.theme === 'legacy' ? '#070B14' : '#0B0C14';
     ctx.fillRect(0, 0, w, h);
 
     if (!heatmapMatrix || !heatmapMatrix.slices.length) {
@@ -721,10 +729,17 @@ export const BottomDock: React.FC<BottomDockProps> = ({
     );
   };
 
+  const effectiveCollapsed = isUndocked ? false : collapsed;
+  if (effectiveCollapsed) return null;
+
   return (
     <section
-      className={`mevo-bottom-dock ${collapsed ? 'collapsed' : ''}`}
-      style={{ height: collapsed ? 28 : height }}
+      className={`mevo-bottom-dock ${isUndocked ? 'is-undocked' : ''}`}
+      style={
+        isUndocked
+          ? { height: '100%', width: '100%', border: 'none' }
+          : { height }
+      }
     >
       <div className="dock-tabs">
         <div className="dock-tab-list">
@@ -736,7 +751,8 @@ export const BottomDock: React.FC<BottomDockProps> = ({
               ['calendar', 'Economic Calendar'],
             ] as const
           ).map(([id, label]) => (
-            <button type="button"
+            <button
+              type="button"
               key={id}
               className={`dock-tab ${activeTab === id ? 'active' : ''}`}
               onClick={() => onTabChange(id)}
@@ -752,20 +768,72 @@ export const BottomDock: React.FC<BottomDockProps> = ({
           <button type="button" onClick={onCreateAlert} style={{ fontSize: 11, color: 'var(--brass-bright)' }}>
             + Alert
           </button>
-          {onClose && !collapsed && (
+          {(onOpenSettings || onOpenNotificationPrefs) && (
             <button
               type="button"
-              className="dock-mobile-exit"
-              onClick={onClose}
-              title="Exit Bottom Dock"
-              aria-label="Exit Bottom Dock"
+              className="dock-action-btn"
+              onClick={() => {
+                if (activeTab === 'alerts' && onOpenNotificationPrefs) {
+                  onOpenNotificationPrefs();
+                } else if (onOpenSettings) {
+                  onOpenSettings();
+                } else {
+                  onOpenNotificationPrefs?.();
+                }
+              }}
+              title={activeTab === 'alerts' ? 'Alert & Notification Settings' : 'Panel & Dock Settings'}
+              aria-label={activeTab === 'alerts' ? 'Alert & Notification Settings' : 'Panel & Dock Settings'}
             >
-              <X size={13} />
+              <Settings size={12} />
+            </button>
+          )}
+          {!isUndocked && onToggleUndock && (
+            <button
+              type="button"
+              className="dock-action-btn"
+              onClick={onToggleUndock}
+              title="Undock Bottom Dock to floating window"
+              aria-label="Undock Bottom Dock"
+            >
+              <ExternalLink size={12} />
+            </button>
+          )}
+          {!isUndocked && onPopoutToScreen && (
+            <button
+              type="button"
+              className="dock-action-btn"
+              onClick={onPopoutToScreen}
+              title="Pop out Bottom Dock to separate screen"
+              aria-label="Pop out Bottom Dock"
+            >
+              <Monitor size={12} />
+            </button>
+          )}
+          {isUndocked && onToggleUndock && (
+            <button
+              type="button"
+              className="dock-action-btn"
+              onClick={onToggleUndock}
+              title="Dock back into terminal"
+              aria-label="Dock Bottom Dock back"
+            >
+              <ArrowDownToLine size={12} />
+            </button>
+          )}
+          {onClose && !effectiveCollapsed && !isUndocked && (
+            <button
+              type="button"
+              className="dock-action-btn"
+              onClick={onClose}
+              title="Collapse Bottom Dock"
+              aria-label="Collapse Bottom Dock"
+            >
+              <ChevronDown size={13} />
             </button>
           )}
         </div>
       </div>
-      {!collapsed && (
+      {!effectiveCollapsed && (
         <div className="dock-body">
           {activeTab === 'depth' && renderDepth()}
           {activeTab === 'alerts' && renderAlerts()}

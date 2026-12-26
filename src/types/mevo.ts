@@ -971,6 +971,10 @@ export interface AiMessage {
   status: 'complete' | 'interrupted' | 'error';
   streaming?: boolean;
   toolUsed?: string | null;
+  startedAtMs?: number;
+  workedMs?: number;
+  chartUpdated?: boolean;
+  processNotes?: string[];
   isContext?: boolean;
   label?: string;
   summaryText?: string;
@@ -1375,6 +1379,7 @@ export interface CvdConfig {
   customResetHourUtc: number;
   maPeriod: number;
   anomalyZThreshold: number;
+  zLookback?: number;
 }
 
 export interface CvdPoint {

@@ -22,6 +22,7 @@ interface ReplaySessionsModalProps {
   onDuplicateSession: (id: string) => void;
   onDeleteSession: (id: string) => void;
   onReplaceAllSessions: (sessions: ReplaySessionRecord[], message: string) => void;
+  headerDockActions?: React.ReactNode;
 }
 
 function downloadTextFile(filename: string, content: string, mime = 'application/json') {
@@ -47,6 +48,7 @@ export const ReplaySessionsModal: React.FC<ReplaySessionsModalProps> = ({
   onDuplicateSession,
   onDeleteSession,
   onReplaceAllSessions,
+  headerDockActions,
 }) => {
   const [tab, setTab] = useState<'saved' | 'compare'>('saved');
   const [filter, setFilter] = useState<ReplaySessionFilter>({
@@ -154,6 +156,7 @@ export const ReplaySessionsModal: React.FC<ReplaySessionsModalProps> = ({
                 e.target.value = '';
               }}
             />
+            {headerDockActions}
             <button
               type="button"
               onClick={onClose}

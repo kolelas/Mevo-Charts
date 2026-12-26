@@ -29,6 +29,7 @@ export interface ScriptStudioModalProps {
   onApplyScriptToChart?: (indicatorConfig: IndicatorConfig) => void;
   initialScriptId?: string;
   initialScriptSource?: string;
+  headerDockActions?: React.ReactNode;
 }
 
 type StudioTab = 'diagnostics' | 'preview' | 'parameters' | 'docs' | 'ai';
@@ -42,6 +43,7 @@ export const ScriptStudioModal: React.FC<ScriptStudioModalProps> = ({
   onApplyScriptToChart,
   initialScriptId,
   initialScriptSource,
+  headerDockActions,
 }) => {
   // Script Library State
   const [scripts, setScripts] = useState<SavedScriptRecord[]>(() => scriptLibrary.loadScripts());
@@ -813,9 +815,10 @@ ${trimmedUserPrompt}`,
               <span>Apply to Chart</span>
             </button>
 
+            {headerDockActions}
             <button type="button"
               onClick={onClose}
-              className="ml-2 rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-white"
+              className="ml-1 rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-white"
               title="Close Script Studio"
             >
               ✕
