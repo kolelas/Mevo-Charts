@@ -407,7 +407,7 @@ export const MEVO_CHART_TOOLS: GeminiFunctionDeclaration[] = [
         },
         operation: {
           type: 'string',
-          enum: ['remove_indicator', 'add_drawing', 'modify_indicator', 'general'],
+          enum: ['remove_indicator', 'modify_indicator', 'remove_drawing', 'add_drawing', 'general'],
           description: 'The target chart operation.',
         },
         candidates: {
@@ -419,10 +419,16 @@ export const MEVO_CHART_TOOLS: GeminiFunctionDeclaration[] = [
               id: { type: 'string' },
               name: { type: 'string' },
               description: { type: 'string' },
+              color: { type: 'string' },
+              drawingId: { type: 'number' },
             },
             required: ['name'],
           },
           description: 'Candidate options the user can choose from (e.g. ["RSI", "10am Open Key Levels"]).',
+        },
+        pendingParameters: {
+          type: 'object',
+          description: 'Preserved parameters (e.g. period, color, width) to apply once the user selects a candidate.',
         },
       },
       required: ['question'],
@@ -433,6 +439,14 @@ export const MEVO_CHART_TOOLS: GeminiFunctionDeclaration[] = [
 export const MEVO_READONLY_TOOLS: GeminiFunctionDeclaration[] = MEVO_CHART_TOOLS.filter(
   (t) => t.name === 'inspect_chart_state'
 );
+
+export const MEVO_CLARIFICATION_TOOLS: GeminiFunctionDeclaration[] = MEVO_CHART_TOOLS.filter(
+  (t) => t.name === 'inspect_chart_state' || t.name === 'ask_clarification'
+);
+
+export function isClarificationAllowedTool(name: string): boolean {
+  return name === 'inspect_chart_state' || name === 'ask_clarification';
+}
 
 const SUPPORTED_TOOL_NAMES = new Set(MEVO_CHART_TOOLS.map((t) => t.name));
 

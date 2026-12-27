@@ -23,6 +23,7 @@ import {
 import {
   CONCISE_ACTION_SYSTEM_PROMPT,
   MEVO_CHART_TOOLS,
+  MEVO_CLARIFICATION_TOOLS,
   MEVO_READONLY_TOOLS,
   classifyUserIntent,
   isActionIntent,
@@ -409,6 +410,7 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
         hasAttachment,
         history,
         conversationMemory,
+        conversationId: conversationMemory?.conversationId as string | undefined,
       });
       const deterministicSafety = enforcePromptSafetyOnInterpretation(prompt, deterministicRaw);
 
@@ -517,7 +519,8 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
       const isReadOnlyQuestion =
         !semantic.requiresChartMutation &&
         (semantic.primaryIntent === 'explain' || semantic.primaryIntent === 'analyze');
-      const isActionRequest = !isReadOnlyQuestion && (isActionIntent(baseIntent) || isContinuationTurn);
+      const isClarificationTurn = Boolean(semantic.shouldClarify && !isReadOnlyQuestion);
+      const isActionRequest = !isReadOnlyQuestion && !isClarificationTurn && (isActionIntent(baseIntent) || isContinuationTurn);
 
       // Bounded timeouts separated by stage: responsive timeout for tool actions vs deeper reasoning budget
       if (isContinuationTurn) {
@@ -594,12 +597,17 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
               ? `\nSemanticNote: Follow-up resolution (${semantic.reasoningSummary}; targets=${semantic.targetObjects.join(', ')}; refs=${semantic.ambiguousReferences.join(', ')}). Use ActiveReferences and PendingClarification to target the exact object.`
               : `\nSemanticNote: ${semantic.reasoningSummary}${semantic.targetObjects.length ? ` Targets: ${semantic.targetObjects.join(', ')}.` : ''}`;
 
+      const clarificationMandate = isClarificationTurn
+        ? '\nCLARIFICATION MANDATE: The user instruction has ambiguity. You are strictly in clarification mode. Do NOT attempt to add, remove, or modify indicators or drawings. Call inspect_chart_state to check active objects, then call ask_clarification with candidate options so the user can choose.'
+        : '';
+
       const systemInstruction = isActionRequest
         ? [
             CONCISE_ACTION_SYSTEM_PROMPT,
             memorySummaryBlock ? `\nConversation Memory:\n${memorySummaryBlock}` : '',
             chartContext ? `\nActive Chart State & Telemetry:\n${chartContext}` : '',
             semanticHint,
+            clarificationMandate,
             alreadyAppliedNotice,
             continuationInstruction,
             hasAttachment ? `\nAttached Context:\n${attachmentText}` : '',
@@ -611,6 +619,7 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
             memorySummaryBlock ? `\nConversation Memory:\n${memorySummaryBlock}` : '',
             chartContext ? `\nObserved Chart Telemetry:\n${chartContext}` : '',
             semanticHint,
+            clarificationMandate,
             continuationInstruction,
             reduced.json
               ? `\nDeterministic Quantitative Engine Output (Valid JSON):\n${reduced.json}${reductionNotice}`
@@ -676,12 +685,16 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
         ? undefined
         : isReadOnlyQuestion
           ? MEVO_READONLY_TOOLS
-          : MEVO_CHART_TOOLS;
-      let toolMode: 'native_tools' | 'readonly_tools' | 'structured_fallback' = !useTools
+          : isClarificationTurn
+            ? MEVO_CLARIFICATION_TOOLS
+            : MEVO_CHART_TOOLS;
+      let toolMode: 'native_tools' | 'readonly_tools' | 'clarification_tools' | 'structured_fallback' = !useTools
         ? 'structured_fallback'
         : isReadOnlyQuestion
           ? 'readonly_tools'
-          : 'native_tools';
+          : isClarificationTurn
+            ? 'clarification_tools'
+            : 'native_tools';
 
       const interactionsClient = (ai as unknown as GeminiInteractionsClientLike).interactions;
       const attemptStreamOpen = async (
@@ -811,6 +824,7 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
             ? { interpreterConsistencyNotes }
             : {}),
           readOnlyToolsOnly: isReadOnlyQuestion,
+          clarificationOnlyTools: isClarificationTurn,
           deduplicatedResultsCount: reconciledContinuation.deduplicatedCount,
           toolMode,
           isContinuationTurn,
@@ -908,6 +922,24 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
               recorded: true,
               readOnlyBlocked: true,
               errorKind: 'readonly_blocked',
+            });
+            return;
+          }
+
+          if (
+            isClarificationTurn &&
+            call.name !== 'inspect_chart_state' &&
+            call.name !== 'ask_clarification'
+          ) {
+            rejectedToolCallsCount++;
+            sendEvent({
+              type: 'action_error',
+              id: call.id,
+              toolName: call.name,
+              error: `Chart mutation "${call.name}" blocked on clarification turn. You may only inspect chart state or ask clarification.`,
+              recorded: true,
+              clarificationBlocked: true,
+              errorKind: 'clarification_blocked',
             });
             return;
           }

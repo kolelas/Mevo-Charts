@@ -19,6 +19,10 @@ import {
   validateSemanticConsistency,
   validateSemanticInterpretation,
 } from '../server/aiSemanticInterpreter';
+import {
+  MEVO_CLARIFICATION_TOOLS,
+  isClarificationAllowedTool,
+} from '../server/aiTools';
 import { ConcurrencyGuard } from '../server/requestProtection';
 import {
   type ActionExecutionAdapters,
@@ -26,6 +30,7 @@ import {
   executeValidatedActionBatch,
   type OverlayStateSnapshot,
 } from '../src/engine/ai/actionExecutor';
+import { resolveClarificationSelection } from '../src/engine/ai/chatActions';
 import {
   createActionLedgerEntry,
   createEmptyConversationMemory,
@@ -218,6 +223,9 @@ function makeChartHarness(initialIndicators: IndicatorConfig[] = [], initialDraw
 
   return {
     getChart: () => chart,
+    setChart: (c: ChartConfig) => {
+      chart = c;
+    },
     getBars: () => bars,
     getOverlays: () => overlays,
     runActionBatch,
@@ -265,8 +273,8 @@ async function withLiveServer(
   }
 }
 
-function makeHarnessMemory(chart: ChartConfig) {
-  return createEmptyConversationMemory('conv_e2e', { symbol: chart.symbol, tf: chart.tf });
+function makeHarnessMemory(chart: ChartConfig, convId = 'conv_e2e') {
+  return createEmptyConversationMemory(convId, { symbol: chart.symbol, tf: chart.tf });
 }
 
 describe('MEVO AI Batch 2.1 — End-to-End Client/Server Iterative Execution & NLU', () => {
@@ -1964,4 +1972,537 @@ describe('MEVO AI Batch 2.2 — Function-Call Protocol Integrity, Error Recovery
       assert.equal(res.accumulatedText, 'RSI measures momentum speed.');
     });
   });
+});
+
+describe('MEVO AI Batch 2.3 — Enforced Clarification, Ambiguity Resolution & Final AI Execution Safety', () => {
+    it('B2.3-01: clarification-only tool allowlist exposes strictly inspect_chart_state and ask_clarification', async () => {
+      assert.equal(MEVO_CLARIFICATION_TOOLS.length, 2);
+      const names = MEVO_CLARIFICATION_TOOLS.map((t) => t.name).sort();
+      assert.deepEqual(names, ['ask_clarification', 'inspect_chart_state']);
+      assert.equal(isClarificationAllowedTool('inspect_chart_state'), true);
+      assert.equal(isClarificationAllowedTool('ask_clarification'), true);
+      assert.equal(isClarificationAllowedTool('add_indicator'), false);
+      assert.equal(isClarificationAllowedTool('modify_indicator'), false);
+      assert.equal(isClarificationAllowedTool('remove_indicator'), false);
+      assert.equal(isClarificationAllowedTool('add_drawing'), false);
+      assert.equal(isClarificationAllowedTool('remove_drawing'), false);
+      assert.equal(isClarificationAllowedTool('clear_drawings'), false);
+    });
+
+    it('B2.3-02: server provides clarification-only tools and blocks Gemini mutation during clarification', async () => {
+      const harness = makeChartHarness();
+      let capturedTools: unknown;
+      let metaEvent: Record<string, unknown> | undefined;
+
+      const handler = createAiChatHandler({
+        createGeminiClient: () => ({
+          interactions: {
+            create: async (req: Record<string, unknown>) => {
+              capturedTools = req.tools;
+              async function* gen(): AsyncIterable<InteractionsStreamEventLike> {
+                // Model illicitly attempts a chart mutation on a clarification turn
+                yield {
+                  event_type: 'step.start',
+                  index: 0,
+                  step: {
+                    type: 'function_call',
+                    id: 'fc_illicit_mutation',
+                    name: 'remove_indicator',
+                    arguments: { indicatorId: 'rsi' },
+                  },
+                };
+                yield { event_type: 'step.stop', index: 0 };
+                yield { event_type: 'interaction.completed' };
+              }
+              return gen();
+            },
+          },
+        }) as never,
+        discoverConnectedModels: async () => ({ models: TEST_MODELS, error: null }),
+        concurrencyGuard: new ConcurrencyGuard(8, 4),
+        formatErrorMessage: (e) => ({ status: 500, message: e instanceof Error ? e.message : String(e) }),
+      });
+
+      await withLiveServer(handler, async (_url, bridgedFetch) => {
+        const res = await runIterativeAiTurn({
+          prompt: 'Remove the indicator', // Ambiguous reference -> shouldClarify = true
+          requestedModel: 'gemini-3.8-flash',
+          history: [],
+          conversationId: 'conv_b23_clarify',
+          requestId: 'req_b23_clarify',
+          aMsgId: 'amsg_b23_clarify',
+          initialMemory: makeHarnessMemory(harness.getChart()),
+          autoApply: true,
+          maxIterations: 2,
+          signal: new AbortController().signal,
+          fetchFn: bridgedFetch,
+          buildQuantPayload: () => ({ report: {}, telemetry: 'Symbol: BTCUSDT | TF: 1h' }),
+          getChart: harness.getChart,
+          getBars: harness.getBars,
+          getOverlays: harness.getOverlays,
+          runActionBatch: harness.runActionBatch,
+          onMeta: (meta) => {
+            metaEvent = meta as unknown as Record<string, unknown>;
+          },
+        });
+
+        // Verification: tools passed to model must strictly be clarification tools
+        assert.ok(Array.isArray(capturedTools));
+        const toolNames = (capturedTools as Array<{ name: string }>).map((t) => t.name);
+        assert.deepEqual(toolNames, ['inspect_chart_state', 'ask_clarification']);
+        assert.equal(metaEvent?.toolMode, 'clarification_tools');
+        assert.equal(metaEvent?.clarificationOnlyTools, true);
+
+        // Mutation attempt must be rejected and recorded as an action error
+        assert.equal(harness.getChart().indicators.length, 0);
+        assert.equal(res.combinedResults.some((r) => r.status === 'failed'), true);
+        assert.match(res.combinedResults[0].message, /blocked on clarification turn/i);
+      });
+    });
+
+    it('B2.3-03: server rejection of unauthorized mutations preserves live chart state without changes', async () => {
+      const harness = makeChartHarness();
+      harness.setChart({
+        ...harness.getChart(),
+        indicators: [
+          { uid: 'ind_ema_20', id: 'ema', period: 20, color: '#3B82F6', width: 1.5, visible: true },
+          { uid: 'ind_ema_50', id: 'ema', period: 50, color: '#F59E0B', width: 1.5, visible: true },
+        ],
+      });
+
+      const handler = createAiChatHandler({
+        createGeminiClient: () => ({
+          interactions: {
+            create: async () => {
+              async function* gen(): AsyncIterable<InteractionsStreamEventLike> {
+                yield {
+                  event_type: 'step.start',
+                  index: 0,
+                  step: {
+                    type: 'function_call',
+                    id: 'fc_blocked_add',
+                    name: 'add_indicator',
+                    arguments: { indicatorId: 'rsi', period: 14 },
+                  },
+                };
+                yield { event_type: 'step.stop', index: 0 };
+                yield { event_type: 'interaction.completed' };
+              }
+              return gen();
+            },
+          },
+        }) as never,
+        discoverConnectedModels: async () => ({ models: TEST_MODELS, error: null }),
+        concurrencyGuard: new ConcurrencyGuard(8, 4),
+        formatErrorMessage: (e) => ({ status: 500, message: e instanceof Error ? e.message : String(e) }),
+      });
+
+      await withLiveServer(handler, async (_url, bridgedFetch) => {
+        await runIterativeAiTurn({
+          prompt: 'The other one', // Ambiguous reference without pending clarification
+          requestedModel: 'gemini-3.8-flash',
+          history: [],
+          conversationId: 'conv_b23_nochg',
+          requestId: 'req_b23_nochg',
+          aMsgId: 'amsg_b23_nochg',
+          initialMemory: makeHarnessMemory(harness.getChart()),
+          autoApply: true,
+          maxIterations: 2,
+          signal: new AbortController().signal,
+          fetchFn: bridgedFetch,
+          buildQuantPayload: () => ({ report: {}, telemetry: 'Symbol: BTCUSDT | TF: 1h' }),
+          getChart: harness.getChart,
+          getBars: harness.getBars,
+          getOverlays: harness.getOverlays,
+          runActionBatch: harness.runActionBatch,
+        });
+
+        // Chart remains untouched: exactly the original 2 EMAs
+        const liveInds = harness.getChart().indicators;
+        assert.equal(liveInds.length, 2);
+        assert.equal(liveInds[0].period, 20);
+        assert.equal(liveInds[1].period, 50);
+      });
+    });
+
+    it('B2.3-04: successful clarification and execution preserves pending parameters', async () => {
+      const harness = makeChartHarness();
+      const liveInd1: IndicatorConfig = { uid: 'ind_ema_20', id: 'ema', period: 20, color: '#3B82F6', width: 1.5, visible: true };
+      const liveInd2: IndicatorConfig = { uid: 'ind_ema_50', id: 'ema', period: 50, color: '#F59E0B', width: 1.5, visible: true };
+      harness.setChart({
+        ...harness.getChart(),
+        indicators: [liveInd1, liveInd2],
+      });
+
+      const memory = makeHarnessMemory(harness.getChart(), 'conv_b23_param');
+      memory.pendingClarification = {
+        id: 'clarify_1',
+        conversationId: 'conv_b23_param',
+        originalInstruction: 'Change it to 9 and make it yellow',
+        question: 'Which EMA should I update: EMA 20 or EMA 50?',
+        operation: 'modify_indicator',
+        pendingParameters: { period: 9, color: '#EAB308' },
+        createdAtMs: Date.now(),
+        candidates: [
+          { uid: liveInd1.uid, id: 'ema', name: 'EMA (20)', color: liveInd1.color },
+          { uid: liveInd2.uid, id: 'ema', name: 'EMA (50)', color: liveInd2.color },
+        ],
+        chartContext: { symbol: 'BTCUSDT', timeframe: '1h' },
+      };
+
+      // User replies: "The first one."
+      const resolution = resolveFollowUpWithMemory('The first one.', memory, harness.getChart());
+      assert.equal(resolution.kind, 'action');
+      if (resolution.kind === 'action') {
+        assert.equal(resolution.action.type, 'modify_indicator');
+        assert.equal(resolution.action.uid, liveInd1.uid);
+        assert.equal(resolution.action.period, 9);
+        assert.equal(resolution.action.color, '#EAB308');
+
+        // Execute on chart
+        const batch = harness.runActionBatch([{ id: 'act_1', raw: resolution.action }], { autoApplyMode: true });
+        assert.equal(batch?.appliedCount, 1);
+        const updatedInd = harness.getChart().indicators.find((i) => i.uid === liveInd1.uid);
+        assert.equal(updatedInd?.period, 9);
+        assert.equal(updatedInd?.color, '#EAB308');
+      }
+    });
+
+    it('B2.3-05: wrong or ambiguous candidate selection returns clarification and does NOT silently select', async () => {
+      const harness = makeChartHarness();
+      const liveInd1: IndicatorConfig = { uid: 'ind_ema_20', id: 'ema', period: 20, color: '#3B82F6', width: 1.5, visible: true };
+      const liveInd2: IndicatorConfig = { uid: 'ind_ema_50', id: 'ema', period: 50, color: '#F59E0B', width: 1.5, visible: true };
+      harness.setChart({
+        ...harness.getChart(),
+        indicators: [liveInd1, liveInd2],
+      });
+
+      const memory = makeHarnessMemory(harness.getChart(), 'conv_b23_ambig');
+      memory.pendingClarification = {
+        id: 'clarify_ambig',
+        conversationId: 'conv_b23_ambig',
+        originalInstruction: 'Remove it',
+        question: 'Which EMA should I remove: EMA 20 or EMA 50?',
+        operation: 'remove_indicator',
+        createdAtMs: Date.now(),
+        candidates: [
+          { uid: liveInd1.uid, id: 'ema', name: 'EMA (20)' },
+          { uid: liveInd2.uid, id: 'ema', name: 'EMA (50)' },
+        ],
+        chartContext: { symbol: 'BTCUSDT', timeframe: '1h' },
+      };
+
+      // User responds ambiguously with just "EMA" (both candidates match "EMA")
+      const resolution = resolveFollowUpWithMemory('EMA', memory, harness.getChart());
+      assert.equal(resolution.kind, 'clarification');
+      if (resolution.kind === 'clarification') {
+        assert.match(resolution.clarification.question, /not sure which one you meant/i);
+      }
+      // Live chart must remain completely unchanged (both EMAs still present)
+      assert.equal(harness.getChart().indicators.length, 2);
+    });
+
+    it('B2.3-06: resolves diverse natural-language replies (ordinals, period numbers, colors, other one)', () => {
+      const candidates = [
+        { uid: 'ind_1', id: 'ema', name: 'EMA (20)', color: '#3B82F6' },
+        { uid: 'ind_2', id: 'ema', name: 'EMA (50)', color: '#F59E0B' },
+      ];
+
+      // "The first one."
+      const r1 = resolveClarificationSelection('The first one.', candidates);
+      assert.equal(r1?.uid, 'ind_1');
+
+      // "Use the second EMA."
+      const r2 = resolveClarificationSelection('Use the second EMA.', candidates);
+      assert.equal(r2?.uid, 'ind_2');
+
+      // "The one with the 50 period."
+      const r3 = resolveClarificationSelection('The one with the 50 period.', candidates);
+      assert.equal(r3?.uid, 'ind_2');
+
+      // "No, I meant the orange line."
+      const r4 = resolveClarificationSelection('No, I meant the orange line.', candidates);
+      assert.equal(r4?.uid, 'ind_2');
+
+      // "Actually, leave that one alone and change the other one."
+      const r5 = resolveClarificationSelection('Actually, leave that one alone and change the other one.', candidates);
+      assert.equal(r5?.uid, 'ind_2');
+
+      // Ambiguous response: "EMA" (matches both) -> must return null
+      const rAmb = resolveClarificationSelection('EMA', candidates);
+      assert.equal(rAmb, null);
+    });
+
+    it('B2.3-07: conversation switching isolation prevents cross-conversation clarification leakage', () => {
+      const harness = makeChartHarness();
+      const memConvB = makeHarnessMemory(harness.getChart(), 'conv_B');
+      // Pending clarification belongs to conv_A!
+      memConvB.pendingClarification = {
+        id: 'clarify_foreign',
+        conversationId: 'conv_A',
+        originalInstruction: 'Delete it',
+        question: 'Which one?',
+        operation: 'remove_indicator',
+        createdAtMs: Date.now(),
+        candidates: [{ uid: 'ind_1', name: 'RSI' }],
+        chartContext: { symbol: 'BTCUSDT', timeframe: '1h' },
+      };
+
+      // User is chatting in conv_B:
+      const resolution = resolveFollowUpWithMemory('The first one', memConvB, harness.getChart());
+      assert.equal(resolution.kind, 'none', 'Foreign conversation clarification must NOT be applied to conv_B');
+    });
+
+    it('B2.3-08: application reload preserves pending clarification in storage', () => {
+      const harness = makeChartHarness();
+      const fakeStore = new Map<string, string>();
+      const mockStorage = {
+        getItem: (k: string) => fakeStore.get(k) ?? null,
+        setItem: (k: string, v: string) => fakeStore.set(k, v),
+      };
+
+      const conv: AiConversation = {
+        id: 'conv_reload_test',
+        title: 'BTCUSDT (1h)',
+        symbol: 'BTCUSDT',
+        updatedAt: '12:00',
+        messages: [],
+        memory: {
+          ...makeHarnessMemory(harness.getChart(), 'conv_reload_test'),
+          pendingClarification: {
+            id: 'clar_reload',
+            conversationId: 'conv_reload_test',
+            originalInstruction: 'Change EMA period to 100',
+            question: 'Which EMA: 20 or 50?',
+            operation: 'modify_indicator',
+            pendingParameters: { period: 100 },
+            createdAtMs: Date.now(),
+            candidates: [
+              { uid: 'ind_1', name: 'EMA (20)' },
+              { uid: 'ind_2', name: 'EMA (50)' },
+            ],
+            chartContext: { symbol: 'BTCUSDT', timeframe: '1h' },
+          },
+        },
+      };
+
+      saveConversationsToStorage([conv], mockStorage);
+      const loaded = loadConversationsFromStorage('BTCUSDT', '1h', mockStorage);
+      assert.equal(loaded.length, 1);
+      const firstLoaded = loaded.at(0);
+      assert.ok(firstLoaded);
+      const loadedClar = firstLoaded.memory?.pendingClarification;
+      assert.ok(loadedClar);
+      assert.equal(loadedClar.id, 'clar_reload');
+      const loadedParams = loadedClar.pendingParameters as { period?: number } | undefined;
+      assert.equal(loadedParams?.period, 100);
+      assert.equal(loadedClar.candidates.length, 2);
+    });
+
+    it('B2.3-09: stale object reference returns stale_reference and clears pending clarification', () => {
+      const harness = makeChartHarness();
+      // Chart has NO indicators (candidate was deleted)
+      harness.setChart({ ...harness.getChart(), indicators: [] });
+
+      const memory = makeHarnessMemory(harness.getChart(), 'conv_stale');
+      memory.pendingClarification = {
+        id: 'clar_stale',
+        conversationId: 'conv_stale',
+        originalInstruction: 'Remove it',
+        question: 'Which EMA?',
+        operation: 'remove_indicator',
+        createdAtMs: Date.now(),
+        candidates: [
+          { uid: 'ind_removed_uid', id: 'ema', name: 'EMA (20)' },
+          { uid: 'ind_also_gone', id: 'ema', name: 'EMA (50)' },
+        ],
+        chartContext: { symbol: 'BTCUSDT', timeframe: '1h' },
+      };
+
+      const resolution = resolveFollowUpWithMemory('The first one.', memory, harness.getChart());
+      assert.equal(resolution.kind, 'stale_reference');
+      if (resolution.kind === 'stale_reference') {
+        assert.match(resolution.message, /no longer on the active chart/i);
+      }
+    });
+
+    it('B2.3-10: explicit cancellation clears pending clarification with no chart mutations', () => {
+      const harness = makeChartHarness();
+      const memory = makeHarnessMemory(harness.getChart(), 'conv_cancel');
+      memory.pendingClarification = {
+        id: 'clar_cancel',
+        conversationId: 'conv_cancel',
+        originalInstruction: 'Remove it',
+        question: 'Which one?',
+        operation: 'remove_indicator',
+        createdAtMs: Date.now(),
+        candidates: [{ uid: 'ind_1', name: 'EMA (20)' }],
+        chartContext: { symbol: 'BTCUSDT', timeframe: '1h' },
+      };
+
+      const resolution = resolveFollowUpWithMemory('cancel', memory, harness.getChart());
+      assert.equal(resolution.kind, 'cancelled');
+      if (resolution.kind === 'cancelled') {
+        assert.equal(resolution.nextMemory.pendingClarification, null);
+        assert.match(resolution.message, /Cancelled/i);
+      }
+    });
+
+    it('B2.3-11: no chart mutation occurs prior to user clarification', async () => {
+      const harness = makeChartHarness();
+      harness.setChart({
+        ...harness.getChart(),
+        indicators: [
+          { uid: 'ind_1', id: 'ema', period: 20, color: '#3B82F6', width: 1.5, visible: true },
+          { uid: 'ind_2', id: 'ema', period: 50, color: '#F59E0B', width: 1.5, visible: true },
+        ],
+      });
+
+      const handler = createAiChatHandler({
+        createGeminiClient: () => ({
+          interactions: {
+            create: async () => {
+              async function* gen(): AsyncIterable<InteractionsStreamEventLike> {
+                // Proper clarification ask tool call
+                yield {
+                  event_type: 'step.start',
+                  index: 0,
+                  step: {
+                    type: 'function_call',
+                    id: 'fc_ask_clar',
+                    name: 'ask_clarification',
+                    arguments: {
+                      question: 'Which EMA should I modify: EMA (20) or EMA (50)?',
+                      operation: 'modify_indicator',
+                      candidates: [
+                        { uid: 'ind_1', name: 'EMA (20)' },
+                        { uid: 'ind_2', name: 'EMA (50)' },
+                      ],
+                    },
+                  },
+                };
+                yield { event_type: 'step.stop', index: 0 };
+                yield { event_type: 'interaction.completed' };
+              }
+              return gen();
+            },
+          },
+        }) as never,
+        discoverConnectedModels: async () => ({ models: TEST_MODELS, error: null }),
+        concurrencyGuard: new ConcurrencyGuard(8, 4),
+        formatErrorMessage: (e) => ({ status: 500, message: e instanceof Error ? e.message : String(e) }),
+      });
+
+      await withLiveServer(handler, async (_url, bridgedFetch) => {
+        const res = await runIterativeAiTurn({
+          prompt: 'Change the EMA period to 100',
+          requestedModel: 'gemini-3.8-flash',
+          history: [],
+          conversationId: 'conv_b23_nomut',
+          requestId: 'req_b23_nomut',
+          aMsgId: 'amsg_b23_nomut',
+          initialMemory: makeHarnessMemory(harness.getChart()),
+          autoApply: true,
+          maxIterations: 2,
+          signal: new AbortController().signal,
+          fetchFn: bridgedFetch,
+          buildQuantPayload: () => ({ report: {}, telemetry: 'Symbol: BTCUSDT | TF: 1h' }),
+          getChart: harness.getChart,
+          getBars: harness.getBars,
+          getOverlays: harness.getOverlays,
+          runActionBatch: harness.runActionBatch,
+        });
+
+        // No mutation occurred! Both EMAs retain original periods
+        assert.equal(harness.getChart().indicators[0].period, 20);
+        assert.equal(harness.getChart().indicators[1].period, 50);
+        // Pending clarification was captured
+        assert.ok(res.pendingClarification);
+        assert.equal(res.pendingClarification?.candidates.length, 2);
+      });
+    });
+
+    it('B2.3-12: drawing removal clarification with drawingId resolves and verifies state', () => {
+      const harness = makeChartHarness();
+      const d1: DrawingObject = { id: 101, tool: 'trend', p1: 100, p2: 110, t1: 1, t2: 2, i1: 0, i2: 1, color: '#F59E0B' };
+      const d2: DrawingObject = { id: 102, tool: 'trend', p1: 90, p2: 95, t1: 1, t2: 2, i1: 0, i2: 1, color: '#3B82F6' };
+      harness.setChart({
+        ...harness.getChart(),
+        drawings: [d1, d2],
+      });
+
+      const memory = makeHarnessMemory(harness.getChart(), 'conv_draw');
+      memory.pendingClarification = {
+        id: 'clar_draw',
+        conversationId: 'conv_draw',
+        originalInstruction: 'Delete that line',
+        question: 'Which trendline should I delete?',
+        operation: 'remove_drawing',
+        createdAtMs: Date.now(),
+        candidates: [
+          { drawingId: 101, name: 'Orange Trendline', color: '#F59E0B' },
+          { drawingId: 102, name: 'Blue Trendline', color: '#3B82F6' },
+        ],
+        chartContext: { symbol: 'BTCUSDT', timeframe: '1h' },
+      };
+
+      const resolution = resolveFollowUpWithMemory('No, I meant the orange line.', memory, harness.getChart());
+      assert.equal(resolution.kind, 'action');
+      if (resolution.kind === 'action') {
+        assert.equal(resolution.action.type, 'remove_drawing');
+        assert.equal(resolution.action.drawingId, 101);
+        const batch = harness.runActionBatch([{ id: 'act_del', raw: resolution.action }], { autoApplyMode: true });
+        assert.equal(batch?.appliedCount, 1);
+        assert.equal(harness.getChart().drawings.length, 1);
+        assert.equal(harness.getChart().drawings[0].id, 102);
+      }
+    });
+
+    it('B2.3-13: returning to original conversation after chart change reconciles pending candidates and executes with preserved parameters', () => {
+      const harness = makeChartHarness();
+      const ind1: IndicatorConfig = { uid: 'ind_ema_20', id: 'ema', period: 20, color: '#3B82F6', width: 1.5, visible: true };
+      const ind2: IndicatorConfig = { uid: 'ind_ema_50', id: 'ema', period: 50, color: '#F59E0B', width: 1.5, visible: true };
+      harness.setChart({
+        ...harness.getChart(),
+        indicators: [ind1, ind2],
+      });
+
+      const memConvA = makeHarnessMemory(harness.getChart(), 'conv_A');
+      memConvA.pendingClarification = {
+        id: 'clar_switch_back',
+        conversationId: 'conv_A',
+        originalInstruction: 'Change the EMA period to 21',
+        question: 'Which EMA should I update?',
+        operation: 'modify_indicator',
+        pendingParameters: { period: 21 },
+        createdAtMs: Date.now(),
+        candidates: [
+          { uid: 'ind_ema_20', id: 'ema', name: 'EMA (20)', color: '#3B82F6' },
+          { uid: 'ind_ema_50', id: 'ema', name: 'EMA (50)', color: '#F59E0B' },
+        ],
+        chartContext: { symbol: 'BTCUSDT', timeframe: '1h' },
+      };
+
+      // Simulate user switching to conv_B (must stay isolated)
+      const memConvB = makeHarnessMemory(harness.getChart(), 'conv_B');
+      memConvB.pendingClarification = memConvA.pendingClarification;
+      assert.equal(resolveFollowUpWithMemory('Use the first one', memConvB, harness.getChart()).kind, 'none');
+
+      // While user was away, chart changed: ind_ema_20 was manually removed, leaving only ind_ema_50
+      harness.setChart({
+        ...harness.getChart(),
+        indicators: [ind2],
+      });
+
+      // Returning to conv_A: "Use the first one" now resolves against reconciled remaining candidate (ind_ema_50)
+      const backResolution = resolveFollowUpWithMemory('Use the first one', memConvA, harness.getChart());
+      assert.equal(backResolution.kind, 'action');
+      if (backResolution.kind === 'action') {
+        assert.equal(backResolution.action.uid, 'ind_ema_50');
+        assert.equal(backResolution.action.period, 21);
+        const batch = harness.runActionBatch([{ id: 'act_back', raw: backResolution.action }], { autoApplyMode: true });
+        assert.equal(batch?.appliedCount, 1);
+        assert.equal(harness.getChart().indicators[0].period, 21);
+      }
+    });
 });

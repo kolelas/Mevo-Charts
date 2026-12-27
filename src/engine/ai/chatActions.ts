@@ -1734,59 +1734,131 @@ export function buildStructureTelemetryForAi(
  * "the other one", "first", "2", "RSI", "10am Open Key Levels", "swing lows")
  * against an array of structured clarification candidates.
  */
-export function resolveClarificationSelection<T extends { name: string; id?: string; uid?: string }>(
+const COLOR_NAME_MAP: Record<string, string[]> = {
+  orange: ['orange', '#f59e0b', '#f97316', '#ff9800', '#fb923c', '#ea580c'],
+  blue: ['blue', '#3b82f6', '#2196f3', '#60a5fa', '#2563eb', '#1d4ed8', '#0284c7'],
+  green: ['green', '#10b981', '#4caf50', '#2ec4b6', '#22c55e', '#16a34a'],
+  red: ['red', '#ef4444', '#f44336', '#dc2626', '#b91c1c'],
+  yellow: ['yellow', '#eab308', '#ffeb3b', '#facc15', '#ca8a04'],
+  purple: ['purple', '#8b5cf6', '#a855f7', '#9c27b0', '#7c3aed'],
+  cyan: ['cyan', '#06b6d4', '#00bcd4', '#22d3ee'],
+  white: ['white', '#ffffff', '#fff'],
+};
+
+/**
+ * Resolves natural language user replies ("the first one", "use the second EMA",
+ * "the one with the 50 period", "No, I meant the orange line", "leave that one alone and change the other one")
+ * against an array of structured clarification candidates.
+ * Strictly avoids arbitrary/silent guessing when the response remains ambiguous.
+ */
+export function resolveClarificationSelection<
+  T extends { name: string; id?: string; uid?: string; description?: string; color?: string; drawingId?: number }
+>(
   userReply: string,
   candidates: T[]
 ): T | null {
   if (!candidates || candidates.length === 0) return null;
-  const reply = userReply.trim().toLowerCase();
+  const reply = userReply.trim().toLowerCase().replace(/[.!?,;:]+$/, '').trim();
+  if (!reply) return null;
 
-  // 1. Exact full match on name, id, or uid first
-  for (const c of candidates) {
+  // 1. Exact full match on name, id, or uid (only return if unique across all candidates)
+  const exactMatches = candidates.filter((c) => {
     const cName = c.name.toLowerCase();
     const cId = c.id?.toLowerCase();
     const cUid = c.uid?.toLowerCase();
-    if (reply === cName || (cId && reply === cId) || (cUid && reply === cUid)) return c;
+    return reply === cName || (Boolean(cId) && reply === cId) || (Boolean(cUid) && reply === cUid);
+  });
+  if (exactMatches.length === 1) return exactMatches[0];
+  if (exactMatches.length > 1) return null;
+
+  // 2. Relative "other one" / "change the other one" / "leave that one alone and change the other one"
+  if (
+    /\b(leave\s+that\s+one\s+alone\s+and\s+change\s+the\s+other(\s+one)?|change\s+the\s+other(\s+one)?|the\s+other\s+one|the\s+other)\b/i.test(reply)
+  ) {
+    if (candidates.length === 2) {
+      return candidates[1];
+    }
   }
 
-  // 2. Ordinal / positional references BEFORE substring matches (prevents "1" matching "10am Open Key Levels"):
+  // 3. Ordinals and positional references (e.g. "The first one.", "Use the second EMA.", "the third one")
   if (
     /^(the\s+)?(former|first(\s+one)?|number\s+(one|1)|#1|1|option\s+1)$/i.test(reply) ||
-    /\b(the\s+former|the\s+first\s+one|the\s+first)\b/i.test(reply)
+    /\b(the\s+former|the\s+first\s+one|first\s+one|use\s+the\s+first(\s+[a-z]+)?|the\s+first\s+[a-z]+)\b/i.test(reply)
   ) {
     return candidates[0] ?? null;
   }
 
   if (
-    /^(the\s+)?(later|latter|second(\s+one)?|other(\s+one)?|number\s+(two|2)|#2|2|option\s+2)$/i.test(reply) ||
-    /\b(the\s+later|the\s+latter|the\s+second\s+one|the\s+second|the\s+other\s+one)\b/i.test(reply)
+    /^(the\s+)?(later|latter|second(\s+one)?|number\s+(two|2)|#2|2|option\s+2)$/i.test(reply) ||
+    /\b(the\s+later|the\s+latter|the\s+second\s+one|second\s+one|use\s+the\s+second(\s+[a-z]+)?|the\s+second\s+[a-z]+)\b/i.test(reply)
   ) {
     return candidates[1] ?? (candidates.length > 1 ? candidates[candidates.length - 1] : candidates[0]);
   }
 
-  if (/^(the\s+)?(last(\s+one)?)$/i.test(reply)) {
+  if (
+    /^(the\s+)?(third(\s+one)?|number\s+(three|3)|#3|3|option\s+3)$/i.test(reply) ||
+    /\b(the\s+third\s+one|third\s+one|use\s+the\s+third(\s+[a-z]+)?|the\s+third\s+[a-z]+)\b/i.test(reply)
+  ) {
+    return candidates[2] ?? null;
+  }
+
+  if (/^(the\s+)?(last(\s+one)?)$/i.test(reply) || /\b(the\s+last\s+one|use\s+the\s+last(\s+[a-z]+)?)\b/i.test(reply)) {
     return candidates[candidates.length - 1] ?? null;
   }
 
-  // 3. Swing lows / highs keywords for trendline clarification
-  if (/swing\s+low|support|lows/i.test(reply)) {
-    const match = candidates.find((c) => /low/i.test(c.name));
-    if (match) return match;
-  }
-  if (/swing\s+high|resistance|highs/i.test(reply)) {
-    const match = candidates.find((c) => /high/i.test(c.name));
-    if (match) return match;
+  // 4. Period / parameter matching (e.g. "The one with the 50 period.", "with 50 period", "EMA 50", "period 50")
+  const periodMatch = reply.match(
+    /\b(?:with\s+(?:the\s+)?(\d+)(?:\s*period)?|period\s*(\d+)|(\d+)\s*period|(\d+)\s*(?:ema|sma|rsi)|(?:ema|sma|rsi)\s*(\d+))\b/i
+  );
+  const periodNum = periodMatch
+    ? periodMatch[1] || periodMatch[2] || periodMatch[3] || periodMatch[4] || periodMatch[5]
+    : null;
+  if (periodNum) {
+    const periodMatching = candidates.filter((c) => {
+      const text = `${c.name} ${c.description || ''}`.toLowerCase();
+      return text.includes(`(${periodNum})`) || text.includes(` ${periodNum}`) || text.includes(`${periodNum} `);
+    });
+    if (periodMatching.length === 1) {
+      return periodMatching[0];
+    }
   }
 
-  // 4. Meaningful non-numeric substring match (>= 2 chars)
+  // 5. Color-based disambiguation (e.g. "No, I meant the orange line.", "the blue line", "orange")
+  for (const [colorName, patterns] of Object.entries(COLOR_NAME_MAP)) {
+    if (reply.includes(colorName)) {
+      const colorMatching = candidates.filter((c) => {
+        const cColor = c.color?.toLowerCase() || '';
+        const cText = `${c.name} ${c.description || ''}`.toLowerCase();
+        return patterns.some((p) => cColor === p || cText.includes(p));
+      });
+      if (colorMatching.length === 1) {
+        return colorMatching[0];
+      }
+    }
+  }
+
+  // 6. Swing lows / highs keywords for trendline / support / resistance clarification
+  if (/\b(swing\s+low|support|lows|bottom)\b/i.test(reply)) {
+    const match = candidates.filter((c) => /low|support|bottom/i.test(c.name));
+    if (match.length === 1) return match[0];
+  }
+  if (/\b(swing\s+high|resistance|highs|top)\b/i.test(reply)) {
+    const match = candidates.filter((c) => /high|resistance|top/i.test(c.name));
+    if (match.length === 1) return match[0];
+  }
+
+  // 7. Disambiguated substring match: filter ALL candidates and ONLY return if exactly ONE candidate matches.
+  // CRITICAL: If multiple candidates match (e.g. user just said "EMA" when both EMA 20 and EMA 50 exist),
+  // return null so we NEVER silently select an arbitrary candidate!
   if (reply.length >= 2) {
-    for (const c of candidates) {
+    const matched = candidates.filter((c) => {
       const cName = c.name.toLowerCase();
       const cId = c.id?.toLowerCase();
       const cUid = c.uid?.toLowerCase();
-      if (reply.includes(cName) || cName.includes(reply)) return c;
-      if (cId && (reply.includes(cId) || cId.includes(reply))) return c;
-      if (cUid && (reply.includes(cUid) || cUid.includes(reply))) return c;
+      return reply.includes(cName) || (cId && reply.includes(cId)) || (cUid && reply.includes(cUid));
+    });
+    if (matched.length === 1) {
+      return matched[0];
     }
   }
 

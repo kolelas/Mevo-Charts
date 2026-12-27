@@ -990,6 +990,8 @@ export interface PendingClarificationCandidate {
   kind?: string;
   type?: string;
   period?: number;
+  color?: string;
+  drawingId?: number;
   description?: string;
 }
 
@@ -998,7 +1000,7 @@ export interface PendingClarification {
   conversationId?: string;
   originalInstruction: string;
   question: string;
-  operation: 'remove_indicator' | 'add_drawing' | 'modify_indicator' | 'general';
+  operation: 'remove_indicator' | 'add_drawing' | 'modify_indicator' | 'remove_drawing' | 'general';
   candidates: PendingClarificationCandidate[];
   pendingParameters?: Record<string, unknown>;
   createdAtMs?: number;

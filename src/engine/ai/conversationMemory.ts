@@ -201,7 +201,11 @@ export function reconcileChartRefsAgainstChart(
   }
 
   let nextClarification = memory.pendingClarification;
-  if (nextClarification && (nextClarification.operation === 'remove_indicator' || nextClarification.operation === 'modify_indicator')) {
+  if (
+    nextClarification &&
+    (nextClarification.operation === 'remove_indicator' ||
+      nextClarification.operation === 'modify_indicator')
+  ) {
     const validCandidates = nextClarification.candidates.filter((cand) => {
       if (cand.uid) {
         return chart.indicators.some((ind) => ind.uid === cand.uid);
@@ -214,6 +218,24 @@ export function reconcileChartRefsAgainstChart(
             (ind.scriptName || '').toLowerCase() === needle ||
             (IND_CATALOG.find((m) => m.id === ind.id)?.name || '').toLowerCase() === needle
         );
+      }
+      return true;
+    });
+    if (validCandidates.length === 0) {
+      nextClarification = null;
+    } else if (validCandidates.length !== nextClarification.candidates.length) {
+      nextClarification = {
+        ...nextClarification,
+        candidates: validCandidates,
+      };
+    }
+  } else if (nextClarification && nextClarification.operation === 'remove_drawing') {
+    const validCandidates = nextClarification.candidates.filter((cand) => {
+      if (cand.drawingId !== undefined) {
+        return chart.drawings.some((d) => d.id === cand.drawingId);
+      }
+      if (cand.uid) {
+        return chart.drawings.some((d) => String(d.id) === cand.uid);
       }
       return true;
     });
@@ -313,7 +335,7 @@ export type FollowUpResolution =
       clarification: PendingClarification;
       nextMemory: ConversationMemoryRecord;
     }
-  | { kind: 'stale_reference'; message: string };
+  | { kind: 'stale_reference'; message: string; nextMemory?: ConversationMemoryRecord };
 
 /**
  * Resolves follow-up clarification replies ("the later", "the former", "swing lows", "RSI")
@@ -328,12 +350,22 @@ export function resolveFollowUpWithMemory(
   const q = userText.trim();
   if (!q) return { kind: 'none' };
 
+  const rawPending = rawMemory.pendingClarification;
   const memory = reconcileChartRefsAgainstChart(rawMemory, chart);
   const pending = memory.pendingClarification;
 
-  // 1. Handle active pending clarification
-  if (pending) {
-    if (/^(cancel|nevermind|never mind|no|neither|stop)$/i.test(q)) {
+  // 1. Handle active pending clarification (check rawPending first so cancellation & all-stale detection work)
+  if (rawPending) {
+    // Conversation isolation: do not apply pending clarification from a different conversation
+    if (rawPending.conversationId && memory.conversationId && rawPending.conversationId !== memory.conversationId) {
+      return { kind: 'none' };
+    }
+
+    if (
+      /^(cancel(\s+that)?|never\s*mind(\s+that)?|nevermind|no|neither|stop|forget\s+it|dismiss|abort)$/i.test(
+        q.replace(/[.!?,;:]+$/, '').trim()
+      )
+    ) {
       return {
         kind: 'cancelled',
         message: 'Cancelled — no changes were made to the chart.',
@@ -345,76 +377,138 @@ export function resolveFollowUpWithMemory(
       };
     }
 
+    // All candidates were pruned by live chart reconciliation (objects deleted while waiting)
+    if (!pending || pending.candidates.length === 0) {
+      return {
+        kind: 'stale_reference',
+        message: 'The previously referenced chart objects are no longer on the active chart.',
+        nextMemory: {
+          ...memory,
+          pendingClarification: null,
+          updatedAtMs: Date.now(),
+        },
+      };
+    }
+
     const chosen = resolveClarificationSelection(q, pending.candidates);
-    if (chosen) {
-      let rawAction: Record<string, unknown> | null = null;
-      if (pending.operation === 'remove_indicator') {
-        rawAction = {
-          type: 'remove_indicator',
-          indicatorId: chosen.id || chosen.name,
-          name: chosen.name,
-          uid: chosen.uid,
-          label: `Remove ${chosen.name}`,
-        };
-      } else if (pending.operation === 'add_drawing') {
-        const wantsLow = chosen.id === 'swing_lows' || /low|support/i.test(chosen.name);
-        rawAction = {
-          type: 'add_drawing',
-          tool: 'trend',
-          swingPair: wantsLow ? 'latest_two_swing_lows' : 'latest_two_swing_highs',
-          label: wantsLow ? 'Trendline (swing lows)' : 'Trendline (swing highs)',
-        };
-      } else if (pending.operation === 'modify_indicator') {
-        const inlineParams = extractModifiedParamsFromPrompt(q);
-        const mergedParams = {
-          ...(pending.pendingParameters || {}),
-          ...inlineParams,
-        };
-        const hasModificationParams =
-          mergedParams.period !== undefined ||
-          mergedParams.color !== undefined ||
-          mergedParams.width !== undefined ||
-          mergedParams.visible !== undefined;
+    if (!chosen) {
+      // The user reply was ambiguous or did not match any candidate.
+      // Do not silently select an arbitrary candidate; ask again with explicit numbered options.
+      return {
+        kind: 'clarification',
+        clarification: {
+          ...pending,
+          question: `I'm not sure which one you meant. Please choose: ${pending.candidates.map((c, i) => `${i + 1}. ${c.name}`).join(' or ')}?`,
+        },
+        nextMemory: memory,
+      };
+    }
 
-        rawAction = hasModificationParams
-          ? {
-              type: 'modify_indicator',
-              indicatorId: chosen.id || chosen.name,
-              uid: chosen.uid,
-              ...(mergedParams.period !== undefined ? { period: mergedParams.period } : {}),
-              ...(mergedParams.color !== undefined ? { color: mergedParams.color } : {}),
-              ...(mergedParams.width !== undefined ? { width: mergedParams.width } : {}),
-              ...(mergedParams.visible !== undefined ? { visible: mergedParams.visible } : {}),
-              label: `Update ${chosen.name}`,
-            }
-          : {
-              type: 'toggle_indicator',
-              indicatorId: chosen.id || chosen.name,
-              uid: chosen.uid,
-              label: `Toggle ${chosen.name}`,
-            };
-      }
-
-      if (rawAction) {
+    // Verify chosen candidate is still present on the live chart (detect stale object references)
+    if (chosen.uid && (pending.operation === 'remove_indicator' || pending.operation === 'modify_indicator')) {
+      const stillExists = chart.indicators.some((i) => i.uid === chosen.uid);
+      if (!stillExists) {
         return {
-          kind: 'action',
-          action: rawAction,
-          resolvedLabel: chosen.name,
-          note: `Clarification resolved: "${chosen.name}"`,
-          clearPendingClarification: true,
+          kind: 'stale_reference',
+          message: `The selected indicator "${chosen.name}" is no longer on the active chart.`,
           nextMemory: {
             ...memory,
             pendingClarification: null,
-            chartRefs: {
-              ...memory.chartRefs,
-              ...(chosen.uid ? { lastIndicatorUid: chosen.uid } : {}),
-              ...(chosen.id ? { lastIndicatorId: chosen.id } : {}),
-              lastReferencedObjectLabel: chosen.name,
-            },
             updatedAtMs: Date.now(),
           },
         };
       }
+    }
+    if (chosen.drawingId !== undefined && pending.operation === 'remove_drawing') {
+      const stillExists = chart.drawings.some((d) => d.id === chosen.drawingId);
+      if (!stillExists) {
+        return {
+          kind: 'stale_reference',
+          message: `The selected drawing "${chosen.name}" is no longer on the active chart.`,
+          nextMemory: {
+            ...memory,
+            pendingClarification: null,
+            updatedAtMs: Date.now(),
+          },
+        };
+      }
+    }
+
+    let rawAction: Record<string, unknown> | null = null;
+    if (pending.operation === 'remove_indicator') {
+      rawAction = {
+        type: 'remove_indicator',
+        indicatorId: chosen.id || chosen.name,
+        name: chosen.name,
+        uid: chosen.uid,
+        label: `Remove ${chosen.name}`,
+      };
+    } else if (pending.operation === 'remove_drawing') {
+      rawAction = {
+        type: 'remove_drawing',
+        drawingId: chosen.drawingId !== undefined ? chosen.drawingId : Number(chosen.uid) || undefined,
+        name: chosen.name,
+        label: `Remove ${chosen.name}`,
+      };
+    } else if (pending.operation === 'add_drawing') {
+      const wantsLow = chosen.id === 'swing_lows' || /low|support/i.test(chosen.name);
+      rawAction = {
+        type: 'add_drawing',
+        tool: 'trend',
+        swingPair: wantsLow ? 'latest_two_swing_lows' : 'latest_two_swing_highs',
+        label: wantsLow ? 'Trendline (swing lows)' : 'Trendline (swing highs)',
+      };
+    } else if (pending.operation === 'modify_indicator') {
+      const inlineParams = extractModifiedParamsFromPrompt(q);
+      const mergedParams = {
+        ...(pending.pendingParameters || {}),
+        ...inlineParams,
+      };
+      const hasModificationParams =
+        mergedParams.period !== undefined ||
+        mergedParams.color !== undefined ||
+        mergedParams.width !== undefined ||
+        mergedParams.visible !== undefined;
+
+      rawAction = hasModificationParams
+        ? {
+            type: 'modify_indicator',
+            indicatorId: chosen.id || chosen.name,
+            uid: chosen.uid,
+            ...(mergedParams.period !== undefined ? { period: mergedParams.period } : {}),
+            ...(mergedParams.color !== undefined ? { color: mergedParams.color } : {}),
+            ...(mergedParams.width !== undefined ? { width: mergedParams.width } : {}),
+            ...(mergedParams.visible !== undefined ? { visible: mergedParams.visible } : {}),
+            label: `Update ${chosen.name}`,
+          }
+        : {
+            type: 'toggle_indicator',
+            indicatorId: chosen.id || chosen.name,
+            uid: chosen.uid,
+            label: `Toggle ${chosen.name}`,
+          };
+    }
+
+    if (rawAction) {
+      return {
+        kind: 'action',
+        action: rawAction,
+        resolvedLabel: chosen.name,
+        note: `Clarification resolved: "${chosen.name}"`,
+        clearPendingClarification: true,
+        nextMemory: {
+          ...memory,
+          pendingClarification: null,
+          chartRefs: {
+            ...memory.chartRefs,
+            ...(chosen.uid ? { lastIndicatorUid: chosen.uid } : {}),
+            ...(chosen.id ? { lastIndicatorId: chosen.id } : {}),
+            ...(chosen.drawingId !== undefined ? { lastDrawingId: chosen.drawingId } : {}),
+            lastReferencedObjectLabel: chosen.name,
+          },
+          updatedAtMs: Date.now(),
+        },
+      };
     }
   }
 

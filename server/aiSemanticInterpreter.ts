@@ -149,8 +149,13 @@ export function validateSemanticConsistency(sem: SemanticInterpretation): Semant
 
   if (MUTATION_PRIMARY_INTENTS.has(sem.primaryIntent)) {
     if (!sem.requiresChartMutation && !sem.requiresToolCall) {
-      const rejectReason = `Contradictory interpretation: mutation intent "${sem.primaryIntent}" has requiresChartMutation=false and requiresToolCall=false.`;
-      return { ok: false, violations: [rejectReason], rejectReason, adjusted: false, resolved };
+      if (sem.shouldClarify) {
+        resolved.requiresToolCall = true;
+        adjusted = true;
+      } else {
+        const rejectReason = `Contradictory interpretation: mutation intent "${sem.primaryIntent}" has requiresChartMutation=false and requiresToolCall=false.`;
+        return { ok: false, violations: [rejectReason], rejectReason, adjusted: false, resolved };
+      }
     }
     if (sem.requiresChartMutation && !sem.requiresToolCall && !sem.shouldClarify) {
       const rejectReason = `Contradictory interpretation: "${sem.primaryIntent}" has requiresChartMutation=true but requiresToolCall=false.`;
@@ -273,6 +278,20 @@ export interface InterpretHeuristicContext {
   hasAttachment?: boolean;
   history?: Array<{ role: 'user' | 'assistant'; text: string }>;
   conversationMemory?: Record<string, unknown> | null;
+  conversationId?: string;
+}
+
+export function isClarificationAnswerPattern(text: string): boolean {
+  const ql = text.trim().toLowerCase().replace(/[.!?,;:]+$/, '');
+  if (!ql) return false;
+  return (
+    /^(the\s+)?(former|later|latter|first(\s+one)?|second(\s+one)?|third(\s+one)?|other(\s+one)?|last(\s+one)?|1|2|3|#1|#2|#3|option\s+[1-3]|swing\s+(lows|highs))$/i.test(ql) ||
+    /\b(the\s+)?(former|later|latter|first\s+one|second\s+one|third\s+one|other\s+one)\b/i.test(ql) ||
+    /^(use\s+)?(the\s+)?(first|second|third|other)\s+(one|ema|sma|indicator|line|drawing|level)\b/i.test(ql) ||
+    /\b(the\s+one\s+with\s+(the\s+)?\d+(\s+period)?|with\s+(the\s+)?\d+(\s+period)?|period\s+\d+)\b/i.test(ql) ||
+    /\b(no,?\s+)?(i\s+meant\s+)?the\s+[a-z]+\s+(line|drawing|ema|indicator|one)\b/i.test(ql) ||
+    /\b(leave\s+that\s+one\s+alone\s+and\s+change\s+the\s+other(\s+one)?|change\s+the\s+other(\s+one)?)\b/i.test(ql)
+  );
 }
 
 /**
@@ -283,18 +302,41 @@ export function interpretUserPromptDeterministic(ctx: InterpretHeuristicContext)
   const prompt = ctx.prompt.trim();
   const ql = prompt.toLowerCase();
   const mem = ctx.conversationMemory ?? {};
-  const hasPendingClarification = Boolean(mem.pendingClarification);
+  const pendingClarification =
+    mem.pendingClarification && typeof mem.pendingClarification === 'object'
+      ? (mem.pendingClarification as Record<string, unknown>)
+      : null;
+  const isTargetConversation =
+    !ctx.conversationId ||
+    !pendingClarification?.conversationId ||
+    pendingClarification.conversationId === ctx.conversationId;
+  const hasValidPendingClarification = Boolean(pendingClarification) && isTargetConversation;
+
   const chartRefs =
     mem.chartRefs && typeof mem.chartRefs === 'object' ? (mem.chartRefs as Record<string, unknown>) : {};
   const hasRecentIndicator = Boolean(chartRefs.lastIndicatorUid || chartRefs.lastIndicatorId);
   const hasRecentDrawing = Boolean(chartRefs.lastDrawingId !== undefined || chartRefs.lastDrawingTool);
 
-  // Follow-up clarification turn
+  // Cancellation of pending clarification ("cancel", "nevermind", "forget it", "dismiss", "stop")
   if (
-    hasPendingClarification &&
-    (/^(the\s+)?(former|later|latter|first(\s+one)?|second(\s+one)?|other(\s+one)?|last(\s+one)?|1|2|#1|#2|option\s+[12]|swing\s+(lows|highs))$/i.test(ql) ||
-      /\b(the\s+)?(former|later|latter|first\s+one|second\s+one|other\s+one)\b/i.test(ql))
+    hasValidPendingClarification &&
+    /^(cancel(\s+that)?|never\s*mind(\s+that)?|forget\s+it|dismiss|stop|abort)$/i.test(ql.replace(/[.!?,;:]+$/, ''))
   ) {
+    return {
+      primaryIntent: 'explain',
+      requiresChartMutation: false,
+      requiresToolCall: false,
+      shouldClarify: false,
+      ambiguousReferences: [],
+      targetObjects: [],
+      requestedOperations: ['cancel_pending_clarification'],
+      confidence: 0.95,
+      reasoningSummary: 'User explicitly cancelled pending clarification.',
+    };
+  }
+
+  // Follow-up clarification turn
+  if (hasValidPendingClarification && isClarificationAnswerPattern(prompt)) {
     return {
       primaryIntent: 'follow_up_clarification',
       requiresChartMutation: true,
@@ -378,10 +420,36 @@ export function interpretUserPromptDeterministic(ctx: InterpretHeuristicContext)
   const ambiguousReferences: string[] = [];
   if (/\b(the\s+other\s+one)\b/i.test(ql)) ambiguousReferences.push('the other one');
   else if (/\b(that\s+line)\b/i.test(ql)) ambiguousReferences.push('that line');
-  else if (/\b(those\s+two\s+(lows|highs))\b/i.test(ql)) ambiguousReferences.push('those two swings');
   else if (/\b(same\s+changes)\b/i.test(ql)) ambiguousReferences.push('same changes');
   else if (/\b(extra\s+indicators)\b/i.test(ql)) ambiguousReferences.push('extra indicators');
-  else if (/\b(it|that|this|former|later|latter|other)\b/i.test(ql)) ambiguousReferences.push('pronoun_or_ordinal');
+  else if (
+    targetObjects.length === 0 &&
+    !/\bthis\s+chart\b/i.test(ql) &&
+    /\b(it|that|this|former|later|latter|other)\b/i.test(ql)
+  ) {
+    ambiguousReferences.push('pronoun_or_ordinal');
+  }
+
+  const isGenericIndTarget =
+    /\b(remove|delete|drop|modify|change)\s+(the\s+)?indicator\b/i.test(ql) &&
+    (targetObjects.length === 0 || (targetObjects.length === 1 && targetObjects[0] === 'indicators'));
+  const isGenericLineTarget =
+    /\b(remove|delete|drop)\s+(the\s+|that\s+|this\s+)?(line|drawing)\b/i.test(ql) && !hasRecentDrawing;
+
+  if (isGenericIndTarget) ambiguousReferences.push('unspecified_indicator');
+  if (isGenericLineTarget) ambiguousReferences.push('unspecified_drawing');
+
+  const isAmbiguousChartTarget =
+    ambiguousReferences.includes('the other one') ||
+    ambiguousReferences.includes('extra indicators') ||
+    ambiguousReferences.includes('unspecified_indicator') ||
+    ambiguousReferences.includes('unspecified_drawing') ||
+    (ambiguousReferences.includes('pronoun_or_ordinal') && !hasRecentIndicator && !hasRecentDrawing) ||
+    (ambiguousReferences.includes('that line') && !hasRecentDrawing) ||
+    (ambiguousReferences.includes('same changes') &&
+      (!Array.isArray(mem.executedActions) || mem.executedActions.length === 0));
+
+  const shouldClarify = isAmbiguousChartTarget && requiresMutation;
 
   const explicitTargetAndOp =
     targetObjects.length > 0 && requestedOperations.length > 0 && ambiguousReferences.length === 0;
@@ -394,18 +462,16 @@ export function interpretUserPromptDeterministic(ctx: InterpretHeuristicContext)
 
   return {
     primaryIntent: baseIntent,
-    requiresChartMutation: requiresMutation,
-    requiresToolCall: requiresMutation || baseIntent === 'create_alert',
-    shouldClarify:
-      ambiguousReferences.includes('the other one') ||
-      ambiguousReferences.includes('extra indicators') ||
-      (ambiguousReferences.includes('same changes') &&
-        (!Array.isArray(mem.executedActions) || mem.executedActions.length === 0)),
+    requiresChartMutation: shouldClarify ? false : requiresMutation,
+    requiresToolCall: shouldClarify ? true : requiresMutation || baseIntent === 'create_alert',
+    shouldClarify,
     ambiguousReferences,
     targetObjects,
     requestedOperations,
     confidence,
-    reasoningSummary: `Classified as "${baseIntent}" from natural-language phrasing.`,
+    reasoningSummary: shouldClarify
+      ? `Ambiguous target (${ambiguousReferences.join(', ')}) requires clarification before chart execution.`
+      : `Classified as "${baseIntent}" from natural-language phrasing.`,
   };
 }
 

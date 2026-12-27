@@ -34,6 +34,7 @@ import {
   buildInspectChartStateResult,
   createActionLedgerEntry,
   extractActionFingerprint as actionFingerprint,
+  extractModifiedParamsFromPrompt,
   recordExecutionInMemory,
 } from './conversationMemory';
 
@@ -285,6 +286,7 @@ export interface RunIterativeAiTurnParams {
     usedStructuredInterpreter?: boolean;
     interpreterFallbackReason?: string;
     interpreterConsistencyAdjusted?: boolean;
+    clarificationOnlyTools?: boolean;
   }) => void;
   onModelFailover?: (info: NonNullable<AiMessage['failoverInfo']>, note: string) => void;
   onDeltaText?: (chunkText: string, isNewRoundBoundary: boolean) => void;
@@ -386,7 +388,10 @@ export async function runIterativeAiTurn(
     const liveChart = params.getChart();
     const opRaw = String(payload.operation || 'general');
     const operation: PendingClarification['operation'] =
-      opRaw === 'remove_indicator' || opRaw === 'add_drawing' || opRaw === 'modify_indicator'
+      opRaw === 'remove_indicator' ||
+      opRaw === 'add_drawing' ||
+      opRaw === 'modify_indicator' ||
+      opRaw === 'remove_drawing'
         ? opRaw
         : 'general';
     let candidates: PendingClarification['candidates'] = Array.isArray(payload.candidates)
@@ -397,6 +402,8 @@ export async function runIterativeAiTurn(
             id: typeof c.id === 'string' ? c.id : undefined,
             name: String(c.name),
             description: typeof c.description === 'string' ? c.description : undefined,
+            color: typeof c.color === 'string' ? c.color : undefined,
+            drawingId: typeof c.drawingId === 'number' ? c.drawingId : undefined,
           }))
       : [];
 
@@ -407,6 +414,15 @@ export async function runIterativeAiTurn(
         name: ind.scriptName || IND_CATALOG.find((x) => x.id === ind.id)?.name || ind.id.toUpperCase(),
         kind: ind.kind,
         period: ind.period,
+        color: ind.color,
+      }));
+    } else if (candidates.length === 0 && operation === 'remove_drawing') {
+      candidates = liveChart.drawings.map((d) => ({
+        drawingId: d.id,
+        uid: String(d.id),
+        name: d.name || d.text || `${d.tool.toUpperCase()} line`,
+        description: `Drawing #${d.id} (${d.tool})`,
+        color: d.color,
       }));
     } else if (candidates.length === 0 && operation === 'add_drawing') {
       candidates = [
@@ -415,19 +431,23 @@ export async function runIterativeAiTurn(
       ];
     }
 
-    const pendingParameters =
+    const inlinePromptParams = extractModifiedParamsFromPrompt(params.prompt);
+    const rawPayloadParams =
       payload.pendingParameters &&
       typeof payload.pendingParameters === 'object' &&
       !Array.isArray(payload.pendingParameters)
         ? (payload.pendingParameters as Record<string, unknown>)
-        : operation === 'modify_indicator'
-          ? {
-              ...(typeof payload.period === 'number' ? { period: payload.period } : {}),
-              ...(typeof payload.color === 'string' ? { color: payload.color } : {}),
-              ...(typeof payload.width === 'number' ? { width: payload.width } : {}),
-              ...(typeof payload.visible === 'boolean' ? { visible: payload.visible } : {}),
-            }
-          : undefined;
+        : {
+            ...(typeof payload.period === 'number' ? { period: payload.period } : {}),
+            ...(typeof payload.color === 'string' ? { color: payload.color } : {}),
+            ...(typeof payload.width === 'number' ? { width: payload.width } : {}),
+            ...(typeof payload.visible === 'boolean' ? { visible: payload.visible } : {}),
+          };
+    const mergedPendingParams = {
+      ...rawPayloadParams,
+      ...inlinePromptParams,
+    };
+    const pendingParameters = Object.keys(mergedPendingParams).length > 0 ? mergedPendingParams : undefined;
 
     return {
       id,
@@ -546,6 +566,8 @@ export async function runIterativeAiTurn(
           payload?: Record<string, unknown>;
           error?: string;
           readOnlyBlocked?: boolean;
+          clarificationBlocked?: boolean;
+          clarificationOnlyTools?: boolean;
           recorded?: boolean;
           errorKind?: string;
         };
@@ -567,10 +589,11 @@ export async function runIterativeAiTurn(
             toolMode = evt.toolMode;
             roundToolMode = evt.toolMode;
           }
-          // Buffer text during native tool-capable rounds so premature success claims are
+          // Buffer text during native/clarification tool-capable rounds so premature success claims are
           // never streamed before tool calls execute and verify. Ordinary conversational
           // / read-only turns stream immediately for responsiveness.
-          roundShouldBufferText = roundToolMode === 'native_tools';
+          roundShouldBufferText =
+            roundToolMode === 'native_tools' || roundToolMode === 'clarification_tools';
           if (evt.routedModelId) activeModelUsed = evt.routedModelId;
           params.onMeta?.({
             routedModelId: evt.routedModelId,
@@ -581,6 +604,7 @@ export async function runIterativeAiTurn(
             usedStructuredInterpreter: evt.usedStructuredInterpreter,
             interpreterFallbackReason: evt.interpreterFallbackReason,
             interpreterConsistencyAdjusted: evt.interpreterConsistencyAdjusted,
+            clarificationOnlyTools: evt.clarificationOnlyTools,
           });
         } else if (evt.type === 'model_failover') {
           const fromModel = evt.fromModel || activeModelUsed;
@@ -795,7 +819,7 @@ export async function runIterativeAiTurn(
           });
         } else if (evt.type === 'action_error') {
           roundActionErrors++;
-          if (evt.readOnlyBlocked) {
+          if (evt.readOnlyBlocked || evt.clarificationBlocked) {
             roundHadBlockedMutation = true;
           }
           const errMsg = evt.error || 'Malformed tool action payload.';
@@ -819,6 +843,7 @@ export async function runIterativeAiTurn(
               result: {
                 error: errMsg,
                 ...(evt.readOnlyBlocked ? { readOnlyBlocked: true } : {}),
+                ...(evt.clarificationBlocked ? { clarificationBlocked: true } : {}),
                 ...(evt.errorKind ? { errorKind: evt.errorKind } : {}),
               },
             });

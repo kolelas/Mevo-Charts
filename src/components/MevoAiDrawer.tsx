@@ -1142,7 +1142,17 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
       },
       memorySnapshot ? memorySnapshot.chartRefs : recentRefsRef.current
     );
-    const pendingCtx = memorySnapshot?.pendingClarification ?? pendingClarificationRef.current;
+    const currentConvId = memorySnapshot?.conversationId || activeConvId;
+    const pendingCtx =
+      memorySnapshot?.pendingClarification &&
+      (!memorySnapshot.pendingClarification.conversationId ||
+        memorySnapshot.pendingClarification.conversationId === currentConvId)
+        ? memorySnapshot.pendingClarification
+        : pendingClarificationRef.current &&
+            (!pendingClarificationRef.current.conversationId ||
+              pendingClarificationRef.current.conversationId === currentConvId)
+          ? pendingClarificationRef.current
+          : null;
     const pendingClarificationLine = pendingCtx
       ? `\nPendingClarification: op=${pendingCtx.operation}, question="${pendingCtx.question}", params=${JSON.stringify(pendingCtx.pendingParameters || {})}, candidates=[${pendingCtx.candidates
           .map((c, idx) => `${idx + 1}:"${c.name}"(id=${c.id || ''},uid=${c.uid || ''})`)
@@ -1242,6 +1252,7 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
     }
 
     if (resolution.kind === 'stale_reference') {
+      pendingClarificationRef.current = null;
       const aMsg: AiMessage = {
         id: `a_${Date.now() + 1}`,
         role: 'assistant',
@@ -1251,9 +1262,20 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
         chartUpdated: false,
       };
       setConversations((prev) =>
-        prev.map((c) =>
-          c.id === targetConvId ? { ...c, updatedAt: ts, messages: [...c.messages, uMsg, aMsg] } : c
-        )
+        prev.map((c) => {
+          if (c.id !== targetConvId) return c;
+          const nextMem = normalizeConversationMemory(c, liveChartRef.current);
+          return {
+            ...c,
+            updatedAt: ts,
+            messages: [...c.messages, uMsg, aMsg],
+            memory: {
+              ...nextMem,
+              pendingClarification: null,
+              updatedAtMs: Date.now(),
+            },
+          };
+        })
       );
       return true;
     }
