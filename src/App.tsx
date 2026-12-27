@@ -64,6 +64,9 @@ const InsertPopover = lazy(() =>
 const ShortcutsModal = lazy(() =>
   import('./components/Modals').then((m) => ({ default: m.ShortcutsModal }))
 );
+const GoogleDriveAuditModal = lazy(() =>
+  import('./components/GoogleDriveAuditModal').then((m) => ({ default: m.GoogleDriveAuditModal }))
+);
 const WorkspaceManagerModal = lazy(() =>
   import('./components/Modals').then((m) => ({ default: m.WorkspaceManagerModal }))
 );
@@ -630,6 +633,7 @@ export default function App() {
   const [alertOpen, setAlertOpen] = useState(false);
   const [compareOpen, setCompareOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [driveExportOpen, setDriveExportOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsInitialTab, setSettingsInitialTab] = useState<
     SettingsCategory | 'notifications' | 'shortcuts'
@@ -3258,6 +3262,7 @@ export default function App() {
     symbolModalOpen ||
     compareOpen ||
     shortcutsOpen ||
+    driveExportOpen ||
     Boolean(selectedCalendarEvent) ||
     aiOpen ||
     (isMobileViewport && (!rightCollapsed || !bottomCollapsed));
@@ -3608,6 +3613,7 @@ export default function App() {
   };
 
   const exitTopActiveModule = () => {
+    if (driveExportOpen) return setDriveExportOpen(false);
     if (shortcutsOpen) return setShortcutsOpen(false);
     if (settingsOpen) return setSettingsOpen(false);
     if (wsManagerOpen) return setWsManagerOpen(false);
@@ -3735,6 +3741,7 @@ export default function App() {
           setSettingsOpen(true);
         }}
         onOpenShortcuts={() => setShortcutsOpen(true)}
+        onOpenDriveExport={() => setDriveExportOpen(true)}
         onToggleAi={() => {
           setMobileModulesOpen(false);
           setAiOpen((v) => !v);
@@ -5672,6 +5679,16 @@ export default function App() {
           setAiMinimized(false);
         }}
       />
+
+      {driveExportOpen && (
+        <LazyModuleBoundary label="Google Drive Export" onDismiss={() => setDriveExportOpen(false)}>
+          <GoogleDriveAuditModal
+            open={driveExportOpen}
+            onClose={() => setDriveExportOpen(false)}
+            onToast={showToast}
+          />
+        </LazyModuleBoundary>
+      )}
 
       {toastMsg && <div className="mevo-toast">{toastMsg}</div>}
     </div>

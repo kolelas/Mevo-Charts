@@ -4,6 +4,7 @@ import {
   Bookmark,
   CandlestickChart,
   ChevronDown,
+  CloudUpload,
   LayoutGrid,
   Maximize2,
   Minimize2,
@@ -84,6 +85,7 @@ interface TopBarProps {
   onOpenWorkspaces?: () => void;
   onOpenSettings?: () => void;
   onOpenShortcuts: () => void;
+  onOpenDriveExport?: () => void;
   uiTheme?: UiThemeId;
   onToggleTheme?: () => void;
   onOpenNotificationCentre?: () => void;
@@ -166,6 +168,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   onOpenWorkspaces,
   onOpenSettings,
   onOpenShortcuts,
+  onOpenDriveExport,
   uiTheme = 'modern',
   onToggleTheme,
   onOpenNotificationCentre,
@@ -672,6 +675,18 @@ export const TopBar: React.FC<TopBarProps> = ({
           </button>
         )}
 
+        {onOpenDriveExport && (
+          <button
+            type="button"
+            className="tb-cmd-icon-btn tb-desktop-only"
+            onClick={onOpenDriveExport}
+            title="Send Screenshot Audit to Google Drive"
+            aria-label="Send to Google Drive"
+          >
+            <CloudUpload size={14} />
+          </button>
+        )}
+
         {/* Overflow Utilities Menu (CSV, Workspaces, Theme, Shortcuts, Settings) */}
         <div className="tb-pop-anchor tb-desktop-only" ref={moreMenuRef}>
           <button
@@ -735,6 +750,19 @@ export const TopBar: React.FC<TopBarProps> = ({
               >
                 <span>Import CSV / JSON Archive…</span>
               </button>
+              {onOpenDriveExport && (
+                <button
+                  type="button"
+                  className="tb-dd-item"
+                  onClick={() => {
+                    setMoreOpen(false);
+                    onOpenDriveExport();
+                  }}
+                >
+                  <span>Send Audit Files to Google Drive…</span>
+                  <CloudUpload size={12} className="tb-cmd-ico-muted" />
+                </button>
+              )}
               {onOpenNotificationCentre && (
                 <button
                   type="button"
