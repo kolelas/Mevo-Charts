@@ -128,4 +128,100 @@ export const STRATEGY_RESEARCH_ENTRIES: KnowledgeEntry[] = [
     sourceIds: ['src_mevo_quant_strategy', 'src_cfa_curriculum', 'src_nist_ai_rmf'],
     lastUpdated: '2026-12-27',
   },
+  {
+    id: 'strat-trend-following-mechanics',
+    domain: 'strategy_research',
+    specialistRoles: ['strategy_research_specialist', 'quantitative_research_specialist'],
+    title: 'Trend Following Strategy Family: Moving Averages, Supertrend & Tail Capture',
+    summary:
+      'Trend-following strategies accept low-to-moderate win rates (30–45%) to capture positively skewed fat-tailed directional moves using crossover/Supertrend triggers and ATR trailing stops.',
+    conceptExplanation:
+      'Trend following assumes directional persistence during macro repricing cycles. Common triggers include EMA/SMA crossovers, Supertrend flips, or Higher-High/Higher-Low breakouts filtered by ADX(14) > 20–25. Risk is capped via ATR stops or trailing exits while winners run uncapped. Failure mode: prolonged sideways/range-bound markets produce repeated whipsaw small losses.',
+    aliases: ['trend following', 'ema crossover strategy', 'supertrend strategy', 'directional trend system'],
+    keywords: ['trend following', 'ema cross', 'supertrend', 'adx', 'trailing stop', 'whipsaw', 'fat tails'],
+    mevoImplementationNotes:
+      'Prebuilt presets available in Quant Research Lab (`src/engine/quant/lab/presets.ts`) and convertible to MEVO Script v1.0 via the NL Strategy Builder.',
+    commonMisinterpretations: ['Assuming a 40% win-rate trend system is broken when its positive payoff asymmetry drives net expectancy.'],
+    limitations: ['Lags major turning points by construction and suffers sustained drawdown in mean-reverting chop.'],
+    relatedEntryIds: ['strat-causal-execution-next-open', 'ind-ema-sma-wma-hma-kama', 'ind-supertrend-atr'],
+    sourceIds: ['src_mevo_quant_strategy', 'src_lopez_prado_afml', 'src_cfa_curriculum'],
+    lastUpdated: '2026-12-27',
+  },
+  {
+    id: 'strat-mean-reversion-mechanics',
+    domain: 'strategy_research',
+    specialistRoles: ['strategy_research_specialist', 'quantitative_research_specialist'],
+    title: 'Mean Reversion Strategy Family: Bollinger Bands, RSI Extremes & VWAP Fade',
+    summary:
+      'Mean-reversion systems fade short-term statistical overextensions away from rolling fair value (Bollinger Bands, Session VWAP, extreme RSI) expecting snapback toward equilibrium.',
+    conceptExplanation:
+      'Mean reversion exploits temporary liquidity imbalances and short-horizon overshoots inside balanced/ranging markets. Typical rules pair Close < BB Lower (or Close > BB Upper with decelerating RSI) with hard ATR invalidation stops and exit near SMA(20)/VWAP. Non-negotiable failure mode: uncapped fading against an emerging runaway breakout causes severe left-tail losses.',
+    aliases: ['mean reversion', 'bollinger fade', 'vwap fade', 'rsi reversal strategy'],
+    keywords: ['mean reversion', 'bollinger', 'rsi', 'vwap', 'snapback', 'equilibrium', 'tail risk'],
+    mevoImplementationNotes:
+      'Always test mean-reversion candidates with conservative stop-first execution and regime segmentation (`low ADX` vs `strong trend`) in Quant Lab.',
+    commonMisinterpretations: ['Evaluating high win rate without noticing rare catastrophic losses when a trend refuses to revert.'],
+    limitations: ['Requires strict hard stop-loss and regime awareness to avoid fading trend transitions.'],
+    relatedEntryIds: ['ind-bollinger-bands', 'comp-bb-upper-declining-rsi', 'strat-risk-sizing-drawdowns'],
+    sourceIds: ['src_mevo_quant_strategy', 'src_lopez_prado_afml'],
+    lastUpdated: '2026-12-27',
+  },
+  {
+    id: 'strat-breakout-volatility-expansion',
+    domain: 'strategy_research',
+    specialistRoles: ['strategy_research_specialist', 'market_structure_specialist'],
+    title: 'Breakout & Compression-Expansion Family: Donchian, Triangles & Squeeze Releases',
+    summary:
+      'Breakout strategies enter when price exits multi-bar consolidation (Donchian Channels, BB/KC Squeeze, rectangles/triangles) backed by volume expansion and structural follow-through.',
+    conceptExplanation:
+      'Because realized volatility clusters more reliably than raw directional returns, compressed ranges store breakout potential. Causal confirmation waits for a closed bar beyond the boundary rather than intrabar wick probes, paired with volume ratio checks and stops placed inside opposite range bounds.',
+    aliases: ['breakout strategy', 'donchian breakout', 'squeeze breakout', 'volatility expansion strategy'],
+    keywords: ['breakout', 'donchian', 'squeeze', 'compression', 'expansion', 'false breakout', 'liquidity sweep'],
+    mevoImplementationNotes:
+      'Compare close-breakout strategies against wick-sweep liquidity traps using `analyzeMarketStructureIntelligence` + Quant Lab walk-forward.',
+    commonMisinterpretations: ['Assuming every wick above resistance constitutes a sustainable breakout rather than a liquidity sweep.'],
+    limitations: ['Choppy ranges trigger frequent stop-runs above/below horizontal highs and lows.'],
+    relatedEntryIds: ['ind-donchian-channels', 'ind-bb-kc-squeeze', 'struct-liquidity-sweep-inducement'],
+    sourceIds: ['src_mevo_quant_strategy', 'src_murphy_ta', 'src_lopez_prado_afml'],
+    lastUpdated: '2026-12-27',
+  },
+  {
+    id: 'strat-momentum-continuation',
+    domain: 'strategy_research',
+    specialistRoles: ['strategy_research_specialist', 'price_action_specialist'],
+    title: 'Momentum & Impulse Continuation Family: Pullbacks, Flags & Acceleration',
+    summary:
+      'Momentum continuation systems identify strong directional displacement (ROC, MACD histogram, EMA separation) and enter shallow pullbacks before trend resumption.',
+    conceptExplanation:
+      'Rather than buying extreme tops, continuation strategies measure prior impulse strength and enter upon shallow (<50% retracement) bull/bear flags, inside-bar breakouts, or RSI reset above 45–50. Failure occurs near climax volume exhaustion or bearish RSI divergence at major higher-timeframe supply.',
+    aliases: ['momentum strategy', 'pullback continuation', 'flag breakout strategy'],
+    keywords: ['momentum', 'continuation', 'pullback', 'bull flag', 'roc', 'macd', 'exhaustion'],
+    mevoImplementationNotes:
+      'Quantifiable via combined impulse candle sequences, chart flags, and regime classification (`momentum_acceleration` vs `momentum_exhaustion`).',
+    commonMisinterpretations: ['Chasing parabolic final climax bars after multi-ATR extension without checking momentum deceleration.'],
+    limitations: ['Sudden macro reversals turn late continuation entries into immediate bull/bear traps.'],
+    relatedEntryIds: ['pa-continuation-breakout-retest', 'ind-macd-crossover', 'strat-walk-forward-oos'],
+    sourceIds: ['src_murphy_ta', 'src_bulkowski_patterns', 'src_mevo_quant_strategy'],
+    lastUpdated: '2026-12-27',
+  },
+  {
+    id: 'strat-range-volatility-regime',
+    domain: 'strategy_research',
+    specialistRoles: ['strategy_research_specialist', 'quantitative_research_specialist'],
+    title: 'Range Trading & Volatility-Regime Adaptive Strategies',
+    summary:
+      'Range and volatility-regime systems partition execution between balanced auctions (ADX < 20, horizontal S/R fades) and compressed/expanding volatility regimes.',
+    conceptExplanation:
+      'No single rule works uniformly across strong trends, quiet compression, and volatile transitions. Regime-aware strategies condition entry permissions, stop multipliers (`ATR`), and sizing directly on causal ADX, regression R², and short-to-long ATR compression ratio.',
+    aliases: ['range trading strategy', 'volatility regime strategy', 'regime filter', 'adaptive strategy'],
+    keywords: ['range trading', 'regime', 'volatility', 'compression ratio', 'adx filter', 'adaptive'],
+    mevoImplementationNotes:
+      'Powered causally by `classifyMarketRegimes` (12 regime states) and Quant Lab `regimeFilter` constraints.',
+    commonMisinterpretations: ['Optimizing regime thresholds on full historical data rather than strict walk-forward OOS windows.'],
+    limitations: ['Transition periods (`trend_to_range`, `range_to_trend`) always exhibit detection lag by 3–10 bars.'],
+    relatedEntryIds: ['strat-walk-forward-oos', 'strat-overfitting-p-hacking', 'vol-tpo-initial-balance'],
+    sourceIds: ['src_mevo_quant_strategy', 'src_lopez_prado_afml', 'src_dalton_markets_profile'],
+    lastUpdated: '2026-12-27',
+  },
 ];
+

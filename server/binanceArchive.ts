@@ -215,8 +215,13 @@ export function verifySha256Checksum(payload: Buffer, checksumFileText: string):
   return actual === token;
 }
 
+export function computePayloadSha256(payload: Buffer): string {
+  return createHash('sha256').update(payload).digest('hex').toLowerCase();
+}
+
 export type ArchiveMarket = 'spot' | 'usdm' | 'coinm';
 export type ArchiveCadence = 'daily' | 'monthly';
+export type ArchiveDatasetType = 'klines' | 'aggTrades';
 
 export function isValidArchivePeriod(cadence: string, period: string): boolean {
   if (cadence === 'daily') {
@@ -245,6 +250,7 @@ export function buildBinanceVisionArchiveUrl(params: {
   symbol: string;
   interval: string;
   period: string;
+  datasetType?: ArchiveDatasetType;
 }): string {
   const sym = params.symbol.toUpperCase();
   const marketPath =
@@ -253,6 +259,10 @@ export function buildBinanceVisionArchiveUrl(params: {
       : params.market === 'usdm'
         ? 'futures/um'
         : 'futures/cm';
+  if (params.datasetType === 'aggTrades') {
+    const filename = `${sym}-aggTrades-${params.period}.zip`;
+    return `https://data.binance.vision/data/${marketPath}/${params.cadence}/aggTrades/${sym}/${filename}`;
+  }
   const filename = `${sym}-${params.interval}-${params.period}.zip`;
   return `https://data.binance.vision/data/${marketPath}/${params.cadence}/klines/${sym}/${params.interval}/${filename}`;
 }

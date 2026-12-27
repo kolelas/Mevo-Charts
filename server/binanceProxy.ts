@@ -1,6 +1,7 @@
 import { Router, type Request, type Response } from 'express';
 import {
   buildBinanceVisionArchiveUrl,
+  computePayloadSha256,
   extractZipBuffer,
   isValidArchivePeriod,
   MAX_COMPRESSED_BYTES,
@@ -10,6 +11,11 @@ import {
   type ArchiveMarket,
 } from './binanceArchive.ts';
 import { sharedRateLimiter, type RateLimitError } from './binanceRateLimiter.ts';
+import {
+  BINANCE_VISION_LICENSING_POLICY,
+  sharedHistoricalDatasetRegistry,
+} from '../src/engine/research/datasetRegistry.ts';
+import type { Bar, MarketType, Timeframe } from '../src/types/mevo.ts';
 import {
   bindClientDisconnect,
   ConcurrencyGuard,
@@ -84,7 +90,11 @@ class SimpleTtlCache<T> {
 
 const exchangeInfoCache = new SimpleTtlCache<unknown[]>(10, 300_000);
 const tickersCache = new SimpleTtlCache<{ updatedAt: number; tickers: unknown[] }>(6, 5_000);
-const archiveCsvCache = new SimpleTtlCache<{ csvText: string; checksumVerified: boolean }>(60, 600_000);
+const archiveCsvCache = new SimpleTtlCache<{
+  csvText: string;
+  checksumVerified: boolean;
+  checksumSha256: string;
+}>(60, 600_000);
 const historicalKlinesCache = new SimpleTtlCache<unknown[]>(150, 90_000);
 
 function countDecimals(numStr: string | undefined): number {
@@ -476,9 +486,21 @@ export function createBinanceRouter(options: BinanceRouterOptions = {}): Router 
         return;
       }
 
+      const checksumSha256 = computePayloadSha256(zipBuf);
       const csvText = csvEntry.content.toString('utf8');
-      archiveCsvCache.set(cacheKey, { csvText, checksumVerified });
-      res.json({ market, symbol, interval, period, csvText, checksumVerified, cached: false });
+      archiveCsvCache.set(cacheKey, { csvText, checksumVerified, checksumSha256 });
+      res.json({
+        market,
+        symbol,
+        interval,
+        period,
+        csvText,
+        checksumVerified,
+        checksumSha256,
+        licensingStatus: 'binance_vision_non_commercial_only',
+        licensingNotes: BINANCE_VISION_LICENSING_POLICY.permittedScope,
+        cached: false,
+      });
     } catch (err) {
       sendProxyError(res, err);
     } finally {
@@ -668,6 +690,63 @@ export function createBinanceRouter(options: BinanceRouterOptions = {}): Router 
       unbind();
       release();
     }
+  });
+
+  // 8. Historical Dataset Registry & Licensing Policy Summary
+  router.get('/datasets', (req: Request, res: Response) => {
+    const market = parseMarket(req.query.market);
+    const symbol = typeof req.query.symbol === 'string' && req.query.symbol.trim()
+      ? req.query.symbol.trim().toUpperCase()
+      : undefined;
+    const timeframe = typeof req.query.timeframe === 'string' && VALID_INTERVALS.has(req.query.timeframe)
+      ? (req.query.timeframe as Timeframe)
+      : undefined;
+    const excludeSynthetic = req.query.excludeSynthetic === '1';
+
+    res.json({
+      licensingPolicy: BINANCE_VISION_LICENSING_POLICY,
+      summary: sharedHistoricalDatasetRegistry.getSummaryStats(),
+      datasets: sharedHistoricalDatasetRegistry.listRecords({
+        ...(market ? { marketType: market } : {}),
+        ...(symbol ? { symbol } : {}),
+        ...(timeframe ? { timeframe } : {}),
+        excludeSynthetic,
+      }),
+    });
+  });
+
+  // 9. Register & Audit Normalized OHLCV Series Metadata (gap/duplicate/OHLC/revision validation)
+  router.post('/datasets/register', (req: Request, res: Response) => {
+    const body = req.body as {
+      marketType?: MarketType;
+      symbol?: string;
+      timeframe?: Timeframe;
+      source?: string;
+      dataVersion?: string;
+      checksumSha256?: string;
+      checksumVerified?: boolean;
+      bars?: Bar[];
+    };
+    const marketType = body.marketType;
+    const symbol = typeof body.symbol === 'string' ? body.symbol.trim().toUpperCase() : '';
+    const timeframe = body.timeframe;
+    const bars = Array.isArray(body.bars) ? body.bars : null;
+
+    if (!marketType || !symbol || !SYMBOL_RE.test(symbol) || !timeframe || !bars || bars.length === 0) {
+      res.status(400).json({ error: 'Invalid dataset registration payload (marketType, symbol, timeframe, non-empty bars required).' });
+      return;
+    }
+
+    const record = sharedHistoricalDatasetRegistry.upsertFromBars(bars, {
+      marketType,
+      symbol,
+      timeframe,
+      source: typeof body.source === 'string' && body.source.trim() ? body.source.trim() : 'mevo-client-dataset',
+      dataVersion: body.dataVersion,
+      checksumSha256: body.checksumSha256 ?? null,
+      checksumVerified: body.checksumVerified,
+    });
+    res.json({ record, summary: sharedHistoricalDatasetRegistry.getSummaryStats() });
   });
 
   return router;

@@ -1,3 +1,4 @@
+import { resolveTradingOntologyQuery } from '../research/tradingOntology.ts';
 import { KNOWLEDGE_SOURCE_MAP } from './sources.ts';
 import { assessEvidenceSupport } from './evidenceFramework.ts';
 import { routeSpecialistRoles } from './specialists.ts';
@@ -166,6 +167,11 @@ export function expandQueryTerms(query: string, baseTokens: string[]): { expande
     expanded.add('causal fractal pivot');
   }
 
+  const ontology = resolveTradingOntologyQuery(query);
+  for (const kw of ontology.expandedKeywords) {
+    expanded.add(kw.toLowerCase());
+  }
+
   return {
     expandedTerms: [...expanded].filter((t) => !baseTokens.includes(t)),
     normalizedQuery: baseTokens.join(' '),
@@ -288,6 +294,7 @@ export class KnowledgeRetriever {
     const rawTokens = tokenizeQueryText(query);
     if (rawTokens.length === 0) return [];
     const { expandedTerms } = expandQueryTerms(query, rawTokens);
+    const ontologyLinks = new Set(resolveTradingOntologyQuery(query).linkedKnowledgeEntryIds);
     const queryLower = query.toLowerCase();
 
     const hits: RetrievedKnowledgeHit[] = [];
@@ -298,6 +305,11 @@ export class KnowledgeRetriever {
       let score = 0;
       const matchedTerms = new Set<string>();
       const matchedExpanded = new Set<string>();
+
+      if (ontologyLinks.has(doc.entry.id)) {
+        score += 4.2;
+        matchedTerms.add(`ontology:${doc.entry.id}`);
+      }
 
       // Exact phrase/alias matching gives strong precision signal
       for (const alias of doc.aliasesLower) {
