@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Filter, Plus, RefreshCw, Search, X } from 'lucide-react';
 import { fmtPx, MarketDataAdapter, registerSymbolPrecision } from '../engine/marketData';
+import { formatFreshnessBadge, isMultiAssetMarketType } from '../engine/multiAssetAdapter';
 import type { ContinuousContractType, MarketType, SeriesType, SymbolMetadata } from '../types/mevo';
 
 type SymbolCategory =
@@ -15,7 +16,17 @@ type SymbolCategory =
   | 'Commodities'
   | 'Economy';
 
-type VenueFilter = 'all' | 'spot' | 'usdm' | 'coinm' | 'synthetic';
+type VenueFilter =
+  | 'all'
+  | 'spot'
+  | 'usdm'
+  | 'coinm'
+  | 'forex'
+  | 'equity'
+  | 'etf'
+  | 'index'
+  | 'commodity'
+  | 'synthetic';
 
 const CATEGORIES: SymbolCategory[] = [
   'All',
@@ -72,21 +83,43 @@ function classifySymbol(item: SymbolMetadata): { primaryType: string; cats: Symb
   const base = (item.baseAsset || '').toUpperCase();
   const cats: SymbolCategory[] = ['All'];
 
+  if (item.marketType === 'forex') {
+    cats.push('Forex');
+    const badge = item.isReferenceRateOnly ? 'DAILY REF' : formatFreshnessBadge(item.freshnessLabel).toUpperCase();
+    return { primaryType: `FOREX · ${badge}`, cats };
+  }
+  if (item.marketType === 'equity') {
+    cats.push('Stocks');
+    return { primaryType: `STOCK · ${item.currency || formatFreshnessBadge(item.freshnessLabel).toUpperCase()}`, cats };
+  }
+  if (item.marketType === 'etf') {
+    cats.push('ETFs');
+    return { primaryType: `ETF · ${item.currency || ''}`.trim(), cats };
+  }
+  if (item.marketType === 'index') {
+    cats.push('Indices');
+    return { primaryType: `INDEX · ${item.currency || ''}`.trim(), cats };
+  }
+  if (item.marketType === 'commodity') {
+    cats.push('Commodities');
+    return { primaryType: `COMMODITY · ${item.currency || ''}`.trim(), cats };
+  }
+
   if (item.marketType === 'synthetic') {
     if (sym.includes('SPX')) {
       cats.push('Indices');
-      return { primaryType: 'INDEX · SIM', cats };
+      return { primaryType: 'INDEX · DEMO', cats };
     }
     if (sym.includes('XAU')) {
       cats.push('Commodities');
-      return { primaryType: 'COMMODITY · SIM', cats };
+      return { primaryType: 'COMMODITY · DEMO', cats };
     }
     if (sym.includes('EUR') || sym.includes('ZAR')) {
       cats.push('Forex');
-      return { primaryType: 'FOREX · SIM', cats };
+      return { primaryType: 'FOREX · DEMO', cats };
     }
     cats.push('Crypto');
-    return { primaryType: 'CRYPTO · SIM', cats };
+    return { primaryType: 'CRYPTO · DEMO', cats };
   }
 
   if (item.marketType === 'usdm' || item.marketType === 'coinm') {
@@ -163,14 +196,17 @@ export const SymbolSelectorModal: React.FC<SymbolSelectorModalProps> = ({
       venueFilter === 'spot' || venueFilter === 'usdm' || venueFilter === 'coinm'
         ? [venueFilter]
         : ['spot', 'usdm', 'coinm'];
-    void Promise.all(loadTargets.map((m) => adapter.loadSymbolCatalog(m, false))).then(() =>
-      setRev((r) => r + 1)
-    );
+    void Promise.all([
+      ...loadTargets.map((m) => adapter.loadSymbolCatalog(m, false)),
+      adapter.loadMultiAssetCatalog(false),
+    ]).then(() => setRev((r) => r + 1));
   }, [open, venueFilter, adapter, currentMarket, currentSymbol]);
 
   const combinedCatalog = useMemo(() => {
     const venues: VenueFilter[] =
-      venueFilter === 'all' ? ['spot', 'usdm', 'coinm', 'synthetic'] : [venueFilter];
+      venueFilter === 'all'
+        ? ['spot', 'usdm', 'coinm', 'forex', 'equity', 'etf', 'index', 'commodity', 'synthetic']
+        : [venueFilter];
     const items: Array<SymbolMetadata & { primaryType: string; cats: SymbolCategory[] }> = [];
     for (const v of venues) {
       if (v === 'all') continue;
@@ -195,10 +231,12 @@ export const SymbolSelectorModal: React.FC<SymbolSelectorModalProps> = ({
           s.pair.toUpperCase().includes(q) ||
           s.baseAsset.toUpperCase().includes(q) ||
           s.quoteAsset.toUpperCase().includes(q) ||
-          s.exchange.toUpperCase().includes(q)
+          s.exchange.toUpperCase().includes(q) ||
+          (s.currency || '').toUpperCase().includes(q) ||
+          (s.sector || '').toUpperCase().includes(q)
         );
       })
-      .slice(0, 160);
+      .slice(0, 200);
   }, [combinedCatalog, category, query]);
 
   const highlightedItem = useMemo(() => {
@@ -215,8 +253,15 @@ export const SymbolSelectorModal: React.FC<SymbolSelectorModalProps> = ({
     if (venueFilter === 'synthetic') return;
     setRefreshing(true);
     const targets: Array<'spot' | 'usdm' | 'coinm'> =
-      venueFilter === 'all' ? ['spot', 'usdm', 'coinm'] : [venueFilter];
-    await Promise.all(targets.map((m) => adapter.loadSymbolCatalog(m, true)));
+      venueFilter === 'all'
+        ? ['spot', 'usdm', 'coinm']
+        : venueFilter === 'spot' || venueFilter === 'usdm' || venueFilter === 'coinm'
+          ? [venueFilter]
+          : [];
+    await Promise.all([
+      ...targets.map((m) => adapter.loadSymbolCatalog(m, true)),
+      adapter.loadMultiAssetCatalog(true),
+    ]);
     setRefreshing(false);
     setRev((r) => r + 1);
   };
@@ -322,11 +367,16 @@ export const SymbolSelectorModal: React.FC<SymbolSelectorModalProps> = ({
               className="sym-venue-select"
               aria-label="Filter by exchange venue"
             >
-              <option value="all">All venues</option>
-              <option value="spot">Binance Spot</option>
-              <option value="usdm">Binance USD-M</option>
-              <option value="coinm">Binance COIN-M</option>
-              <option value="synthetic">Synthetic Demo</option>
+              <option value="all">All markets</option>
+              <option value="forex">Forex (MEVO)</option>
+              <option value="equity">Stocks (MEVO)</option>
+              <option value="etf">ETFs (MEVO)</option>
+              <option value="index">Indices (MEVO)</option>
+              <option value="commodity">Commodities (MEVO)</option>
+              <option value="spot">Crypto Spot</option>
+              <option value="usdm">Crypto USD-M</option>
+              <option value="coinm">Crypto COIN-M</option>
+              <option value="synthetic">Demo / Sample</option>
             </select>
             {venueFilter !== 'synthetic' && (
               <button
@@ -376,7 +426,7 @@ export const SymbolSelectorModal: React.FC<SymbolSelectorModalProps> = ({
                       {mono.label}
                     </span>
                     <div className="sym-row-titles">
-                      <span className="sym-row-code">{s.symbol}</span>
+                      <span className="sym-row-code">{isMultiAssetMarketType(s.marketType) ? s.pair : s.symbol}</span>
                       <span className="sym-row-name">{s.name}</span>
                     </div>
                   </div>
@@ -405,14 +455,14 @@ export const SymbolSelectorModal: React.FC<SymbolSelectorModalProps> = ({
             {!filteredList.length && (
               <div className="sym-empty">
                 <div className="sym-empty-title">
-                  {category === 'Stocks' || category === 'ETFs' || category === 'Economy'
-                    ? `No ${category} instruments in connected feeds`
+                  {category === 'Economy'
+                    ? 'No Economy instruments in active catalogue'
                     : 'No matching symbols found'}
                 </div>
                 <div className="sym-empty-sub">
-                  {category === 'Stocks' || category === 'ETFs' || category === 'Economy'
-                    ? 'Connected feeds provide live Binance Spot, USD-M, COIN-M futures and Synthetic FX/Commodities/Indices. Switch to All or import OHLCV CSV via the top menu.'
-                    : 'Try adjusting your query or changing the venue filter.'}
+                  {category === 'Economy'
+                    ? 'Economic indicators are available in the Calendar workspace. Switch to All to browse Crypto, Forex, Stocks, ETFs, Indices, and Commodities.'
+                    : 'Try adjusting your search query or changing the market filter.'}
                 </div>
                 {category !== 'All' && (
                   <button
@@ -480,9 +530,31 @@ export const SymbolSelectorModal: React.FC<SymbolSelectorModalProps> = ({
                     <span className="mono">{highlightedItem.pricePrecision} dp</span>
                   </div>
                   <div className="sym-detail-kv">
-                    <span>Feed Status</span>
-                    <span className="mono bull">{highlightedItem.status}</span>
+                    <span>Data Status</span>
+                    <span className="mono bull">
+                      {isMultiAssetMarketType(highlightedItem.marketType)
+                        ? formatFreshnessBadge(highlightedItem.freshnessLabel)
+                        : highlightedItem.status}
+                    </span>
                   </div>
+                  {highlightedItem.currency && (
+                    <div className="sym-detail-kv">
+                      <span>Currency</span>
+                      <span className="mono">{highlightedItem.currency}</span>
+                    </div>
+                  )}
+                  {highlightedItem.sessionLabel && (
+                    <div className="sym-detail-kv">
+                      <span>Session</span>
+                      <span className="mono">{highlightedItem.sessionLabel}</span>
+                    </div>
+                  )}
+                  {typeof highlightedItem.storedBarCount === 'number' && highlightedItem.storedBarCount > 0 && (
+                    <div className="sym-detail-kv">
+                      <span>Stored Bars</span>
+                      <span className="mono">{highlightedItem.storedBarCount}</span>
+                    </div>
+                  )}
                 </div>
 
                 {(highlightedItem.marketType === 'usdm' || highlightedItem.marketType === 'coinm') && (

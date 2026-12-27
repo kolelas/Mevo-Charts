@@ -1,26 +1,27 @@
 /**
- * MEVO Charts — Historical Research & Pattern Intelligence Panel
+ * MEVO Charts — Multi-Asset Historical Research & Pattern Intelligence Panel
  *
- * Modular Quant Lab tab wired directly to:
- *  - Durable local-first IndexedDB storage (`sharedHistoricalDataStore`)
- *  - Controlled Binance Vision archive importer (`importBinanceArchivesWithResume`)
- *  - Causal candlestick/chart pattern, market structure, regime & analogue scanners
- *  - Exact Student's t-test signal evaluation (no fabricated Brier probabilities)
- *  - Offline natural-language strategy builder (20 families, MEVO Script v1.0 compile + backtest)
+ * Customer-facing Quant Lab tab powered by MEVO Market Data by default (no manual uploads,
+ * no archive download forms, no provider keys, no internal provider logs).
  */
 
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Activity,
-  Database,
-  Download,
+  Globe,
+  Link2,
   Play,
   RefreshCw,
   Search,
   Sparkles,
-  Square,
-  Trash2,
 } from 'lucide-react';
+import {
+  fetchMultiAssetBars,
+  fetchMultiAssetCatalog,
+  formatFreshnessBadge,
+  type MultiAssetBarsResponse,
+  type MultiAssetInstrumentResponse,
+} from '../../engine/multiAssetAdapter';
 import type { Bar, ChartConfig, MarketType, Timeframe } from '../../types/mevo';
 import {
   ALL_STRATEGY_TEMPLATE_FAMILIES,
@@ -30,21 +31,15 @@ import {
   detectCandlePatterns,
   detectChartPatterns,
   evaluateCausalSignalPerformance,
-  getSupportedResearchTimeframes,
-  importBinanceArchivesWithResume,
   searchHistoricalAnalogues,
-  sharedHistoricalDataStore,
   type CandlePatternScanReport,
   type ChartPatternScanReport,
   type ForwardHorizon,
   type GeneratedStrategyBundle,
   type HistoricalAnalogueSearchReport,
-  type HistoricalImportJob,
   type MarketRegimeReport,
   type MarketStructureIntelReport,
-  type PersistedDatasetRecord,
   type SignalEvaluationReport,
-  type StorageEstimateInfo,
   type StructureConventionPreset,
 } from '../../engine/research';
 
@@ -55,16 +50,31 @@ export interface HistoricalResearchPanelProps {
   onToast: (msg: string) => void;
 }
 
-function fmtBytes(bytes: number | null): string {
-  if (bytes == null || !Number.isFinite(bytes)) return 'N/A';
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
-}
+type AssetFilter = 'all' | 'crypto' | 'forex' | 'equity' | 'etf' | 'index' | 'commodity';
 
 function fmtNum(v: number | null | undefined, d = 2): string {
   if (v == null || !Number.isFinite(v)) return 'N/A';
   return v.toFixed(d);
+}
+
+function fmtDate(ts: number | null | undefined): string {
+  if (!ts || !Number.isFinite(ts)) return '—';
+  return new Date(ts).toISOString().slice(0, 10);
+}
+
+function badgeClass(label: string): string {
+  switch (label) {
+    case 'live':
+      return 'border-emerald-500/40 bg-emerald-950/40 text-emerald-300';
+    case 'delayed':
+    case 'end_of_day':
+    case 'reference_rate':
+      return 'border-blue-500/40 bg-blue-950/40 text-blue-300';
+    case 'demo':
+      return 'border-amber-500/40 bg-amber-950/40 text-amber-300';
+    default:
+      return 'border-slate-600/40 bg-slate-900/60 text-slate-400';
+  }
 }
 
 export const HistoricalResearchPanel: React.FC<HistoricalResearchPanelProps> = ({
@@ -73,22 +83,13 @@ export const HistoricalResearchPanel: React.FC<HistoricalResearchPanelProps> = (
   onAskAi,
   onToast,
 }) => {
-  const [datasets, setDatasets] = useState<PersistedDatasetRecord[]>([]);
-  const [jobs, setJobs] = useState<HistoricalImportJob[]>([]);
-  const [storageInfo, setStorageInfo] = useState<StorageEstimateInfo | null>(null);
-  const [selectedDatasetId, setSelectedDatasetId] = useState<string>('active_chart');
-  const [loadingStore, setLoadingStore] = useState(false);
-
-  // Archive importer state
-  const [impMarket, setImpMarket] = useState<'spot' | 'usdm' | 'coinm'>('spot');
-  const [impDatasetType, setImpDatasetType] = useState<'klines' | 'aggTrades'>('klines');
-  const [impSymbol, setImpSymbol] = useState<string>(activeChart.symbol || 'BTCUSDT');
-  const [impInterval, setImpInterval] = useState<Timeframe>('1h');
-  const [impCadence, setImpCadence] = useState<'monthly' | 'daily'>('monthly');
-  const [impPeriodsText, setImpPeriodsText] = useState<string>('2025-01');
-  const [importing, setImporting] = useState(false);
-  const [activeJobProgress, setActiveJobProgress] = useState<HistoricalImportJob | null>(null);
-  const abortRef = useRef<AbortController | null>(null);
+  const [catalog, setCatalog] = useState<MultiAssetInstrumentResponse['items']>([]);
+  const [loadingCatalog, setLoadingCatalog] = useState(false);
+  const [assetFilter, setAssetFilter] = useState<AssetFilter>('all');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [selectedSource, setSelectedSource] = useState<string>('active_chart');
+  const [selectedMeta, setSelectedMeta] = useState<MultiAssetBarsResponse | null>(null);
+  const [allowDemoPreview, setAllowDemoPreview] = useState(false);
 
   // Research controls & outputs
   const [structureConvention, setStructureConvention] = useState<StructureConventionPreset>('smc_close_break');
@@ -108,29 +109,35 @@ export const HistoricalResearchPanel: React.FC<HistoricalResearchPanelProps> = (
   const [strategyBundle, setStrategyBundle] = useState<GeneratedStrategyBundle | null>(null);
   const [runningTool, setRunningTool] = useState<string | null>(null);
 
-  const refreshStore = useCallback(async () => {
-    setLoadingStore(true);
+  const refreshCatalog = useCallback(async () => {
+    setLoadingCatalog(true);
     try {
-      const [ds, jb, est] = await Promise.all([
-        sharedHistoricalDataStore.listDatasets(),
-        sharedHistoricalDataStore.listImportJobs(),
-        sharedHistoricalDataStore.getStorageEstimate(),
-      ]);
-      setDatasets(ds);
-      setJobs(jb);
-      setStorageInfo(est);
+      const items = await fetchMultiAssetCatalog({ limit: 200 });
+      setCatalog(items);
     } catch (err) {
-      onToast(`Storage load error: ${err instanceof Error ? err.message : String(err)}`);
+      onToast(`Unable to refresh market data list: ${err instanceof Error ? err.message : String(err)}`);
     } finally {
-      setLoadingStore(false);
+      setLoadingCatalog(false);
     }
   }, [onToast]);
 
   useEffect(() => {
-    void refreshStore();
-  }, [refreshStore]);
+    void refreshCatalog();
+  }, [refreshCatalog]);
 
-  const supportedIntervals = getSupportedResearchTimeframes(impMarket).filter((t) => t.supportedOnMarket);
+  const filteredCatalog = useMemo(() => {
+    const q = searchQuery.trim().toUpperCase();
+    return catalog.filter((item) => {
+      if (assetFilter !== 'all' && item.assetClass !== assetFilter) return false;
+      if (!q) return true;
+      return (
+        item.symbol.toUpperCase().includes(q) ||
+        item.name.toUpperCase().includes(q) ||
+        item.exchangeLabel.toUpperCase().includes(q) ||
+        item.currency.toUpperCase().includes(q)
+      );
+    });
+  }, [catalog, assetFilter, searchQuery]);
 
   const resolveSelectedBars = useCallback(async (): Promise<{
     bars: Bar[];
@@ -139,21 +146,25 @@ export const HistoricalResearchPanel: React.FC<HistoricalResearchPanelProps> = (
     marketType: MarketType;
     label: string;
   }> => {
-    if (selectedDatasetId !== 'active_chart') {
-      const ds = datasets.find((d) => d.id === selectedDatasetId);
-      if (ds && ds.datasetKind === 'klines') {
-        const loaded = await sharedHistoricalDataStore.loadBars(ds.id, { maxBars: 5000 });
-        if (loaded.length > 0) {
-          return {
-            bars: loaded,
-            symbol: ds.symbol,
-            timeframe: ds.timeframe,
-            marketType: ds.marketType,
-            label: `${ds.symbol} ${ds.timeframe} (${ds.provenanceClass})`,
-          };
-        }
-      }
+    if (selectedSource !== 'active_chart') {
+      const { meta, bars } = await fetchMultiAssetBars({
+        instrumentId: selectedSource,
+        timeframe: '1d',
+        limit: 1000,
+        adjusted: true,
+        allowDemo: allowDemoPreview,
+      });
+      setSelectedMeta(meta);
+      const mType: MarketType = meta.assetClass === 'crypto' ? 'spot' : meta.assetClass;
+      return {
+        bars,
+        symbol: meta.symbol,
+        timeframe: '1d',
+        marketType: mType,
+        label: `${meta.symbol} (${meta.exchangeLabel} · ${formatFreshnessBadge(meta.freshnessLabel)})`,
+      };
     }
+    setSelectedMeta(null);
     return {
       bars: activeBars,
       symbol: activeChart.symbol,
@@ -161,70 +172,16 @@ export const HistoricalResearchPanel: React.FC<HistoricalResearchPanelProps> = (
       marketType: (activeChart.marketType || 'spot') as MarketType,
       label: `Active Chart ${activeChart.symbol} ${activeChart.tf}`,
     };
-  }, [activeBars, activeChart.marketType, activeChart.symbol, activeChart.tf, datasets, selectedDatasetId]);
+  }, [activeBars, activeChart.marketType, activeChart.symbol, activeChart.tf, allowDemoPreview, selectedSource]);
 
-  const handleStartImport = async (resumeJob?: HistoricalImportJob) => {
-    const periods = resumeJob
-      ? resumeJob.periods
-      : impPeriodsText
-          .split(/[,\s]+/)
-          .map((p) => p.trim())
-          .filter(Boolean);
-
-    if (periods.length === 0) {
-      onToast('Enter at least one archive period (e.g. 2025-01 or 2025-01-15).');
-      return;
-    }
-
-    const controller = new AbortController();
-    abortRef.current = controller;
-    setImporting(true);
-    try {
-      const res = await importBinanceArchivesWithResume({
-        marketType: resumeJob ? resumeJob.marketType : impMarket,
-        datasetType: resumeJob ? resumeJob.datasetType : impDatasetType,
-        symbol: resumeJob ? resumeJob.symbol : impSymbol.trim().toUpperCase(),
-        interval: resumeJob ? (resumeJob.interval ?? undefined) : impInterval,
-        cadence: resumeJob ? resumeJob.cadence : impCadence,
-        periods,
-        existingJobId: resumeJob?.id,
-        signal: controller.signal,
-        onJobUpdate: (j) => setActiveJobProgress({ ...j }),
-      });
-      setActiveJobProgress(res.job);
-      onToast(
-        res.job.status === 'completed'
-          ? `Imported ${res.job.totalRecordsIngested} record(s) into local store.`
-          : `Import job status: ${res.job.status}.`
-      );
-      await refreshStore();
-    } catch (err) {
-      onToast(`Import error: ${err instanceof Error ? err.message : String(err)}`);
-      await refreshStore();
-    } finally {
-      setImporting(false);
-      abortRef.current = null;
-    }
-  };
-
-  const handleCancelImport = () => {
-    abortRef.current?.abort();
-    onToast('Cancelling archive import after current chunk...');
-  };
-
-  const handleDeleteDataset = async (id: string) => {
-    await sharedHistoricalDataStore.deleteDataset(id);
-    if (selectedDatasetId === id) setSelectedDatasetId('active_chart');
-    onToast('Deleted persisted dataset.');
-    await refreshStore();
-  };
-
-  const runAnalyzer = async (kind: 'candles' | 'charts' | 'structure' | 'regime' | 'analogues' | 'signal' | 'strategy') => {
+  const runAnalyzer = async (
+    kind: 'candles' | 'charts' | 'structure' | 'regime' | 'analogues' | 'signal' | 'strategy'
+  ) => {
     setRunningTool(kind);
     try {
       const src = await resolveSelectedBars();
       if (src.bars.length === 0) {
-        onToast('No bars available on selected source.');
+        onToast('No historical bars are available yet for this instrument. Choose another market or enable Sample Preview.');
         return;
       }
       if (kind === 'candles') {
@@ -291,228 +248,164 @@ export const HistoricalResearchPanel: React.FC<HistoricalResearchPanelProps> = (
 
   return (
     <div className="space-y-4 text-xs text-slate-200">
-      {/* Storage & Persisted Datasets */}
+      {/* MEVO Market Data Availability & Browser */}
       <div className="rounded border border-[#1E293B] bg-[#0B111E] p-3.5">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <Database className="h-4 w-4 text-[#2EC4B6]" />
-            <h3 className="font-semibold text-white">Local Historical Data Store</h3>
-            <span className="rounded border border-[#1E293B] bg-[#111927] px-1.5 py-0.5 font-mono text-[10px] uppercase text-slate-300">
-              {storageInfo?.backend ?? 'checking...'}
+            <Globe className="h-4 w-4 text-[#2EC4B6]" />
+            <h3 className="font-semibold text-white">MEVO Market Data</h3>
+            <span className="rounded border border-[#2EC4B6]/30 bg-[#2EC4B6]/10 px-1.5 py-0.5 text-[10px] font-medium text-[#2EC4B6]">
+              Platform-Managed · No Setup Needed
             </span>
           </div>
-          <div className="flex items-center gap-3 font-mono text-[11px] text-slate-400">
-            <span>Datasets: {storageInfo?.datasetCount ?? 0}</span>
-            <span>Tracked: {fmtBytes(storageInfo?.trackedDatasetBytes ?? null)}</span>
-            {storageInfo?.quotaBytes != null && (
-              <span>Quota: {fmtBytes(storageInfo.usageBytes)} / {fmtBytes(storageInfo.quotaBytes)}</span>
-            )}
+          <div className="flex items-center gap-2">
+            <label className="flex cursor-pointer items-center gap-1.5 text-[11px] text-slate-400">
+              <input
+                type="checkbox"
+                checked={allowDemoPreview}
+                onChange={(e) => setAllowDemoPreview(e.target.checked)}
+                className="accent-[#2EC4B6]"
+              />
+              Allow Sample Preview
+            </label>
             <button
               type="button"
-              onClick={() => void refreshStore()}
+              onClick={() => void refreshCatalog()}
               className="flex items-center gap-1 rounded border border-[#1E293B] px-2 py-1 text-[11px] text-slate-300 hover:border-[#2EC4B6]"
             >
-              <RefreshCw className={`h-3 w-3 ${loadingStore ? 'animate-spin' : ''}`} /> Refresh
+              <RefreshCw className={`h-3 w-3 ${loadingCatalog ? 'animate-spin' : ''}`} /> Refresh
             </button>
           </div>
         </div>
 
-        {/* Source Selector */}
+        {/* Active Research Source Picker */}
         <div className="mb-3 flex flex-wrap items-center gap-2 rounded border border-[#1E293B] bg-[#0F172A]/60 px-2.5 py-2">
-          <span className="text-[11px] text-slate-400">Analysis Source:</span>
+          <span className="text-[11px] text-slate-400">Research Instrument:</span>
           <select
-            value={selectedDatasetId}
-            onChange={(e) => setSelectedDatasetId(e.target.value)}
+            value={selectedSource}
+            onChange={(e) => setSelectedSource(e.target.value)}
             className="rounded border border-[#1E293B] bg-[#0B111E] px-2 py-1 font-mono text-[11px] text-white"
           >
             <option value="active_chart">
               Active Chart — {activeChart.symbol} {activeChart.tf} ({activeBars.length} bars)
             </option>
-            {datasets
-              .filter((d) => d.datasetKind === 'klines')
-              .map((d) => (
-                <option key={d.id} value={d.id}>
-                  {d.symbol} {d.timeframe} [{d.marketType}] — {d.recordCount} bars ({d.provenanceClass})
-                </option>
-              ))}
+            {catalog.map((item) => (
+              <option key={item.canonicalId} value={item.canonicalId}>
+                {item.symbol} ({item.exchangeLabel}) · {formatFreshnessBadge(item.freshnessLabel)}
+                {item.storedBarCount > 0 ? ` — ${item.storedBarCount} bars` : ''}
+              </option>
+            ))}
           </select>
+          {selectedMeta?.note && (
+            <span className="text-[10px] text-amber-300/90">{selectedMeta.note}</span>
+          )}
         </div>
 
-        {datasets.length === 0 ? (
-          <p className="rounded border border-dashed border-[#1E293B] p-3 text-[11px] text-slate-400">
-            No persisted datasets stored in IndexedDB yet. Active chart bars are used automatically, or import Binance Vision archives below (non-commercial research license).
-          </p>
-        ) : (
-          <div className="max-h-44 overflow-auto rounded border border-[#1E293B]">
-            <table className="w-full text-left font-mono text-[11px]">
-              <thead className="bg-[#111927] text-slate-400">
-                <tr>
-                  <th className="px-2 py-1.5">Symbol</th>
-                  <th className="px-2 py-1.5">Kind/TF</th>
-                  <th className="px-2 py-1.5">Market</th>
-                  <th className="px-2 py-1.5">Records</th>
-                  <th className="px-2 py-1.5">Provenance</th>
-                  <th className="px-2 py-1.5">Quality</th>
-                  <th className="px-2 py-1.5">Gaps</th>
-                  <th className="px-2 py-1.5">SHA-256</th>
-                  <th className="px-2 py-1.5 text-right">Action</th>
+        {/* Filter & Search Bar */}
+        <div className="mb-2.5 flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap gap-1">
+            {(['all', 'forex', 'equity', 'etf', 'index', 'commodity', 'crypto'] as AssetFilter[]).map((af) => (
+              <button
+                key={af}
+                type="button"
+                onClick={() => setAssetFilter(af)}
+                className={`rounded border px-2 py-1 text-[10px] uppercase tracking-wide ${
+                  assetFilter === af
+                    ? 'border-[#2EC4B6] bg-[#2EC4B6]/15 text-[#2EC4B6]'
+                    : 'border-[#1E293B] bg-[#111927] text-slate-400 hover:text-white'
+                }`}
+              >
+                {af === 'all' ? 'All' : af === 'equity' ? 'Stocks' : af === 'etf' ? 'ETFs' : af === 'index' ? 'Indices' : af === 'commodity' ? 'Commodities' : af}
+              </button>
+            ))}
+          </div>
+          <input
+            type="text"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="Search symbol, market, exchange, currency..."
+            className="min-w-[200px] flex-1 rounded border border-[#1E293B] bg-[#111927] px-2.5 py-1 text-[11px] text-white"
+          />
+        </div>
+
+        <div className="max-h-48 overflow-auto rounded border border-[#1E293B]">
+          <table className="w-full text-left font-mono text-[11px]">
+            <thead className="sticky top-0 bg-[#111927] text-slate-400">
+              <tr>
+                <th className="px-2 py-1.5">Instrument</th>
+                <th className="px-2 py-1.5">Market</th>
+                <th className="px-2 py-1.5">Currency</th>
+                <th className="px-2 py-1.5">Status</th>
+                <th className="px-2 py-1.5">Bars</th>
+                <th className="px-2 py-1.5">Coverage</th>
+                <th className="px-2 py-1.5">Session</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[#1E293B]">
+              {filteredCatalog.slice(0, 60).map((item) => (
+                <tr
+                  key={item.canonicalId}
+                  onClick={() => setSelectedSource(item.canonicalId)}
+                  className={`cursor-pointer hover:bg-[#111927]/70 ${
+                    selectedSource === item.canonicalId ? 'bg-[#2EC4B6]/10' : ''
+                  }`}
+                >
+                  <td className="px-2 py-1.5">
+                    <span className="font-semibold text-white">{item.symbol}</span>
+                    <span className="ml-1.5 text-[10px] text-slate-400">{item.name}</span>
+                  </td>
+                  <td className="px-2 py-1.5 text-slate-300">{item.exchangeLabel}</td>
+                  <td className="px-2 py-1.5 text-slate-300">{item.currency}</td>
+                  <td className="px-2 py-1.5">
+                    <span className={`rounded border px-1.5 py-0.5 text-[10px] ${badgeClass(item.freshnessLabel)}`}>
+                      {formatFreshnessBadge(item.freshnessLabel)}
+                    </span>
+                  </td>
+                  <td className="px-2 py-1.5 text-slate-200">
+                    {item.storedBarCount > 0 ? item.storedBarCount.toLocaleString() : '—'}
+                  </td>
+                  <td className="px-2 py-1.5 text-slate-400">
+                    {item.earliestBarTimestampMs
+                      ? `${fmtDate(item.earliestBarTimestampMs)} → ${fmtDate(item.latestBarTimestampMs)}`
+                      : 'Pending'}
+                  </td>
+                  <td className="px-2 py-1.5 text-slate-400">{item.sessionLabel}</td>
                 </tr>
-              </thead>
-              <tbody className="divide-y divide-[#1E293B]">
-                {datasets.map((d) => (
-                  <tr key={d.id} className="hover:bg-[#111927]/50">
-                    <td className="px-2 py-1.5 font-semibold text-white">{d.symbol}</td>
-                    <td className="px-2 py-1.5 text-slate-300">
-                      {d.datasetKind === 'aggTrades' ? 'aggTrades' : d.timeframe}
-                    </td>
-                    <td className="px-2 py-1.5 uppercase text-slate-400">{d.marketType}</td>
-                    <td className="px-2 py-1.5 text-slate-200">{d.recordCount.toLocaleString()}</td>
-                    <td className="px-2 py-1.5 text-amber-300">{d.provenanceClass}</td>
-                    <td className="px-2 py-1.5 text-emerald-300">{d.dataQualityStatus}</td>
-                    <td className="px-2 py-1.5 text-slate-300">{d.missingCandleCount}</td>
-                    <td className="px-2 py-1.5 text-slate-400">
-                      {d.checksumSha256 ? `${d.checksumSha256.slice(0, 8)}…` : '—'}
-                    </td>
-                    <td className="px-2 py-1.5 text-right">
-                      <button
-                        type="button"
-                        onClick={() => void handleDeleteDataset(d.id)}
-                        className="rounded p-1 text-slate-500 hover:text-rose-400"
-                        title="Delete persisted dataset"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+              ))}
+            </tbody>
+          </table>
+        </div>
+
+        {/* Corporate Actions Preview when available */}
+        {selectedMeta && selectedMeta.corporateActions.length > 0 && (
+          <div className="mt-2.5 rounded border border-[#1E293B] bg-[#111927]/60 p-2 font-mono text-[10px] text-slate-300">
+            Corporate Actions ({selectedMeta.corporateActions.length}):{' '}
+            {selectedMeta.corporateActions
+              .slice(-4)
+              .map((a) =>
+                a.type === 'dividend'
+                  ? `Div ${a.exDate} (${a.amount ?? '—'} ${a.currency ?? ''})`
+                  : `Split ${a.exDate} (${a.splitRatio ?? '—'}x)`
+              )
+              .join(' · ')}
           </div>
         )}
       </div>
 
-      {/* Controlled Archive Importer */}
-      <div className="rounded border border-[#1E293B] bg-[#0B111E] p-3.5">
-        <div className="mb-2.5 flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <Download className="h-4 w-4 text-blue-400" />
-            <h3 className="font-semibold text-white">Binance Vision Archive Importer (Resumable)</h3>
-          </div>
-          <span className="text-[10px] text-amber-300/90">Non-commercial research use only</span>
-        </div>
-
-        <div className="grid grid-cols-2 gap-2 md:grid-cols-6">
-          <select
-            value={impMarket}
-            onChange={(e) => setImpMarket(e.target.value as 'spot' | 'usdm' | 'coinm')}
-            className="rounded border border-[#1E293B] bg-[#111927] px-2 py-1.5 font-mono text-[11px] text-white"
-          >
-            <option value="spot">Spot</option>
-            <option value="usdm">USD-M Futures</option>
-            <option value="coinm">COIN-M Futures</option>
-          </select>
-          <select
-            value={impDatasetType}
-            onChange={(e) => setImpDatasetType(e.target.value as 'klines' | 'aggTrades')}
-            className="rounded border border-[#1E293B] bg-[#111927] px-2 py-1.5 font-mono text-[11px] text-white"
-          >
-            <option value="klines">Klines (OHLCV)</option>
-            <option value="aggTrades">aggTrades (Raw)</option>
-          </select>
-          <input
-            type="text"
-            value={impSymbol}
-            onChange={(e) => setImpSymbol(e.target.value.toUpperCase())}
-            placeholder="BTCUSDT"
-            className="rounded border border-[#1E293B] bg-[#111927] px-2 py-1.5 font-mono text-[11px] text-white"
-          />
-          {impDatasetType === 'klines' ? (
-            <select
-              value={impInterval}
-              onChange={(e) => setImpInterval(e.target.value as Timeframe)}
-              className="rounded border border-[#1E293B] bg-[#111927] px-2 py-1.5 font-mono text-[11px] text-white"
-            >
-              {supportedIntervals.map((t) => (
-                <option key={t.timeframe} value={t.timeframe}>
-                  {t.timeframe} ({t.nativeOrResampled})
-                </option>
-              ))}
-            </select>
-          ) : (
-            <div className="flex items-center rounded border border-[#1E293B] bg-[#111927]/50 px-2 py-1.5 font-mono text-[10px] text-slate-400">
-              No interval needed
+      {/* Future Connected Broker Readiness (Read-Only Notice — No Passwords / No Fake Connections) */}
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded border border-[#1E293B] bg-[#0B111E] px-3.5 py-2.5">
+        <div className="flex items-center gap-2">
+          <Link2 className="h-4 w-4 text-slate-400" />
+          <div>
+            <div className="font-semibold text-white">Connected Brokers</div>
+            <div className="text-[11px] text-slate-400">
+              MEVO Market Data works automatically without a broker. Optional authorized broker connections for live trading-account data are coming soon.
             </div>
-          )}
-          <select
-            value={impCadence}
-            onChange={(e) => setImpCadence(e.target.value as 'monthly' | 'daily')}
-            className="rounded border border-[#1E293B] bg-[#111927] px-2 py-1.5 font-mono text-[11px] text-white"
-          >
-            <option value="monthly">Monthly (YYYY-MM)</option>
-            <option value="daily">Daily (YYYY-MM-DD)</option>
-          </select>
-          <input
-            type="text"
-            value={impPeriodsText}
-            onChange={(e) => setImpPeriodsText(e.target.value)}
-            placeholder={impCadence === 'monthly' ? '2025-01, 2025-02' : '2025-01-15'}
-            className="rounded border border-[#1E293B] bg-[#111927] px-2 py-1.5 font-mono text-[11px] text-white"
-          />
-        </div>
-
-        <div className="mt-2.5 flex flex-wrap items-center gap-2">
-          {!importing ? (
-            <button
-              type="button"
-              onClick={() => void handleStartImport()}
-              className="flex items-center gap-1.5 rounded bg-[#2563EB] px-3 py-1.5 font-medium text-white hover:bg-blue-500"
-            >
-              <Download className="h-3.5 w-3.5" /> Import Archives
-            </button>
-          ) : (
-            <button
-              type="button"
-              onClick={handleCancelImport}
-              className="flex items-center gap-1.5 rounded bg-rose-600 px-3 py-1.5 font-medium text-white hover:bg-rose-500"
-            >
-              <Square className="h-3.5 w-3.5" /> Cancel
-            </button>
-          )}
-          {activeJobProgress && (
-            <span className="font-mono text-[11px] text-slate-300">
-              {activeJobProgress.status.toUpperCase()} — {activeJobProgress.progressPct}% ({activeJobProgress.completedPeriods.length}/{activeJobProgress.periods.length} periods, {activeJobProgress.totalRecordsIngested} rows, {activeJobProgress.duplicatesSkipped} dup skipped)
-            </span>
-          )}
-        </div>
-
-        {jobs.some((j) => j.status === 'cancelled' || j.status === 'paused' || j.status === 'failed') && (
-          <div className="mt-2.5 space-y-1 border-t border-[#1E293B] pt-2">
-            <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
-              Incomplete / Resumable Jobs
-            </div>
-            {jobs
-              .filter((j) => j.status === 'cancelled' || j.status === 'paused' || j.status === 'failed')
-              .slice(0, 5)
-              .map((j) => (
-                <div
-                  key={j.id}
-                  className="flex items-center justify-between rounded border border-[#1E293B] bg-[#111927]/60 px-2.5 py-1.5 font-mono text-[11px]"
-                >
-                  <span>
-                    {j.symbol} [{j.marketType}/{j.datasetType}] — {j.completedPeriods.length}/{j.periods.length} ({j.status})
-                  </span>
-                  <button
-                    type="button"
-                    disabled={importing}
-                    onClick={() => void handleStartImport(j)}
-                    className="rounded border border-[#2EC4B6]/50 px-2 py-0.5 text-[10px] text-[#2EC4B6] hover:bg-[#2EC4B6]/10 disabled:opacity-50"
-                  >
-                    Resume
-                  </button>
-                </div>
-              ))}
           </div>
-        )}
+        </div>
+        <span className="rounded border border-slate-600/50 bg-slate-900 px-2 py-1 font-mono text-[10px] uppercase text-slate-300">
+          Coming Soon
+        </span>
       </div>
 
       {/* Causal Pattern / Structure / Regime / Analogue / Signal Evaluation Runners */}
@@ -520,7 +413,7 @@ export const HistoricalResearchPanel: React.FC<HistoricalResearchPanelProps> = (
         <div className="rounded border border-[#1E293B] bg-[#0B111E] p-3.5">
           <div className="mb-2.5 flex items-center gap-2">
             <Search className="h-4 w-4 text-[#2EC4B6]" />
-            <h3 className="font-semibold text-white">Causal Pattern, Structure & Regime Explorer</h3>
+            <h3 className="font-semibold text-white">Causal Pattern, Structure &amp; Regime Explorer</h3>
           </div>
           <div className="mb-2.5 flex flex-wrap items-center gap-2">
             <select
@@ -597,7 +490,7 @@ export const HistoricalResearchPanel: React.FC<HistoricalResearchPanelProps> = (
         <div className="rounded border border-[#1E293B] bg-[#0B111E] p-3.5">
           <div className="mb-2.5 flex items-center gap-2">
             <Activity className="h-4 w-4 text-blue-400" />
-            <h3 className="font-semibold text-white">Historical Analogues & Student&apos;s t Signal Evaluation</h3>
+            <h3 className="font-semibold text-white">Historical Analogues &amp; Student&apos;s t Signal Evaluation</h3>
           </div>
           <div className="mb-2.5 flex flex-wrap items-center gap-2">
             <input
@@ -674,7 +567,7 @@ export const HistoricalResearchPanel: React.FC<HistoricalResearchPanelProps> = (
             <Play className="h-4 w-4 text-[#2EC4B6]" />
             <h3 className="font-semibold text-white">Offline Strategy Research Builder ({ALL_STRATEGY_TEMPLATE_FAMILIES.length} Families)</h3>
           </div>
-          <span className="text-[10px] text-slate-400">MEVO Script v1.0 compile + universal simulator (no live orders / no MQL5)</span>
+          <span className="text-[10px] text-slate-400">MEVO Script v1.0 compile + universal simulator (no live orders)</span>
         </div>
 
         <div className="flex flex-col gap-2 md:flex-row">
@@ -730,7 +623,7 @@ export const HistoricalResearchPanel: React.FC<HistoricalResearchPanelProps> = (
                     })()}
                   </div>
                   <div className="rounded border border-[#1E293B] bg-[#111927] p-2">
-                    <div className="text-[10px] text-slate-400">Net Return vs B&H</div>
+                    <div className="text-[10px] text-slate-400">Net Return vs B&amp;H</div>
                     <div className="text-white">
                       {strategyBundle.backtestReport ? `${fmtNum(strategyBundle.backtestReport.netReturnPct)}%` : 'N/A'} / {strategyBundle.buyAndHoldBaseline ? `${fmtNum(strategyBundle.buyAndHoldBaseline.returnPct)}%` : 'N/A'}
                     </div>

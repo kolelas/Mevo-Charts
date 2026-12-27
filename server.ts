@@ -12,6 +12,7 @@ import {
   type ModelDiscoveryResult,
 } from './server/aiModels.ts';
 import { createBinanceRouter } from './server/binanceProxy.ts';
+import { createMarketDataSubsystem } from './server/marketData/router.ts';
 import {
   bindClientDisconnect,
   ConcurrencyGuard,
@@ -87,6 +88,15 @@ async function startServer() {
   });
 
   app.use('/api/binance', createBinanceRouter());
+
+  const marketDataLimiter = createRateLimitMiddleware({
+    name: 'market-data',
+    windowMs: 60_000,
+    maxRequests: 120,
+    message: 'Market data request rate limit exceeded. Please retry shortly.',
+  });
+  const marketDataSubsystem = createMarketDataSubsystem({ startScheduler: true });
+  app.use('/api/market-data', marketDataLimiter, marketDataSubsystem.router);
 
   const aiModelsLimiter = createRateLimitMiddleware({
     name: 'ai-models',

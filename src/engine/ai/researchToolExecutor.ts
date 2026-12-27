@@ -8,6 +8,7 @@
  */
 
 import type { Bar, ChartConfig, MarketType, Timeframe } from '../../types/mevo.ts';
+import { fetchMultiAssetBars, fetchMultiAssetCatalog } from '../multiAssetAdapter.ts';
 import { detectCandlePatterns } from '../research/candlePatterns.ts';
 import { detectChartPatterns } from '../research/chartPatterns.ts';
 import {
@@ -88,6 +89,36 @@ async function resolveBarsSource(
       }
     }
   }
+  const symbolArg = typeof args.symbol === 'string' && args.symbol.trim() ? args.symbol.trim().toUpperCase() : undefined;
+  const timeframeArg =
+    typeof args.timeframe === 'string' && args.timeframe.trim()
+      ? (args.timeframe.trim().toLowerCase() as Timeframe)
+      : undefined;
+
+  if (symbolArg && symbolArg.includes(':')) {
+    try {
+      const { meta, bars: multiBars } = await fetchMultiAssetBars({
+        instrumentId: symbolArg,
+        timeframe: timeframeArg || '1d',
+        limit: 1000,
+        adjusted: true,
+        allowDemo: false,
+      });
+      if (multiBars.length > 0) {
+        const mappedMarket: MarketType = meta.assetClass === 'crypto' ? 'spot' : meta.assetClass;
+        return {
+          bars: multiBars,
+          symbol: meta.canonicalId,
+          timeframe: (meta.timeframe as Timeframe) || '1d',
+          marketType: mappedMarket,
+          sourceLabel: `mevo_market_data:${meta.canonicalId} (${meta.freshnessLabel}, ${meta.currency}${meta.isReferenceRateOnly ? ', daily reference rate' : ''})`,
+        };
+      }
+    } catch {
+      // Fall through cleanly to active chart bars
+    }
+  }
+
   const activeMarket = (activeChart.marketType || 'spot') as MarketType;
   return {
     bars: activeBars,
@@ -129,15 +160,37 @@ export async function executeResearchToolCall(params: {
         excludeSynthetic,
       });
       const storage = await store.getStorageEstimate();
-      const jobs = await store.listImportJobs();
+      let multiAssetItems: Awaited<ReturnType<typeof fetchMultiAssetCatalog>> = [];
+      try {
+        multiAssetItems = await fetchMultiAssetCatalog({
+          query: symbol || undefined,
+          limit: 40,
+        });
+      } catch {
+        multiAssetItems = [];
+      }
 
       return {
         toolName,
         ok: true,
-        summary: `Found ${datasets.length} persisted historical dataset(s) and ${jobs.length} import job(s).`,
+        summary: `Found ${multiAssetItems.length} MEVO Market Data instrument(s) and ${datasets.length} local cached dataset(s).`,
         data: {
           datasetCount: datasets.length,
-          datasets: datasets.slice(0, 25).map((d) => ({
+          multiAssetInstrumentCount: multiAssetItems.length,
+          multiAssetInstruments: multiAssetItems.slice(0, 25).map((item) => ({
+            canonicalId: item.canonicalId,
+            symbol: item.symbol,
+            name: item.name,
+            assetClass: item.assetClass,
+            exchange: item.exchangeLabel,
+            currency: item.currency,
+            freshnessLabel: item.freshnessLabel,
+            isReferenceRateOnly: item.isReferenceRateOnly,
+            storedBarCount: item.storedBarCount,
+            latestBarIso: item.latestBarTimestampMs ? new Date(item.latestBarTimestampMs).toISOString() : null,
+            supportedTimeframes: item.supportedTimeframes,
+          })),
+          datasets: datasets.slice(0, 20).map((d) => ({
             id: d.id,
             datasetKind: d.datasetKind,
             symbol: d.symbol,
@@ -149,21 +202,8 @@ export async function executeResearchToolCall(params: {
             provenanceClass: d.provenanceClass,
             dataQualityStatus: d.dataQualityStatus,
             missingCandleCount: d.missingCandleCount,
-            checksumSha256: d.checksumSha256 ?? null,
           })),
           storageBackend: storage.backend,
-          incompleteJobs: jobs
-            .filter((j) => j.status === 'running' || j.status === 'paused' || j.status === 'cancelled' || j.status === 'failed')
-            .slice(0, 10)
-            .map((j) => ({
-              id: j.id,
-              symbol: j.symbol,
-              marketType: j.marketType,
-              datasetType: j.datasetType,
-              status: j.status,
-              completedPeriods: j.completedPeriods.length,
-              totalPeriods: j.periods.length,
-            })),
         },
       };
     }

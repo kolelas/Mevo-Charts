@@ -57,6 +57,11 @@ export function resolveProvenanceKind(bars: Bar[], fallback: DataProvenanceKind 
 export function marketTypeToProviderId(market: MarketType): MarketDataProviderId {
   if (market === 'usdm') return 'binance-usdm';
   if (market === 'coinm') return 'binance-coinm';
+  if (market === 'forex') return 'mevo-forex';
+  if (market === 'equity') return 'mevo-equities';
+  if (market === 'etf') return 'mevo-etfs';
+  if (market === 'index') return 'mevo-indices';
+  if (market === 'commodity') return 'mevo-commodities';
   if (market === 'synthetic') return 'synthetic-demo';
   if (market === 'csv') return 'local-csv';
   return 'binance-spot';
@@ -72,6 +77,11 @@ export function providerIdToFeedMode(providerId: MarketDataProviderId): FeedMode
 export function providerIdToMarketType(providerId: MarketDataProviderId): MarketType {
   if (providerId === 'binance-usdm') return 'usdm';
   if (providerId === 'binance-coinm') return 'coinm';
+  if (providerId === 'mevo-forex') return 'forex';
+  if (providerId === 'mevo-equities') return 'equity';
+  if (providerId === 'mevo-etfs') return 'etf';
+  if (providerId === 'mevo-indices') return 'index';
+  if (providerId === 'mevo-commodities') return 'commodity';
   if (providerId === 'synthetic-demo') return 'synthetic';
   if (providerId === 'local-csv') return 'csv';
   return 'spot';

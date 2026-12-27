@@ -42,6 +42,14 @@ import {
   orderFlowSeriesKey,
   TradeBufferStore,
 } from './orderflow/trades';
+import {
+  fetchMultiAssetBars,
+  fetchMultiAssetCatalog,
+  formatFreshnessBadge,
+  isMultiAssetMarketType,
+  mapMultiAssetItemToSymbolMeta,
+  type MultiAssetBarsResponse,
+} from './multiAssetAdapter';
 import { createDefaultProviderRegistry, type ProviderRegistry } from './providers';
 import { getBaseSourceTimeframe, normalizeTimeframe, resampleBars, TF_MS } from './timeframes';
 
@@ -227,6 +235,9 @@ export class MarketDataAdapter {
     usdm: DEFAULT_BINANCE_SYMBOLS.usdm.slice(),
     coinm: DEFAULT_BINANCE_SYMBOLS.coinm.slice(),
   };
+  private multiAssetCatalog: SymbolMetadata[] = [];
+  private multiAssetMetaMap = new Map<string, MultiAssetBarsResponse>();
+  private multiAssetCatalogLoadedAt: number | null = null;
   private seriesStore = new Map<string, SeriesStoreEntry>();
   private wsClients = new Map<string, BinanceWsStreamClient>();
   private requiredSubscriptionKeys = new Set<string>();
@@ -350,9 +361,43 @@ export class MarketDataAdapter {
     return null;
   }
 
+  async loadMultiAssetCatalog(force = false): Promise<SymbolMetadata[]> {
+    if (
+      !force &&
+      this.multiAssetCatalog.length > 0 &&
+      this.multiAssetCatalogLoadedAt &&
+      Date.now() - this.multiAssetCatalogLoadedAt < 60_000
+    ) {
+      return this.multiAssetCatalog;
+    }
+    try {
+      const items = await fetchMultiAssetCatalog({ limit: 300 });
+      const mapped = items
+        .filter((i) => i.assetClass !== 'crypto')
+        .map(mapMultiAssetItemToSymbolMeta);
+      for (const s of mapped) {
+        registerSymbolPrecision(s.symbol, s.pricePrecision);
+        if (s.pair) registerSymbolPrecision(s.pair, s.pricePrecision);
+      }
+      this.multiAssetCatalog = mapped;
+      this.multiAssetCatalogLoadedAt = Date.now();
+      this.emitUpdate();
+      return mapped;
+    } catch {
+      return this.multiAssetCatalog;
+    }
+  }
+
+  getMultiAssetCatalog(): SymbolMetadata[] {
+    return this.multiAssetCatalog.slice();
+  }
+
   getSymbolCatalog(market: MarketType): SymbolMetadata[] {
     if (market === 'spot' || market === 'usdm' || market === 'coinm') {
       return this.symbolCatalog[market];
+    }
+    if (isMultiAssetMarketType(market)) {
+      return this.multiAssetCatalog.filter((s) => s.marketType === market);
     }
     return SYNTHETIC_INSTRUMENTS.map((s) => ({
       symbol: s.symbol,
@@ -374,11 +419,20 @@ export class MarketDataAdapter {
     if (market && (market === 'spot' || market === 'usdm' || market === 'coinm')) {
       return this.symbolCatalog[market].find((x) => x.symbol === upper || x.pair === upper);
     }
+    if (market && isMultiAssetMarketType(market)) {
+      return this.multiAssetCatalog.find(
+        (x) =>
+          x.marketType === market &&
+          (x.symbol.toUpperCase() === upper || x.pair.toUpperCase() === upper || x.canonicalId?.toUpperCase() === upper)
+      );
+    }
     for (const m of ['spot', 'usdm', 'coinm'] as BinanceMarket[]) {
       const hit = this.symbolCatalog[m].find((x) => x.symbol === upper || x.pair === upper);
       if (hit) return hit;
     }
-    return undefined;
+    return this.multiAssetCatalog.find(
+      (x) => x.symbol.toUpperCase() === upper || x.pair.toUpperCase() === upper || x.canonicalId?.toUpperCase() === upper
+    );
   }
 
   getSeriesState(key: string): SeriesStoreEntry | undefined {
@@ -446,6 +500,37 @@ export class MarketDataAdapter {
         volumeUnit: 'Synthetic Units',
         layersLoaded: ['synthetic-prng'],
         wsConnected: false,
+      };
+    }
+
+    if (isMultiAssetMarketType(effMarket)) {
+      const key = seriesKeyOf(effMarket, sym, tf, seriesType, contractType, pair);
+      const st = this.seriesStore.get(key);
+      const mMeta = this.multiAssetMetaMap.get(key);
+      const badge = formatFreshnessBadge(mMeta?.freshnessLabel);
+      return {
+        provider: 'MEVO Market Data',
+        exchange: mMeta?.exchangeLabel || effMarket.toUpperCase(),
+        status: st?.loading
+          ? 'SYNCING…'
+          : st?.error
+            ? `UNAVAILABLE · ${st.error}`
+            : mMeta
+              ? `${badge.toUpperCase()} · ${mMeta.currency}`
+              : 'CONNECTING…',
+        hasL2: false,
+        hasFootprint: false,
+        resolution: mMeta?.isReferenceRateOnly
+          ? 'Daily Reference Rate'
+          : `${mMeta?.timeframe || tf} · ${mMeta?.volumeUnit || 'OHLC'}`,
+        timestamp: mMeta?.lastUpdatedAtMs ? new Date(mMeta.lastUpdatedAtMs).toISOString() : null,
+        marketType: effMarket,
+        wsConnected: false,
+        dataPrecision: 'ms',
+        volumeUnit: mMeta?.volumeUnit || 'none',
+        layersLoaded: st?.layersLoaded || [],
+        rateLimitNote: mMeta?.note || null,
+        historyComplete: true,
       };
     }
 
@@ -542,6 +627,83 @@ export class MarketDataAdapter {
     const market = this.getEffectiveMarket(params.marketType);
     if (this.mode === 'disconnected' || market === 'synthetic' || market === 'csv') return null;
     if (this.customSeries[params.symbol]) return null;
+
+    if (isMultiAssetMarketType(market)) {
+      const tf = normalizeTimeframe(params.tf);
+      const key = seriesKeyOf(market, params.symbol, tf, params.seriesType, params.contractType, params.pair);
+      const existing = this.seriesStore.get(key);
+      if (
+        existing &&
+        !existing.loading &&
+        existing.displayBars.length > 0 &&
+        existing.lastSyncMs &&
+        Date.now() - existing.lastSyncMs < 60_000
+      ) {
+        return existing;
+      }
+      const inflight = this.inflightSeriesLoads.get(key);
+      if (inflight) return inflight;
+
+      const baseEntry: SeriesStoreEntry = existing || {
+        baseBars: [],
+        displayBars: [],
+        baseInterval: tf,
+        layersLoaded: [],
+        loading: true,
+        loadingMore: false,
+        hasMoreHistory: false,
+        error: null,
+        rateLimitNote: null,
+        wsConnected: false,
+        wsNote: null,
+        lastSyncMs: null,
+      };
+      baseEntry.loading = true;
+      baseEntry.error = null;
+      this.seriesStore.set(key, baseEntry);
+      this.emitUpdate();
+
+      const loadPromise = (async (): Promise<SeriesStoreEntry | null> => {
+        try {
+          const { meta, bars } = await fetchMultiAssetBars({
+            instrumentId: params.symbol,
+            timeframe: tf,
+            limit: 1000,
+            adjusted: true,
+            allowDemo: false,
+          });
+          this.multiAssetMetaMap.set(key, meta);
+          const updated: SeriesStoreEntry = {
+            ...baseEntry,
+            baseBars: bars,
+            displayBars: bars,
+            baseInterval: tf,
+            layersLoaded: [meta.sourceTier],
+            loading: false,
+            hasMoreHistory: false,
+            error: bars.length === 0 ? meta.note || 'Market data not yet available for this timeframe.' : null,
+            rateLimitNote: meta.note,
+            lastSyncMs: Date.now(),
+          };
+          this.seriesStore.set(key, updated);
+          this.emitUpdate();
+          return updated;
+        } catch (err) {
+          const failed: SeriesStoreEntry = {
+            ...baseEntry,
+            loading: false,
+            error: err instanceof Error ? err.message : 'Unable to load market data.',
+          };
+          this.seriesStore.set(key, failed);
+          this.emitUpdate();
+          return failed;
+        } finally {
+          this.inflightSeriesLoads.delete(key);
+        }
+      })();
+      this.inflightSeriesLoads.set(key, loadPromise);
+      return loadPromise;
+    }
 
     const bMarket = market as BinanceMarket;
     const tf = normalizeTimeframe(params.tf);
@@ -652,7 +814,12 @@ export class MarketDataAdapter {
     pair?: string;
   }): Promise<{ addedDisplayBars: number; hasMoreHistory: boolean }> {
     const market = this.getEffectiveMarket(params.marketType);
-    if (this.mode === 'disconnected' || market === 'synthetic' || market === 'csv') {
+    if (
+      this.mode === 'disconnected' ||
+      market === 'synthetic' ||
+      market === 'csv' ||
+      isMultiAssetMarketType(market)
+    ) {
       return { addedDisplayBars: 0, hasMoreHistory: false };
     }
     const bMarket = market as BinanceMarket;
@@ -877,7 +1044,7 @@ export class MarketDataAdapter {
     const desired = new Map<string, { bMarket: BinanceMarket; spec: SeriesSubscriptionSpec; tf: Timeframe }>();
     for (const spec of required) {
       const effMarket = this.getEffectiveMarket(spec.marketType);
-      if (effMarket === 'synthetic' || effMarket === 'csv') continue;
+      if (effMarket === 'synthetic' || effMarket === 'csv' || isMultiAssetMarketType(effMarket)) continue;
       if (this.customSeries[spec.symbol]) continue;
       const bMarket = effMarket as BinanceMarket;
       const tf = normalizeTimeframe(spec.tf);

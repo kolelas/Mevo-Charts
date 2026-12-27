@@ -22,7 +22,17 @@ export type Timeframe =
   | '10d'
   | '1mo';
 
-export type MarketType = 'spot' | 'usdm' | 'coinm' | 'synthetic' | 'csv';
+export type MarketType =
+  | 'spot'
+  | 'usdm'
+  | 'coinm'
+  | 'forex'
+  | 'equity'
+  | 'etf'
+  | 'index'
+  | 'commodity'
+  | 'synthetic'
+  | 'csv';
 export type SeriesType = 'kline' | 'continuous';
 export type ContinuousContractType = 'PERPETUAL' | 'CURRENT_QUARTER' | 'NEXT_QUARTER';
 export type FeedMode = 'binance-spot' | 'binance-usdm' | 'binance-coinm' | 'synthetic' | 'disconnected';
@@ -308,13 +318,37 @@ export interface SymbolMetadata {
   baseAsset: string;
   quoteAsset: string;
   marginAsset?: string;
-  contractType: ContinuousContractType | 'SPOT' | 'DELIVERY' | 'SYNTHETIC' | 'IMPORTED' | 'UNRESOLVED';
+  contractType:
+    | ContinuousContractType
+    | 'SPOT'
+    | 'DELIVERY'
+    | 'SYNTHETIC'
+    | 'IMPORTED'
+    | 'FOREX'
+    | 'EQUITY'
+    | 'ETF'
+    | 'INDEX'
+    | 'COMMODITY'
+    | 'UNRESOLVED';
   status: string;
   pricePrecision: number;
   quantityPrecision: number;
   tickSize?: number;
   exchange: string;
   onboardDate?: number;
+  /** Optional multi-asset canonical MIC-namespaced ID (e.g. FX:EURUSD, XNYS:BHP, XLON:BHP) */
+  canonicalId?: string;
+  currency?: string;
+  volumeUnit?: string;
+  freshnessLabel?: 'live' | 'delayed' | 'end_of_day' | 'reference_rate' | 'demo' | 'unavailable';
+  priceKind?: 'trade' | 'mid' | 'bid_ask' | 'central_bank_reference' | 'index_level' | 'synthetic_demo';
+  isReferenceRateOnly?: boolean;
+  storedBarCount?: number;
+  lastUpdatedAtMs?: number | null;
+  sector?: string;
+  country?: string;
+  marketOpenNow?: boolean;
+  sessionLabel?: string;
 }
 
 export interface Ticker24h {
@@ -689,11 +723,17 @@ export type MarketDataProviderId =
   | 'binance-spot'
   | 'binance-usdm'
   | 'binance-coinm'
+  | 'mevo-forex'
+  | 'mevo-equities'
+  | 'mevo-etfs'
+  | 'mevo-indices'
+  | 'mevo-commodities'
   | 'local-csv'
   | 'synthetic-demo';
 
 export type DataProvenanceKind =
   | 'exchange-observed'
+  | 'reference-rate'
   | 'imported-historical'
   | 'derived-resampled'
   | 'calculated'
