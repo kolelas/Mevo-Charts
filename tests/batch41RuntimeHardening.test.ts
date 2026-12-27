@@ -810,4 +810,120 @@ describe('MEVO Batch 4.1 Stages 6 & 7 — Selective Auditor Activation, Voice Ha
       );
     });
   });
+
+  it('keeps typed prompts marked as typed (non-voice) and preserves auditor blockers across failover and continuation', async () => {
+    const harness = makeChartHarness();
+    let attempt = 0;
+    const seenSystems: Array<{ model: string; sys: string }> = [];
+
+    const handler = createAiChatHandler({
+      createGeminiClient: () => ({
+        interactions: {
+          create: async (params: Record<string, unknown>) => {
+            if (params.stream !== false) {
+              seenSystems.push({
+                model: String(params.model || ''),
+                sys: String(params.system_instruction || ''),
+              });
+            }
+            const cur = attempt++;
+            if (cur === 0) {
+              throw Object.assign(new Error('429 RESOURCE_EXHAUSTED'), { status: 429 });
+            }
+            async function* gen(): AsyncIterable<InteractionsStreamEventLike> {
+              if (cur === 1) {
+                yield {
+                  event_type: 'step.start',
+                  index: 0,
+                  step: {
+                    type: 'function_call',
+                    id: 'call_inspect_fx',
+                    name: 'inspect_chart_state',
+                    arguments: { scope: 'summary' },
+                  },
+                };
+              } else {
+                yield {
+                  event_type: 'step.delta',
+                  delta: {
+                    type: 'text',
+                    text: 'Forex tick volume cannot verify centralized exchange taker CVD or L2 order book depth.',
+                  },
+                };
+              }
+              yield { event_type: 'interaction.completed' };
+            }
+            return gen();
+          },
+        },
+      }) as never,
+      discoverConnectedModels: async () => ({ models: TEST_MODELS, error: null }),
+      concurrencyGuard: new ConcurrencyGuard(8, 4),
+      formatErrorMessage: (e) => ({ status: 500, message: e instanceof Error ? e.message : String(e) }),
+    });
+
+    const fxPlan = planSkillsForRequest({
+      prompt: 'Show Forex EUR/USD cumulative volume delta and L2 DOM depth',
+      activeMarketType: 'forex',
+      volumeProvenance: 'BROKER_TICK_VOLUME',
+    });
+    assert.ok(
+      fxPlan.conflictDecisions.some((d) => d.code === 'orderflow_asset_provenance'),
+      'Expected Forex vs Order-Flow provenance conflict decision'
+    );
+
+    await withLiveServer(handler, async (_url, bridgedFetch) => {
+      const mem = createEmptyConversationMemory('conv_b41_typed_fx', { symbol: 'EURUSD', tf: '1h' });
+      const res = await runIterativeAiTurn({
+        prompt: 'Analyze Forex EURUSD cumulative volume delta and DOM depth',
+        requestedModel: 'gemini-4-hydrogen',
+        history: [],
+        conversationId: 'conv_b41_typed_fx',
+        requestId: 'req_b41_typed_fx',
+        aMsgId: 'amsg_b41_typed_fx',
+        initialMemory: mem,
+        autoApply: true,
+        usedVoiceInput: false,
+        signal: new AbortController().signal,
+        fetchFn: bridgedFetch,
+        buildQuantPayload: () => ({
+          report: {
+            sampleBars: 120,
+            marketType: 'forex',
+            dataQuality: {
+              missingBarsDetected: 0,
+              incompleteTrailingBar: false,
+              volumeProvenance: 'BROKER_TICK_VOLUME_NOT_EXCHANGE_TAKER',
+              timestampUnit: 'ms',
+              orderFlowAvailable: false,
+              liveDepthAvailable: false,
+            },
+          },
+          telemetry:
+            'Symbol: EURUSD | TF: 1h | MarketType: forex | L2Depth=false | OrderFlow=false',
+        }),
+        getChart: harness.getChart,
+        getBars: harness.getBars,
+        getOverlays: harness.getOverlays,
+        runActionBatch: harness.runActionBatch,
+      });
+
+      assert.ok(res.failoverInfo, 'Expected seamless failover on 429');
+      assert.equal(Boolean(res.skillPlan?.isVoiceNormalized), false);
+      assert.equal(res.knowledgeContext?.evidenceLevel, 'Unsupported or unavailable');
+      assert.ok(
+        res.auditorChallenges?.some(
+          (c) =>
+            (c.code === 'unavailable_order_flow' || c.code === 'unavailable_l2_depth') &&
+            c.severity === 'blocker'
+        ),
+        'Auditor blocker must survive both failover and tool-result continuation rounds'
+      );
+      assert.ok(
+        seenSystems.every((s) => s.sys.includes('Auditor Safeguards:')),
+        'Every stream invocation (initial, failover, continuation) must carry Auditor Safeguards'
+      );
+    });
+  });
 });
+

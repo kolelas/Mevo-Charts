@@ -33,7 +33,9 @@
 
 ### 3. Verification Status
 - `npm run typecheck` (`tsc --noEmit`): **PASSED** (0 errors).
-- `npm test`: **278 / 278 tests PASSED** across **76 suites** (0 failures, 0 skipped).
+- `npm test`: **279 / 279 tests PASSED** across **76 suites** (0 failures, 0 skipped).
+- `npm run lint` (`biome lint .`): **0 errors** (pre-existing repo warnings/infos only).
+- `npm run build` (`vite build`): **PASSED**.
 - Prompt budgets verified in tests: fast-action guidance `<= 620` chars, analytical guidance `<= 2,100` chars.
 
 ### 4. Workspace Disclosure
