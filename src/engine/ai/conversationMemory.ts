@@ -70,6 +70,7 @@ export function normalizeConversationMemory(
       : [],
     voiceTurnContext: existing.voiceTurnContext,
     knowledgeRefs: existing.knowledgeRefs,
+    activeSkillPlan: existing.activeSkillPlan,
     updatedAtMs: typeof existing.updatedAtMs === 'number' ? existing.updatedAtMs : Date.now(),
   };
 }

@@ -1156,6 +1156,28 @@ export interface AiKnowledgeContextSummary {
   cacheHit?: boolean;
 }
 
+export interface AiSkillPlanSummary {
+  planId: string;
+  registryVersion: string;
+  primarySkillId: string;
+  primarySkillName: string;
+  supportingSkillIds: string[];
+  auditorAttached: boolean;
+  resolvedKnowledgeDomains: string[];
+  actionFastPath: boolean;
+  allocatedChars: number;
+  routingReason: string;
+  isVoiceNormalized?: boolean;
+  selfCorrectionApplied?: boolean;
+}
+
+export interface AiAuditorChallengeSummary {
+  code: string;
+  severity: 'info' | 'warning' | 'blocker';
+  summary: string;
+  affectedSkillIds: string[];
+}
+
 /** Batch 3 Prep Contract: Structured AI Evaluation & Fine-Tuning Telemetry Record */
 export interface AiEvaluationRecord {
   requestId: string;
@@ -1167,6 +1189,8 @@ export interface AiEvaluationRecord {
   usedStructuredInterpreter?: boolean;
   interpreterFallbackReason?: string;
   interpreterConsistencyAdjusted?: boolean;
+  primarySkillId?: string;
+  activatedSkillCount?: number;
   toolCallCount: number;
   appliedCount: number;
   failedCount: number;
@@ -1221,6 +1245,7 @@ export interface ConversationMemoryRecord {
   previousCorrections: ConversationCorrectionRecord[];
   voiceTurnContext?: VoiceSessionTurnInput;
   knowledgeRefs?: KnowledgeRetrievalRef[];
+  activeSkillPlan?: AiSkillPlanSummary;
   updatedAtMs: number;
 }
 
@@ -1246,6 +1271,9 @@ export interface AiMessage {
     reason: string;
   } | null;
   knowledgeContext?: AiKnowledgeContextSummary | null;
+  skillPlan?: AiSkillPlanSummary | null;
+  auditorChallenges?: AiAuditorChallengeSummary[];
+  methodologyNote?: string;
   evaluationRecord?: AiEvaluationRecord;
   isContext?: boolean;
   label?: string;

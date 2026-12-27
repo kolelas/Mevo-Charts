@@ -104,6 +104,14 @@ export const CONCEPT_EXPANSION_MAP: Record<string, string[]> = {
   pullback: ['continuation', 'retracement', 'ema zone', 'flag'],
   reversion: ['mean reversion', 'bollinger', 'z-score', 'fade', 'vwap'],
   zscore: ['z-score', 'standard deviation', 'mean reversion', 'anomaly'],
+  forex: ['fx', 'tick volume', 'real volume', 'otc', 'session', 'bis', 'mql5'],
+  fx: ['forex', 'tick volume', 'otc', 'session', 'eur/usd', 'usd/zar'],
+  equities: ['stocks', 'etf', 'nyse', 'nasdaq', 'jse', 'lse', 'corporate actions', 'adjusted'],
+  stocks: ['equities', 'etf', 'nyse', 'nasdaq', 'jse', 'delayed', 'eod'],
+  alpha: ['alpha vantage', 'equities', 'forex', 'delayed', 'eod'],
+  databento: ['schema', 'mbo', 'mbp', 'tbbo', 'provenance', 'order flow'],
+  quantconnect: ['lean', 'backtest', 'walk forward', 'execution', 'slippage'],
+  mql5: ['tick_volume', 'real_volume', 'series_synchronized', 'forex'],
 };
 
 const STOP_WORDS = new Set([

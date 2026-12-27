@@ -1531,6 +1531,9 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
             ...m,
             modelUsed: meta.routedModelId || m.modelUsed,
             knowledgeContext: meta.knowledgeContext || m.knowledgeContext,
+            skillPlan: meta.skillPlan || m.skillPlan,
+            auditorChallenges: meta.auditorChallenges || m.auditorChallenges,
+            methodologyNote: meta.methodologyNote || m.methodologyNote,
           }));
         },
         onModelFailover: (info, note) => {
@@ -1725,6 +1728,9 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
           failoverInfo: turnResult.failoverInfo,
           evaluationRecord: turnResult.evaluationRecord,
           knowledgeContext: turnResult.knowledgeContext ?? m.knowledgeContext,
+          skillPlan: turnResult.skillPlan ?? m.skillPlan,
+          auditorChallenges: turnResult.auditorChallenges ?? m.auditorChallenges,
+          methodologyNote: turnResult.methodologyNote ?? m.methodologyNote,
           text:
             m.text.trim().length > 0
               ? m.text
@@ -2411,8 +2417,10 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
                         )}
                         {m.role === 'assistant' &&
                           !m.streaming &&
-                          m.knowledgeContext &&
-                          m.knowledgeContext.citations.length > 0 && (
+                          ((m.knowledgeContext && m.knowledgeContext.citations.length > 0) ||
+                            m.skillPlan ||
+                            (m.auditorChallenges &&
+                              m.auditorChallenges.some((c) => c.severity !== 'info'))) && (
                             <div
                               style={{
                                 marginTop: 8,
@@ -2424,7 +2432,44 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
                                 gap: 5,
                               }}
                             >
-                              {m.knowledgeContext.evidenceLevel && (
+                              {m.skillPlan && (
+                                <span
+                                  style={{
+                                    fontSize: 10,
+                                    padding: '2px 6px',
+                                    borderRadius: 4,
+                                    background: 'rgba(16, 185, 129, 0.12)',
+                                    color: '#6EE7B7',
+                                    fontWeight: 600,
+                                  }}
+                                  title={`${m.skillPlan.routingReason}${m.methodologyNote ? ` · ${m.methodologyNote}` : ''}`}
+                                >
+                                  {m.skillPlan.primarySkillName}
+                                </span>
+                              )}
+                              {m.auditorChallenges
+                                ?.filter((c) => c.severity === 'blocker' || c.severity === 'warning')
+                                .slice(0, 1)
+                                .map((flag) => (
+                                  <span
+                                    key={`${m.id}_audit_${flag.code}`}
+                                    style={{
+                                      fontSize: 10,
+                                      padding: '2px 6px',
+                                      borderRadius: 4,
+                                      background:
+                                        flag.severity === 'blocker'
+                                          ? 'rgba(239, 68, 68, 0.14)'
+                                          : 'rgba(245, 158, 11, 0.14)',
+                                      color: flag.severity === 'blocker' ? '#FCA5A5' : '#FCD34D',
+                                      fontWeight: 600,
+                                    }}
+                                    title={flag.summary}
+                                  >
+                                    {flag.severity === 'blocker' ? 'Blocked' : 'Audit'}: {flag.code.replace(/_/g, ' ')}
+                                  </span>
+                                ))}
+                              {m.knowledgeContext?.evidenceLevel && (
                                 <span
                                   style={{
                                     fontSize: 10,
@@ -2439,7 +2484,7 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
                                   {m.knowledgeContext.evidenceLevel}
                                 </span>
                               )}
-                              {m.knowledgeContext.primarySpecialist && (
+                              {m.knowledgeContext?.primarySpecialist && (
                                 <span
                                   style={{
                                     fontSize: 10,
@@ -2450,7 +2495,7 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
                                   {m.knowledgeContext.primarySpecialist}
                                 </span>
                               )}
-                              {m.knowledgeContext.citations.slice(0, 3).map((cite) => (
+                              {m.knowledgeContext?.citations.slice(0, 3).map((cite) => (
                                 <button
                                   key={`${m.id}_cite_${cite.entryId}`}
                                   type="button"
@@ -2468,7 +2513,7 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
                                   {cite.title}
                                 </button>
                               ))}
-                              {onOpenKnowledgeCentre && (
+                              {onOpenKnowledgeCentre && m.knowledgeContext?.citations.length ? (
                                 <button
                                   type="button"
                                   style={{
@@ -2486,7 +2531,7 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
                                 >
                                   Knowledge Centre
                                 </button>
-                              )}
+                              ) : null}
                             </div>
                           )}
                         {m.isContext && (

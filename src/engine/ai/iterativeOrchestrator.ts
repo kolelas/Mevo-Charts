@@ -14,9 +14,11 @@
 import type {
   ActionLedgerEntry,
   AiActionResultRecord,
+  AiAuditorChallengeSummary,
   AiEvaluationRecord,
   AiKnowledgeContextSummary,
   AiMessage,
+  AiSkillPlanSummary,
   Bar,
   ChartConfig,
   ConversationMemoryRecord,
@@ -291,6 +293,9 @@ export interface RunIterativeAiTurnParams {
     interpreterConsistencyAdjusted?: boolean;
     clarificationOnlyTools?: boolean;
     knowledgeContext?: AiKnowledgeContextSummary;
+    skillPlan?: AiSkillPlanSummary;
+    auditorChallenges?: AiAuditorChallengeSummary[];
+    methodologyNote?: string;
   }) => void;
   onModelFailover?: (info: NonNullable<AiMessage['failoverInfo']>, note: string) => void;
   onDeltaText?: (chunkText: string, isNewRoundBoundary: boolean) => void;
@@ -332,6 +337,9 @@ export interface RunIterativeAiTurnResult {
   toolMode: string;
   failoverInfo: AiMessage['failoverInfo'];
   knowledgeContext?: AiKnowledgeContextSummary;
+  skillPlan?: AiSkillPlanSummary;
+  auditorChallenges?: AiAuditorChallengeSummary[];
+  methodologyNote?: string;
   serverAlertProposal: Record<string, unknown> | null;
   combinedResults: AiActionResultRecord[];
   liveLedger: ActionLedgerEntry[];
@@ -367,6 +375,9 @@ export async function runIterativeAiTurn(
   let activeModelUsed = params.requestedModel;
   let failoverNotice: AiMessage['failoverInfo'] = null;
   let knowledgeContextMeta: AiKnowledgeContextSummary | undefined;
+  let skillPlanMeta: AiSkillPlanSummary | undefined = params.initialMemory.activeSkillPlan;
+  let auditorChallengesMeta: AiAuditorChallengeSummary[] | undefined;
+  let methodologyNoteMeta: string | undefined;
   let serverAlertProposal: Record<string, unknown> | null = null;
   let committedHistorySteps: Array<Record<string, unknown>> = [];
   let pendingToolResultsForNextTurn: ToolResultStepPayload[] | undefined;
@@ -576,6 +587,9 @@ export async function runIterativeAiTurn(
           clarificationBlocked?: boolean;
           clarificationOnlyTools?: boolean;
           knowledgeContext?: AiKnowledgeContextSummary;
+          skillPlan?: AiSkillPlanSummary;
+          auditorChallenges?: AiAuditorChallengeSummary[];
+          methodologyNote?: string;
           recorded?: boolean;
           errorKind?: string;
         };
@@ -600,6 +614,19 @@ export async function runIterativeAiTurn(
           if (evt.knowledgeContext) {
             knowledgeContextMeta = evt.knowledgeContext;
           }
+          if (evt.skillPlan) {
+            skillPlanMeta = evt.skillPlan;
+            workingMemory = {
+              ...workingMemory,
+              activeSkillPlan: evt.skillPlan,
+            };
+          }
+          if (Array.isArray(evt.auditorChallenges)) {
+            auditorChallengesMeta = evt.auditorChallenges;
+          }
+          if (typeof evt.methodologyNote === 'string') {
+            methodologyNoteMeta = evt.methodologyNote;
+          }
           // Buffer text during native/clarification tool-capable rounds so premature success claims are
           // never streamed before tool calls execute and verify. Ordinary conversational
           // / read-only turns stream immediately for responsiveness.
@@ -617,6 +644,9 @@ export async function runIterativeAiTurn(
             interpreterConsistencyAdjusted: evt.interpreterConsistencyAdjusted,
             clarificationOnlyTools: evt.clarificationOnlyTools,
             knowledgeContext: evt.knowledgeContext,
+            skillPlan: evt.skillPlan,
+            auditorChallenges: evt.auditorChallenges,
+            methodologyNote: evt.methodologyNote,
           });
         } else if (evt.type === 'model_failover') {
           const fromModel = evt.fromModel || activeModelUsed;
@@ -1224,6 +1254,9 @@ export async function runIterativeAiTurn(
     toolMode,
     failoverInfo: failoverNotice,
     knowledgeContext: knowledgeContextMeta,
+    skillPlan: skillPlanMeta,
+    auditorChallenges: auditorChallengesMeta,
+    methodologyNote: methodologyNoteMeta,
     serverAlertProposal,
     combinedResults,
     liveLedger,
@@ -1239,6 +1272,10 @@ export async function runIterativeAiTurn(
       usedStructuredInterpreter,
       interpreterFallbackReason,
       interpreterConsistencyAdjusted,
+      primarySkillId: skillPlanMeta?.primarySkillId,
+      activatedSkillCount: skillPlanMeta
+        ? 1 + skillPlanMeta.supportingSkillIds.length + (skillPlanMeta.auditorAttached ? 1 : 0)
+        : undefined,
       toolCallCount: liveLedger.length,
       appliedCount: combinedResults.filter((r) => r.status === 'applied').length,
       failedCount: combinedResults.filter((r) => r.status === 'failed').length,

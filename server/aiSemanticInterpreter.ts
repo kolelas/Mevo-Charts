@@ -10,6 +10,10 @@
  */
 
 import type { SemanticInterpretation } from '../src/types/mevo.ts';
+import {
+  checkMevoScriptClarificationNeed,
+  normalizeConversationalPrompt,
+} from '../src/engine/ai/skills/index.ts';
 import { classifyUserIntent, type AiRequestIntent } from './aiTools.ts';
 
 const VALID_PRIMARY_INTENTS = new Set<SemanticInterpretation['primaryIntent']>([
@@ -276,6 +280,7 @@ export function validateSemanticInterpretation(raw: unknown): SemanticInterpreta
 export interface InterpretHeuristicContext {
   prompt: string;
   hasAttachment?: boolean;
+  isVoiceTranscript?: boolean;
   history?: Array<{ role: 'user' | 'assistant'; text: string }>;
   conversationMemory?: Record<string, unknown> | null;
   conversationId?: string;
@@ -299,7 +304,13 @@ export function isClarificationAnswerPattern(text: string): boolean {
  * Handles conversational questions vs mutations, follow-ups, corrections, and ordinal references.
  */
 export function interpretUserPromptDeterministic(ctx: InterpretHeuristicContext): SemanticInterpretation {
-  const prompt = ctx.prompt.trim();
+  const rawPrompt = ctx.prompt.trim();
+  const normalizedNlp = normalizeConversationalPrompt(rawPrompt, {
+    isVoiceTranscript: ctx.isVoiceTranscript,
+  });
+  const prompt = normalizedNlp.selfCorrection.detected
+    ? normalizedNlp.selfCorrection.retainedClause
+    : normalizedNlp.normalizedPrompt || rawPrompt;
   const ql = prompt.toLowerCase();
   const mem = ctx.conversationMemory ?? {};
   const pendingClarification =
@@ -392,7 +403,36 @@ export function interpretUserPromptDeterministic(ctx: InterpretHeuristicContext)
     };
   }
 
-  const baseIntent = classifyUserIntent(prompt, Boolean(ctx.hasAttachment));
+  let baseIntent = classifyUserIntent(prompt, Boolean(ctx.hasAttachment));
+  if (
+    normalizedNlp.selfCorrection.detected &&
+    (baseIntent === 'explain' || baseIntent === 'analyze')
+  ) {
+    const fullIntent = classifyUserIntent(normalizedNlp.normalizedPrompt, Boolean(ctx.hasAttachment));
+    if (
+      fullIntent === 'chart_action' ||
+      fullIntent === 'modify_indicator' ||
+      fullIntent === 'draw_object'
+    ) {
+      baseIntent = fullIntent;
+    }
+  }
+
+  const scriptClarification = checkMevoScriptClarificationNeed(prompt);
+  if (baseIntent === 'script_or_strategy' && scriptClarification.needsClarification) {
+    return {
+      primaryIntent: 'script_or_strategy',
+      requiresChartMutation: false,
+      requiresToolCall: true,
+      shouldClarify: true,
+      ambiguousReferences: ['unspecified_custom_indicator'],
+      targetObjects: ['custom_indicator'],
+      requestedOperations: ['create_script'],
+      confidence: 0.66,
+      reasoningSummary: 'Underspecified custom MEVO Script request requires logic/output clarification before code generation.',
+    };
+  }
+
   const requiresMutation =
     baseIntent === 'chart_action' ||
     baseIntent === 'modify_indicator' ||
@@ -401,7 +441,7 @@ export function interpretUserPromptDeterministic(ctx: InterpretHeuristicContext)
 
   const targetObjects: string[] = [];
   for (const ind of [
-    'rsi', 'macd', 'ema', 'sma', 'moving average', 'vwap', 'bollinger', 'bb', 'atr',
+    'rsi', 'macd', 'ema', 'sma', 'moving average', 'vwap', 'bollinger', 'bollinger bands', 'bb', 'atr',
     'stoch', 'supertrend', '10am open key levels', 'indicators', 'extra indicators',
   ]) {
     if (ql.includes(ind)) targetObjects.push(ind);
@@ -471,7 +511,9 @@ export function interpretUserPromptDeterministic(ctx: InterpretHeuristicContext)
     confidence,
     reasoningSummary: shouldClarify
       ? `Ambiguous target (${ambiguousReferences.join(', ')}) requires clarification before chart execution.`
-      : `Classified as "${baseIntent}" from natural-language phrasing.`,
+      : normalizedNlp.selfCorrection.detected
+        ? `Classified as "${baseIntent}" after applying self-correction (${normalizedNlp.selfCorrection.cuePhrase}).`
+        : `Classified as "${baseIntent}" from natural-language phrasing.`,
   };
 }
 

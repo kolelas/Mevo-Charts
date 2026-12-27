@@ -46,6 +46,11 @@ import {
   type InteractionStepPayload,
 } from '../src/engine/ai/callResultPairing.ts';
 import { buildKnowledgeRagPacket } from '../src/engine/knowledge/index.ts';
+import {
+  planSkillsForRequest,
+  summarizeSkillPlan,
+  synthesizeSpecialistEvidence,
+} from '../src/engine/ai/skills/index.ts';
 
 export { validateCallResultPairing, formatPairingErrorSummary };
 export type { CallResultPairingReport, InteractionStepPayload };
@@ -318,7 +323,9 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
       toolResults,
       priorInteractionSteps,
       completedActionIds,
+      voiceTurnContext,
     } = validation.value;
+    const isVoiceTranscript = voiceTurnContext?.inputModality === 'voice_transcript';
 
     const isContinuationTurn = Boolean(toolResults && toolResults.length > 0);
     const controller = new AbortController();
@@ -432,6 +439,7 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
       const deterministicRaw = interpretUserPromptDeterministic({
         prompt,
         hasAttachment,
+        isVoiceTranscript,
         history,
         conversationMemory,
         conversationId: conversationMemory?.conversationId as string | undefined,
@@ -686,14 +694,84 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
             !provStr.includes('synthetic') &&
             !provStr.includes('tick')
           : undefined;
+      const liveDepthAvailable =
+        typeof dataQualityObj?.liveDepthAvailable === 'boolean'
+          ? dataQualityObj.liveDepthAvailable
+          : undefined;
+      const activeMarketMatch = chartContext.match(/Market(?:Type)?[=:]\s*([a-z0-9_-]+)/i);
+      const activeSymbolMatch = chartContext.match(/Symbol[=:]\s*([^\s|]+)/i);
+      const activeTfMatch = chartContext.match(/TF[=:]\s*([a-z0-9]+)/i);
+      const providerMatch = chartContext.match(/Provider[=:]\s*([^|\n]+)/i);
+      const activeMarketType =
+        (typeof quantReportObj?.marketType === 'string' && quantReportObj.marketType) ||
+        activeMarketMatch?.[1] ||
+        undefined;
+      const activeSymbol =
+        (typeof quantReportObj?.symbol === 'string' && quantReportObj.symbol) ||
+        activeSymbolMatch?.[1] ||
+        (typeof conversationMemory?.activeSymbol === 'string' ? conversationMemory.activeSymbol : undefined);
+      const activeTimeframe =
+        (typeof quantReportObj?.timeframe === 'string' && quantReportObj.timeframe) ||
+        activeTfMatch?.[1] ||
+        (typeof conversationMemory?.activeTimeframe === 'string'
+          ? conversationMemory.activeTimeframe
+          : undefined);
+      const providerLabel = providerMatch?.[1]?.trim();
+      const isDelayedOrEod = /\b(delayed|end of day|eod|reference rate)\b/i.test(chartContext);
+      const isDemoSample =
+        /\b(demo|sample preview|synthetic)\b/i.test(chartContext) || provStr.includes('synthetic');
 
-      const ragPacket = buildKnowledgeRagPacket(prompt, {
-        maxResults: isActionRequest ? 3 : 4,
-        maxContextChars: isActionRequest ? 1500 : 2800,
+      const skillPlan = planSkillsForRequest({
+        prompt,
+        semantic,
+        intent: baseIntent,
+        isActionFastPath: isActionRequest,
+        isVoiceTranscript,
+        hasAttachment,
         activeIndicatorIds: activeIndicatorIdsForRag,
+        activeSymbol,
+        activeMarketType,
+        volumeProvenance: String(dataQualityObj?.volumeProvenance ?? ''),
         hasChartState: Boolean(chartContext.trim()) || Boolean(quantReportObj),
-        orderFlowAvailable,
       });
+
+      const ragPacket = buildKnowledgeRagPacket(
+        skillPlan.normalization.selfCorrection.detected
+          ? skillPlan.normalization.selfCorrection.retainedClause
+          : skillPlan.normalization.normalizedPrompt || prompt,
+        {
+          maxResults: isActionRequest ? 3 : 4,
+          maxContextChars: isActionRequest ? 1500 : 2800,
+          activeIndicatorIds: activeIndicatorIdsForRag,
+          hasChartState: Boolean(chartContext.trim()) || Boolean(quantReportObj),
+          orderFlowAvailable,
+          liveDepthAvailable,
+        }
+      );
+
+      const specialistSynthesis = synthesizeSpecialistEvidence({
+        plan: skillPlan,
+        quantReport: quantReportObj as Record<string, unknown> | null,
+        ragPacket,
+        chartSummary: {
+          symbol: activeSymbol,
+          timeframe: activeTimeframe,
+          marketType: activeMarketType,
+          barCount: typeof quantReportObj?.sampleBars === 'number' ? quantReportObj.sampleBars : undefined,
+          provider: providerLabel,
+          isDelayedOrEod,
+          isDemoSample,
+          orderFlowAvailable,
+          liveDepthAvailable,
+        },
+      });
+      const auditorChallengesMeta = specialistSynthesis.auditorChallenges.slice(0, 5);
+      const skillPlanSummary = summarizeSkillPlan(skillPlan);
+      const blockerAuditorNote = specialistSynthesis.auditorChallenges
+        .filter((c) => c.severity === 'blocker' || c.severity === 'warning')
+        .slice(0, 3)
+        .map((c) => `[${c.severity.toUpperCase()} · ${c.code}] ${c.summary}`)
+        .join('\n');
 
       const shouldInjectRagContext =
         ragPacket.hits.length > 0 &&
@@ -728,6 +806,8 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
       const systemInstruction = isActionRequest
         ? [
             CONCISE_ACTION_SYSTEM_PROMPT,
+            `\n${skillPlan.promptGuidanceBlock}`,
+            blockerAuditorNote ? `\nAuditor Safeguards:\n${blockerAuditorNote}` : '',
             memorySummaryBlock ? `\nConversation Memory:\n${memorySummaryBlock}` : '',
             chartContext ? `\nActive Chart State & Telemetry:\n${chartContext}` : '',
             shouldInjectRagContext ? `\n${ragPacket.promptContextBlock}` : '',
@@ -741,6 +821,11 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
             .join('\n')
         : [
             QUANT_SPECIALIST_SYSTEM_PROMPT.trim(),
+            `\n${skillPlan.promptGuidanceBlock}`,
+            blockerAuditorNote ? `\nAuditor Safeguards:\n${blockerAuditorNote}` : '',
+            specialistSynthesis.unavailableInformation.length > 0
+              ? `\nUnavailable Data Guardrails:\n${specialistSynthesis.unavailableInformation.slice(0, 3).join(' ; ')}`
+              : '',
             memorySummaryBlock ? `\nConversation Memory:\n${memorySummaryBlock}` : '',
             chartContext ? `\nObserved Chart Telemetry:\n${chartContext}` : '',
             shouldInjectRagContext ? `\n${ragPacket.promptContextBlock}` : '',
@@ -953,6 +1038,9 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
           toolMode,
           isContinuationTurn,
           ...(knowledgeContextMeta ? { knowledgeContext: knowledgeContextMeta } : {}),
+          skillPlan: skillPlanSummary,
+          ...(auditorChallengesMeta.length > 0 ? { auditorChallenges: auditorChallengesMeta } : {}),
+          methodologyNote: specialistSynthesis.methodologyNote,
           timings: stageTimings,
         });
 

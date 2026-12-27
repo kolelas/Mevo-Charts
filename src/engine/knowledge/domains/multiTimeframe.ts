@@ -77,4 +77,55 @@ export const MULTI_TIMEFRAME_ENTRIES: KnowledgeEntry[] = [
     sourceIds: ['src_mevo_quant_strategy', 'src_cme_education'],
     lastUpdated: '2026-12-27',
   },
+  {
+    id: 'mtf-multi-asset-provenance-hours',
+    domain: 'multi_timeframe',
+    specialistRoles: ['multi_timeframe_specialist', 'technical_analysis_specialist'],
+    title: 'Multi-Asset Data Provenance, Corporate Adjustments & Market Hours (Crypto vs FX vs Equities)',
+    summary:
+      'Crypto trades 24/7 with centralized exchange volume, Equities/ETFs trade on scheduled regional exchange calendars with split/dividend adjustments and overnight gaps, and decentralized Spot FX lacks centralized exchange volume.',
+    conceptExplanation:
+      'Applying crypto 24/7 assumptions directly to equities, ETFs, indices, or Forex causes systematic analytical errors: equity charts gap across overnight earnings and corporate ex-dates (requiring explicit split-adjusted vs raw price handling), regional exchanges (NYSE, NASDAQ, JSE, LSE, Euronext, TSX, HKEX) follow local holiday/close calendars, and free-tier external feeds like Alpha Vantage or Frankfurter supply delayed or end-of-day bars rather than live tick streams. MEVO explicitly distinguishes Live, Delayed, End-of-Day, and Demo/Sample Preview feeds.',
+    aliases: ['multi asset', 'equities', 'etf', 'stocks', 'jse', 'nyse', 'lse', 'corporate actions', 'alpha vantage'],
+    keywords: ['equities', 'stocks', 'etf', 'indices', 'commodities', 'jse', 'nyse', 'nasdaq', 'lse', 'delayed', 'eod', 'adjusted', 'alpha vantage'],
+    mevoImplementationNotes:
+      'Implemented in `server/marketData/*` and `src/engine/multiAssetAdapter.ts`, enforcing explicit `sourceTier`, `dataCadence`, and `isDemoData` metadata across all markets.',
+    competingConventions:
+      'Split/dividend adjusted OHLC avoids artificial cliff drops on ex-dates for return studies, while unadjusted raw prices match historical order-book strike levels.',
+    commonMisinterpretations: [
+      'Treating End-of-Day equity bars or Demo/Sample Preview charts as real-time streaming market feeds.',
+      'Blending unadjusted historical prices with post-split prices inside moving-average or backtest series.',
+    ],
+    limitations: [
+      'Provider free tiers impose strict daily quotas and omit intraday real-time feeds on certain global exchanges when no broker connection is attached.',
+    ],
+    relatedEntryIds: ['mtf-session-cycles-dst', 'mtf-forex-tick-volume-conventions', 'strat-Walk-forward-oos'.toLowerCase()],
+    sourceIds: ['src_alpha_vantage_docs', 'src_nyse_hours_calendars', 'src_quantconnect_lean'],
+    lastUpdated: '2026-12-27',
+  },
+  {
+    id: 'mtf-forex-tick-volume-conventions',
+    domain: 'multi_timeframe',
+    specialistRoles: ['volume_order_flow_specialist', 'multi_timeframe_specialist'],
+    title: 'Forex Spot Conventions: OTC Market Structure & Tick Volume vs Real Exchange Volume',
+    summary:
+      'Spot Forex is a decentralized OTC interbank network with no single consolidated volume tape; price-change counts (`tick_volume`) or omitted OHLCV volumes cannot substitute for centralized exchange taker delta (`real_volume`).',
+    conceptExplanation:
+      'Unlike centralized spot/futures order books on Binance or CME where traded contracts and aggressor direction (`buyerIsMaker`) are recorded centrally, Spot FX liquidity clears across fragmented dealer venues (reflected in BIS triennial surveys and MQL5 `MqlRates` separation between `real_volume` and `tick_volume`). Consequently, Volume Profile, VWAP accuracy, and CVD depend strictly on verified volume provenance: when FX bars carry tick counts or `v = 0` from reference EOD feeds like Frankfurter, MEVO refuses to fabricate exchange order flow or L2 depth.',
+    aliases: ['forex', 'fx', 'eurusd', 'usdzar', 'tick volume', 'real volume', 'otc fx'],
+    keywords: ['forex', 'fx', 'eur/usd', 'usd/zar', 'gbp/usd', 'tick_volume', 'real_volume', 'mql5', 'bis', 'provenance'],
+    mevoImplementationNotes:
+      'Mirrors MQL5 `SERIES_SYNCHRONIZED` & `tick_volume` semantics alongside `evaluateCvdWindow` in `src/engine/quant/agents.ts`.',
+    competingConventions:
+      'Some retail FX platforms plot `tick_volume` as a noisy proxy for intraday activity spikes, which measures quote update frequency rather than dollar/base size traded.',
+    commonMisinterpretations: [
+      'Assuming a zero-volume Frankfurter FX daily candle or broker tick count indicates genuine institutional buyer/seller delta exhaustion.',
+    ],
+    limitations: [
+      'No OTC spot FX provider without centralized prime-broker aggregation supplies true global L2 order-book depth.',
+    ],
+    relatedEntryIds: ['vof-volume-provenance-hierarchy', 'mtf-multi-asset-provenance-hours'],
+    sourceIds: ['src_bis_fx_conventions', 'src_mql5_docs', 'src_databento_official_docs'],
+    lastUpdated: '2026-12-27',
+  },
 ];

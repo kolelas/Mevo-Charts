@@ -7,7 +7,10 @@ import {
   summarizeActionLabel,
   validateMevoChatAction,
 } from '../../engine/ai/chatActions';
-import { compileMevoScript } from '../../engine/mevoscript';
+import {
+  buildIndicatorConfigFromCompiledScript,
+  inspectMevoScriptSource,
+} from '../../engine/ai/skills/mevoScriptWorkflow';
 import { scriptLibrary } from '../../engine/scriptStorage';
 import {
   loadStrategies,
@@ -44,9 +47,10 @@ export const MevoScriptInlineCard: React.FC<MevoScriptInlineCardProps> = ({
   const [showCode, setShowCode] = useState(false);
 
   const trimmed = code.trim();
-  const compiled = useMemo(() => compileMevoScript(trimmed), [trimmed]);
-  const errorDiags = compiled.diagnostics.filter((d) => d.severity === 'error');
-  const warnDiags = compiled.diagnostics.filter((d) => d.severity === 'warning');
+  const inspected = useMemo(() => inspectMevoScriptSource(trimmed), [trimmed]);
+  const compiled = inspected.compiled;
+  const errorDiags = inspected.errorDiagnostics;
+  const warnDiags = inspected.warningDiagnostics;
 
   const ensureSaved = (): string => {
     if (savedId) return savedId;
@@ -68,25 +72,12 @@ export const MevoScriptInlineCard: React.FC<MevoScriptInlineCardProps> = ({
   const handleAttach = () => {
     if (!compiled.isValid || !onApplyScriptToChart) return;
     const sid = ensureSaved();
-    const defaultParams: Record<string, number | string | boolean> = {};
-    for (const inp of compiled.inputs) {
-      defaultParams[inp.id] = inp.defaultValue;
-    }
-    const cfg: IndicatorConfig = {
-      uid: `ms_${sid}_${Date.now().toString(36).slice(2, 6)}`,
-      id: `mevo_${sid}`,
-      period: Number(defaultParams.len ?? defaultParams.length ?? 14),
-      color: compiled.plots[0]?.color || '#2EC4B6',
-      width: compiled.plots[0]?.lineWidth || 1.6,
-      visible: true,
-      kind: 'mevo-script',
+    const cfg = buildIndicatorConfigFromCompiledScript({
       scriptId: sid,
-      scriptName: compiled.name || 'AI Indicator',
-      scriptSource: trimmed,
-      scriptLangVersion: compiled.version || '1.0',
-      scriptOverlay: compiled.overlay,
-      params: defaultParams,
-    };
+      source: trimmed,
+      compiled,
+    });
+    if (!cfg) return;
     onApplyScriptToChart(cfg);
     setAttached(true);
   };
@@ -99,11 +90,16 @@ export const MevoScriptInlineCard: React.FC<MevoScriptInlineCardProps> = ({
           <span>{compiled.name || 'MEVO Script'}</span>
           <span className="mai-studio-sub">
             {compiled.overlay ? 'Overlay' : 'Pane'} · {compiled.plots.length} plot
-            {compiled.plots.length === 1 ? '' : 's'}
+            {compiled.plots.length === 1 ? '' : 's'} ·{' '}
+            {inspected.hasLookaheadRisk ? 'Lookahead Risk' : 'Causal'}
           </span>
         </div>
-        <span className={`mai-status ${compiled.isValid ? 'ok' : 'bad'}`}>
-          {compiled.isValid ? 'Compiled' : `${errorDiags.length} Error${errorDiags.length === 1 ? '' : 's'}`}
+        <span className={`mai-status ${inspected.readyToAttach ? 'ok' : 'bad'}`}>
+          {compiled.isValid
+            ? inspected.hasLookaheadRisk
+              ? 'Repaint Risk'
+              : 'Compiled'
+            : `${errorDiags.length} Error${errorDiags.length === 1 ? '' : 's'}`}
         </span>
       </div>
 
