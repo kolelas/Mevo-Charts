@@ -31,12 +31,26 @@
 - **Stage 8 — Regression Tests**:
   - Added `tests/batch41RuntimeHardening.test.ts` and registered it in `package.json`.
 
-### 3. Verification Status
-- `npm run typecheck` (`tsc --noEmit`): **PASSED** (0 errors).
-- `npm test`: **279 / 279 tests PASSED** across **76 suites** (0 failures, 0 skipped).
-- `npm run lint` (`biome lint .`): **0 errors** (pre-existing repo warnings/infos only).
-- `npm run build` (`vite build`): **PASSED**.
-- Prompt budgets verified in tests: fast-action guidance `<= 620` chars, analytical guidance `<= 2,100` chars.
+### 4. Batch 4.1.1 — Structured Fallback Authorization & Skill Dependency Integrity
+- **Objective 1: Closed Structured-Fallback Chart-Action Authorization Bypass**:
+  - Established unified authorization boundary via `authorizeChartActionExecution` in `src/engine/ai/skills/permissions.ts`.
+  - Implemented `mapChatActionToCanonicalTool` and `extractRawFallbackActionEntries` to extract and inspect 100% of raw JSON action entries across ```` ```mevo-action ```` blocks without silent dropping.
+  - Server-side pre-done validation in `server/aiChatHandler.ts`: emits `action_error` with `fallbackActionBlocked: true`, increments `rejectedToolCallsCount`, and emits `fallback_authorization` event.
+  - Client-side enforcement in `src/engine/ai/actionExecutor.ts`, `src/engine/ai/iterativeOrchestrator.ts`, and `src/components/MevoAiDrawer.tsx`: validates `authorizationContext` before applying mutations, preventing forged `autoApply` or bypass declarations.
+  - Strictly rejects mutations during read-only explain turns and clarification mode; preserves confirmation approval requirement for destructive actions.
+- **Objective 2: Corrected Skill Dependency Truncation**:
+  - Replaced crude `.slice(0, 5)` in `src/engine/ai/skills/router.ts` with dependency-aware capacity management.
+  - Preserves mandatory core (primary skill + auditor + all transitive dependencies) unconditionally.
+  - Prunes only optional supporting skills lowest-score-first when exceeding soft/hard limits, recording reasons in `prunedOptionalSkills`.
+  - Returns `planStatus: 'error'` with `unsatisfiableBudget: true` or descriptive `planningError` on cycles, missing dependencies, or unsatisfiable capacity budgets, failing closed on mutating operations.
+- **Suite & Regression Coverage**:
+  - Added `tests/batch411FallbackAndDeps.test.ts` (17 tests covering Stage 3 fallback authorization and Stage 4 dependency integrity).
 
-### 4. Workspace Disclosure
+### 5. Verification Status
+- `npm run typecheck` (`tsc --noEmit`): **PASSED** (0 errors).
+- `npm test`: **296 / 296 tests PASSED** across **78 suites** (0 failures, 0 skipped).
+- `npm run lint` (`biome lint .`): **0 errors** (pre-existing repo warnings/infos only).
+- `npm run build` (`vite build`): **PASSED** (applet compiles cleanly).
+
+### 6. Workspace Disclosure
 - This AI Studio container workspace does not include a `.git` repository directory (`fatal: not a git repository`), so git commits, diffs, and GitHub Actions CI runs were not created or executed locally.

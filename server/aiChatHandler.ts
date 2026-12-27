@@ -45,12 +45,15 @@ import {
 } from '../src/engine/ai/callResultPairing.ts';
 import { buildKnowledgeRagPacket } from '../src/engine/knowledge/index.ts';
 import {
-  authorizeSkillToolCall,
+  authorizeChartActionExecution,
+  createActionAuthorizationContext,
   extractAndInspectMevoScriptBlocks,
+  extractRawFallbackActionEntries,
   planSkillsForRequest,
   resolveEffectiveSkillTools,
   summarizeSkillPlan,
   synthesizeSpecialistEvidence,
+  type ActionAuthorizationContext,
 } from '../src/engine/ai/skills/index.ts';
 
 export { validateCallResultPairing, formatPairingErrorSummary };
@@ -973,9 +976,21 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
         } catch (toolErr) {
           if (useTools && !controller.signal.aborted && isToolsUnsupportedError(toolErr)) {
             toolMode = 'structured_fallback';
-            const fallbackInstruction = isReadOnlyQuestion
-              ? systemInstruction
-              : `${systemInstruction}\n\nFallback Output Mode: Emit chart operations inside a \`\`\`mevo-action JSON array block using valid action types (add_indicator, modify_indicator, toggle_indicator, remove_indicator, add_drawing, remove_drawing, clear_drawings, set_overlay, set_chart, control_replay, open_module).`;
+            const permittedFallbackOps = effectiveToolRes.permittedExecutionToolNames.filter(
+              (t) =>
+                t !== 'inspect_chart_state' &&
+                t !== 'query_knowledge_centre' &&
+                t !== 'ask_clarification'
+            );
+            const fallbackDisallowsActions =
+              isReadOnlyQuestion ||
+              isClarificationTurn ||
+              isStrategyResearchTurn ||
+              skillPlan.planStatus !== 'complete' ||
+              permittedFallbackOps.length === 0;
+            const fallbackInstruction = fallbackDisallowsActions
+              ? `${systemInstruction}\n\nFallback Output Mode: Tools are unavailable on this model. Do NOT emit any \`\`\`mevo-action JSON blocks or chart mutations on this turn.`
+              : `${systemInstruction}\n\nFallback Output Mode: Emit ONLY permitted chart operations (${permittedFallbackOps.join(', ')}) inside a \`\`\`mevo-action JSON array block. Do NOT emit any unpermitted, destructive-unrequested, or unknown action types.`;
             return await interactionsClient.create(
               {
                 model: modelCandidate.id,
@@ -1048,6 +1063,16 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
         throw new Error('Exhausted Gemini connection retries.');
       };
 
+      const buildCurrentActionAuthorizationContext = (): ActionAuthorizationContext =>
+        createActionAuthorizationContext({
+          plan: skillPlan,
+          effectiveToolRes,
+          effectiveToolMode: toolMode,
+          isReadOnlyQuestion,
+          isClarificationTurn,
+          isStrategyResearchTurn,
+        });
+
       const runStreamConsume = async (
         initialOpened: {
           stream: AsyncIterable<InteractionsStreamEventLike>;
@@ -1058,6 +1083,7 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
         let currentStream = initialOpened.stream;
         let activeModel = initialOpened.activeModel;
         let failoversRemaining = Math.max(0, maxFailovers - (initialOpened.failoverInfo ? 1 : 0));
+        const actionAuthorizationMeta = buildCurrentActionAuthorizationContext();
 
         sendEvent({
           type: 'meta',
@@ -1084,6 +1110,7 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
           isContinuationTurn,
           ...(knowledgeContextMeta ? { knowledgeContext: knowledgeContextMeta } : {}),
           skillPlan: skillPlanSummary,
+          actionAuthorization: actionAuthorizationMeta,
           evidenceSupportLevel: specialistSynthesis.evidenceSupportLevel,
           effectiveToolSet: effectiveToolRes.exposedToolNames,
           suppressedTools: effectiveToolRes.suppressedToolNames,
@@ -1130,6 +1157,7 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
         };
 
         let streamTextBuffer = '';
+        let totalStreamedText = '';
         const flushModelOutputStep = () => {
           if (streamTextBuffer.trim()) {
             recordedSteps.push({
@@ -1173,7 +1201,10 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
             return;
           }
 
-          const auth = authorizeSkillToolCall(call.name, effectiveToolRes, skillPlan);
+          const auth = authorizeChartActionExecution(
+            { type: call.name },
+            buildCurrentActionAuthorizationContext()
+          );
           if (!auth.allowed) {
             rejectedToolCallsCount++;
             sendEvent({
@@ -1326,6 +1357,7 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
                 if (event.delta?.type === 'text' && event.delta.text) {
                   emittedChunksCount++;
                   streamTextBuffer += event.delta.text;
+                  totalStreamedText += event.delta.text;
                   sendEvent({ type: 'delta', text: event.delta.text });
                 } else if (event.delta?.type === 'arguments_delta' && event.delta.arguments) {
                   const stepIdx = typeof event.index === 'number' ? event.index : 0;
@@ -1355,6 +1387,93 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
             pendingCalls.clear();
 
             flushModelOutputStep();
+
+            // Authorize all structured-fallback ```mevo-action blocks against the same active skill boundary
+            if (totalStreamedText.toLowerCase().includes('```mevo-action')) {
+              const fallbackAuthCtx = buildCurrentActionAuthorizationContext();
+              const extractedFallback = extractRawFallbackActionEntries(totalStreamedText);
+              let authorizedFallbackCount = 0;
+              const deniedFallbackActions: Array<{
+                blockIndex: number;
+                entryIndex: number;
+                toolName: string;
+                errorKind: string;
+                reason: string;
+              }> = [];
+
+              for (const parseErr of extractedFallback.parseErrors) {
+                rejectedToolCallsCount++;
+                const fbId = `fb_parse_${parseErr.blockIndex}`;
+                sendEvent({
+                  type: 'action_error',
+                  id: fbId,
+                  toolName: 'mevo-action',
+                  error: parseErr.error,
+                  recorded: true,
+                  errorKind: 'malformed_arguments',
+                  fallbackActionBlocked: true,
+                });
+                deniedFallbackActions.push({
+                  blockIndex: parseErr.blockIndex,
+                  entryIndex: -1,
+                  toolName: 'mevo-action',
+                  errorKind: 'malformed_arguments',
+                  reason: parseErr.error,
+                });
+              }
+
+              for (const entry of extractedFallback.entries) {
+                const decision = authorizeChartActionExecution(entry.raw, fallbackAuthCtx);
+                if (!decision.allowed) {
+                  rejectedToolCallsCount++;
+                  const rawType =
+                    entry.raw &&
+                    typeof entry.raw === 'object' &&
+                    !Array.isArray(entry.raw) &&
+                    typeof (entry.raw as Record<string, unknown>).type === 'string'
+                      ? String((entry.raw as Record<string, unknown>).type).trim()
+                      : 'unknown_tool';
+                  const toolName = decision.canonicalTool || rawType || 'unknown_tool';
+                  const fbId = `fb_${entry.blockIndex}_${entry.entryIndex}`;
+                  sendEvent({
+                    type: 'action_error',
+                    id: fbId,
+                    toolName,
+                    error: decision.reason,
+                    recorded: true,
+                    errorKind: decision.errorKind,
+                    fallbackActionBlocked: true,
+                    ...(decision.errorKind === 'readonly_blocked' ? { readOnlyBlocked: true } : {}),
+                    ...(decision.errorKind === 'clarification_blocked'
+                      ? { clarificationBlocked: true }
+                      : {}),
+                    ...(decision.errorKind === 'skill_permission_denied'
+                      ? { skillPermissionDenied: true }
+                      : {}),
+                  });
+                  deniedFallbackActions.push({
+                    blockIndex: entry.blockIndex,
+                    entryIndex: entry.entryIndex,
+                    toolName,
+                    errorKind: decision.errorKind,
+                    reason: decision.reason,
+                  });
+                } else {
+                  authorizedFallbackCount++;
+                }
+              }
+
+              if (extractedFallback.entries.length > 0 || extractedFallback.parseErrors.length > 0) {
+                sendEvent({
+                  type: 'fallback_authorization',
+                  planId: fallbackAuthCtx.planId,
+                  toolMode: fallbackAuthCtx.toolMode,
+                  authorizedCount: authorizedFallbackCount,
+                  deniedCount: deniedFallbackActions.length,
+                  deniedActions: deniedFallbackActions,
+                });
+              }
+            }
 
             circuitBreaker.recordSuccess(activeModel.id);
 

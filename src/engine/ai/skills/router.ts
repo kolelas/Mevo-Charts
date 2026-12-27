@@ -16,6 +16,7 @@ import {
 } from './permissions.ts';
 import {
   MEVO_AI_SKILLS,
+  MEVO_AI_SKILL_MAP,
   MEVO_SKILL_REGISTRY_VERSION,
   getSkillById,
   resolveSkillDependencyOrder,
@@ -47,6 +48,10 @@ export interface SkillRoutingInput {
   isDemoOrDelayed?: boolean;
   hasChartState?: boolean;
   maxSkillPromptChars?: number;
+  maxActivatedSkills?: number;
+  hardMaxSkills?: number;
+  skillMap?: Readonly<Record<string, MevoSkillDefinition>>;
+  requireAuditor?: boolean;
 }
 
 const COMPOUND_SCRIPT_RE =
@@ -542,6 +547,10 @@ export function planSkillsForRequest(input: SkillRoutingInput): SkillExecutionPl
   const maxSkillPromptChars =
     input.maxSkillPromptChars ?? (actionFastPath ? 620 : 2100);
 
+  const skillMap = input.skillMap ?? MEVO_AI_SKILL_MAP;
+  const getSkill = (id: SkillId): MevoSkillDefinition =>
+    skillMap[id] ?? getSkillById(id);
+
   const ranked = scoreSkills(effectiveText, input, normalization.detectedAssetHints);
 
   // Pick primary skill (avoid picking auditor as sole primary unless explicitly auditing)
@@ -553,7 +562,7 @@ export function planSkillsForRequest(input: SkillRoutingInput): SkillExecutionPl
   ) {
     primaryId = 'validation_quality_auditor';
   }
-  const primarySkill = getSkillById(primaryId);
+  const primarySkill = getSkill(primaryId);
 
   // Detect compound multi-domain requests so valid multi-step tools aren't starved on fast paths
   const isCompoundAction =
@@ -576,8 +585,11 @@ export function planSkillsForRequest(input: SkillRoutingInput): SkillExecutionPl
       continue;
     }
     if (cand.score < (actionFastPath ? 3.2 : 2.1)) continue;
-    supportingSkills.push(getSkillById(cand.skillId));
-    selectedIds.add(cand.skillId);
+    const def = getSkill(cand.skillId);
+    if (def) {
+      supportingSkills.push(def);
+      selectedIds.add(cand.skillId);
+    }
     if (supportingSkills.length >= maxDirectSupporting) break;
   }
 
@@ -587,9 +599,11 @@ export function planSkillsForRequest(input: SkillRoutingInput): SkillExecutionPl
     !selectedIds.has('chart_visualization_rendering') &&
     (DRAWING_RENDER_RE.test(effectiveText) || EXPLICIT_OVERLAY_ACTION_RE.test(effectiveText))
   ) {
-    const renderSkill = getSkillById('chart_visualization_rendering');
-    supportingSkills.push(renderSkill);
-    selectedIds.add(renderSkill.skillId);
+    const renderSkill = getSkill('chart_visualization_rendering');
+    if (renderSkill) {
+      supportingSkills.push(renderSkill);
+      selectedIds.add(renderSkill.skillId);
+    }
   }
 
   // Deadlock prevention for explicit module navigation or chart switch paired with other actions
@@ -599,37 +613,158 @@ export function planSkillsForRequest(input: SkillRoutingInput): SkillExecutionPl
     !selectedIds.has('indicator_mevo_script_creation') &&
     !selectedIds.has('strategy_research')
   ) {
-    const ci = getSkillById('chart_intelligence');
-    supportingSkills.push(ci);
-    selectedIds.add(ci.skillId);
+    const ci = getSkill('chart_intelligence');
+    if (ci) {
+      supportingSkills.push(ci);
+      selectedIds.add(ci.skillId);
+    }
   }
 
   // Stage 6: Context-sensitive Validation & Quality Auditor activation
-  const needsAuditor = shouldAttachQualityAuditor({
-    primarySkill,
-    supportingSkills,
-    normText: effectiveText,
-    input,
-    actionFastPath,
-    ambiguityReasons: normalization.ambiguityReasons,
-  });
+  const needsAuditor =
+    Boolean(input.requireAuditor) ||
+    shouldAttachQualityAuditor({
+      primarySkill,
+      supportingSkills,
+      normText: effectiveText,
+      input,
+      actionFastPath,
+      ambiguityReasons: normalization.ambiguityReasons,
+    });
 
-  const auditorSkill = needsAuditor ? getSkillById('validation_quality_auditor') : null;
+  const auditorSkill = needsAuditor ? getSkill('validation_quality_auditor') : null;
   if (auditorSkill) {
     selectedIds.add(auditorSkill.skillId);
   }
 
-  // Stage 3: Expand explicit skill dependencies & resolve deterministic DAG topological order,
-  // while capping total activated skills strictly well below 11 (max 5).
-  const seedIds: SkillId[] = [
+  // Stage 3: Dependency-aware capacity management & deterministic DAG topological order.
+  // Never drop primary skill or mandatory transitive dependencies to meet capacity.
+  const mandatorySeedIds: SkillId[] = [
     primarySkill.skillId,
-    ...supportingSkills.map((s) => s.skillId),
     ...(auditorSkill ? [auditorSkill.skillId] : []),
   ];
-  const { ordered: orderedWithDeps, addedDependencies } = resolveSkillDependencyOrder(seedIds);
+  const mandatoryRes = resolveSkillDependencyOrder(mandatorySeedIds, skillMap);
 
-  // Add newly discovered dependencies to supportingSkills (deduplicated) if space allows, keeping max <= 5
-  const finalOrderedSkills = orderedWithDeps.slice(0, 5);
+  const softMaxActivated = input.maxActivatedSkills ?? 5;
+  const hardMaxSkills = input.hardMaxSkills;
+  const prunedOptionalSkills: Array<{ skillId: SkillId; reason: string }> = [];
+
+  let planStatus: 'complete' | 'error' | 'clarification_required' = 'complete';
+  let planningError: string | undefined;
+  let unsatisfiableBudget = false;
+
+  if (mandatoryRes.circularDependencies.length > 0) {
+    planStatus = 'error';
+    planningError = `Circular skill dependency detected in mandatory graph: ${mandatoryRes.circularDependencies.join(', ')}`;
+  } else if (mandatoryRes.missingDependencies.length > 0) {
+    planStatus = 'error';
+    planningError = `Missing mandatory skill dependency: ${mandatoryRes.missingDependencies.map((m) => `${m.skillId}->${m.dependencyId}`).join(', ')}`;
+  } else if (hardMaxSkills !== undefined && mandatoryRes.ordered.length > hardMaxSkills) {
+    planStatus = 'error';
+    unsatisfiableBudget = true;
+    planningError = `Unsatisfiable skill capacity budget: mandatory dependency chain (${mandatoryRes.ordered.length}) exceeds hard limit (${hardMaxSkills}).`;
+  }
+
+  // Incrementally prune optional supporting skills (lowest candidate score first) to fit capacity/budget
+  const scoreMap = new Map(ranked.map((r) => [r.skillId, r.score]));
+  let candidateSupporting = [...supportingSkills];
+
+  const evaluateCombinedPlan = (supportingList: MevoSkillDefinition[]) => {
+    const seedIds: SkillId[] = [
+      primarySkill.skillId,
+      ...supportingList.map((s) => s.skillId),
+      ...(auditorSkill ? [auditorSkill.skillId] : []),
+    ];
+    return resolveSkillDependencyOrder(seedIds, skillMap);
+  };
+
+  while (candidateSupporting.length > 0) {
+    const combinedRes = evaluateCombinedPlan(candidateSupporting);
+    const totalCount = combinedRes.ordered.length;
+
+    const exceedsSoftCap = totalCount > softMaxActivated;
+    const exceedsHardCap = hardMaxSkills !== undefined && totalCount > hardMaxSkills;
+
+    const { allocatedChars } = buildCompactGuidanceBlock({
+      primarySkill,
+      supportingSkills: candidateSupporting,
+      auditorSkill,
+      actionFastPath,
+      maxChars: maxSkillPromptChars,
+      conflictsResolved: [],
+    });
+    const exceedsPromptBudget = allocatedChars > maxSkillPromptChars;
+
+    if (!exceedsSoftCap && !exceedsHardCap && !exceedsPromptBudget) {
+      break;
+    }
+
+    // Prune lowest score optional supporting candidate first
+    candidateSupporting.sort(
+      (a, b) => (scoreMap.get(a.skillId) ?? 0) - (scoreMap.get(b.skillId) ?? 0)
+    );
+    const toPrune = candidateSupporting.shift()!;
+    const pruneReason = exceedsHardCap
+      ? `Pruned optional supporting skill "${toPrune.name}" to satisfy strict budget limit (${hardMaxSkills})`
+      : exceedsPromptBudget
+        ? `Pruned optional supporting skill "${toPrune.name}" to respect token budget (${maxSkillPromptChars} chars)`
+        : `Pruned lowest-scoring optional supporting skill "${toPrune.name}" to fit active skill capacity limit (${softMaxActivated})`;
+    prunedOptionalSkills.push({ skillId: toPrune.skillId, reason: pruneReason });
+  }
+
+  // Final graph resolution after pruning optional supporting skills
+  const finalSeedIds: SkillId[] = [
+    primarySkill.skillId,
+    ...candidateSupporting.map((s) => s.skillId),
+    ...(auditorSkill ? [auditorSkill.skillId] : []),
+  ];
+  const finalRes = resolveSkillDependencyOrder(finalSeedIds, skillMap);
+
+  if (finalRes.circularDependencies.length > 0 && planStatus !== 'error') {
+    planStatus = 'error';
+    planningError = `Circular skill dependency detected: ${finalRes.circularDependencies.join(', ')}`;
+  } else if (finalRes.missingDependencies.length > 0 && planStatus !== 'error') {
+    planStatus = 'error';
+    planningError = `Missing skill dependency: ${finalRes.missingDependencies.map((m) => `${m.skillId}->${m.dependencyId}`).join(', ')}`;
+  } else if (
+    hardMaxSkills !== undefined &&
+    finalRes.ordered.length > hardMaxSkills &&
+    planStatus !== 'error'
+  ) {
+    planStatus = 'error';
+    unsatisfiableBudget = true;
+    planningError = `Unsatisfiable skill capacity budget: mandatory dependency chain (${finalRes.ordered.length}) exceeds hard limit (${hardMaxSkills}).`;
+  }
+
+  // Check if minimal mandatory guidance exceeds prompt budget
+  if (planStatus !== 'error' && maxSkillPromptChars < 120) {
+    const minMandatoryGuidance = buildCompactGuidanceBlock({
+      primarySkill,
+      supportingSkills: [],
+      auditorSkill,
+      actionFastPath,
+      maxChars: maxSkillPromptChars,
+      conflictsResolved: [],
+    });
+    if (minMandatoryGuidance.allocatedChars > maxSkillPromptChars) {
+      planStatus = 'error';
+      unsatisfiableBudget = true;
+      planningError = `Unsatisfiable prompt token budget: minimal mandatory skill guidance exceeds ${maxSkillPromptChars} characters.`;
+    }
+  }
+
+  // Clarification status check
+  if (planStatus === 'complete') {
+    const isClarificationTurn = Boolean(
+      input.semantic?.shouldClarify && !input.semantic.requiresChartMutation
+    );
+    if (isClarificationTurn) {
+      planStatus = 'clarification_required';
+    }
+  }
+
+  // NEVER slice off mandatory dependencies!
+  const finalOrderedSkills = finalRes.ordered;
   const finalSkillIds = finalOrderedSkills.map((s) => s.skillId);
   const finalSupporting = finalOrderedSkills.filter(
     (s) => s.skillId !== primarySkill.skillId && s.skillId !== auditorSkill?.skillId
@@ -649,7 +784,7 @@ export function planSkillsForRequest(input: SkillRoutingInput): SkillExecutionPl
 
   const conflictRes = resolveConflictsAndTools({
     activatedSkills: finalOrderedSkills,
-    addedDependencyIds: addedDependencies.filter((id) => finalSkillIds.includes(id)),
+    addedDependencyIds: finalRes.addedDependencies.filter((id) => finalSkillIds.includes(id)),
     normText: effectiveText,
     input,
     isCompoundExplainAndAction: normalization.isCompoundExplainAndAction,
@@ -711,6 +846,12 @@ export function planSkillsForRequest(input: SkillRoutingInput): SkillExecutionPl
     },
     conflictsResolved: conflictRes.conflictsResolved,
     deduplicatedSkillIds,
+    planStatus,
+    ...(planningError ? { planningError } : {}),
+    ...(unsatisfiableBudget ? { unsatisfiableBudget } : {}),
+    missingRequiredDependencies: finalRes.missingDependencies,
+    circularDependencies: finalRes.circularDependencies,
+    prunedOptionalSkills,
     routingReason,
     promptGuidanceBlock,
   };
@@ -733,5 +874,9 @@ export function summarizeSkillPlan(plan: SkillExecutionPlan): CompactSkillPlanSu
     dependencyOrderIds: plan.dependencyOrder.map((d) => d.skillId),
     effectiveToolCount: plan.effectiveToolSet.length,
     suppressedOperationsCount: plan.suppressedOperations.length,
+    planStatus: plan.planStatus,
+    ...(plan.planningError ? { planningError: plan.planningError } : {}),
+    ...(plan.unsatisfiableBudget ? { unsatisfiableBudget: plan.unsatisfiableBudget } : {}),
+    prunedOptionalSkillsCount: plan.prunedOptionalSkills.length,
   };
 }

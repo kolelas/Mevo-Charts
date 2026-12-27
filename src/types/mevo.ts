@@ -1169,6 +1169,26 @@ export interface AiSkillPlanSummary {
   routingReason: string;
   isVoiceNormalized?: boolean;
   selfCorrectionApplied?: boolean;
+  planStatus?: 'complete' | 'error' | 'clarification_required';
+  planningError?: string;
+  unsatisfiableBudget?: boolean;
+  prunedOptionalSkillsCount?: number;
+}
+
+export interface AiActionAuthorizationContext {
+  planId: string;
+  planStatus: 'complete' | 'error' | 'clarification_required';
+  planValid: boolean;
+  planningError?: string;
+  primarySkillId: string;
+  activatedSkillIds: string[];
+  toolMode: 'native_tools' | 'readonly_tools' | 'clarification_tools' | 'structured_fallback';
+  permittedExecutionToolNames: string[];
+  suppressedToolNames: string[];
+  isReadOnlyQuestion: boolean;
+  isClarificationTurn: boolean;
+  isStrategyResearchTurn?: boolean;
+  requiresClarification: boolean;
 }
 
 export interface AiAuditorChallengeSummary {
@@ -1272,6 +1292,7 @@ export interface AiMessage {
   } | null;
   knowledgeContext?: AiKnowledgeContextSummary | null;
   skillPlan?: AiSkillPlanSummary | null;
+  actionAuthorization?: AiActionAuthorizationContext | null;
   auditorChallenges?: AiAuditorChallengeSummary[];
   methodologyNote?: string;
   evaluationRecord?: AiEvaluationRecord;

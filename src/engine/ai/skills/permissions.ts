@@ -6,7 +6,10 @@
  * pre-execution enforcement so unauthorized tools are neither advertised nor executed.
  */
 
+import type { AiActionAuthorizationContext } from '../../../types/mevo.ts';
 import type { SkillExecutionPlan } from './types.ts';
+
+export type ActionAuthorizationContext = AiActionAuthorizationContext;
 
 export type CanonicalToolCategory =
   | 'readonly_infra'
@@ -102,8 +105,36 @@ export function resolveEffectiveSkillTools(
   const { plan, isReadOnlyQuestion, isClarificationTurn, isStrategyResearchTurn } = params;
   const suppressionReasons: Record<string, string> = {};
 
+  // 0. Broken or unsatisfiable skill plans MUST fail closed on mutations and non-basic ops
+  const planHasErrors =
+    plan.planStatus === 'error' ||
+    Boolean(plan.unsatisfiableBudget) ||
+    plan.missingRequiredDependencies.length > 0 ||
+    plan.circularDependencies.length > 0;
+  if (planHasErrors) {
+    const allowed = isClarificationTurn
+      ? ['inspect_chart_state', 'ask_clarification']
+      : ['inspect_chart_state', 'query_knowledge_centre'];
+    const suppressed: string[] = [];
+    for (const op of CANONICAL_MEVO_TOOL_SPECS.map((s) => s.name)) {
+      if (!allowed.includes(op)) {
+        suppressed.push(op);
+        suppressionReasons[op] = plan.planningError
+          ? `skill_plan_error:${plan.planningError}`
+          : 'skill_plan_error';
+      }
+    }
+    return {
+      toolMode: isClarificationTurn ? 'clarification_tools' : 'readonly_tools',
+      exposedToolNames: allowed,
+      permittedExecutionToolNames: allowed,
+      suppressedToolNames: Array.from(new Set([...suppressed, ...plan.suppressedOperations])),
+      suppressionReasons,
+    };
+  }
+
   // 1. Clarification-only turns strictly expose and permit ONLY inspect_chart_state + ask_clarification
-  if (isClarificationTurn) {
+  if (isClarificationTurn || plan.planStatus === 'clarification_required') {
     const allowed = ['inspect_chart_state', 'ask_clarification'];
     const suppressed: string[] = [];
     for (const op of plan.permittedToolOperations) {
@@ -259,4 +290,285 @@ export function authorizeSkillToolCall(
   }
 
   return { allowed: true };
+}
+
+export interface CanonicalActionMapping {
+  canonicalTool: string | null;
+  rawType: string | null;
+  mutatesChart: boolean;
+  readOnlySafe: boolean;
+}
+
+const ACTION_TYPE_ALIASES: Readonly<Record<string, string>> = {
+  delete_last_drawing: 'remove_drawing',
+};
+
+/**
+ * Maps any parsed or raw chart action object (never trusting permission or autoApply flags)
+ * to its canonical tool specification. Unknown operations resolve to `canonicalTool: null`.
+ */
+export function mapChatActionToCanonicalTool(actionOrRaw: unknown): CanonicalActionMapping {
+  if (!actionOrRaw || typeof actionOrRaw !== 'object' || Array.isArray(actionOrRaw)) {
+    return {
+      canonicalTool: null,
+      rawType: null,
+      mutatesChart: false,
+      readOnlySafe: false,
+    };
+  }
+  const obj = actionOrRaw as Record<string, unknown>;
+  const rawType = typeof obj.type === 'string' ? obj.type.trim() : '';
+  if (!rawType) {
+    return {
+      canonicalTool: null,
+      rawType: null,
+      mutatesChart: false,
+      readOnlySafe: false,
+    };
+  }
+
+  const normalized = ACTION_TYPE_ALIASES[rawType] ?? rawType;
+  const spec = CANONICAL_MEVO_TOOL_MAP[normalized];
+  if (!spec) {
+    return {
+      canonicalTool: null,
+      rawType,
+      mutatesChart: false,
+      readOnlySafe: false,
+    };
+  }
+
+  return {
+    canonicalTool: spec.name,
+    rawType,
+    mutatesChart: spec.mutatesChart,
+    readOnlySafe: spec.readOnlySafe,
+  };
+}
+
+export type ActionAuthorizationDecision =
+  | { allowed: true; canonicalTool: string }
+  | {
+      allowed: false;
+      canonicalTool: string | null;
+      errorKind:
+        | 'missing_authorization_context'
+        | 'invalid_skill_plan'
+        | 'unsupported_tool'
+        | 'readonly_blocked'
+        | 'clarification_blocked'
+        | 'skill_permission_denied';
+      reason: string;
+    };
+
+export function createActionAuthorizationContext(params: {
+  plan: SkillExecutionPlan;
+  effectiveToolRes: EffectiveToolResolution;
+  effectiveToolMode: ActionAuthorizationContext['toolMode'];
+  isReadOnlyQuestion: boolean;
+  isClarificationTurn: boolean;
+  isStrategyResearchTurn?: boolean;
+}): ActionAuthorizationContext {
+  const {
+    plan,
+    effectiveToolRes,
+    effectiveToolMode,
+    isReadOnlyQuestion,
+    isClarificationTurn,
+    isStrategyResearchTurn,
+  } = params;
+  const planValid =
+    plan.planStatus !== 'error' &&
+    !plan.unsatisfiableBudget &&
+    plan.missingRequiredDependencies.length === 0 &&
+    plan.circularDependencies.length === 0;
+
+  const requiresClarification = Boolean(
+    isClarificationTurn || plan.planStatus === 'clarification_required'
+  );
+
+  const permittedExecutionToolNames = planValid
+    ? [...effectiveToolRes.permittedExecutionToolNames]
+    : requiresClarification
+      ? ['inspect_chart_state', 'ask_clarification']
+      : ['inspect_chart_state', 'query_knowledge_centre'];
+
+  return {
+    planId: plan.planId,
+    planStatus: plan.planStatus,
+    planValid,
+    ...(plan.planningError ? { planningError: plan.planningError } : {}),
+    primarySkillId: plan.primarySkill.skillId,
+    activatedSkillIds: [...plan.activatedSkillIds],
+    toolMode: effectiveToolMode,
+    permittedExecutionToolNames,
+    suppressedToolNames: [...effectiveToolRes.suppressedToolNames],
+    isReadOnlyQuestion,
+    isClarificationTurn: requiresClarification,
+    isStrategyResearchTurn: Boolean(isStrategyResearchTurn),
+    requiresClarification,
+  };
+}
+
+/**
+ * Authoritative runtime authorization boundary shared by:
+ *   1. Native Gemini function calls (`server/aiChatHandler.ts`)
+ *   2. Structured fallback ```mevo-action JSON extraction (server & client orchestrator)
+ *   3. Client inline action cards & confirmation buttons (`MevoAiDrawer.tsx` / `MevoAiStudioCards.tsx`)
+ *   4. `executeValidatedActionBatch` (`src/engine/ai/actionExecutor.ts`)
+ *
+ * Security invariants:
+ *   - Ignores any model-supplied permission claims, `autoApply`, or `bypassAuth` flags on actions.
+ *   - Unknown operations are always denied.
+ *   - Missing or invalid active skill plans fail closed for mutations while keeping valid read-only ops working.
+ */
+export function authorizeChartActionExecution(
+  actionOrRaw: unknown,
+  authContext: ActionAuthorizationContext | null | undefined
+): ActionAuthorizationDecision {
+  const mapping = mapChatActionToCanonicalTool(actionOrRaw);
+  if (!mapping.canonicalTool) {
+    return {
+      allowed: false,
+      canonicalTool: null,
+      errorKind: 'unsupported_tool',
+      reason: mapping.rawType
+        ? `Unsupported or unrecognized action "${mapping.rawType}" rejected.`
+        : 'Action payload is missing a canonical operation type.',
+    };
+  }
+
+  const canonicalTool = mapping.canonicalTool;
+  const spec = CANONICAL_MEVO_TOOL_MAP[canonicalTool];
+
+  if (!authContext || typeof authContext !== 'object') {
+    if (spec.readOnlySafe) {
+      return { allowed: true, canonicalTool };
+    }
+    return {
+      allowed: false,
+      canonicalTool,
+      errorKind: 'missing_authorization_context',
+      reason: `Action "${canonicalTool}" refused: missing server-derived active skill authorization context.`,
+    };
+  }
+
+  if (!authContext.planValid || authContext.planStatus === 'error') {
+    if (spec.readOnlySafe) {
+      return { allowed: true, canonicalTool };
+    }
+    return {
+      allowed: false,
+      canonicalTool,
+      errorKind: 'invalid_skill_plan',
+      reason: authContext.planningError
+        ? `Action "${canonicalTool}" refused: ${authContext.planningError}`
+        : `Action "${canonicalTool}" refused: active skill execution plan is invalid.`,
+    };
+  }
+
+  const permittedSet = new Set(
+    Array.isArray(authContext.permittedExecutionToolNames)
+      ? authContext.permittedExecutionToolNames
+      : []
+  );
+
+  if (
+    authContext.isClarificationTurn ||
+    authContext.requiresClarification ||
+    authContext.toolMode === 'clarification_tools'
+  ) {
+    if (!permittedSet.has(canonicalTool)) {
+      return {
+        allowed: false,
+        canonicalTool,
+        errorKind: 'clarification_blocked',
+        reason: `Chart mutation "${canonicalTool}" blocked on clarification turn while clarification is required.`,
+      };
+    }
+    return { allowed: true, canonicalTool };
+  }
+
+  if (
+    authContext.isReadOnlyQuestion ||
+    authContext.isStrategyResearchTurn ||
+    authContext.toolMode === 'readonly_tools'
+  ) {
+    if (!spec.readOnlySafe) {
+      return {
+        allowed: false,
+        canonicalTool,
+        errorKind: 'readonly_blocked',
+        reason: `Chart mutation "${canonicalTool}" blocked on read-only turn.`,
+      };
+    }
+    if (!permittedSet.has(canonicalTool)) {
+      return {
+        allowed: false,
+        canonicalTool,
+        errorKind: 'skill_permission_denied',
+        reason: `Read-only tool "${canonicalTool}" is not permitted by active skills [${authContext.activatedSkillIds.join(', ')}].`,
+      };
+    }
+    return { allowed: true, canonicalTool };
+  }
+
+  if (!permittedSet.has(canonicalTool)) {
+    return {
+      allowed: false,
+      canonicalTool,
+      errorKind: 'skill_permission_denied',
+      reason: `Action "${canonicalTool}" rejected: not permitted by active skills [${authContext.activatedSkillIds.join(', ')}] (primary=${authContext.primarySkillId}).`,
+    };
+  }
+
+  return { allowed: true, canonicalTool };
+}
+
+export interface RawFallbackActionBlockEntry {
+  blockIndex: number;
+  entryIndex: number;
+  raw: unknown;
+}
+
+export interface RawFallbackActionExtraction {
+  entries: RawFallbackActionBlockEntry[];
+  parseErrors: Array<{ blockIndex: number; error: string }>;
+}
+
+/**
+ * Extracts raw JSON entries from all ```mevo-action blocks without pre-filtering unknown
+ * operation types so authorization rejects every disallowed or unrecognized action explicitly.
+ */
+export function extractRawFallbackActionEntries(text: string): RawFallbackActionExtraction {
+  const entries: RawFallbackActionBlockEntry[] = [];
+  const parseErrors: Array<{ blockIndex: number; error: string }> = [];
+  if (!text || !text.toLowerCase().includes('```mevo-action')) {
+    return { entries, parseErrors };
+  }
+
+  const regex = /```mevo-action\s*\n([\s\S]*?)```/gi;
+  let blockIndex = 0;
+  for (let match = regex.exec(text); match !== null; match = regex.exec(text)) {
+    const rawJson = (match[1] || '').trim();
+    try {
+      const parsed: unknown = JSON.parse(rawJson);
+      const list = Array.isArray(parsed)
+        ? parsed
+        : parsed && typeof parsed === 'object' && Array.isArray((parsed as { actions?: unknown[] }).actions)
+          ? (parsed as { actions: unknown[] }).actions
+          : [parsed];
+      list.forEach((entry, entryIndex) => {
+        entries.push({ blockIndex, entryIndex, raw: entry });
+      });
+    } catch (err) {
+      parseErrors.push({
+        blockIndex,
+        error: err instanceof Error ? `Invalid JSON: ${err.message}` : 'Invalid mevo-action JSON',
+      });
+    }
+    blockIndex++;
+  }
+
+  return { entries, parseErrors };
 }

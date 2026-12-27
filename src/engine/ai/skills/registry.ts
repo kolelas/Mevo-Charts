@@ -56,26 +56,47 @@ export function getSkillsForKnowledgeDomain(domainId: KnowledgeDomainId): MevoSk
 export function resolveSkillDependencyOrder(
   seedSkillIds: SkillId[],
   skillMap: Readonly<Record<string, MevoSkillDefinition>> = MEVO_AI_SKILL_MAP
-): { ordered: MevoSkillDefinition[]; addedDependencies: SkillId[] } {
+): {
+  ordered: MevoSkillDefinition[];
+  addedDependencies: SkillId[];
+  missingDependencies: Array<{ skillId: SkillId; dependencyId: string }>;
+  circularDependencies: string[];
+} {
   const seedSet = new Set<SkillId>(seedSkillIds);
   const visited = new Set<SkillId>();
   const visiting = new Set<SkillId>();
+  const stack: SkillId[] = [];
   const ordered: MevoSkillDefinition[] = [];
   const addedDependencies: SkillId[] = [];
+  const missingDependencies: Array<{ skillId: SkillId; dependencyId: string }> = [];
+  const circularDependencies: string[] = [];
 
-  const visit = (id: SkillId, isDirectSeed: boolean) => {
-    if (visited.has(id) || visiting.has(id)) return;
+  const visit = (id: SkillId, isDirectSeed: boolean, callerId?: SkillId) => {
+    if (visited.has(id)) return;
+    if (visiting.has(id)) {
+      const idx = stack.indexOf(id);
+      const cycle = [...stack.slice(idx >= 0 ? idx : 0), id].join('->');
+      circularDependencies.push(cycle);
+      return;
+    }
     const def = skillMap[id];
-    if (!def) return;
+    if (!def) {
+      if (callerId) {
+        missingDependencies.push({ skillId: callerId, dependencyId: id });
+      }
+      return;
+    }
     visiting.add(id);
+    stack.push(id);
     const deps = [...def.dependencies].sort((a, b) => {
       const pa = skillMap[a]?.priorityOrder ?? 999;
       const pb = skillMap[b]?.priorityOrder ?? 999;
       return pa - pb;
     });
     for (const depId of deps) {
-      visit(depId, false);
+      visit(depId, false, id);
     }
+    stack.pop();
     visiting.delete(id);
     visited.add(id);
     ordered.push(def);
@@ -94,7 +115,12 @@ export function resolveSkillDependencyOrder(
     visit(id, true);
   }
 
-  return { ordered, addedDependencies };
+  return {
+    ordered,
+    addedDependencies,
+    missingDependencies,
+    circularDependencies: Array.from(new Set(circularDependencies)),
+  };
 }
 
 export interface SkillRegistryValidationResult {

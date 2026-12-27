@@ -13,6 +13,7 @@
 
 import type {
   ActionLedgerEntry,
+  AiActionAuthorizationContext,
   AiActionResultRecord,
   AiAuditorChallengeSummary,
   AiEvaluationRecord,
@@ -26,6 +27,11 @@ import type {
   SemanticInterpretation,
   ToolResultStepPayload,
 } from '../../types/mevo';
+import {
+  authorizeChartActionExecution,
+  extractRawFallbackActionEntries,
+  type ActionAuthorizationContext,
+} from './skills/permissions';
 import { IND_CATALOG } from '../indicators';
 import { buildKnowledgeRagPacket } from '../knowledge/index';
 import type {
@@ -280,7 +286,13 @@ export interface RunIterativeAiTurnParams {
   getOverlays: () => OverlayStateSnapshot;
   runActionBatch: (
     items: ActionExecutionItem[],
-    opts?: { approvedIds?: ReadonlySet<string>; autoApplyMode?: boolean; silent?: boolean }
+    opts?: {
+      approvedIds?: ReadonlySet<string>;
+      autoApplyMode?: boolean;
+      silent?: boolean;
+      authorizationContext?: ActionAuthorizationContext | null;
+      enforceAuthorization?: boolean;
+    }
   ) => ExecutedActionBatchResult | null;
   onMeta?: (meta: {
     routedModelId?: string;
@@ -294,6 +306,7 @@ export interface RunIterativeAiTurnParams {
     clarificationOnlyTools?: boolean;
     knowledgeContext?: AiKnowledgeContextSummary;
     skillPlan?: AiSkillPlanSummary;
+    actionAuthorization?: AiActionAuthorizationContext | null;
     auditorChallenges?: AiAuditorChallengeSummary[];
     methodologyNote?: string;
   }) => void;
@@ -338,6 +351,7 @@ export interface RunIterativeAiTurnResult {
   failoverInfo: AiMessage['failoverInfo'];
   knowledgeContext?: AiKnowledgeContextSummary;
   skillPlan?: AiSkillPlanSummary;
+  actionAuthorization?: AiActionAuthorizationContext | null;
   auditorChallenges?: AiAuditorChallengeSummary[];
   methodologyNote?: string;
   serverAlertProposal: Record<string, unknown> | null;
@@ -376,6 +390,7 @@ export async function runIterativeAiTurn(
   let failoverNotice: AiMessage['failoverInfo'] = null;
   let knowledgeContextMeta: AiKnowledgeContextSummary | undefined;
   let skillPlanMeta: AiSkillPlanSummary | undefined = params.initialMemory.activeSkillPlan;
+  let actionAuthorizationMeta: AiActionAuthorizationContext | null = null;
   let auditorChallengesMeta: AiAuditorChallengeSummary[] | undefined;
   let methodologyNoteMeta: string | undefined;
   let serverAlertProposal: Record<string, unknown> | null = null;
@@ -551,6 +566,7 @@ export async function runIterativeAiTurn(
     let roundStepsFromServer: Array<Record<string, unknown>> = [];
     const roundToolResults: ToolResultStepPayload[] = [];
     const roundSeenResultIds = new Set<string>();
+    const serverBlockedFallbackKeys = new Set<string>();
     const pendingResearchTasks: Array<Promise<void>> = [];
 
     const pushRoundToolResultOnce = (tr: ToolResultStepPayload) => {
@@ -586,8 +602,10 @@ export async function runIterativeAiTurn(
           readOnlyBlocked?: boolean;
           clarificationBlocked?: boolean;
           clarificationOnlyTools?: boolean;
+          fallbackActionBlocked?: boolean;
           knowledgeContext?: AiKnowledgeContextSummary;
           skillPlan?: AiSkillPlanSummary;
+          actionAuthorization?: AiActionAuthorizationContext | null;
           auditorChallenges?: AiAuditorChallengeSummary[];
           methodologyNote?: string;
           recorded?: boolean;
@@ -621,6 +639,9 @@ export async function runIterativeAiTurn(
               activeSkillPlan: evt.skillPlan,
             };
           }
+          if ('actionAuthorization' in evt) {
+            actionAuthorizationMeta = evt.actionAuthorization ?? null;
+          }
           if (Array.isArray(evt.auditorChallenges)) {
             auditorChallengesMeta = evt.auditorChallenges;
           }
@@ -645,6 +666,7 @@ export async function runIterativeAiTurn(
             clarificationOnlyTools: evt.clarificationOnlyTools,
             knowledgeContext: evt.knowledgeContext,
             skillPlan: evt.skillPlan,
+            actionAuthorization: actionAuthorizationMeta,
             auditorChallenges: evt.auditorChallenges,
             methodologyNote: evt.methodologyNote,
           });
@@ -811,12 +833,69 @@ export async function runIterativeAiTurn(
           const prevFailures = failedAttemptCounts.get(fp) ?? 0;
 
           if (!executedActionIds.has(actId) && !appliedFingerprints.has(fp) && prevFailures < 2) {
+            if (actionAuthorizationMeta !== null) {
+              const clientAuth = authorizeChartActionExecution(
+                evt.payload,
+                actionAuthorizationMeta
+              );
+              if (!clientAuth.allowed) {
+                executedActionIds.add(actId);
+                roundActionErrors++;
+                if (
+                  clientAuth.errorKind === 'readonly_blocked' ||
+                  clientAuth.errorKind === 'clarification_blocked'
+                ) {
+                  roundHadBlockedMutation = true;
+                }
+                streamActionErrors.push({
+                  id: actId,
+                  label: evt.toolName,
+                  status: 'failed',
+                  message: clientAuth.reason,
+                  rawAction: evt.payload,
+                });
+                liveLedger.push(
+                  createActionLedgerEntry({
+                    requestId: params.requestId,
+                    conversationId: params.conversationId,
+                    actionId: actId,
+                    modelUsed: evt.modelUsed || activeModelUsed,
+                    toolName: evt.toolName,
+                    chart: params.getChart(),
+                    rawPayload: evt.payload,
+                    statusOverride: 'rejected',
+                    errorDetails: clientAuth.reason,
+                  })
+                );
+                if (evt.id?.trim()) {
+                  pushRoundToolResultOnce({
+                    callId: evt.id.trim(),
+                    name: evt.toolName,
+                    status: 'failed',
+                    ok: false,
+                    summary: clientAuth.reason,
+                    result: {
+                      error: clientAuth.reason,
+                      errorKind: clientAuth.errorKind,
+                    },
+                  });
+                }
+                params.onProgressUpdate?.({
+                  actionResults: [...liveActionResults, ...streamActionErrors],
+                  actionLedger: [...liveLedger],
+                });
+                return;
+              }
+            }
+
             executedActionIds.add(actId);
 
             if (params.autoApply) {
               const batch = params.runActionBatch([{ id: actId, raw: evt.payload }], {
                 autoApplyMode: true,
                 silent: false,
+                authorizationContext: actionAuthorizationMeta,
+                enforceAuthorization: actionAuthorizationMeta !== null,
               });
               if (batch) {
                 for (const res of batch.results) {
@@ -975,6 +1054,9 @@ export async function runIterativeAiTurn(
           }
           const errMsg = evt.error || 'Malformed tool action payload.';
           const rawErrId = typeof evt.id === 'string' ? evt.id.trim() : '';
+          if (evt.fallbackActionBlocked && rawErrId) {
+            serverBlockedFallbackKeys.add(rawErrId);
+          }
           const errId = rawErrId || `${params.aMsgId}_err_${streamActionErrors.length}`;
           streamActionErrors.push({
             id: errId,
@@ -984,7 +1066,8 @@ export async function runIterativeAiTurn(
           });
           // Only create a pairable function_result when the server provided a real call ID.
           // Never fabricate a fake callId that would become an orphan function_result.
-          if (rawErrId) {
+          // Server-side fallback block rejections are NOT Gemini function_call steps, so do not emit function_result for `fb_*` IDs.
+          if (rawErrId && !evt.fallbackActionBlocked) {
             pushRoundToolResultOnce({
               callId: rawErrId,
               name: evt.toolName || 'unknown_tool',
@@ -1064,19 +1147,70 @@ export async function runIterativeAiTurn(
 
     if (roundHadError || params.signal.aborted) break;
 
-    if (roundDone && roundText.includes('```mevo-action')) {
+    if (roundDone && roundText.toLowerCase().includes('```mevo-action')) {
       const blocks = extractMevoActionsFromText(roundText);
+      const rawFallback = extractRawFallbackActionEntries(roundText);
       const fallbackItems: ActionExecutionItem[] = [];
+
+      // First reject any unrecognized/unknown raw entries (never silently skipped by parser filtering)
+      for (const rawEntry of rawFallback.entries) {
+        const rawDecision = authorizeChartActionExecution(rawEntry.raw, actionAuthorizationMeta);
+        if (!rawDecision.allowed) {
+          const fbKey = `fb_${rawEntry.blockIndex}_${rawEntry.entryIndex}`;
+          const rawObj =
+            rawEntry.raw && typeof rawEntry.raw === 'object' && !Array.isArray(rawEntry.raw)
+              ? (rawEntry.raw as Record<string, unknown>)
+              : undefined;
+          const rawType = typeof rawObj?.type === 'string' ? rawObj.type : 'unknown_tool';
+          if (
+            rawDecision.errorKind === 'readonly_blocked' ||
+            rawDecision.errorKind === 'clarification_blocked'
+          ) {
+            roundHadBlockedMutation = true;
+          }
+          if (!serverBlockedFallbackKeys.has(fbKey)) {
+            roundActionErrors++;
+            streamActionErrors.push({
+              id: `${params.aMsgId}_${fbKey}`,
+              label: rawDecision.canonicalTool || rawType,
+              status: 'failed',
+              message: rawDecision.reason,
+              rawAction: rawObj,
+            });
+          }
+          liveLedger.push(
+            createActionLedgerEntry({
+              requestId: params.requestId,
+              conversationId: params.conversationId,
+              actionId: `${params.aMsgId}_${fbKey}`,
+              modelUsed: activeModelUsed,
+              toolName: rawDecision.canonicalTool || rawType || 'fallback_block',
+              chart: params.getChart(),
+              rawPayload: rawEntry.raw,
+              statusOverride: 'rejected',
+              errorDetails: rawDecision.reason,
+            })
+          );
+        }
+      }
+
       blocks.forEach((blk, blkSeq) => {
         blk.errors.forEach((errMsg, errIdx) => {
-          streamActionErrors.push({
-            id: `${params.aMsgId}_blkerr_${blkSeq}_${errIdx}`,
-            label: 'Invalid action block',
-            status: 'failed',
-            message: errMsg,
-          });
+          const parseFbKey = `fb_parse_${blkSeq}`;
+          if (!serverBlockedFallbackKeys.has(parseFbKey)) {
+            streamActionErrors.push({
+              id: `${params.aMsgId}_blkerr_${blkSeq}_${errIdx}`,
+              label: 'Invalid action block',
+              status: 'failed',
+              message: errMsg,
+            });
+          }
         });
         blk.actions.forEach((act, actIdx) => {
+          const authDecision = authorizeChartActionExecution(act, actionAuthorizationMeta);
+          if (!authDecision.allowed) {
+            return;
+          }
           const fp = actionFingerprint(act as unknown as Record<string, unknown>);
           if (appliedFingerprints.has(fp)) return;
           fallbackItems.push({
@@ -1090,6 +1224,8 @@ export async function runIterativeAiTurn(
         const batch = params.runActionBatch(fallbackItems, {
           autoApplyMode: true,
           silent: false,
+          authorizationContext: actionAuthorizationMeta,
+          enforceAuthorization: true,
         });
         if (batch) {
           for (const r of batch.results) {
@@ -1255,6 +1391,7 @@ export async function runIterativeAiTurn(
     failoverInfo: failoverNotice,
     knowledgeContext: knowledgeContextMeta,
     skillPlan: skillPlanMeta,
+    actionAuthorization: actionAuthorizationMeta,
     auditorChallenges: auditorChallengesMeta,
     methodologyNote: methodologyNoteMeta,
     serverAlertProposal,

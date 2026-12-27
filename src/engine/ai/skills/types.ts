@@ -138,6 +138,12 @@ export interface SkillExecutionPlan {
   };
   conflictsResolved: string[];
   deduplicatedSkillIds: SkillId[];
+  planStatus: 'complete' | 'error' | 'clarification_required';
+  planningError?: string;
+  unsatisfiableBudget?: boolean;
+  missingRequiredDependencies: Array<{ skillId: SkillId; dependencyId: string }>;
+  circularDependencies: string[];
+  prunedOptionalSkills: Array<{ skillId: SkillId; reason: string }>;
   routingReason: string;
   promptGuidanceBlock: string;
 }
@@ -158,6 +164,10 @@ export interface CompactSkillPlanSummary {
   dependencyOrderIds?: SkillId[];
   effectiveToolCount?: number;
   suppressedOperationsCount?: number;
+  planStatus?: 'complete' | 'error' | 'clarification_required';
+  planningError?: string;
+  unsatisfiableBudget?: boolean;
+  prunedOptionalSkillsCount?: number;
 }
 
 export type SpecialistValidationStatus =

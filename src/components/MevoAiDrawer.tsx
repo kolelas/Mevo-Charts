@@ -43,6 +43,7 @@ import { runQuantAnalysis } from '../engine/quant/agents';
 import type {
   ActionLedgerEntry,
   AdapterMeta,
+  AiActionAuthorizationContext,
   AiActionResultRecord,
   AiAttachment,
   AiConversation,
@@ -786,7 +787,13 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
   const runActionBatchVerified = useCallback(
     (
       items: ActionExecutionItem[],
-      opts?: { approvedIds?: ReadonlySet<string>; autoApplyMode?: boolean; silent?: boolean }
+      opts?: {
+        approvedIds?: ReadonlySet<string>;
+        autoApplyMode?: boolean;
+        silent?: boolean;
+        authorizationContext?: AiActionAuthorizationContext | null;
+        enforceAuthorization?: boolean;
+      }
     ) => {
       if (!items.length) return null;
 
@@ -960,6 +967,8 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
           recentRefs: recentRefsRef.current,
           autoApply: opts?.autoApplyMode ?? false,
           approvedIds: opts?.approvedIds,
+          authorizationContext: opts?.authorizationContext,
+          enforceAuthorization: opts?.enforceAuthorization,
         },
         adapters
       );
@@ -1005,24 +1014,42 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
   );
 
   const executeChatAction = useCallback(
-    (action: MevoChatAction, actionKey: string, approved = true, silent = false) => {
+    (
+      action: MevoChatAction,
+      actionKey: string,
+      approved = true,
+      silent = false,
+      authorizationContext?: AiActionAuthorizationContext | null
+    ) => {
       const approvedIds = approved ? new Set([actionKey]) : new Set<string>();
       runActionBatchVerified([{ id: actionKey, action }], {
         approvedIds,
         autoApplyMode: false,
         silent,
+        authorizationContext,
+        enforceAuthorization: true,
       });
     },
     [runActionBatchVerified]
   );
 
   const executeAllChatActions = useCallback(
-    (items: Array<{ action: MevoChatAction; key: string }>, approved = false) => {
+    (
+      items: Array<{ action: MevoChatAction; key: string }>,
+      approved = false,
+      authorizationContext?: AiActionAuthorizationContext | null
+    ) => {
       if (!items.length) return;
       const approvedIds = approved ? new Set(items.map((i) => i.key)) : new Set<string>();
       runActionBatchVerified(
         items.map((i) => ({ id: i.key, action: i.action })),
-        { approvedIds, autoApplyMode: false, silent: false }
+        {
+          approvedIds,
+          autoApplyMode: false,
+          silent: false,
+          authorizationContext,
+          enforceAuthorization: true,
+        }
       );
     },
     [runActionBatchVerified]
@@ -1031,10 +1058,13 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
   const confirmMessageAction = useCallback(
     (msgId: string, result: AiActionResultRecord) => {
       if (!activeConv || !result.rawAction) return;
+      const targetMsg = activeConv.messages.find((m) => m.id === msgId);
       const batch = runActionBatchVerified([{ id: result.id, raw: result.rawAction }], {
         approvedIds: new Set([result.id]),
         autoApplyMode: false,
         silent: false,
+        authorizationContext: targetMsg?.actionAuthorization,
+        enforceAuthorization: true,
       });
       if (!batch) return;
       setConversations((prev) =>
@@ -1555,6 +1585,7 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
             modelUsed: meta.routedModelId || m.modelUsed,
             knowledgeContext: meta.knowledgeContext || m.knowledgeContext,
             skillPlan: meta.skillPlan || m.skillPlan,
+            actionAuthorization: meta.actionAuthorization ?? m.actionAuthorization,
             auditorChallenges: meta.auditorChallenges || m.auditorChallenges,
             methodologyNote: meta.methodologyNote || m.methodologyNote,
           }));
@@ -1752,6 +1783,7 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
           evaluationRecord: turnResult.evaluationRecord,
           knowledgeContext: turnResult.knowledgeContext ?? m.knowledgeContext,
           skillPlan: turnResult.skillPlan ?? m.skillPlan,
+          actionAuthorization: turnResult.actionAuthorization ?? m.actionAuthorization,
           auditorChallenges: turnResult.auditorChallenges ?? m.auditorChallenges,
           methodologyNote: turnResult.methodologyNote ?? m.methodologyNote,
           text:
@@ -2370,9 +2402,19 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
                             onApplyScriptToChart,
                             onOpenModule,
                             onExecuteAction: (action, key, approved) =>
-                              executeChatAction(action, key, approved !== false, false),
+                              executeChatAction(
+                                action,
+                                key,
+                                approved !== false,
+                                false,
+                                m.actionAuthorization
+                              ),
                             onExecuteAllActions: (items, approved) =>
-                              executeAllChatActions(items, Boolean(approved)),
+                              executeAllChatActions(
+                                items,
+                                Boolean(approved),
+                                m.actionAuthorization
+                              ),
                             onFixWithAi: (fixPrompt) => void sendPrompt(fixPrompt),
                             onToast,
                           })}

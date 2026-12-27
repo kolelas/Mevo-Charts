@@ -25,6 +25,10 @@ import {
   summarizeActionLabel,
   validateMevoChatAction,
 } from './chatActions';
+import {
+  authorizeChartActionExecution,
+  type ActionAuthorizationContext,
+} from './skills/permissions';
 import type {
   AiActionExecutionStatus,
   AiActionResultRecord,
@@ -77,6 +81,8 @@ export interface ActionExecutionContext {
   recentRefs?: AiConversationRefs;
   autoApply?: boolean;
   approvedIds?: ReadonlySet<string>;
+  authorizationContext?: ActionAuthorizationContext | null;
+  enforceAuthorization?: boolean;
 }
 
 export interface ExecutedActionBatchResult {
@@ -210,8 +216,32 @@ export function executeValidatedActionBatch(
   const updatedRefs: AiConversationRefs = { ...(ctx.recentRefs || {}) };
   const results: AiActionResultRecord[] = [];
   const approvedIds = ctx.approvedIds ?? new Set<string>();
+  const shouldEnforceAuth =
+    Boolean(ctx.enforceAuthorization) ||
+    Object.prototype.hasOwnProperty.call(ctx, 'authorizationContext');
 
   for (const item of items) {
+    const rawCandidate = item.raw ?? item.action;
+    if (shouldEnforceAuth) {
+      const authDecision = authorizeChartActionExecution(rawCandidate, ctx.authorizationContext);
+      if (!authDecision.allowed) {
+        const deniedLabel = item.action
+          ? summarizeActionLabel(item.action)
+          : authDecision.canonicalTool || 'Unauthorized action';
+        results.push({
+          id: item.id,
+          label: deniedLabel,
+          status: 'failed',
+          message: authDecision.reason,
+          rawAction:
+            rawCandidate && typeof rawCandidate === 'object' && !Array.isArray(rawCandidate)
+              ? (rawCandidate as Record<string, unknown>)
+              : undefined,
+        });
+        continue;
+      }
+    }
+
     let action: MevoChatAction;
     if (item.action) {
       const recheck = validateMevoChatAction(item.action);
