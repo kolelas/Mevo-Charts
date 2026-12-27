@@ -102,6 +102,7 @@ export function interpretUserPromptDeterministic(ctx: InterpretHeuristicContext)
   const chartRefs =
     mem.chartRefs && typeof mem.chartRefs === 'object' ? (mem.chartRefs as Record<string, unknown>) : {};
   const hasRecentIndicator = Boolean(chartRefs.lastIndicatorUid || chartRefs.lastIndicatorId);
+  const hasRecentDrawing = Boolean(chartRefs.lastDrawingId !== undefined || chartRefs.lastDrawingTool);
 
   // Follow-up clarification turn
   if (
@@ -122,32 +123,35 @@ export function interpretUserPromptDeterministic(ctx: InterpretHeuristicContext)
     };
   }
 
-  // Follow-up parameter correction ("Actually, make it 50", "change it back", "switch its color to orange")
+  // Follow-up parameter correction ("Actually, make it 50", "Actually, change it to 50", "change it back")
   if (
-    hasRecentIndicator &&
+    (hasRecentIndicator || hasRecentDrawing) &&
     (/^(actually|instead|nevermind that|oops|make\s+it|change\s+it|switch\s+it|back\s+to)\b/i.test(ql) ||
-      /\b(change|update|modify|set|make|revert)\s+(it|that|its\s+period|that\s+indicator)\b/i.test(ql))
+      /\b(change|update|modify|set|make|revert)\s+(it|that|that\s+line|its\s+period|that\s+indicator)\b/i.test(ql))
   ) {
-    const targetId = String(chartRefs.lastIndicatorId || chartRefs.lastIndicatorUid || 'recent_indicator');
+    const targetId = hasRecentDrawing && /\bline|trend|drawing\b/i.test(ql)
+      ? String(chartRefs.lastDrawingTool || `drawing#${String(chartRefs.lastDrawingId ?? '')}`)
+      : String(chartRefs.lastIndicatorId || chartRefs.lastIndicatorUid || 'recent_indicator');
     return {
       primaryIntent: 'follow_up_correction',
       requiresChartMutation: true,
       requiresToolCall: true,
       shouldClarify: false,
-      ambiguousReferences: ['it'],
+      ambiguousReferences: [/\bthat\s+line\b/i.test(ql) ? 'that line' : 'it'],
       targetObjects: [targetId],
-      requestedOperations: ['modify_indicator'],
-      confidence: 0.9,
-      reasoningSummary: `Conversational follow-up correction targeting recent indicator (${targetId}).`,
+      requestedOperations: ['modify'],
+      confidence: 0.85,
+      reasoningSummary: `Conversational follow-up correction targeting recent object (${targetId}).`,
     };
   }
 
-  // Pure discussion / advisory / educational questions ("Why is RSI useful?", "Would RSI be useful here?")
+  // Pure discussion / advisory / educational questions ("Why is RSI useful?", "What would you recommend adding to this chart?", "Why is this setup looking weaker?")
   const asksAdvisoryOrWhy =
-    (/^(why|would|should|could|what|how)\b/i.test(ql) || /\b(useful here|good here|help on this)\b/i.test(ql)) &&
-    !/\b(add|put|throw\s+on|attach|remove|drop|delete|draw|plot|mark|change|switch|set|hide|show)\b/i.test(ql);
+    (/^(why|would|should|could|what\s+(is|are|does|would)|how\s+(does|to\s+read))\b/i.test(ql) ||
+      /\b(useful here|good here|help on this|would you recommend|what would you recommend|what should i add|looking weaker|looking stronger)\b/i.test(ql)) &&
+    !/\b(add|put|throw\s+on|attach|remove|drop|delete|draw|plot|mark|change|switch|set|hide|show|make)\b/i.test(ql);
   if (asksAdvisoryOrWhy) {
-    const needsAnalysis = /\b(here|this chart|current|market|price|4h|1h|15m|trend)\b/i.test(ql);
+    const needsAnalysis = /\b(here|this chart|current|market|price|4h|1h|15m|trend|setup|looking)\b/i.test(ql);
     return {
       primaryIntent: needsAnalysis ? 'analyze' : 'explain',
       requiresChartMutation: false,
@@ -156,7 +160,7 @@ export function interpretUserPromptDeterministic(ctx: InterpretHeuristicContext)
       ambiguousReferences: [],
       targetObjects: [],
       requestedOperations: [],
-      confidence: 0.88,
+      confidence: 0.84,
       reasoningSummary: 'Advisory or educational question without chart mutation request.',
     };
   }
@@ -169,31 +173,103 @@ export function interpretUserPromptDeterministic(ctx: InterpretHeuristicContext)
     baseIntent === 'open_module';
 
   const targetObjects: string[] = [];
-  for (const ind of ['rsi', 'macd', 'ema', 'sma', 'vwap', 'bollinger', 'bb', 'atr', 'stoch', 'supertrend', '10am open key levels']) {
+  for (const ind of [
+    'rsi', 'macd', 'ema', 'sma', 'moving average', 'vwap', 'bollinger', 'bb', 'atr',
+    'stoch', 'supertrend', '10am open key levels', 'indicators', 'extra indicators',
+  ]) {
     if (ql.includes(ind)) targetObjects.push(ind);
   }
-  for (const obj of ['trendline', 'support', 'resistance', 'fibonacci', 'fib', 'rectangle', 'hline']) {
+  for (const obj of ['trendline', 'line', 'support', 'resistance', 'fibonacci', 'fib', 'rectangle', 'hline', 'lows', 'highs']) {
     if (ql.includes(obj)) targetObjects.push(obj);
   }
 
   const requestedOperations: string[] = [];
   if (/\b(add|put|throw|attach|apply|enable|show)\b/i.test(ql)) requestedOperations.push('add');
-  if (/\b(remove|delete|drop|get rid of|hide|disable)\b/i.test(ql)) requestedOperations.push('remove');
+  if (/\b(remove|delete|drop|get rid of|hide|disable|clean)\b/i.test(ql)) requestedOperations.push('remove');
   if (/\b(change|modify|update|set|adjust|make)\b/i.test(ql)) requestedOperations.push('modify');
   if (/\b(draw|mark|plot|connect|sketch)\b/i.test(ql)) requestedOperations.push('draw');
   if (/\b(explain|what you changed|summarize|summarise|tell me)\b/i.test(ql)) requestedOperations.push('explain');
+
+  const ambiguousReferences: string[] = [];
+  if (/\b(the\s+other\s+one)\b/i.test(ql)) ambiguousReferences.push('the other one');
+  else if (/\b(that\s+line)\b/i.test(ql)) ambiguousReferences.push('that line');
+  else if (/\b(those\s+two\s+(lows|highs))\b/i.test(ql)) ambiguousReferences.push('those two swings');
+  else if (/\b(same\s+changes)\b/i.test(ql)) ambiguousReferences.push('same changes');
+  else if (/\b(extra\s+indicators)\b/i.test(ql)) ambiguousReferences.push('extra indicators');
+  else if (/\b(it|that|this|former|later|latter|other)\b/i.test(ql)) ambiguousReferences.push('pronoun_or_ordinal');
+
+  const explicitTargetAndOp =
+    targetObjects.length > 0 && requestedOperations.length > 0 && ambiguousReferences.length === 0;
+  const confidence =
+    ambiguousReferences.length > 0
+      ? 0.68
+      : explicitTargetAndOp
+        ? 0.92
+        : 0.78;
 
   return {
     primaryIntent: baseIntent,
     requiresChartMutation: requiresMutation,
     requiresToolCall: requiresMutation || baseIntent === 'create_alert',
-    shouldClarify: false,
-    ambiguousReferences: /\b(it|that|this|former|later|latter|other)\b/i.test(ql) ? ['pronoun_or_ordinal'] : [],
+    shouldClarify:
+      ambiguousReferences.includes('the other one') ||
+      ambiguousReferences.includes('extra indicators') ||
+      (ambiguousReferences.includes('same changes') &&
+        (!Array.isArray(mem.executedActions) || mem.executedActions.length === 0)),
+    ambiguousReferences,
     targetObjects,
     requestedOperations,
-    confidence: 0.82,
+    confidence,
     reasoningSummary: `Classified as "${baseIntent}" from natural-language phrasing.`,
   };
+}
+
+/**
+ * Decides whether a prompt warrants calling Gemini's structured semantic interpreter
+ * before main tool execution, avoiding unnecessary extra round-trips on unambiguous commands,
+ * attachments, scripts, or continuation turns while ensuring conversational/implicit prompts get rich NLU.
+ */
+export function shouldUseStructuredInterpreter(params: {
+  prompt: string;
+  hasAttachment: boolean;
+  isContinuationTurn: boolean;
+  deterministic: SemanticInterpretation;
+}): boolean {
+  if (params.isContinuationTurn || params.hasAttachment) return false;
+  if (params.deterministic.primaryIntent === 'script_or_strategy') return false;
+
+  const trimmed = params.prompt.trim();
+  const ql = trimmed.toLowerCase();
+  if (!ql) return false;
+
+  const words = ql.split(/\s+/).filter(Boolean);
+  if (words.length < 3 && !ql.includes('?')) {
+    return false;
+  }
+
+  if (/^(run quant audit|analyze\s+[a-z0-9]+)$/i.test(ql)) {
+    return false;
+  }
+
+  const hasConversationalPhrase =
+    params.deterministic.ambiguousReferences.length > 0 ||
+    ql.includes('?') ||
+    /\b(on here|let's|as well|other one|that line|actually|those two|keep the chart|extra indicator|recommend|suggest|weaker|stronger|same changes|why|would|should|could)\b/i.test(
+      ql
+    );
+
+  if (hasConversationalPhrase) {
+    return true;
+  }
+
+  if (params.deterministic.confidence >= 0.9) {
+    return false;
+  }
+
+  const hasChartCue =
+    params.deterministic.targetObjects.length > 0 ||
+    params.deterministic.requestedOperations.length > 0;
+  return hasChartCue && params.deterministic.confidence < 0.88 && words.length >= 4;
 }
 
 export interface GeminiJsonInterpretClient {
@@ -206,8 +282,9 @@ export interface GeminiJsonInterpretClient {
 }
 
 /**
- * Optional Gemini-backed structured semantic interpreter.
- * Safely falls back to deterministic interpretation when upstream mocks or timeout constraints apply.
+ * Gemini-backed structured semantic interpreter wired into the production chat flow.
+ * Safely falls back to deterministic interpretation when upstream mocks, non-JSON stream responses,
+ * or timeout constraints apply.
  */
 export async function interpretWithGeminiStructured(params: {
   client: GeminiJsonInterpretClient;
@@ -224,7 +301,6 @@ export async function interpretWithGeminiStructured(params: {
     conversationMemory: params.conversationMemory,
   });
 
-  // Skip redundant LLM round-trip for unambiguous or already-mocked fast turns unless explicit clarification/reference ambiguity exists
   try {
     const resp = (await params.client.interactions.create(
       {
@@ -239,27 +315,57 @@ export async function interpretWithGeminiStructured(params: {
             content: [
               {
                 type: 'text',
-                text: `Classify user intent and references.\nMemory: ${JSON.stringify(params.conversationMemory || {})}\nTelemetry: ${params.chartContext.slice(0, 1200)}\nUser: ${params.prompt}`,
+                text: `Classify user intent and resolve references.\nMemory: ${JSON.stringify(params.conversationMemory || {})}\nTelemetry: ${params.chartContext.slice(0, 1200)}\nUser: ${params.prompt}`,
               },
             ],
           },
         ],
         system_instruction:
-          'Classify the MEVO Charts user message into valid JSON matching the SemanticInterpretation schema. Distinguish questions/opinions ("Would RSI be useful?") with requiresChartMutation=false from action requests with requiresChartMutation=true.',
-        response_mime_type: 'application/json',
-        response_format: SEMANTIC_INTERPRETATION_SCHEMA,
+          'Classify the MEVO Charts user message into valid JSON matching the schema. Distinguish advisory/educational/recommendation questions ("What would you recommend adding?", "Why is this setup looking weaker?", "Why is RSI useful?") with requiresChartMutation=false and requiresToolCall=false from explicit or conversational chart change requests with requiresChartMutation=true. Resolve references ("the other one", "that line", "make it 50", "same changes") using Memory and Telemetry.',
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: SEMANTIC_INTERPRETATION_SCHEMA,
+        },
         stream: false,
         store: false,
       },
       params.signal ? { signal: params.signal } : undefined
-    )) as { outputs?: Array<{ text?: string }>; text?: string };
+    )) as {
+      output_text?: string;
+      text?: string;
+      outputs?: Array<{ text?: string }>;
+      steps?: Array<{ type?: string; content?: Array<{ type?: string; text?: string }> }>;
+      [Symbol.asyncIterator]?: unknown;
+    } | null;
+
+    if (!resp || typeof resp[Symbol.asyncIterator] === 'function') {
+      return deterministic;
+    }
+
+    const stepsText = Array.isArray(resp.steps)
+      ? resp.steps
+          .filter((s) => s.type === 'model_output')
+          .flatMap((s) => s.content || [])
+          .filter((c) => c.type === 'text' && typeof c.text === 'string')
+          .map((c) => c.text || '')
+          .join('')
+      : '';
 
     const rawText =
-      resp?.text ||
-      resp?.outputs?.map((o) => o.text || '').join('') ||
+      resp.output_text ||
+      resp.text ||
+      resp.outputs?.map((o) => o.text || '').join('') ||
+      stepsText ||
       '';
+
     if (rawText.trim()) {
-      const parsed = validateSemanticInterpretation(JSON.parse(rawText));
+      const cleaned = rawText
+        .trim()
+        .replace(/^```json\s*/i, '')
+        .replace(/```$/i, '')
+        .trim();
+      const parsed = validateSemanticInterpretation(JSON.parse(cleaned));
       if (parsed) return parsed;
     }
   } catch {

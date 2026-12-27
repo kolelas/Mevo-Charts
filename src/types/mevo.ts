@@ -980,6 +980,7 @@ export interface AiActionResultRecord {
   message: string;
   rawAction?: unknown;
   destructive?: boolean;
+  verifiedState?: Record<string, unknown>;
 }
 
 export interface PendingClarificationCandidate {

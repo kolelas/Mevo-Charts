@@ -1,0 +1,897 @@
+/**
+ * MEVO CHARTS AI — Canonical Client/Server Iterative Execution Orchestrator
+ *
+ * Shared execution engine used by `MevoAiDrawer.tsx` and automated end-to-end
+ * client/server integration tests. Enforces:
+ *   1. Single canonical step + `function_result` delivery (zero duplicate results).
+ *   2. Exact continuation logic: any executed tool returns verified chart state to Gemini
+ *      unless halted by confirmation/clarification/error/abort/maxIterations.
+ *   3. Rich verified state payloads (indicator UID/settings/visibility, drawing ID/tool/anchors, chart settings).
+ *   4. Duplicate execution prevention with safe failed-action model recovery.
+ *   5. Honest reporting when `maxIterations` is reached or partial failures occur.
+ */
+
+import type {
+  ActionLedgerEntry,
+  AiActionResultRecord,
+  AiEvaluationRecord,
+  AiMessage,
+  Bar,
+  ChartConfig,
+  ConversationMemoryRecord,
+  PendingClarification,
+  SemanticInterpretation,
+  ToolResultStepPayload,
+} from '../../types/mevo';
+import { IND_CATALOG } from '../indicators';
+import type {
+  ActionExecutionItem,
+  ExecutedActionBatchResult,
+  OverlayStateSnapshot,
+} from './actionExecutor';
+import { extractMevoActionsFromText, summarizeActionLabel } from './chatActions';
+import {
+  buildInspectChartStateResult,
+  createActionLedgerEntry,
+  extractActionFingerprint as actionFingerprint,
+  recordExecutionInMemory,
+} from './conversationMemory';
+
+export interface ContinuationDecisionInput {
+  iteration: number;
+  maxIterations: number;
+  roundHadError: boolean;
+  aborted: boolean;
+  hasPendingClarification: boolean;
+  roundToolResults: ToolResultStepPayload[];
+}
+
+export function shouldContinueToolLoop(params: ContinuationDecisionInput): {
+  continueLoop: boolean;
+  hitMaxIterations: boolean;
+} {
+  if (params.aborted || params.roundHadError || params.hasPendingClarification) {
+    return { continueLoop: false, hitMaxIterations: false };
+  }
+  if (params.roundToolResults.length === 0) {
+    return { continueLoop: false, hitMaxIterations: false };
+  }
+  if (params.roundToolResults.some((r) => r.status === 'awaiting_approval')) {
+    return { continueLoop: false, hitMaxIterations: false };
+  }
+  if (params.iteration + 1 < params.maxIterations) {
+    return { continueLoop: true, hitMaxIterations: false };
+  }
+  return { continueLoop: false, hitMaxIterations: true };
+}
+
+export function formatToolResultForStep(tr: ToolResultStepPayload): Record<string, unknown> {
+  return {
+    type: 'function_result',
+    call_id: tr.callId,
+    name: tr.name,
+    result: JSON.stringify({
+      status: tr.status,
+      ok: tr.ok,
+      summary: tr.summary,
+      data: tr.result,
+    }),
+  };
+}
+
+/**
+ * Prepares `priorInteractionSteps` and `toolResults` for the next HTTP `/api/ai/chat` turn
+ * without EVER placing the same `call_id` into both arrays simultaneously.
+ * Commits any previously submitted `pendingToolResults` into `committedHistorySteps` only when
+ * advancing to a subsequent turn, and keeps ONLY the newly executed `nextToolResults` in `toolResults`.
+ */
+export function buildNextContinuationPayload(params: {
+  committedHistorySteps: Array<Record<string, unknown>>;
+  previousTurnToolResults?: ToolResultStepPayload[];
+  latestServerSteps: Array<Record<string, unknown>>;
+  nextToolResults: ToolResultStepPayload[];
+}): {
+  nextCommittedHistorySteps: Array<Record<string, unknown>>;
+  priorInteractionStepsToSend: Array<Record<string, unknown>>;
+  toolResultsToSend: ToolResultStepPayload[];
+} {
+  const dedupedToolResults: ToolResultStepPayload[] = [];
+  const nextResultCallIds = new Set<string>();
+  for (const tr of params.nextToolResults) {
+    if (!tr.callId || nextResultCallIds.has(tr.callId)) continue;
+    nextResultCallIds.add(tr.callId);
+    dedupedToolResults.push(tr);
+  }
+
+  const nextCommittedHistorySteps: Array<Record<string, unknown>> = [];
+  const seenCommittedResults = new Set<string>();
+
+  const pushStepClean = (step: Record<string, unknown>) => {
+    if (step.type === 'function_result') {
+      const cid = typeof step.call_id === 'string' ? step.call_id : '';
+      if (!cid || seenCommittedResults.has(cid) || nextResultCallIds.has(cid)) return;
+      seenCommittedResults.add(cid);
+    }
+    nextCommittedHistorySteps.push(step);
+  };
+
+  for (const s of params.committedHistorySteps) pushStepClean(s);
+  for (const prevTr of params.previousTurnToolResults ?? []) {
+    if (!nextResultCallIds.has(prevTr.callId)) {
+      pushStepClean(formatToolResultForStep(prevTr));
+    }
+  }
+  for (const s of params.latestServerSteps) pushStepClean(s);
+
+  return {
+    nextCommittedHistorySteps,
+    priorInteractionStepsToSend: nextCommittedHistorySteps,
+    toolResultsToSend: dedupedToolResults,
+  };
+}
+
+export function buildVerifiedToolResultPayload(params: {
+  callId: string;
+  toolName: string;
+  result: AiActionResultRecord;
+  chartAfter: ChartConfig;
+  overlaysAfter: OverlayStateSnapshot;
+}): ToolResultStepPayload {
+  const { result, chartAfter, overlaysAfter } = params;
+  const activeIndicators = chartAfter.indicators.map((i) => ({
+    uid: i.uid,
+    id: i.id,
+    name: i.scriptName || IND_CATALOG.find((m) => m.id === i.id)?.name || i.id.toUpperCase(),
+    period: i.period,
+    color: i.color,
+    width: i.width,
+    visible: i.visible,
+    kind: i.kind || 'builtin',
+  }));
+  const activeDrawings = chartAfter.drawings.map((d) => ({
+    id: d.id,
+    tool: d.tool,
+    name: d.name || d.text || undefined,
+    p1: d.p1,
+    p2: d.p2,
+    t1: d.t1,
+    t2: d.t2,
+    color: d.color,
+  }));
+
+  return {
+    callId: params.callId,
+    name: params.toolName,
+    status:
+      result.status === 'applied'
+        ? 'applied'
+        : result.status === 'partially_applied'
+          ? 'partially_applied'
+          : result.status === 'awaiting_approval'
+            ? 'awaiting_approval'
+            : result.status === 'awaiting_clarification'
+              ? 'awaiting_clarification'
+              : 'failed',
+    ok: result.status === 'applied',
+    summary: result.message,
+    result: {
+      verified: result.status === 'applied',
+      ...(result.verifiedState ? { verifiedState: result.verifiedState } : {}),
+      chartState: {
+        symbol: chartAfter.symbol,
+        timeframe: chartAfter.tf,
+        chartType: chartAfter.type,
+        logScale: Boolean(chartAfter.logScale),
+        autoScale: chartAfter.autoScale !== false,
+        showFootprint: Boolean(chartAfter.showFootprint),
+        overlays: {
+          vp: Boolean(overlaysAfter.showVP),
+          sessions: Boolean(overlaysAfter.showSessions),
+          drawings: overlaysAfter.showDrawings !== false,
+          events: Boolean(overlaysAfter.showEvents),
+        },
+        activeIndicators,
+        activeDrawings,
+      },
+    },
+  };
+}
+
+export function formatMaxIterationReport(params: {
+  maxIterations: number;
+  appliedResults: AiActionResultRecord[];
+  remainingResults: AiActionResultRecord[];
+}): string {
+  const completedText =
+    params.appliedResults.length > 0
+      ? params.appliedResults.map((r) => `- ${r.message}`).join('\n')
+      : '- No chart mutations were finalized.';
+  const remainingText =
+    params.remainingResults.length > 0
+      ? params.remainingResults.map((r) => `- [${r.status}] ${r.label}: ${r.message}`).join('\n')
+      : '- Additional follow-up reasoning steps remain incomplete.';
+
+  return [
+    `Reached the maximum tool iteration limit (${params.maxIterations}).`,
+    `Completed & verified:\n${completedText}`,
+    `Remaining / unresolved:\n${remainingText}`,
+  ].join('\n\n');
+}
+
+export interface RunIterativeAiTurnParams {
+  prompt: string;
+  requestedModel: string;
+  history: Array<{ role: 'user' | 'assistant'; text: string }>;
+  conversationId: string;
+  requestId: string;
+  aMsgId: string;
+  initialMemory: ConversationMemoryRecord;
+  autoApply: boolean;
+  usedVoiceInput?: boolean;
+  attachmentText?: string;
+  maxIterations?: number;
+  signal: AbortSignal;
+  fetchFn?: typeof fetch;
+  buildQuantPayload: (memory: ConversationMemoryRecord) => {
+    report: unknown;
+    telemetry: string;
+  };
+  getChart: () => ChartConfig;
+  getBars: () => Bar[];
+  getOverlays: () => OverlayStateSnapshot;
+  runActionBatch: (
+    items: ActionExecutionItem[],
+    opts?: { approvedIds?: ReadonlySet<string>; autoApplyMode?: boolean; silent?: boolean }
+  ) => ExecutedActionBatchResult | null;
+  onMeta?: (meta: {
+    routedModelId?: string;
+    intent: string;
+    toolMode: string;
+    semantic?: SemanticInterpretation;
+    usedStructuredInterpreter?: boolean;
+  }) => void;
+  onModelFailover?: (info: NonNullable<AiMessage['failoverInfo']>, note: string) => void;
+  onDeltaText?: (chunkText: string, isNewRoundBoundary: boolean) => void;
+  onProgressUpdate?: (patch: {
+    toolUsed?: string | null;
+    chartUpdated?: boolean;
+    actionResults?: AiActionResultRecord[];
+    actionLedger?: ActionLedgerEntry[];
+    pendingClarification?: PendingClarification | null;
+    processNote?: string;
+    clarificationFallbackText?: string;
+  }) => void;
+  onAlertProposal?: (payload: Record<string, unknown>) => void;
+  onStreamError?: (err: {
+    message: string;
+    anyApplied: boolean;
+    appliedCount: number;
+    actionResults: AiActionResultRecord[];
+    actionLedger: ActionLedgerEntry[];
+  }) => void;
+}
+
+export interface RunIterativeAiTurnResult {
+  aborted: boolean;
+  hadHttpOrStreamError: boolean;
+  hitMaxIterations: boolean;
+  iterationsExecuted: number;
+  accumulatedText: string;
+  activeModelUsed: string;
+  streamIntent: string;
+  semantic?: SemanticInterpretation;
+  toolMode: string;
+  failoverInfo: AiMessage['failoverInfo'];
+  serverAlertProposal: Record<string, unknown> | null;
+  combinedResults: AiActionResultRecord[];
+  liveLedger: ActionLedgerEntry[];
+  pendingClarification: PendingClarification | null;
+  workingMemory: ConversationMemoryRecord;
+  evaluationRecord: AiEvaluationRecord;
+}
+
+export async function runIterativeAiTurn(
+  params: RunIterativeAiTurnParams
+): Promise<RunIterativeAiTurnResult> {
+  const startedAtMs = Date.now();
+  const maxIterations = params.maxIterations ?? 4;
+  const fetchImpl = params.fetchFn ?? fetch;
+
+  const executedActionIds = new Set<string>(params.initialMemory.completedActionIds);
+  const appliedFingerprints = new Set<string>();
+  const failedAttemptCounts = new Map<string, number>();
+
+  const liveActionResults: AiActionResultRecord[] = [];
+  const liveLedger: ActionLedgerEntry[] = [];
+  const streamActionErrors: AiActionResultRecord[] = [];
+
+  let workingMemory: ConversationMemoryRecord = params.initialMemory;
+  let livePendingClarification: PendingClarification | null = null;
+  let streamIntent = '';
+  let semantic: SemanticInterpretation | undefined;
+  let toolMode = '';
+  let activeModelUsed = params.requestedModel;
+  let failoverNotice: AiMessage['failoverInfo'] = null;
+  let serverAlertProposal: Record<string, unknown> | null = null;
+  let committedHistorySteps: Array<Record<string, unknown>> = [];
+  let pendingToolResultsForNextTurn: ToolResultStepPayload[] | undefined;
+  let accumulatedAssistantText = '';
+  let hadHttpOrStreamError = false;
+  let hitMaxIterations = false;
+  let iterationsExecuted = 0;
+
+  const buildClarificationFromPayload = (
+    id: string,
+    payload: Record<string, unknown>
+  ): PendingClarification => {
+    const liveChart = params.getChart();
+    const opRaw = String(payload.operation || 'general');
+    const operation: PendingClarification['operation'] =
+      opRaw === 'remove_indicator' || opRaw === 'add_drawing' || opRaw === 'modify_indicator'
+        ? opRaw
+        : 'general';
+    let candidates: PendingClarification['candidates'] = Array.isArray(payload.candidates)
+      ? (payload.candidates as Array<Record<string, unknown>>)
+          .filter((c) => c && typeof c.name === 'string')
+          .map((c) => ({
+            uid: typeof c.uid === 'string' ? c.uid : undefined,
+            id: typeof c.id === 'string' ? c.id : undefined,
+            name: String(c.name),
+            description: typeof c.description === 'string' ? c.description : undefined,
+          }))
+      : [];
+
+    if (candidates.length === 0 && (operation === 'remove_indicator' || operation === 'modify_indicator')) {
+      candidates = liveChart.indicators.map((ind) => ({
+        uid: ind.uid,
+        id: ind.id,
+        name: ind.scriptName || IND_CATALOG.find((x) => x.id === ind.id)?.name || ind.id.toUpperCase(),
+        kind: ind.kind,
+        period: ind.period,
+      }));
+    } else if (candidates.length === 0 && operation === 'add_drawing') {
+      candidates = [
+        { name: 'Connect latest swing lows (rising support)', id: 'swing_lows' },
+        { name: 'Connect latest swing highs (falling resistance)', id: 'swing_highs' },
+      ];
+    }
+
+    const pendingParameters =
+      payload.pendingParameters &&
+      typeof payload.pendingParameters === 'object' &&
+      !Array.isArray(payload.pendingParameters)
+        ? (payload.pendingParameters as Record<string, unknown>)
+        : operation === 'modify_indicator'
+          ? {
+              ...(typeof payload.period === 'number' ? { period: payload.period } : {}),
+              ...(typeof payload.color === 'string' ? { color: payload.color } : {}),
+              ...(typeof payload.width === 'number' ? { width: payload.width } : {}),
+              ...(typeof payload.visible === 'boolean' ? { visible: payload.visible } : {}),
+            }
+          : undefined;
+
+    return {
+      id,
+      conversationId: params.conversationId,
+      originalInstruction: params.prompt,
+      question:
+        typeof payload.question === 'string' && payload.question.trim()
+          ? payload.question.trim()
+          : 'Which option would you like me to apply?',
+      operation,
+      candidates,
+      pendingParameters,
+      createdAtMs: Date.now(),
+      chartContext: { symbol: liveChart.symbol, timeframe: liveChart.tf },
+    };
+  };
+
+  for (let iteration = 0; iteration < maxIterations; iteration++) {
+    if (params.signal.aborted) break;
+    iterationsExecuted = iteration + 1;
+
+    const { report, telemetry } = params.buildQuantPayload(workingMemory);
+    const response = await fetchImpl('/api/ai/chat', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      signal: params.signal,
+      body: JSON.stringify({
+        prompt: params.prompt,
+        requestedModel: params.requestedModel,
+        history: params.history,
+        chartContext: telemetry,
+        quantReport: report,
+        attachmentText: params.attachmentText || '',
+        conversationId: params.conversationId,
+        requestId: `${params.requestId}_iter${iteration}`,
+        conversationMemory: workingMemory,
+        completedActionIds: Array.from(executedActionIds),
+        ...(params.usedVoiceInput ? { voiceTurnContext: { inputModality: 'voice_transcript' } } : {}),
+        ...(pendingToolResultsForNextTurn && pendingToolResultsForNextTurn.length > 0
+          ? {
+              toolResults: pendingToolResultsForNextTurn,
+              priorInteractionSteps: committedHistorySteps,
+            }
+          : {}),
+      }),
+    });
+
+    if (!response.ok || !response.body) {
+      hadHttpOrStreamError = true;
+      let errText = `AI service returned HTTP ${response.status}.`;
+      try {
+        const errJson = (await response.json()) as { error?: string };
+        if (errJson.error) errText = errJson.error;
+      } catch {
+        // ignore parse failure
+      }
+      const appliedCount = liveActionResults.filter((r) => r.status === 'applied').length;
+      params.onStreamError?.({
+        message: errText,
+        anyApplied: appliedCount > 0,
+        appliedCount,
+        actionResults: [...liveActionResults, ...streamActionErrors],
+        actionLedger: [...liveLedger],
+      });
+      break;
+    }
+
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    let roundText = '';
+    let roundHadFirstDelta = false;
+    let roundInspectCalls = 0;
+    let roundActionCalls = 0;
+    let roundHadError = false;
+    let roundDone = false;
+    let roundStepsFromServer: Array<Record<string, unknown>> = [];
+    const roundToolResults: ToolResultStepPayload[] = [];
+    const roundSeenResultIds = new Set<string>();
+
+    const pushRoundToolResultOnce = (tr: ToolResultStepPayload) => {
+      if (roundSeenResultIds.has(tr.callId)) return;
+      roundSeenResultIds.add(tr.callId);
+      roundToolResults.push(tr);
+    };
+
+    const handleSsePayload = (rawJson: string) => {
+      if (!rawJson) return;
+      try {
+        const evt = JSON.parse(rawJson) as {
+          type?: string;
+          text?: string;
+          message?: string;
+          intent?: string;
+          semantic?: SemanticInterpretation;
+          usedStructuredInterpreter?: boolean;
+          toolMode?: string;
+          id?: string;
+          toolName?: string;
+          modelUsed?: string;
+          routedModelId?: string;
+          fromModel?: string;
+          toModel?: string;
+          reason?: string;
+          steps?: Array<Record<string, unknown>>;
+          payload?: Record<string, unknown>;
+          error?: string;
+        };
+
+        if (evt.type === 'meta') {
+          if (evt.intent) streamIntent = evt.intent;
+          if (evt.semantic) semantic = evt.semantic;
+          if (evt.toolMode) toolMode = evt.toolMode;
+          if (evt.routedModelId) activeModelUsed = evt.routedModelId;
+          params.onMeta?.({
+            routedModelId: evt.routedModelId,
+            intent: streamIntent,
+            toolMode,
+            semantic: evt.semantic,
+            usedStructuredInterpreter: evt.usedStructuredInterpreter,
+          });
+        } else if (evt.type === 'model_failover') {
+          const fromModel = evt.fromModel || activeModelUsed;
+          const toModel = evt.toModel || 'gemini-3.8-flash';
+          activeModelUsed = toModel;
+          failoverNotice = {
+            fromModel,
+            toModel,
+            reason: evt.reason || 'Automatic failover',
+          };
+          params.onModelFailover?.(
+            failoverNotice,
+            `Model failover: ${fromModel} → ${toModel} (${evt.reason || 'failover'})`
+          );
+        } else if (evt.type === 'inspect_request' && evt.toolName) {
+          roundInspectCalls++;
+          const inspectId = evt.id || `${params.aMsgId}_inspect_${iteration}_${roundInspectCalls}`;
+          const liveChart = params.getChart();
+          const snapshot = buildInspectChartStateResult(
+            liveChart,
+            params.getBars(),
+            params.getOverlays(),
+            evt.payload as { scope?: string; filterName?: string }
+          );
+          const ledgerEntry = createActionLedgerEntry({
+            requestId: params.requestId,
+            conversationId: params.conversationId,
+            actionId: inspectId,
+            modelUsed: evt.modelUsed || activeModelUsed,
+            toolName: 'inspect_chart_state',
+            chart: liveChart,
+            rawPayload: evt.payload || {},
+            statusOverride: 'applied',
+            actualResult: snapshot,
+          });
+          liveLedger.push(ledgerEntry);
+          pushRoundToolResultOnce({
+            callId: inspectId,
+            name: 'inspect_chart_state',
+            status: 'inspected',
+            ok: true,
+            summary: `Inspected ${liveChart.symbol} (${liveChart.tf}): ${liveChart.indicators.length} indicator(s), ${liveChart.drawings.length} drawing(s).`,
+            result: snapshot,
+          });
+          params.onProgressUpdate?.({
+            actionLedger: [...liveLedger],
+            processNote: `Inspected live ${liveChart.symbol} (${liveChart.tf}) chart state`,
+          });
+        } else if (evt.type === 'action' && evt.payload && evt.toolName) {
+          roundActionCalls++;
+          const actId = evt.id || `${params.aMsgId}_tool_${iteration}_${executedActionIds.size}`;
+          const fp = actionFingerprint(evt.payload);
+          const prevFailures = failedAttemptCounts.get(fp) ?? 0;
+
+          if (!executedActionIds.has(actId) && !appliedFingerprints.has(fp) && prevFailures < 2) {
+            executedActionIds.add(actId);
+
+            if (params.autoApply) {
+              const batch = params.runActionBatch([{ id: actId, raw: evt.payload }], {
+                autoApplyMode: true,
+                silent: false,
+              });
+              if (batch) {
+                for (const res of batch.results) {
+                  liveActionResults.push(res);
+                  if (res.status === 'applied') {
+                    appliedFingerprints.add(fp);
+                  } else if (res.status === 'failed') {
+                    failedAttemptCounts.set(fp, prevFailures + 1);
+                  }
+                  const chartAfter = params.getChart();
+                  const overlaysAfter = params.getOverlays();
+                  const toolPayload = buildVerifiedToolResultPayload({
+                    callId: actId,
+                    toolName: evt.toolName,
+                    result: res,
+                    chartAfter,
+                    overlaysAfter,
+                  });
+                  const ledgerEntry = createActionLedgerEntry({
+                    requestId: params.requestId,
+                    conversationId: params.conversationId,
+                    actionId: res.id,
+                    modelUsed: evt.modelUsed || activeModelUsed,
+                    toolName: evt.toolName,
+                    chart: chartAfter,
+                    rawPayload: evt.payload,
+                    result: res,
+                    actualResult: {
+                      message: res.message,
+                      ...(res.verifiedState ? { verifiedState: res.verifiedState } : {}),
+                      chartState: toolPayload.result.chartState,
+                    },
+                  });
+                  liveLedger.push(ledgerEntry);
+                  workingMemory = recordExecutionInMemory(workingMemory, {
+                    actionId: res.id,
+                    fingerprint: fp,
+                    toolName: evt.toolName,
+                    status: ledgerEntry.status,
+                    summary: res.message,
+                    rawAction: evt.payload,
+                    updatedRefs: batch.updatedRefs,
+                    chartAfter,
+                  });
+                  pushRoundToolResultOnce(toolPayload);
+
+                  if (
+                    res.status === 'awaiting_clarification' &&
+                    (evt.payload.tool === 'trend' ||
+                      evt.payload.tool === 'ray' ||
+                      evt.payload.tool === 'ext_trend')
+                  ) {
+                    livePendingClarification = {
+                      id: `${actId}_clarify`,
+                      conversationId: params.conversationId,
+                      originalInstruction: params.prompt,
+                      question: res.message,
+                      operation: 'add_drawing',
+                      candidates: [
+                        { name: 'Connect latest swing lows (rising support)', id: 'swing_lows' },
+                        { name: 'Connect latest swing highs (falling resistance)', id: 'swing_highs' },
+                      ],
+                      createdAtMs: Date.now(),
+                      chartContext: {
+                        symbol: chartAfter.symbol,
+                        timeframe: chartAfter.tf,
+                      },
+                    };
+                    workingMemory = {
+                      ...workingMemory,
+                      pendingClarification: livePendingClarification,
+                    };
+                  }
+                }
+                const anyApplied = liveActionResults.some((r) => r.status === 'applied');
+                params.onProgressUpdate?.({
+                  chartUpdated: anyApplied,
+                  actionResults: [...liveActionResults, ...streamActionErrors],
+                  actionLedger: [...liveLedger],
+                  pendingClarification: livePendingClarification ?? undefined,
+                });
+              }
+            } else {
+              const liveChart = params.getChart();
+              const pendingRes: AiActionResultRecord = {
+                id: actId,
+                label: String(evt.payload.label || evt.toolName),
+                status: 'awaiting_approval',
+                message: 'Auto-Apply is OFF. Click Confirm to execute on the chart.',
+                rawAction: evt.payload,
+              };
+              liveActionResults.push(pendingRes);
+              const ledgerEntry = createActionLedgerEntry({
+                requestId: params.requestId,
+                conversationId: params.conversationId,
+                actionId: actId,
+                modelUsed: evt.modelUsed || activeModelUsed,
+                toolName: evt.toolName,
+                chart: liveChart,
+                rawPayload: evt.payload,
+                result: pendingRes,
+              });
+              liveLedger.push(ledgerEntry);
+              pushRoundToolResultOnce({
+                callId: actId,
+                name: evt.toolName,
+                status: 'awaiting_approval',
+                ok: false,
+                summary: pendingRes.message,
+                result: { requiresUserConfirmation: true },
+              });
+              params.onProgressUpdate?.({
+                actionResults: [...liveActionResults, ...streamActionErrors],
+                actionLedger: [...liveLedger],
+              });
+            }
+          }
+        } else if (evt.type === 'clarification_request' && evt.payload) {
+          const clarId = evt.id || `${params.aMsgId}_clarify`;
+          const clarObj = buildClarificationFromPayload(clarId, evt.payload);
+          livePendingClarification = clarObj;
+          workingMemory = {
+            ...workingMemory,
+            pendingClarification: clarObj,
+          };
+          params.onProgressUpdate?.({
+            pendingClarification: clarObj,
+            clarificationFallbackText: clarObj.question,
+          });
+        } else if (evt.type === 'action_error') {
+          const errMsg = evt.error || 'Malformed tool action payload.';
+          const errId = evt.id || `${params.aMsgId}_err_${streamActionErrors.length}`;
+          streamActionErrors.push({
+            id: errId,
+            label: evt.toolName || 'Action error',
+            status: 'failed',
+            message: errMsg,
+          });
+          pushRoundToolResultOnce({
+            callId: errId,
+            name: evt.toolName || 'unknown_tool',
+            status: 'failed',
+            ok: false,
+            summary: errMsg,
+            result: { error: errMsg },
+          });
+        } else if (evt.type === 'alert_proposal' && evt.payload) {
+          serverAlertProposal = evt.payload;
+          params.onAlertProposal?.(evt.payload);
+        } else if (evt.type === 'delta' && evt.text) {
+          const isNewRoundBoundary =
+            !roundHadFirstDelta && accumulatedAssistantText.trim().length > 0 && !accumulatedAssistantText.endsWith('\n');
+          roundHadFirstDelta = true;
+          roundText += evt.text;
+          accumulatedAssistantText += (isNewRoundBoundary ? '\n\n' : '') + evt.text;
+          params.onDeltaText?.(evt.text, isNewRoundBoundary);
+        } else if (evt.type === 'turn_steps' && Array.isArray(evt.steps)) {
+          roundStepsFromServer = evt.steps;
+        } else if (evt.type === 'error') {
+          roundHadError = true;
+          hadHttpOrStreamError = true;
+          const appliedCount = liveActionResults.filter((r) => r.status === 'applied').length;
+          params.onStreamError?.({
+            message: evt.message || 'Stream interrupted.',
+            anyApplied: appliedCount > 0,
+            appliedCount,
+            actionResults: [...liveActionResults, ...streamActionErrors],
+            actionLedger: [...liveLedger],
+          });
+        } else if (evt.type === 'done') {
+          roundDone = true;
+        }
+      } catch {
+        // ignore malformed SSE JSON chunk
+      }
+    };
+
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) {
+        if (buffer.trim()) {
+          for (const line of buffer.split('\n')) {
+            if (line.startsWith('data: ')) handleSsePayload(line.slice(6).trim());
+          }
+        }
+        break;
+      }
+      buffer += decoder.decode(value, { stream: true });
+      const events = buffer.split('\n\n');
+      buffer = events.pop() || '';
+      for (const chunk of events) {
+        for (const line of chunk.split('\n')) {
+          if (line.startsWith('data: ')) {
+            handleSsePayload(line.slice(6).trim());
+          }
+        }
+      }
+    }
+
+    if (roundHadError || params.signal.aborted) break;
+
+    if (roundDone && roundText.includes('```mevo-action')) {
+      const blocks = extractMevoActionsFromText(roundText);
+      const fallbackItems: ActionExecutionItem[] = [];
+      blocks.forEach((blk, blkSeq) => {
+        blk.errors.forEach((errMsg, errIdx) => {
+          streamActionErrors.push({
+            id: `${params.aMsgId}_blkerr_${blkSeq}_${errIdx}`,
+            label: 'Invalid action block',
+            status: 'failed',
+            message: errMsg,
+          });
+        });
+        blk.actions.forEach((act, actIdx) => {
+          const fp = actionFingerprint(act as unknown as Record<string, unknown>);
+          if (appliedFingerprints.has(fp)) return;
+          fallbackItems.push({
+            id: `${params.aMsgId}_act_${blkSeq}_${act.type}_${actIdx}`,
+            action: act,
+          });
+        });
+      });
+
+      if (fallbackItems.length > 0 && params.autoApply) {
+        const batch = params.runActionBatch(fallbackItems, {
+          autoApplyMode: true,
+          silent: false,
+        });
+        if (batch) {
+          for (const r of batch.results) {
+            liveActionResults.push(r);
+            const fp = r.rawAction ? actionFingerprint(r.rawAction as Record<string, unknown>) : r.id;
+            if (r.status === 'applied') appliedFingerprints.add(fp);
+            const chartAfter = params.getChart();
+            const le = createActionLedgerEntry({
+              requestId: params.requestId,
+              conversationId: params.conversationId,
+              actionId: r.id,
+              modelUsed: activeModelUsed,
+              toolName: 'fallback_block',
+              chart: chartAfter,
+              rawPayload: r.rawAction,
+              result: r,
+            });
+            liveLedger.push(le);
+            workingMemory = recordExecutionInMemory(workingMemory, {
+              actionId: r.id,
+              fingerprint: fp,
+              toolName: 'fallback_block',
+              status: le.status,
+              summary: r.message,
+              rawAction: r.rawAction as Record<string, unknown> | undefined,
+              updatedRefs: batch.updatedRefs,
+              chartAfter,
+            });
+          }
+        }
+      } else if (fallbackItems.length > 0 && !params.autoApply) {
+        for (const it of fallbackItems) {
+          liveActionResults.push({
+            id: it.id,
+            label: it.action ? summarizeActionLabel(it.action) : 'Action',
+            status: 'awaiting_approval',
+            message: 'Auto-Apply is OFF. Click Confirm to execute on the chart.',
+            rawAction: (it.action || it.raw) as Record<string, unknown>,
+          });
+        }
+      }
+    }
+
+    const decision = shouldContinueToolLoop({
+      iteration,
+      maxIterations,
+      roundHadError,
+      aborted: params.signal.aborted,
+      hasPendingClarification: Boolean(livePendingClarification),
+      roundToolResults,
+    });
+
+    if (decision.continueLoop) {
+      const nextPayload = buildNextContinuationPayload({
+        committedHistorySteps,
+        previousTurnToolResults: pendingToolResultsForNextTurn,
+        latestServerSteps: roundStepsFromServer,
+        nextToolResults: roundToolResults,
+      });
+      committedHistorySteps = nextPayload.nextCommittedHistorySteps;
+      pendingToolResultsForNextTurn = nextPayload.toolResultsToSend;
+
+      params.onProgressUpdate?.({
+        toolUsed: roundActionCalls > 0 ? 'tool_result_sync' : 'inspect_chart_state',
+        processNote: `Returned ${pendingToolResultsForNextTurn.length} verified tool result(s) to Gemini for next reasoning step.`,
+      });
+      continue;
+    }
+
+    if (decision.hitMaxIterations) {
+      hitMaxIterations = true;
+      const applied = liveActionResults.filter((r) => r.status === 'applied');
+      const remaining = liveActionResults.filter((r) => r.status !== 'applied');
+      const capReport = formatMaxIterationReport({
+        maxIterations,
+        appliedResults: applied,
+        remainingResults: remaining,
+      });
+      const needsSep = accumulatedAssistantText.trim().length > 0 && !accumulatedAssistantText.endsWith('\n');
+      accumulatedAssistantText += (needsSep ? '\n\n' : '') + capReport;
+      params.onDeltaText?.(capReport, needsSep);
+    }
+
+    break;
+  }
+
+  const finishedWorkedMs = Math.max(0, Date.now() - startedAtMs);
+  const combinedResults = [...liveActionResults, ...streamActionErrors];
+
+  return {
+    aborted: params.signal.aborted,
+    hadHttpOrStreamError,
+    hitMaxIterations,
+    iterationsExecuted,
+    accumulatedText: accumulatedAssistantText,
+    activeModelUsed,
+    streamIntent,
+    semantic,
+    toolMode,
+    failoverInfo: failoverNotice,
+    serverAlertProposal,
+    combinedResults,
+    liveLedger,
+    pendingClarification: livePendingClarification,
+    workingMemory,
+    evaluationRecord: {
+      requestId: params.requestId,
+      conversationId: params.conversationId,
+      modelUsed: activeModelUsed,
+      failoverOccurred: Boolean(failoverNotice),
+      interpretationIntent: semantic?.primaryIntent,
+      toolCallCount: liveLedger.length,
+      appliedCount: combinedResults.filter((r) => r.status === 'applied').length,
+      failedCount: combinedResults.filter((r) => r.status === 'failed').length,
+      latencyMs: finishedWorkedMs,
+    },
+  };
+}

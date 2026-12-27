@@ -4469,7 +4469,7 @@ export default function App() {
               onAddIndicator={(indId, opts) => {
                 const m = IND_CATALOG.find((x) => x.id === indId);
                 if (!m) return;
-                const uid = 'i_' + Date.now() + Math.random().toString(36).slice(2, 5);
+                const uid = opts?.uid || 'i_' + Date.now() + Math.random().toString(36).slice(2, 5);
                 const baseInd = resolveNewIndicatorConfig(m, loadIndicatorDefaults(), uid);
                 const newInd = {
                   ...baseInd,

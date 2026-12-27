@@ -741,7 +741,15 @@ export function createActionLedgerEntry(params: {
       typeof payloadObj.type === 'string' ? payloadObj.type : params.toolName,
     validationResult,
     status,
-    actualResult: params.actualResult ?? (params.result ? { message: params.result.message, label: params.result.label } : undefined),
+    actualResult:
+      params.actualResult ??
+      (params.result
+        ? {
+            message: params.result.message,
+            label: params.result.label,
+            ...(params.result.verifiedState ? { verifiedState: params.result.verifiedState } : {}),
+          }
+        : undefined),
     errorDetails:
       params.errorDetails ?? (status === 'failed' ? params.result?.message : undefined),
     timestamp: Date.now(),

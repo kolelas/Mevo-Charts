@@ -53,7 +53,7 @@ export interface ActionExecutionItem {
 export interface ActionExecutionAdapters {
   addIndicator?: (
     indicatorId: string,
-    opts?: { period?: number; color?: string; width?: number }
+    opts?: { period?: number; color?: string; width?: number; uid?: string }
   ) => void;
   updateIndicator?: (uid: string, patch: Partial<IndicatorConfig>) => void;
   toggleIndicator?: (indicatorIdOrUid: string, visible?: boolean) => void;
@@ -321,6 +321,20 @@ export function executeValidatedActionBatch(
               status: 'applied',
               message: `${meta.name}${existing.period ? ` (${existing.period})` : ''} is already on the chart.`,
               rawAction: action as unknown as Record<string, unknown>,
+              verifiedState: {
+                kind: 'indicator',
+                alreadyPresent: true,
+                indicator: {
+                  uid: existing.uid,
+                  id: existing.id,
+                  name: meta.name,
+                  period: existing.period,
+                  color: existing.color,
+                  width: existing.width,
+                  visible: existing.visible,
+                  kind: existing.kind || 'builtin',
+                },
+              },
             });
             break;
           }
@@ -342,18 +356,31 @@ export function executeValidatedActionBatch(
           });
           const after = ctx.getChart();
           const added = after?.indicators.find((i) => !beforeIds.has(i.uid));
-          if (after && (after.indicators.length > beforeCount || added)) {
-            const target = added || after.indicators[after.indicators.length - 1];
-            if (target) {
-              updatedRefs.lastIndicatorUid = target.uid;
-              updatedRefs.lastIndicatorId = target.id;
-            }
+          const target = added || (after && after.indicators.length > beforeCount ? after.indicators[after.indicators.length - 1] : undefined);
+          const periodMatches = action.period === undefined || target?.period === action.period;
+          if (after && (after.indicators.length > beforeCount || added) && target && periodMatches) {
+            updatedRefs.lastIndicatorUid = target.uid;
+            updatedRefs.lastIndicatorId = target.id;
             results.push({
               id: item.id,
               label,
               status: 'applied',
-              message: `Added ${meta.name}${target?.period ? ` (${target.period})` : ''} to ${after.symbol}.`,
+              message: `Added ${meta.name}${target.period ? ` (${target.period})` : ''} to ${after.symbol}.`,
               rawAction: action as unknown as Record<string, unknown>,
+              verifiedState: {
+                kind: 'indicator',
+                indicator: {
+                  uid: target.uid,
+                  id: target.id,
+                  name: meta.name,
+                  period: target.period,
+                  color: target.color,
+                  width: target.width,
+                  visible: target.visible,
+                  params: target.params,
+                  kind: target.kind || 'builtin',
+                },
+              },
             });
           } else {
             results.push({
@@ -423,6 +450,20 @@ export function executeValidatedActionBatch(
               status: 'applied',
               message: `Updated ${updated.id.toUpperCase()} (${details.join(', ')}).`,
               rawAction: action as unknown as Record<string, unknown>,
+              verifiedState: {
+                kind: 'indicator',
+                indicator: {
+                  uid: updated.uid,
+                  id: updated.id,
+                  name: updated.scriptName || getIndicatorMeta(updated.id)?.name || updated.id.toUpperCase(),
+                  period: updated.period,
+                  color: updated.color,
+                  width: updated.width,
+                  visible: updated.visible,
+                  params: updated.params,
+                  kind: updated.kind || 'builtin',
+                },
+              },
             });
           } else {
             results.push({
@@ -478,6 +519,19 @@ export function executeValidatedActionBatch(
               status: 'applied',
               message: `${expectedVis ? 'Shown' : 'Hidden'} ${updated.id.toUpperCase()}.`,
               rawAction: action as unknown as Record<string, unknown>,
+              verifiedState: {
+                kind: 'indicator',
+                indicator: {
+                  uid: updated.uid,
+                  id: updated.id,
+                  name: updated.scriptName || getIndicatorMeta(updated.id)?.name || updated.id.toUpperCase(),
+                  period: updated.period,
+                  color: updated.color,
+                  width: updated.width,
+                  visible: updated.visible,
+                  kind: updated.kind || 'builtin',
+                },
+              },
             });
           } else {
             results.push({
@@ -519,6 +573,12 @@ export function executeValidatedActionBatch(
                     : 'No indicators were on the chart.',
                 rawAction: action as unknown as Record<string, unknown>,
                 destructive: true,
+                verifiedState: {
+                  kind: 'indicator_removed',
+                  removedAll: true,
+                  removedCount,
+                  remainingIndicatorCount: 0,
+                },
               });
             } else {
               results.push({
@@ -564,6 +624,13 @@ export function executeValidatedActionBatch(
               status: 'applied',
               message: `Removed ${displayName}.`,
               rawAction: action as unknown as Record<string, unknown>,
+              verifiedState: {
+                kind: 'indicator_removed',
+                removedUid: target.uid,
+                removedId: target.id,
+                removedName: displayName,
+                remainingIndicatorCount: after.indicators.length,
+              },
             });
           } else {
             results.push({
@@ -592,8 +659,9 @@ export function executeValidatedActionBatch(
           const expected = action.enabled !== undefined ? action.enabled : !beforeVal;
           adapters.setOverlay(action.overlay, expected);
           const afterChart = ctx.getChart();
+          const afterOv = ctx.getOverlays();
           const afterVal = afterChart
-            ? readOverlayFlag(afterChart, ctx.getOverlays(), action.overlay)
+            ? readOverlayFlag(afterChart, afterOv, action.overlay)
             : beforeVal;
           if (afterVal === expected) {
             results.push({
@@ -602,6 +670,20 @@ export function executeValidatedActionBatch(
               status: 'applied',
               message: `${expected ? 'Enabled' : 'Disabled'} ${action.overlay}.`,
               rawAction: action as unknown as Record<string, unknown>,
+              verifiedState: {
+                kind: 'overlay_settings',
+                overlay: action.overlay,
+                enabled: afterVal,
+                overlays: {
+                  vp: Boolean(afterOv.showVP),
+                  sessions: Boolean(afterOv.showSessions),
+                  drawings: afterOv.showDrawings !== false,
+                  events: Boolean(afterOv.showEvents),
+                  footprint: Boolean(afterChart?.showFootprint),
+                  logScale: Boolean(afterChart?.logScale),
+                  autoScale: afterChart ? afterChart.autoScale !== false : true,
+                },
+              },
             });
           } else {
             results.push({
@@ -657,6 +739,26 @@ export function executeValidatedActionBatch(
                 added.p2 !== added.p1 ? ` → ${added.p2.toPrecision(6)}` : ''
               }.`,
               rawAction: action as unknown as Record<string, unknown>,
+              verifiedState: {
+                kind: 'drawing',
+                drawing: {
+                  id: added.id,
+                  tool: added.tool,
+                  name: added.name || added.text || undefined,
+                  color: added.color,
+                  lineWidth: added.lineWidth,
+                  lineStyle: added.lineStyle,
+                  anchors: {
+                    i1: added.i1,
+                    p1: added.p1,
+                    t1: added.t1,
+                    i2: added.i2,
+                    p2: added.p2,
+                    t2: added.t2,
+                    ...(added.points ? { points: added.points } : {}),
+                  },
+                },
+              },
             });
           } else {
             results.push({
@@ -734,6 +836,12 @@ export function executeValidatedActionBatch(
               status: 'applied',
               message: `Removed drawing ${target.name || target.tool} (#${target.id}).`,
               rawAction: action as unknown as Record<string, unknown>,
+              verifiedState: {
+                kind: 'drawing_removed',
+                removedDrawingId: target.id,
+                removedTool: target.tool,
+                remainingDrawingCount: after.drawings.length,
+              },
             });
           } else {
             results.push({
@@ -778,6 +886,12 @@ export function executeValidatedActionBatch(
                   : 'No matching drawings were on the chart.',
               rawAction: action as unknown as Record<string, unknown>,
               destructive: true,
+              verifiedState: {
+                kind: 'drawing_removed',
+                clearedCount: matchingBefore,
+                tool: action.tool || 'all',
+                remainingDrawingCount: after?.drawings.length ?? 0,
+              },
             });
           } else {
             results.push({
@@ -833,6 +947,22 @@ export function executeValidatedActionBatch(
             updates.push(`type=${action.chartType} (already active)`);
           }
 
+          const afterChart = ctx.getChart();
+          const verifiedChartState = afterChart
+            ? {
+                kind: 'chart_settings',
+                chart: {
+                  symbol: afterChart.symbol,
+                  timeframe: afterChart.tf,
+                  chartType: afterChart.type,
+                  marketType: afterChart.marketType || 'spot',
+                  logScale: Boolean(afterChart.logScale),
+                  autoScale: afterChart.autoScale !== false,
+                  showFootprint: Boolean(afterChart.showFootprint),
+                },
+              }
+            : undefined;
+
           if (failures.length === 0) {
             results.push({
               id: item.id,
@@ -840,6 +970,7 @@ export function executeValidatedActionBatch(
               status: 'applied',
               message: `Chart updated (${updates.join(', ')}).`,
               rawAction: action as unknown as Record<string, unknown>,
+              verifiedState: verifiedChartState,
             });
           } else if (updates.length > 0) {
             results.push({
@@ -848,6 +979,7 @@ export function executeValidatedActionBatch(
               status: 'partially_applied',
               message: `Updated ${updates.join(', ')}; failed: ${failures.join(', ')}.`,
               rawAction: action as unknown as Record<string, unknown>,
+              verifiedState: verifiedChartState,
             });
           } else {
             results.push({
@@ -856,6 +988,7 @@ export function executeValidatedActionBatch(
               status: 'failed',
               message: `Failed to update chart: ${failures.join(', ')}.`,
               rawAction: action as unknown as Record<string, unknown>,
+              verifiedState: verifiedChartState,
             });
           }
           break;

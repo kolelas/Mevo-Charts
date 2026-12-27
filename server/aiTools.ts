@@ -430,6 +430,10 @@ export const MEVO_CHART_TOOLS: GeminiFunctionDeclaration[] = [
   },
 ];
 
+export const MEVO_READONLY_TOOLS: GeminiFunctionDeclaration[] = MEVO_CHART_TOOLS.filter(
+  (t) => t.name === 'inspect_chart_state'
+);
+
 const SUPPORTED_TOOL_NAMES = new Set(MEVO_CHART_TOOLS.map((t) => t.name));
 
 export function isSupportedMevoToolName(name: string): boolean {
@@ -494,18 +498,18 @@ export function classifyUserIntent(prompt: string, hasAttachment = false): AiReq
     return 'create_alert';
   }
 
-  // Conversational educational / opinion questions that do NOT request a chart change
+  // Conversational educational / advisory / opinion questions that do NOT request a chart change
   if (
-    (/^(what is|what are|what does|explain|define|how does|tell me about|describe|why is|why does|why are|would .+ be useful|is .+ useful|should i use|could .+ help)\b/i.test(ql) ||
-      /\b(why is|why does|would .* be useful|good for this|useful here)\b/i.test(ql)) &&
+    (/^(what\s+(is|are|does|would)|explain|define|how\s+does|tell\s+me\s+about|describe|why\s+(is|does|are)|would\b|should\s+i|could\s+you\s+(explain|recommend|suggest)|can\s+you\s+(explain|recommend|suggest)|is\s+.+\s+(useful|worth|good))\b/i.test(ql) ||
+      /\b(why is|why does|would you recommend|what would you recommend|what should i add|would .* be useful|good for this|useful here|looking weaker|looking stronger)\b/i.test(ql)) &&
     !/\b(and\s+(add|put|remove|drop|draw|show|hide|change|switch|mark|set)|please\s+(add|put|remove|draw|change|switch))\b/i.test(ql)
   ) {
-    return /\b(here|this chart|current|regime|setup|trend)\b/i.test(ql) ? 'analyze' : 'explain';
+    return /\b(here|this chart|current|regime|setup|trend|looking)\b/i.test(ql) ? 'analyze' : 'explain';
   }
 
   // Explicit or conversational drawing commands
   if (
-    /\b(draw|mark|plot|place|add|put|sketch|connect|delete|remove|clear|erase|undo|drop)\b.*\b(trend\s*line|line|hline|vline|ray|fib|fibonacci|retracement|extension|rectangle|rect|box|zone|channel|annotation|callout|text|label|support|resistance|s\/r|drawing|drawings|swing)\b/i.test(ql) ||
+    /\b(draw|mark|plot|place|add|put|sketch|connect|delete|remove|clear|erase|undo|drop|make)\b.*\b(trend\s*line|line|hline|vline|ray|fib|fibonacci|retracement|extension|rectangle|rect|box|zone|channel|annotation|callout|text|label|support|resistance|s\/r|drawing|drawings|swing|lows|highs)\b/i.test(ql) ||
     /\b(delete|remove|drop)\s+(the\s+)?(last|that|this)\s+(line|trend\s*line|drawing|fib|box|zone|rect|channel)\b/i.test(ql)
   ) {
     return 'draw_object';
@@ -519,10 +523,12 @@ export function classifyUserIntent(prompt: string, hasAttachment = false): AiReq
     return 'modify_indicator';
   }
 
-  // Conversational & explicit chart operations (including casual phrasings: "throw on rsi", "let's check 4h", "get rid of macd", "keep it clean without macd")
+  // Conversational & explicit chart operations (including casual phrasings: "put the rsi on here", "let's add the 200 moving average", "get rid of the other one", "keep the chart clean and remove extra indicators", "make the same changes")
   if (
-    /\b(add|put|throw\s+on|insert|attach|enable|apply|remove|delete|drop|get\s+rid\s+of|clean\s+up|without|clear|hide|show|toggle|turn\s+on|turn\s+off|disable|switch|change|check|zoom\s+out|move\s+to|go\s+to|flip\s+to)\b/i.test(ql) &&
-    /\b(indicator|indicators|rsi|macd|ema|sma|wma|hma|kama|vwap|avwap|bollinger|bb|bbands|keltner|kc|donchian|dc|supertrend|ichimoku|pivots|structure|smc|cci|adx|atr|stoch|stochastic|obv|mfi|cvd|bardelta|delta|vp|volume\s+profile|sessions?|footprint|events|drawings?|log\s*scale|logarithmic|auto\s*scale|linear|timeframe|tf|symbol|chart|candle|candles|hollow|ohlc|line|area|baseline|heikin|renko|range|replay|script|key\s+levels|daily|weekly|hourly|\d+\s*(s|m|h|d|w))\b/i.test(ql)
+    (/\b(add|put|throw\s+on|insert|attach|enable|apply|remove|delete|drop|get\s+rid\s+of|clean\s+up|keep\s+the\s+chart\s+clean|without|clear|hide|show|toggle|turn\s+on|turn\s+off|disable|switch|change|check|zoom\s+out|move\s+to|go\s+to|flip\s+to|make)\b/i.test(ql) &&
+      /\b(indicator|indicators|moving\s+average|ma|rsi|macd|ema|sma|wma|hma|kama|vwap|avwap|bollinger|bb|bbands|keltner|kc|donchian|dc|supertrend|ichimoku|pivots|structure|smc|cci|adx|atr|stoch|stochastic|obv|mfi|cvd|bardelta|delta|vp|volume\s+profile|sessions?|footprint|events|drawings?|log\s*scale|logarithmic|auto\s*scale|linear|timeframe|tf|symbol|chart|candle|candles|hollow|ohlc|line|area|baseline|heikin|renko|range|replay|script|key\s+levels|daily|weekly|hourly|other\s+one|same\s+changes|\d+\s*(s|m|h|d|w))\b/i.test(ql)) ||
+    /\b(get\s+rid\s+of|remove|drop)\s+(the\s+)?(other|extra|remaining)\b/i.test(ql) ||
+    /\b(same\s+changes)\b/i.test(ql)
   ) {
     return 'chart_action';
   }

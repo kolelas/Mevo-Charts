@@ -11,11 +11,15 @@ import {
 import {
   formatConversationMemoryContext,
   interpretUserPromptDeterministic,
+  interpretWithGeminiStructured,
   semanticIntentToAiIntent,
+  shouldUseStructuredInterpreter,
+  type GeminiJsonInterpretClient,
 } from './aiSemanticInterpreter.ts';
 import {
   CONCISE_ACTION_SYSTEM_PROMPT,
   MEVO_CHART_TOOLS,
+  MEVO_READONLY_TOOLS,
   classifyUserIntent,
   isActionIntent,
   mapToolCallToActionPayload,
@@ -97,7 +101,9 @@ export interface AiChatHandlerDeps {
   firstTokenTimeoutMs?: number;
   actionTimeoutMs?: number;
   toolResultTimeoutMs?: number;
+  interpretTimeoutMs?: number;
   maxFailovers?: number;
+  interpretPrompt?: typeof interpretWithGeminiStructured;
 }
 
 interface PendingFunctionCall {
@@ -153,6 +159,121 @@ function formatToolResultStep(tr: ToolResultInput): InteractionStepPayload {
       summary: tr.summary,
       data: tr.result,
     }),
+  };
+}
+
+export interface CallResultPairingReport {
+  ok: boolean;
+  pairedCount: number;
+  duplicateCallResultIds: string[];
+  missingResultCallIds: string[];
+  orphanResultCallIds: string[];
+}
+
+/**
+ * Validates that every `function_call` step has at most one matching `function_result`
+ * and checks for duplicate or orphan `function_result` entries.
+ */
+export function validateCallResultPairing(steps: InteractionStepPayload[]): CallResultPairingReport {
+  const callIdsInOrder: string[] = [];
+  const seenCallIds = new Set<string>();
+  const resultCounts = new Map<string, number>();
+
+  for (const step of steps) {
+    if (!step || typeof step !== 'object') continue;
+    const t = String(step.type || '');
+    if (t === 'function_call') {
+      const id = typeof step.id === 'string' ? step.id.trim() : '';
+      if (id && !seenCallIds.has(id)) {
+        seenCallIds.add(id);
+        callIdsInOrder.push(id);
+      }
+    } else if (t === 'function_result') {
+      const cid = typeof step.call_id === 'string' ? step.call_id.trim() : '';
+      if (cid) {
+        resultCounts.set(cid, (resultCounts.get(cid) ?? 0) + 1);
+      }
+    }
+  }
+
+  const duplicateCallResultIds = Array.from(resultCounts.entries())
+    .filter(([, count]) => count > 1)
+    .map(([cid]) => cid);
+  const missingResultCallIds = callIdsInOrder.filter((id) => !resultCounts.has(id));
+  const orphanResultCallIds = Array.from(resultCounts.keys()).filter((cid) => !seenCallIds.has(cid));
+  const pairedCount = callIdsInOrder.filter((id) => resultCounts.get(id) === 1).length;
+
+  return {
+    ok:
+      duplicateCallResultIds.length === 0 &&
+      missingResultCallIds.length === 0 &&
+      orphanResultCallIds.length === 0,
+    pairedCount,
+    duplicateCallResultIds,
+    missingResultCallIds,
+    orphanResultCallIds,
+  };
+}
+
+/**
+ * Builds the canonical, deduplicated `priorInteractionSteps + toolResults` sequence
+ * so a function_result is NEVER sent twice even if a caller included it in both fields.
+ * Preserves chronological order, `thought` steps (including `thought_signature`), `model_output`,
+ * and exact 1:1 `function_call` -> `function_result` pairing.
+ */
+export function reconcileCanonicalContinuationInput(params: {
+  priorInteractionSteps?: InteractionStepPayload[];
+  toolResults?: ToolResultInput[];
+}): {
+  steps: InteractionStepPayload[];
+  deduplicatedCount: number;
+  pairing: CallResultPairingReport;
+} {
+  const prior = params.priorInteractionSteps ?? [];
+  const incoming = params.toolResults ?? [];
+
+  const canonicalSteps: InteractionStepPayload[] = [];
+  const seenResultCallIds = new Set<string>();
+  const knownCallIds = new Set<string>();
+  let deduplicatedCount = 0;
+
+  for (const step of prior) {
+    if (!step || typeof step !== 'object') continue;
+    const t = String(step.type || '');
+    if (t === 'function_call') {
+      const id = typeof step.id === 'string' ? step.id.trim() : '';
+      if (id) knownCallIds.add(id);
+      canonicalSteps.push(step);
+      continue;
+    }
+    if (t === 'function_result') {
+      const cid = typeof step.call_id === 'string' ? step.call_id.trim() : '';
+      if (!cid || seenResultCallIds.has(cid)) {
+        deduplicatedCount++;
+        continue;
+      }
+      seenResultCallIds.add(cid);
+      canonicalSteps.push(step);
+      continue;
+    }
+    // Preserve thought (with thought_signature), model_output, user_input chronologically
+    canonicalSteps.push(step);
+  }
+
+  for (const tr of incoming) {
+    const cid = tr.callId.trim();
+    if (!cid || seenResultCallIds.has(cid)) {
+      deduplicatedCount++;
+      continue;
+    }
+    seenResultCallIds.add(cid);
+    canonicalSteps.push(formatToolResultStep(tr));
+  }
+
+  return {
+    steps: canonicalSteps,
+    deduplicatedCount,
+    pairing: validateCallResultPairing(canonicalSteps),
   };
 }
 
@@ -311,14 +432,71 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
 
       setStage('setup');
       const hasAttachment = attachmentText.trim().length > 0;
-      const semantic = interpretUserPromptDeterministic({
+      const deterministicSemantic = interpretUserPromptDeterministic({
         prompt,
         hasAttachment,
         history,
         conversationMemory,
       });
+
+      let semantic = deterministicSemantic;
+      let usedStructuredInterpreter = false;
+      const interpretFn = deps.interpretPrompt ?? interpretWithGeminiStructured;
+      if (
+        shouldUseStructuredInterpreter({
+          prompt,
+          hasAttachment,
+          isContinuationTurn,
+          deterministic: deterministicSemantic,
+        })
+      ) {
+        const fastInterpretModel =
+          verifiedModels.find((m) => m.id === 'gemini-3.8-flash') ||
+          verifiedModels.find((m) => m.id === 'gemini-helium') ||
+          verifiedModels[0];
+        if (fastInterpretModel) {
+          const interpretController = new AbortController();
+          const onOuterAbort = () => interpretController.abort();
+          controller.signal.addEventListener('abort', onOuterAbort, { once: true });
+          const interpretTimer = setTimeout(
+            () => interpretController.abort(),
+            Math.min(deps.interpretTimeoutMs ?? 4_500, deps.actionTimeoutMs ?? 30_000)
+          );
+          if (typeof interpretTimer.unref === 'function') interpretTimer.unref();
+          try {
+            semantic = await interpretFn({
+              client: ai as unknown as GeminiJsonInterpretClient,
+              model: fastInterpretModel.id,
+              prompt,
+              chartContext,
+              history,
+              conversationMemory,
+              signal: interpretController.signal,
+            });
+            usedStructuredInterpreter = true;
+          } finally {
+            clearTimeout(interpretTimer);
+            controller.signal.removeEventListener('abort', onOuterAbort);
+          }
+        }
+      }
+
+      if (controller.signal.aborted) {
+        if (timedOut && !clientDisconnected && !res.writableEnded) {
+          res.status(504).json({
+            error: 'AI request timed out during semantic interpretation.',
+            stage: 'setup',
+            elapsedMs: Date.now() - overallStartMs,
+          });
+        }
+        return;
+      }
+
       const baseIntent = semanticIntentToAiIntent(semantic) || classifyUserIntent(prompt, hasAttachment);
-      const isActionRequest = isActionIntent(baseIntent) || isContinuationTurn;
+      const isReadOnlyQuestion =
+        !semantic.requiresChartMutation &&
+        (semantic.primaryIntent === 'explain' || semantic.primaryIntent === 'analyze');
+      const isActionRequest = !isReadOnlyQuestion && (isActionIntent(baseIntent) || isContinuationTurn);
 
       // Bounded timeouts separated by stage: responsive timeout for tool actions vs deeper reasoning budget
       if (isContinuationTurn) {
@@ -387,11 +565,11 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
         : '';
 
       const semanticHint =
-        semantic.primaryIntent === 'explain' || semantic.primaryIntent === 'analyze'
-          ? `\nSemanticNote: This prompt appears to be conversational/analytical (${semantic.reasoningSummary}). Answer directly using observed telemetry without mutating the chart unless explicitly requested.`
+        isReadOnlyQuestion
+          ? `\nSemanticNote: READ-ONLY QUESTION/ADVISORY TURN (${semantic.reasoningSummary}). Answer using observed telemetry or inspect_chart_state only; DO NOT add, remove, modify, or draw anything on the chart.`
           : semantic.primaryIntent === 'follow_up_correction' || semantic.primaryIntent === 'follow_up_clarification'
-            ? `\nSemanticNote: Follow-up resolution (${semantic.reasoningSummary}). Use ActiveReferences and PendingClarification to target the exact object.`
-            : '';
+            ? `\nSemanticNote: Follow-up resolution (${semantic.reasoningSummary}; targets=${semantic.targetObjects.join(', ')}; refs=${semantic.ambiguousReferences.join(', ')}). Use ActiveReferences and PendingClarification to target the exact object.`
+            : `\nSemanticNote: ${semantic.reasoningSummary}${semantic.targetObjects.length ? ` Targets: ${semantic.targetObjects.join(', ')}.` : ''}${semantic.shouldClarify ? ' Request clarification if multiple live chart objects match.' : ''}`;
 
       const systemInstruction = isActionRequest
         ? [
@@ -418,7 +596,12 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
             .filter(Boolean)
             .join('\n');
 
-      // Build stateless interaction input array, replaying prior tool calls & verified results
+      // Reconcile stateless interaction steps cleanly so function_call / function_result pairs appear 1:1 with zero duplicates
+      const reconciledContinuation = reconcileCanonicalContinuationInput({
+        priorInteractionSteps,
+        toolResults,
+      });
+
       const inputSteps: Array<InteractionStepPayload> = [
         ...history.map((h) => ({
           type: h.role === 'user' ? 'user_input' : 'model_output',
@@ -428,8 +611,7 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
           type: 'user_input',
           content: [{ type: 'text', text: prompt }],
         },
-        ...(priorInteractionSteps ?? []),
-        ...(toolResults ?? []).map(formatToolResultStep),
+        ...reconciledContinuation.steps,
       ];
 
       res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
@@ -449,9 +631,16 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
       };
 
       const useTools = baseIntent !== 'script_or_strategy';
-      let toolMode: 'native_tools' | 'structured_fallback' = useTools
-        ? 'native_tools'
-        : 'structured_fallback';
+      const activeToolsList = !useTools
+        ? undefined
+        : isReadOnlyQuestion
+          ? MEVO_READONLY_TOOLS
+          : MEVO_CHART_TOOLS;
+      let toolMode: 'native_tools' | 'readonly_tools' | 'structured_fallback' = !useTools
+        ? 'structured_fallback'
+        : isReadOnlyQuestion
+          ? 'readonly_tools'
+          : 'native_tools';
 
       const interactionsClient = (ai as unknown as GeminiInteractionsClientLike).interactions;
       const attemptStreamOpen = async (
@@ -466,7 +655,7 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
               model: modelCandidate.id,
               input: inputSteps,
               system_instruction: systemInstruction,
-              ...(useTools ? { tools: MEVO_CHART_TOOLS } : {}),
+              ...(activeToolsList ? { tools: activeToolsList } : {}),
               ...(generationConfig ? { generation_config: generationConfig } : {}),
               stream: true,
               store: false,
@@ -476,7 +665,9 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
         } catch (toolErr) {
           if (useTools && !controller.signal.aborted && isToolsUnsupportedError(toolErr)) {
             toolMode = 'structured_fallback';
-            const fallbackInstruction = `${systemInstruction}\n\nFallback Output Mode: Emit chart operations inside a \`\`\`mevo-action JSON array block using valid action types (add_indicator, modify_indicator, toggle_indicator, remove_indicator, add_drawing, remove_drawing, clear_drawings, set_overlay, set_chart, control_replay, open_module).`;
+            const fallbackInstruction = isReadOnlyQuestion
+              ? systemInstruction
+              : `${systemInstruction}\n\nFallback Output Mode: Emit chart operations inside a \`\`\`mevo-action JSON array block using valid action types (add_indicator, modify_indicator, toggle_indicator, remove_indicator, add_drawing, remove_drawing, clear_drawings, set_overlay, set_chart, control_replay, open_module).`;
             return await interactionsClient.create(
               {
                 model: modelCandidate.id,
@@ -571,6 +762,9 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
           routeReason,
           intent: baseIntent,
           semantic,
+          usedStructuredInterpreter,
+          readOnlyToolsOnly: isReadOnlyQuestion,
+          deduplicatedResultsCount: reconciledContinuation.deduplicatedCount,
           toolMode,
           isContinuationTurn,
           timings: stageTimings,
@@ -612,6 +806,17 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
           }
         };
 
+        let streamTextBuffer = '';
+        const flushModelOutputStep = () => {
+          if (streamTextBuffer.trim()) {
+            recordedSteps.push({
+              type: 'model_output',
+              content: [{ type: 'text', text: streamTextBuffer }],
+            });
+            streamTextBuffer = '';
+          }
+        };
+
         const emitFunctionCall = (call: PendingFunctionCall) => {
           if (flushedCallIds.has(call.id)) return;
           flushedCallIds.add(call.id);
@@ -627,7 +832,18 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
             return;
           }
 
-          // Preserve exact Gemini function_call step for stateless multi-turn tool-result replay
+          if (isReadOnlyQuestion && call.name !== 'inspect_chart_state') {
+            sendEvent({
+              type: 'action_error',
+              id: call.id,
+              toolName: call.name,
+              error: `Chart mutation "${call.name}" blocked on read-only question turn.`,
+            });
+            return;
+          }
+
+          // Preserve exact chronological order: flush any prior model text before function_call step
+          flushModelOutputStep();
           recordedSteps.push({
             type: 'function_call',
             id: call.id,
@@ -693,7 +909,7 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
 
         for (;;) {
           armFirstTokenTimer();
-          let streamTextBuffer = '';
+          streamTextBuffer = '';
 
           try {
             for await (const event of currentStream) {
@@ -706,6 +922,7 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
               }
 
               if (event.event_type === 'step.start' && event.step?.type === 'thought') {
+                flushModelOutputStep();
                 if (event.step.thought_signature) {
                   recordedSteps.push({
                     type: 'thought',
@@ -770,12 +987,7 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
             }
             pendingCalls.clear();
 
-            if (streamTextBuffer.trim()) {
-              recordedSteps.push({
-                type: 'model_output',
-                content: [{ type: 'text', text: streamTextBuffer }],
-              });
-            }
+            flushModelOutputStep();
 
             circuitBreaker.recordSuccess(activeModel.id);
 

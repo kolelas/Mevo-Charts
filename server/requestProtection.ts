@@ -435,6 +435,7 @@ export function validateAiChatRequest(body: unknown): AiValidationResult {
       return { ok: false, status: 413, error: 'toolResults exceeds per-turn limit.' };
     }
     toolResults = [];
+    const seenCallIds = new Set<string>();
     for (let i = 0; i < obj.toolResults.length; i++) {
       const tr = obj.toolResults[i];
       if (!tr || typeof tr !== 'object' || Array.isArray(tr)) {
@@ -444,8 +445,13 @@ export function validateAiChatRequest(body: unknown): AiValidationResult {
       if (typeof rec.callId !== 'string' || !rec.callId.trim() || typeof rec.name !== 'string' || !rec.name.trim()) {
         return { ok: false, status: 400, error: `toolResults[${i}] requires callId and name strings.` };
       }
+      const cleanCallId = rec.callId.trim().slice(0, 120);
+      if (seenCallIds.has(cleanCallId)) {
+        continue;
+      }
+      seenCallIds.add(cleanCallId);
       toolResults.push({
-        callId: rec.callId.trim().slice(0, 120),
+        callId: cleanCallId,
         name: rec.name.trim().slice(0, 80),
         status: typeof rec.status === 'string' ? rec.status : 'applied',
         ok: Boolean(rec.ok),
