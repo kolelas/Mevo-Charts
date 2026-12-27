@@ -1527,6 +1527,12 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
             };
           });
         },
+        onReplaceText: (fullText) => {
+          updateAssistantMsg((m) => ({
+            ...m,
+            text: fullText,
+          }));
+        },
         onProgressUpdate: (patch) => {
           if (patch.pendingClarification) {
             pendingClarificationRef.current = patch.pendingClarification;

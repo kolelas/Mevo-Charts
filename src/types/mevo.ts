@@ -1095,6 +1095,10 @@ export interface AiEvaluationRecord {
   modelUsed: string;
   failoverOccurred?: boolean;
   interpretationIntent?: SemanticInterpretation['primaryIntent'];
+  interpreterSource?: 'gemini_structured' | 'deterministic_fallback';
+  usedStructuredInterpreter?: boolean;
+  interpreterFallbackReason?: string;
+  interpreterConsistencyAdjusted?: boolean;
   toolCallCount: number;
   appliedCount: number;
   failedCount: number;

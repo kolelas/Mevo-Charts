@@ -13,6 +13,12 @@ import {
   type ConnectedAiModel,
   SUPPORTED_GEMINI_MODELS,
 } from '../server/aiModels';
+import {
+  enforcePromptSafetyOnInterpretation,
+  interpretWithGeminiStructuredDetailed,
+  validateSemanticConsistency,
+  validateSemanticInterpretation,
+} from '../server/aiSemanticInterpreter';
 import { ConcurrencyGuard } from '../server/requestProtection';
 import {
   type ActionExecutionAdapters,
@@ -1184,5 +1190,778 @@ describe('MEVO AI Batch 2.1 — End-to-End Client/Server Iterative Execution & N
       chartAfter: harness.getChart(),
     });
     assert.equal(updatedMem.completedActionIds.includes('act_led_1'), true);
+  });
+});
+
+describe('MEVO AI Batch 2.2 — Function-Call Protocol Integrity, Error Recovery & Safety', () => {
+  it('B2.2-1: read-only advisory question rejects add_indicator, records original call, pairs error result, continues read-only, and grounds final answer', async () => {
+    const harness = makeChartHarness([
+      { uid: 'u_base_rsi', id: 'rsi', period: 14, color: '#2EC4B6', width: 1.5, visible: true },
+    ]);
+    const capturedStreamCalls: CapturedGeminiCreate[] = [];
+    let streamTurn = 0;
+
+    const handler = createAiChatHandler({
+      createGeminiClient: () => ({
+        interactions: {
+          create: async (params: Record<string, unknown>) => {
+            if (params.stream === false) {
+              // Simulate Gemini returning a contradictory read-only + mutation output
+              return {
+                output_text: JSON.stringify({
+                  primaryIntent: 'analyze',
+                  requiresChartMutation: true,
+                  requiresToolCall: true,
+                  shouldClarify: false,
+                  ambiguousReferences: [],
+                  targetObjects: ['atr'],
+                  requestedOperations: ['add'],
+                  confidence: 0.91,
+                  reasoningSummary: 'User asks for indicator recommendation.',
+                }),
+              } as never;
+            }
+            const input = Array.isArray(params.input) ? (params.input as Array<InteractionStepPayload>) : [];
+            const tools = Array.isArray(params.tools) ? (params.tools as Array<{ name?: string }>) : [];
+            capturedStreamCalls.push({
+              model: String(params.model || ''),
+              stream: true,
+              input,
+              tools,
+              system_instruction: typeof params.system_instruction === 'string' ? params.system_instruction : undefined,
+            });
+            const turn = streamTurn++;
+            async function* gen(): AsyncIterable<InteractionsStreamEventLike> {
+              if (turn === 0) {
+                yield {
+                  event_type: 'step.start',
+                  step: { type: 'thought', thought_signature: 'sig_ro_0' },
+                };
+                yield {
+                  event_type: 'step.start',
+                  index: 0,
+                  step: {
+                    type: 'function_call',
+                    id: 'ro_rogue_add_1',
+                    name: 'add_indicator',
+                    arguments: { indicatorId: 'atr', period: 14 },
+                    thought_signature: 'sig_ro_fc_1',
+                  },
+                };
+              } else {
+                yield {
+                  event_type: 'step.delta',
+                  delta: {
+                    type: 'text',
+                    text: 'Recommendation (read-only): consider adding ATR(14) to gauge volatility; no indicator was added.',
+                  },
+                };
+              }
+              yield { event_type: 'interaction.completed' };
+            }
+            return gen();
+          },
+        },
+      }) as never,
+      discoverConnectedModels: async () => ({ models: TEST_MODELS, error: null }),
+      concurrencyGuard: new ConcurrencyGuard(8, 4),
+      formatErrorMessage: (e) => ({ status: 500, message: e instanceof Error ? e.message : String(e) }),
+    });
+
+    await withLiveServer(handler, async (_url, bridgedFetch) => {
+      const metas: Array<{
+        toolMode?: string;
+        interpreterSource?: string;
+        usedStructuredInterpreter?: boolean;
+        interpreterConsistencyAdjusted?: boolean;
+      }> = [];
+      const res = await runIterativeAiTurn({
+        prompt: 'What would you recommend adding to this chart?',
+        requestedModel: 'gemini-3.8-flash',
+        history: [],
+        conversationId: 'conv_b22_ro',
+        requestId: 'req_b22_ro',
+        aMsgId: 'amsg_b22_ro',
+        initialMemory: makeHarnessMemory(harness.getChart()),
+        autoApply: true,
+        maxIterations: 3,
+        signal: new AbortController().signal,
+        fetchFn: bridgedFetch,
+        buildQuantPayload: () => ({ report: {}, telemetry: 'Symbol: BTCUSDT | TF: 1h' }),
+        getChart: harness.getChart,
+        getBars: harness.getBars,
+        getOverlays: harness.getOverlays,
+        runActionBatch: harness.runActionBatch,
+        onMeta: (m) => metas.push(m),
+      });
+
+      // Read-only enforced on EVERY iteration
+      assert.equal(capturedStreamCalls.length, 2);
+      assert.deepEqual(
+        capturedStreamCalls[0].tools?.map((t) => t.name),
+        ['inspect_chart_state']
+      );
+      assert.deepEqual(
+        capturedStreamCalls[1].tools?.map((t) => t.name),
+        ['inspect_chart_state']
+      );
+      assert.equal(metas.every((m) => m.toolMode === 'readonly_tools'), true);
+      assert.equal(metas[0]?.interpreterSource, 'gemini_structured');
+      assert.equal(metas[0]?.usedStructuredInterpreter, true);
+      assert.equal(metas[0]?.interpreterConsistencyAdjusted, true);
+
+      // Chart completely unchanged
+      assert.equal(harness.getChart().indicators.length, 1);
+      assert.equal(harness.getChart().indicators[0].id, 'rsi');
+
+      // Continuation request has valid 1:1 pairing, preserved thought_signature, and paired failure result
+      const turn1Input = capturedStreamCalls[1].input;
+      const pairing = validateCallResultPairing(turn1Input);
+      assert.equal(pairing.ok, true, `Expected valid pairing, got ${JSON.stringify(pairing)}`);
+      assert.equal(pairing.pairedCount, 1);
+      const fc = turn1Input.find((s) => s.type === 'function_call' && s.id === 'ro_rogue_add_1');
+      const fr = turn1Input.find((s) => s.type === 'function_result' && s.call_id === 'ro_rogue_add_1');
+      assert.ok(fc, 'Original rejected function_call MUST be recorded');
+      assert.equal(fc?.name, 'add_indicator');
+      assert.equal(fc?.thought_signature, 'sig_ro_fc_1');
+      assert.ok(fr, 'Paired failure function_result MUST be returned');
+      const parsedResult = JSON.parse(String(fr?.result || '{}')) as { ok?: boolean; status?: string };
+      assert.equal(parsedResult.ok, false);
+      assert.equal(parsedResult.status, 'failed');
+
+      // Turn 1 receives continuation instruction and delivers grounded read-only explanation
+      assert.match(capturedStreamCalls[1].system_instruction || '', /TOOL-RESULT CONTINUATION/i);
+      assert.match(res.accumulatedText, /no indicator was added/i);
+      assert.equal(res.hadHttpOrStreamError, false);
+    });
+  });
+
+  it('B2.2-2 & 3: records malformed raw arguments and unsupported tool names before rejection and pairs error results cleanly', async () => {
+    const harness = makeChartHarness();
+    const capturedStreamCalls: CapturedGeminiCreate[] = [];
+    let streamTurn = 0;
+
+    const handler = createAiChatHandler({
+      createGeminiClient: () => ({
+        interactions: {
+          create: async (params: Record<string, unknown>) => {
+            if (params.stream === true) {
+              capturedStreamCalls.push({
+                model: String(params.model || ''),
+                stream: true,
+                input: (params.input as Array<InteractionStepPayload>) || [],
+              });
+            }
+            const turn = streamTurn++;
+            async function* gen(): AsyncIterable<InteractionsStreamEventLike> {
+              if (turn === 0) {
+                // Malformed JSON arguments streamed as raw delta chunk
+                yield {
+                  event_type: 'step.start',
+                  index: 0,
+                  step: {
+                    type: 'function_call',
+                    id: 'fc_malformed_json',
+                    name: 'add_indicator',
+                  },
+                };
+                yield {
+                  event_type: 'step.delta',
+                  index: 0,
+                  delta: { type: 'arguments_delta', arguments: '{indicatorId: broken_json' },
+                };
+                yield { event_type: 'step.stop', index: 0 };
+
+                // Non-object initial arguments (array)
+                yield {
+                  event_type: 'step.start',
+                  index: 1,
+                  step: {
+                    type: 'function_call',
+                    id: 'fc_non_obj',
+                    name: 'add_indicator',
+                    arguments: ['rsi', 14] as unknown as Record<string, unknown>,
+                  },
+                };
+                yield { event_type: 'step.stop', index: 1 };
+
+                // Unsupported tool name
+                yield {
+                  event_type: 'step.start',
+                  index: 2,
+                  step: {
+                    type: 'function_call',
+                    id: 'fc_unsupported',
+                    name: 'delete_user_account',
+                    arguments: { confirm: true },
+                  },
+                };
+                yield { event_type: 'step.stop', index: 2 };
+              } else {
+                yield {
+                  event_type: 'step.delta',
+                  delta: { type: 'text', text: 'All three invalid tool calls were rejected safely.' },
+                };
+              }
+              yield { event_type: 'interaction.completed' };
+            }
+            return gen();
+          },
+        },
+      }) as never,
+      discoverConnectedModels: async () => ({ models: TEST_MODELS, error: null }),
+      concurrencyGuard: new ConcurrencyGuard(8, 4),
+      formatErrorMessage: (e) => ({ status: 500, message: e instanceof Error ? e.message : String(e) }),
+    });
+
+    await withLiveServer(handler, async (_url, bridgedFetch) => {
+      const res = await runIterativeAiTurn({
+        prompt: 'Add RSI to the chart',
+        requestedModel: 'gemini-3.8-flash',
+        history: [],
+        conversationId: 'conv_b22_bad',
+        requestId: 'req_b22_bad',
+        aMsgId: 'amsg_b22_bad',
+        initialMemory: makeHarnessMemory(harness.getChart()),
+        autoApply: true,
+        maxIterations: 3,
+        signal: new AbortController().signal,
+        fetchFn: bridgedFetch,
+        buildQuantPayload: () => ({ report: {}, telemetry: 'Symbol: BTCUSDT | TF: 1h' }),
+        getChart: harness.getChart,
+        getBars: harness.getBars,
+        getOverlays: harness.getOverlays,
+        runActionBatch: harness.runActionBatch,
+      });
+
+      assert.equal(harness.getChart().indicators.length, 0);
+      assert.equal(capturedStreamCalls.length, 2);
+      const turn1Input = capturedStreamCalls[1].input;
+      const pairing = validateCallResultPairing(turn1Input);
+      assert.equal(pairing.ok, true, `Expected valid pairing, got ${JSON.stringify(pairing)}`);
+      assert.equal(pairing.pairedCount, 3);
+
+      const malCall = turn1Input.find((s) => s.type === 'function_call' && s.id === 'fc_malformed_json');
+      assert.equal(malCall?.arguments, '{indicatorId: broken_json', 'Raw malformed JSON string must be preserved');
+
+      const arrCall = turn1Input.find((s) => s.type === 'function_call' && s.id === 'fc_non_obj');
+      assert.deepEqual(arrCall?.arguments, ['rsi', 14], 'Raw non-object arguments must be preserved');
+
+      const unsupCall = turn1Input.find((s) => s.type === 'function_call' && s.id === 'fc_unsupported');
+      assert.equal(unsupCall?.name, 'delete_user_account');
+      assert.equal(res.combinedResults.filter((r) => r.status === 'failed').length, 3);
+      assert.match(res.accumulatedText, /rejected safely/i);
+    });
+  });
+
+  it('B2.2-4, 5, 6, 7 & 8: authoritatively blocks orphan results, duplicate call IDs, duplicate result IDs, and ordering errors before calling Gemini', async () => {
+    let providerCalls = 0;
+    const handler = createAiChatHandler({
+      createGeminiClient: () => ({
+        interactions: {
+          create: async () => {
+            providerCalls++;
+            async function* gen(): AsyncIterable<InteractionsStreamEventLike> {
+              yield { event_type: 'interaction.completed' };
+            }
+            return gen();
+          },
+        },
+      }) as never,
+      discoverConnectedModels: async () => ({ models: TEST_MODELS, error: null }),
+      concurrencyGuard: new ConcurrencyGuard(8, 4),
+      formatErrorMessage: (e) => ({ status: 500, message: e instanceof Error ? e.message : String(e) }),
+    });
+
+    await withLiveServer(handler, async (baseUrl) => {
+      // A) Orphan function_result in toolResults with no matching function_call
+      const orphanRes = await fetch(`${baseUrl}/api/ai/chat`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          prompt: 'Continue after tool',
+          priorInteractionSteps: [],
+          toolResults: [
+            {
+              callId: 'orphan_1',
+              name: 'add_indicator',
+              status: 'failed',
+              ok: false,
+              summary: 'Orphan error',
+              result: {},
+            },
+          ],
+          completedActionIds: ['already_done_1'],
+        }),
+      });
+      assert.equal(orphanRes.status, 400);
+      const orphanBody = (await orphanRes.json()) as { code?: string; pairing?: { orphanResultCallIds?: string[] }; preservedCompletedActionIds?: string[] };
+      assert.equal(orphanBody.code, 'INVALID_TOOL_PAIRING');
+      assert.deepEqual(orphanBody.pairing?.orphanResultCallIds, ['orphan_1']);
+      assert.deepEqual(orphanBody.preservedCompletedActionIds, ['already_done_1']);
+
+      // B) Duplicate function_call IDs in priorInteractionSteps
+      const dupCallRes = await fetch(`${baseUrl}/api/ai/chat`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          prompt: 'Continue',
+          priorInteractionSteps: [
+            { type: 'function_call', id: 'dup_call', name: 'add_indicator', arguments: { indicatorId: 'rsi' } },
+            { type: 'function_call', id: 'dup_call', name: 'add_indicator', arguments: { indicatorId: 'ema' } },
+            { type: 'function_result', call_id: 'dup_call', name: 'add_indicator', result: '{"ok":true}' },
+          ],
+        }),
+      });
+      assert.equal(dupCallRes.status, 400);
+      const dupCallBody = (await dupCallRes.json()) as { code?: string; pairing?: { duplicateCallIds?: string[] } };
+      assert.equal(dupCallBody.code, 'INVALID_TOOL_PAIRING');
+      assert.deepEqual(dupCallBody.pairing?.duplicateCallIds, ['dup_call']);
+
+      // C) Duplicate function_result IDs inside toolResults array
+      const dupToolRes = await fetch(`${baseUrl}/api/ai/chat`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          prompt: 'Continue',
+          priorInteractionSteps: [
+            { type: 'function_call', id: 'c_dup', name: 'add_indicator', arguments: { indicatorId: 'rsi' } },
+          ],
+          toolResults: [
+            { callId: 'c_dup', name: 'add_indicator', status: 'applied', ok: true, summary: '1', result: {} },
+            { callId: 'c_dup', name: 'add_indicator', status: 'applied', ok: true, summary: '2', result: {} },
+          ],
+        }),
+      });
+      assert.equal(dupToolRes.status, 400);
+
+      // D) Duplicate function_result IDs inside priorInteractionSteps
+      const dupPriorRes = await fetch(`${baseUrl}/api/ai/chat`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          prompt: 'Continue',
+          priorInteractionSteps: [
+            { type: 'function_call', id: 'c_dup2', name: 'add_indicator', arguments: { indicatorId: 'rsi' } },
+            { type: 'function_result', call_id: 'c_dup2', name: 'add_indicator', result: '{"ok":true}' },
+            { type: 'function_result', call_id: 'c_dup2', name: 'add_indicator', result: '{"ok":true}' },
+          ],
+        }),
+      });
+      assert.equal(dupPriorRes.status, 400);
+      const dupPriorBody = (await dupPriorRes.json()) as { pairing?: { duplicateCallResultIds?: string[] } };
+      assert.deepEqual(dupPriorBody.pairing?.duplicateCallResultIds, ['c_dup2']);
+
+      // E) Ordering error: function_result before matching function_call
+      const orderRes = await fetch(`${baseUrl}/api/ai/chat`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          prompt: 'Continue',
+          priorInteractionSteps: [
+            { type: 'function_result', call_id: 'c_ord', name: 'add_indicator', result: '{"ok":true}' },
+            { type: 'function_call', id: 'c_ord', name: 'add_indicator', arguments: { indicatorId: 'rsi' } },
+          ],
+        }),
+      });
+      assert.equal(orderRes.status, 400);
+      const orderBody = (await orderRes.json()) as { pairing?: { orderingErrors?: string[] } };
+      assert.ok((orderBody.pairing?.orderingErrors?.length ?? 0) > 0);
+
+      // F) Missing function_result for a completed function_call
+      const missingRes = await fetch(`${baseUrl}/api/ai/chat`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          prompt: 'Continue',
+          priorInteractionSteps: [
+            { type: 'function_call', id: 'c_miss', name: 'add_indicator', arguments: { indicatorId: 'rsi' } },
+          ],
+        }),
+      });
+      assert.equal(missingRes.status, 400);
+      const missingBody = (await missingRes.json()) as { pairing?: { missingResultCallIds?: string[] } };
+      assert.deepEqual(missingBody.pairing?.missingResultCallIds, ['c_miss']);
+
+      assert.equal(providerCalls, 0, 'Gemini provider MUST NEVER be called on invalid pairing');
+    });
+  });
+
+  it('B2.2-12: client orchestrator halts safely on missing function_call record while preserving successfully executed chart actions', async () => {
+    const harness = makeChartHarness();
+    let fetchCalls = 0;
+    const streamErrors: Array<{ message: string; anyApplied: boolean; appliedCount: number }> = [];
+
+    const mockFetch: typeof fetch = async () => {
+      fetchCalls++;
+      const sse = [
+        `data: ${JSON.stringify({ type: 'meta', intent: 'chart_action', toolMode: 'native_tools', routedModelId: 'gemini-3.8-flash' })}`,
+        `data: ${JSON.stringify({ type: 'action', id: 'ok_act_1', toolName: 'add_indicator', payload: { type: 'add_indicator', indicatorId: 'rsi', period: 14 } })}`,
+        `data: ${JSON.stringify({ type: 'action_error', id: 'missing_fc_err', toolName: 'add_indicator', error: 'Broken call without recorded step' })}`,
+        // Intentionally omit `missing_fc_err` from turn_steps to simulate a missing function_call record
+        `data: ${JSON.stringify({ type: 'turn_steps', steps: [{ type: 'function_call', id: 'ok_act_1', name: 'add_indicator', arguments: { indicatorId: 'rsi', period: 14 } }] })}`,
+        `data: ${JSON.stringify({ type: 'done', modelUsed: 'gemini-3.8-flash' })}`,
+        '',
+      ].join('\n\n');
+      return new Response(sse, {
+        status: 200,
+        headers: { 'Content-Type': 'text/event-stream' },
+      });
+    };
+
+    const res = await runIterativeAiTurn({
+      prompt: 'Add RSI and EMA',
+      requestedModel: 'gemini-3.8-flash',
+      history: [],
+      conversationId: 'conv_b22_missing_fc',
+      requestId: 'req_b22_missing_fc',
+      aMsgId: 'amsg_b22_missing_fc',
+      initialMemory: makeHarnessMemory(harness.getChart()),
+      autoApply: true,
+      signal: new AbortController().signal,
+      fetchFn: mockFetch,
+      buildQuantPayload: () => ({ report: {}, telemetry: 'Symbol: BTCUSDT | TF: 1h' }),
+      getChart: harness.getChart,
+      getBars: harness.getBars,
+      getOverlays: harness.getOverlays,
+      runActionBatch: harness.runActionBatch,
+      onStreamError: (e) => streamErrors.push(e),
+    });
+
+    assert.equal(fetchCalls, 1, 'Orchestrator must NOT send an orphan continuation request');
+    assert.equal(res.hadHttpOrStreamError, true);
+    assert.equal(harness.getChart().indicators.length, 1, 'Executed RSI action MUST be preserved');
+    assert.equal(streamErrors.length, 1);
+    assert.equal(streamErrors[0].anyApplied, true);
+    assert.equal(streamErrors[0].appliedCount, 1);
+    assert.match(streamErrors[0].message, /orphan function_result/i);
+  });
+
+  it('B2.2-13: skips duplicate fingerprint under new callId with paired ok=true result and never re-executes chart mutation', async () => {
+    const harness = makeChartHarness();
+    let streamTurn = 0;
+    const seenInputs: Array<Array<InteractionStepPayload>> = [];
+
+    const handler = createAiChatHandler({
+      createGeminiClient: () => ({
+        interactions: {
+          create: async (params: Record<string, unknown>) => {
+            if (params.stream === true) {
+              seenInputs.push((params.input as Array<InteractionStepPayload>) || []);
+            }
+            const turn = streamTurn++;
+            async function* gen(): AsyncIterable<InteractionsStreamEventLike> {
+              if (turn === 0) {
+                yield {
+                  event_type: 'step.start',
+                  index: 0,
+                  step: {
+                    type: 'function_call',
+                    id: 'fp_first',
+                    name: 'add_indicator',
+                    arguments: { indicatorId: 'rsi', period: 14 },
+                  },
+                };
+              } else if (turn === 1) {
+                // New call ID, identical action fingerprint
+                yield {
+                  event_type: 'step.start',
+                  index: 0,
+                  step: {
+                    type: 'function_call',
+                    id: 'fp_second_new_id',
+                    name: 'add_indicator',
+                    arguments: { indicatorId: 'rsi', period: 14 },
+                  },
+                };
+              } else {
+                yield { event_type: 'step.delta', delta: { type: 'text', text: 'RSI(14) is active once.' } };
+              }
+              yield { event_type: 'interaction.completed' };
+            }
+            return gen();
+          },
+        },
+      }) as never,
+      discoverConnectedModels: async () => ({ models: TEST_MODELS, error: null }),
+      concurrencyGuard: new ConcurrencyGuard(8, 4),
+      formatErrorMessage: (e) => ({ status: 500, message: e instanceof Error ? e.message : String(e) }),
+    });
+
+    await withLiveServer(handler, async (_url, bridgedFetch) => {
+      const res = await runIterativeAiTurn({
+        prompt: 'Add RSI 14',
+        requestedModel: 'gemini-3.8-flash',
+        history: [],
+        conversationId: 'conv_b22_fp',
+        requestId: 'req_b22_fp',
+        aMsgId: 'amsg_b22_fp',
+        initialMemory: makeHarnessMemory(harness.getChart()),
+        autoApply: true,
+        maxIterations: 4,
+        signal: new AbortController().signal,
+        fetchFn: bridgedFetch,
+        buildQuantPayload: () => ({ report: {}, telemetry: 'Symbol: BTCUSDT | TF: 1h' }),
+        getChart: harness.getChart,
+        getBars: harness.getBars,
+        getOverlays: harness.getOverlays,
+        runActionBatch: harness.runActionBatch,
+      });
+
+      assert.equal(harness.getChart().indicators.length, 1);
+      assert.equal(res.iterationsExecuted, 3);
+      assert.equal(validateCallResultPairing(seenInputs[2]).ok, true);
+      assert.equal(validateCallResultPairing(seenInputs[2]).pairedCount, 2);
+    });
+  });
+
+  it('B2.2-14 & 16: enforces semantic consistency rules and accurately reports deterministic fallback on failures or contradictions', async () => {
+    // 1. Contradictory mutation intent with both flags false is rejected
+    assert.equal(
+      validateSemanticInterpretation({
+        primaryIntent: 'chart_action',
+        requiresChartMutation: false,
+        requiresToolCall: false,
+        shouldClarify: false,
+        targetObjects: ['rsi'],
+        requestedOperations: ['add'],
+        confidence: 0.9,
+        reasoningSummary: 'Bad combo',
+      }),
+      null
+    );
+
+    // 2. Mutation with requiresToolCall=false (not clarifying) is rejected
+    assert.equal(
+      validateSemanticInterpretation({
+        primaryIntent: 'modify_indicator',
+        requiresChartMutation: true,
+        requiresToolCall: false,
+        shouldClarify: false,
+        targetObjects: ['ema'],
+        requestedOperations: ['modify'],
+        confidence: 0.9,
+        reasoningSummary: 'Missing tool call',
+      }),
+      null
+    );
+
+    // 3. explain/analyze always forced read-only
+    const analyzed = validateSemanticConsistency({
+      primaryIntent: 'analyze',
+      requiresChartMutation: true,
+      requiresToolCall: true,
+      shouldClarify: false,
+      ambiguousReferences: [],
+      targetObjects: ['rsi'],
+      requestedOperations: ['add'],
+      confidence: 0.9,
+      reasoningSummary: 'Analyze BTC',
+    });
+    assert.equal(analyzed.ok, false);
+    assert.equal(analyzed.resolved.requiresChartMutation, false);
+    assert.equal(analyzed.resolved.requiresToolCall, false);
+
+    // 4. shouldClarify forces requiresChartMutation=false
+    const clarified = validateSemanticConsistency({
+      primaryIntent: 'modify_indicator',
+      requiresChartMutation: true,
+      requiresToolCall: true,
+      shouldClarify: true,
+      ambiguousReferences: ['that line'],
+      targetObjects: ['line'],
+      requestedOperations: ['modify'],
+      confidence: 0.65,
+      reasoningSummary: 'Ambiguous line',
+    });
+    assert.equal(clarified.adjusted, true);
+    assert.equal(clarified.resolved.requiresChartMutation, false);
+
+    // 5. Advisory prompt override
+    const safety = enforcePromptSafetyOnInterpretation(
+      'What would you recommend adding to this chart?',
+      {
+        primaryIntent: 'chart_action',
+        requiresChartMutation: true,
+        requiresToolCall: true,
+        shouldClarify: false,
+        ambiguousReferences: [],
+        targetObjects: ['rsi'],
+        requestedOperations: ['add'],
+        confidence: 0.95,
+        reasoningSummary: 'Misclassified advisory question',
+      }
+    );
+    assert.equal(safety.adjusted, true);
+    assert.equal(safety.interpretation.primaryIntent, 'analyze');
+    assert.equal(safety.interpretation.requiresChartMutation, false);
+    assert.equal(safety.interpretation.requiresToolCall, false);
+
+    // 6. Failed Gemini interpreter MUST report deterministic_fallback (never gemini_structured)
+    const failedDetail = await interpretWithGeminiStructuredDetailed({
+      client: {
+        interactions: {
+          create: async () => {
+            throw new Error('Upstream 503');
+          },
+        },
+      },
+      model: 'gemini-3.8-flash',
+      prompt: 'Would RSI be useful here?',
+      chartContext: 'BTCUSDT 1h',
+      history: [],
+    });
+    assert.equal(failedDetail.source, 'deterministic_fallback');
+    assert.equal(failedDetail.usedStructuredInterpreter, false);
+    assert.match(failedDetail.fallbackReason || '', /Upstream 503/);
+
+    // 7. Contradictory rejected Gemini output also reports deterministic_fallback
+    const badComboDetail = await interpretWithGeminiStructuredDetailed({
+      client: {
+        interactions: {
+          create: async () => ({
+            output_text: JSON.stringify({
+              primaryIntent: 'chart_action',
+              requiresChartMutation: true,
+              requiresToolCall: false,
+              shouldClarify: false,
+              targetObjects: ['rsi'],
+              requestedOperations: ['add'],
+              confidence: 0.9,
+              reasoningSummary: 'Contradictory output',
+            }),
+          }),
+        },
+      },
+      model: 'gemini-3.8-flash',
+      prompt: "Let's add RSI as well.",
+      chartContext: 'BTCUSDT 1h',
+      history: [],
+    });
+    assert.equal(badComboDetail.source, 'deterministic_fallback');
+    assert.equal(badComboDetail.usedStructuredInterpreter, false);
+    assert.match(badComboDetail.fallbackReason || '', /consistency validation/i);
+  });
+
+  it('B2.2-17: buffers and suppresses premature success claims on tool-calling rounds until grounded continuation completes', async () => {
+    const harness = makeChartHarness();
+    let streamTurn = 0;
+    const emittedDeltas: string[] = [];
+
+    const handler = createAiChatHandler({
+      createGeminiClient: () => ({
+        interactions: {
+          create: async () => {
+            const turn = streamTurn++;
+            async function* gen(): AsyncIterable<InteractionsStreamEventLike> {
+              if (turn === 0) {
+                yield {
+                  event_type: 'step.delta',
+                  delta: { type: 'text', text: 'Done! I have added EMA(50) successfully to your chart.' },
+                };
+                yield {
+                  event_type: 'step.start',
+                  index: 0,
+                  step: {
+                    type: 'function_call',
+                    id: 'fail_mod_claim',
+                    name: 'modify_indicator',
+                    arguments: { indicatorId: 'ema', period: 50 },
+                  },
+                };
+              } else {
+                yield {
+                  event_type: 'step.delta',
+                  delta: { type: 'text', text: 'Could not modify EMA(50) because no EMA is currently on the chart.' },
+                };
+              }
+              yield { event_type: 'interaction.completed' };
+            }
+            return gen();
+          },
+        },
+      }) as never,
+      discoverConnectedModels: async () => ({ models: TEST_MODELS, error: null }),
+      concurrencyGuard: new ConcurrencyGuard(8, 4),
+      formatErrorMessage: (e) => ({ status: 500, message: e instanceof Error ? e.message : String(e) }),
+    });
+
+    await withLiveServer(handler, async (_url, bridgedFetch) => {
+      const res = await runIterativeAiTurn({
+        prompt: 'Update EMA to 50',
+        requestedModel: 'gemini-3.8-flash',
+        history: [],
+        conversationId: 'conv_b22_claim',
+        requestId: 'req_b22_claim',
+        aMsgId: 'amsg_b22_claim',
+        initialMemory: makeHarnessMemory(harness.getChart()),
+        autoApply: true,
+        maxIterations: 3,
+        signal: new AbortController().signal,
+        fetchFn: bridgedFetch,
+        buildQuantPayload: () => ({ report: {}, telemetry: 'Symbol: BTCUSDT | TF: 1h' }),
+        getChart: harness.getChart,
+        getBars: harness.getBars,
+        getOverlays: harness.getOverlays,
+        runActionBatch: harness.runActionBatch,
+        onDeltaText: (txt) => emittedDeltas.push(txt),
+      });
+
+      assert.equal(res.iterationsExecuted, 2);
+      assert.equal(emittedDeltas.some((d) => /successfully/i.test(d)), false, 'Premature claim must NOT be streamed');
+      assert.equal(/Done! I have added EMA/i.test(res.accumulatedText), false);
+      assert.match(res.accumulatedText, /Could not modify EMA\(50\)/i);
+      assert.equal(res.intermediateModelTexts.length, 1);
+      assert.equal(res.suppressedUnverifiedTexts.length, 1);
+      assert.equal(res.evaluationRecord.interpreterSource, 'deterministic_fallback');
+    });
+  });
+
+  it('B2.2-17b: preserves immediate streaming responsiveness for ordinary conversational turns without tools', async () => {
+    const harness = makeChartHarness();
+    const emittedDeltas: string[] = [];
+
+    const handler = createAiChatHandler({
+      createGeminiClient: () => ({
+        interactions: {
+          create: async () => {
+            async function* gen(): AsyncIterable<InteractionsStreamEventLike> {
+              yield { event_type: 'step.delta', delta: { type: 'text', text: 'RSI measures ' } };
+              yield { event_type: 'step.delta', delta: { type: 'text', text: 'momentum speed.' } };
+              yield { event_type: 'interaction.completed' };
+            }
+            return gen();
+          },
+        },
+      }) as never,
+      discoverConnectedModels: async () => ({ models: TEST_MODELS, error: null }),
+      concurrencyGuard: new ConcurrencyGuard(8, 4),
+      formatErrorMessage: (e) => ({ status: 500, message: e instanceof Error ? e.message : String(e) }),
+    });
+
+    await withLiveServer(handler, async (_url, bridgedFetch) => {
+      const res = await runIterativeAiTurn({
+        prompt: 'Why is RSI useful?',
+        requestedModel: 'gemini-3.8-flash',
+        history: [],
+        conversationId: 'conv_b22_conv',
+        requestId: 'req_b22_conv',
+        aMsgId: 'amsg_b22_conv',
+        initialMemory: makeHarnessMemory(harness.getChart()),
+        autoApply: true,
+        signal: new AbortController().signal,
+        fetchFn: bridgedFetch,
+        buildQuantPayload: () => ({ report: {}, telemetry: 'Symbol: BTCUSDT | TF: 1h' }),
+        getChart: harness.getChart,
+        getBars: harness.getBars,
+        getOverlays: harness.getOverlays,
+        runActionBatch: harness.runActionBatch,
+        onDeltaText: (txt) => emittedDeltas.push(txt),
+      });
+
+      assert.equal(res.iterationsExecuted, 1);
+      assert.deepEqual(emittedDeltas, ['RSI measures ', 'momentum speed.']);
+      assert.equal(res.accumulatedText, 'RSI measures momentum speed.');
+    });
   });
 });

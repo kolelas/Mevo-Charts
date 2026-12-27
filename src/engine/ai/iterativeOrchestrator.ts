@@ -37,12 +37,33 @@ import {
   recordExecutionInMemory,
 } from './conversationMemory';
 
+import {
+  formatPairingErrorSummary,
+  validateCallResultPairing,
+  type CallResultPairingReport,
+} from './callResultPairing';
+
+/**
+ * Detects premature completion claims stating that a chart operation has already
+ * succeeded or been applied (e.g., "Done! I added RSI(14) to your chart.").
+ * Leaves progressive phrasing ("Adding RSI(14) now.") and analytical/advisory
+ * commentary ("Momentum is cooling.") untouched.
+ */
+export function hasPrematureSuccessClaim(text: string): boolean {
+  const t = text.trim();
+  if (!t) return false;
+  return /\b(done[!.]?|completed\s+successfully|successfully\s+(?:added|removed|deleted|updated|modified|changed|applied|drew|drawn|created|set|turned|switched)|i(?:'ve|\s+have)\s+(?:added|removed|deleted|updated|modified|changed|applied|drawn|created|turned\s+(?:on|off)|switched)|(?:added|removed|deleted|updated|modified|changed|applied|drawn|created)\s+(?:the\s+|your\s+|a\s+|an\s+)?(?:indicator|rsi|ema|sma|wma|hma|kama|macd|bb|bollinger|vwap|avwap|atr|stoch|supertrend|ichimoku|trendline|line|drawing|overlay|chart|timeframe|symbol|period|volume\s+profile|sessions?|footprint)|has\s+been\s+(?:added|removed|deleted|updated|modified|changed|applied|drawn|created)|is\s+now\s+(?:active|added|on|off|removed|deleted|updated|modified|visible|hidden|applied))\b/i.test(
+    t
+  );
+}
+
 export interface ContinuationDecisionInput {
   iteration: number;
   maxIterations: number;
   roundHadError: boolean;
   aborted: boolean;
   hasPendingClarification: boolean;
+  hasAlertProposal?: boolean;
   roundToolResults: ToolResultStepPayload[];
 }
 
@@ -50,7 +71,12 @@ export function shouldContinueToolLoop(params: ContinuationDecisionInput): {
   continueLoop: boolean;
   hitMaxIterations: boolean;
 } {
-  if (params.aborted || params.roundHadError || params.hasPendingClarification) {
+  if (
+    params.aborted ||
+    params.roundHadError ||
+    params.hasPendingClarification ||
+    params.hasAlertProposal
+  ) {
     return { continueLoop: false, hitMaxIterations: false };
   }
   if (params.roundToolResults.length === 0) {
@@ -94,6 +120,7 @@ export function buildNextContinuationPayload(params: {
   nextCommittedHistorySteps: Array<Record<string, unknown>>;
   priorInteractionStepsToSend: Array<Record<string, unknown>>;
   toolResultsToSend: ToolResultStepPayload[];
+  pairing: CallResultPairingReport;
 } {
   const dedupedToolResults: ToolResultStepPayload[] = [];
   const nextResultCallIds = new Set<string>();
@@ -123,10 +150,16 @@ export function buildNextContinuationPayload(params: {
   }
   for (const s of params.latestServerSteps) pushStepClean(s);
 
+  const pairing = validateCallResultPairing([
+    ...nextCommittedHistorySteps,
+    ...dedupedToolResults.map(formatToolResultForStep),
+  ]);
+
   return {
     nextCommittedHistorySteps,
     priorInteractionStepsToSend: nextCommittedHistorySteps,
     toolResultsToSend: dedupedToolResults,
+    pairing,
   };
 }
 
@@ -248,10 +281,14 @@ export interface RunIterativeAiTurnParams {
     intent: string;
     toolMode: string;
     semantic?: SemanticInterpretation;
+    interpreterSource?: 'gemini_structured' | 'deterministic_fallback';
     usedStructuredInterpreter?: boolean;
+    interpreterFallbackReason?: string;
+    interpreterConsistencyAdjusted?: boolean;
   }) => void;
   onModelFailover?: (info: NonNullable<AiMessage['failoverInfo']>, note: string) => void;
   onDeltaText?: (chunkText: string, isNewRoundBoundary: boolean) => void;
+  onReplaceText?: (fullText: string) => void;
   onProgressUpdate?: (patch: {
     toolUsed?: string | null;
     chartUpdated?: boolean;
@@ -277,9 +314,15 @@ export interface RunIterativeAiTurnResult {
   hitMaxIterations: boolean;
   iterationsExecuted: number;
   accumulatedText: string;
+  intermediateModelTexts: string[];
+  suppressedUnverifiedTexts: string[];
   activeModelUsed: string;
   streamIntent: string;
   semantic?: SemanticInterpretation;
+  interpreterSource?: 'gemini_structured' | 'deterministic_fallback';
+  usedStructuredInterpreter?: boolean;
+  interpreterFallbackReason?: string;
+  interpreterConsistencyAdjusted?: boolean;
   toolMode: string;
   failoverInfo: AiMessage['failoverInfo'];
   serverAlertProposal: Record<string, unknown> | null;
@@ -309,6 +352,10 @@ export async function runIterativeAiTurn(
   let livePendingClarification: PendingClarification | null = null;
   let streamIntent = '';
   let semantic: SemanticInterpretation | undefined;
+  let interpreterSource: 'gemini_structured' | 'deterministic_fallback' | undefined;
+  let usedStructuredInterpreter: boolean | undefined;
+  let interpreterFallbackReason: string | undefined;
+  let interpreterConsistencyAdjusted: boolean | undefined;
   let toolMode = '';
   let activeModelUsed = params.requestedModel;
   let failoverNotice: AiMessage['failoverInfo'] = null;
@@ -316,9 +363,21 @@ export async function runIterativeAiTurn(
   let committedHistorySteps: Array<Record<string, unknown>> = [];
   let pendingToolResultsForNextTurn: ToolResultStepPayload[] | undefined;
   let accumulatedAssistantText = '';
+  const intermediateModelTexts: string[] = [];
+  const suppressedUnverifiedTexts: string[] = [];
   let hadHttpOrStreamError = false;
   let hitMaxIterations = false;
   let iterationsExecuted = 0;
+
+  const appendVisibleText = (text: string) => {
+    if (!text) return;
+    const needsSep =
+      accumulatedAssistantText.trim().length > 0 &&
+      !accumulatedAssistantText.endsWith('\n') &&
+      !text.startsWith('\n');
+    accumulatedAssistantText += (needsSep ? '\n\n' : '') + text;
+    params.onDeltaText?.(text, needsSep);
+  };
 
   const buildClarificationFromPayload = (
     id: string,
@@ -440,9 +499,16 @@ export async function runIterativeAiTurn(
     const decoder = new TextDecoder();
     let buffer = '';
     let roundText = '';
+    let roundStreamedDirectlyText = '';
     let roundHadFirstDelta = false;
+    let roundToolMode = toolMode;
+    let roundShouldBufferText = false;
     let roundInspectCalls = 0;
     let roundActionCalls = 0;
+    let roundActionErrors = 0;
+    let roundClarificationRequests = 0;
+    let roundAlertProposals = 0;
+    let roundHadBlockedMutation = false;
     let roundHadError = false;
     let roundDone = false;
     let roundStepsFromServer: Array<Record<string, unknown>> = [];
@@ -450,7 +516,7 @@ export async function runIterativeAiTurn(
     const roundSeenResultIds = new Set<string>();
 
     const pushRoundToolResultOnce = (tr: ToolResultStepPayload) => {
-      if (roundSeenResultIds.has(tr.callId)) return;
+      if (!tr.callId || roundSeenResultIds.has(tr.callId)) return;
       roundSeenResultIds.add(tr.callId);
       roundToolResults.push(tr);
     };
@@ -464,7 +530,10 @@ export async function runIterativeAiTurn(
           message?: string;
           intent?: string;
           semantic?: SemanticInterpretation;
+          interpreterSource?: 'gemini_structured' | 'deterministic_fallback';
           usedStructuredInterpreter?: boolean;
+          interpreterFallbackReason?: string;
+          interpreterConsistencyAdjusted?: boolean;
           toolMode?: string;
           id?: string;
           toolName?: string;
@@ -476,19 +545,42 @@ export async function runIterativeAiTurn(
           steps?: Array<Record<string, unknown>>;
           payload?: Record<string, unknown>;
           error?: string;
+          readOnlyBlocked?: boolean;
+          recorded?: boolean;
+          errorKind?: string;
         };
 
         if (evt.type === 'meta') {
           if (evt.intent) streamIntent = evt.intent;
           if (evt.semantic) semantic = evt.semantic;
-          if (evt.toolMode) toolMode = evt.toolMode;
+          if (evt.interpreterSource) interpreterSource = evt.interpreterSource;
+          if (typeof evt.usedStructuredInterpreter === 'boolean') {
+            usedStructuredInterpreter = evt.usedStructuredInterpreter;
+          }
+          if (evt.interpreterFallbackReason !== undefined) {
+            interpreterFallbackReason = evt.interpreterFallbackReason;
+          }
+          if (typeof evt.interpreterConsistencyAdjusted === 'boolean') {
+            interpreterConsistencyAdjusted = evt.interpreterConsistencyAdjusted;
+          }
+          if (evt.toolMode) {
+            toolMode = evt.toolMode;
+            roundToolMode = evt.toolMode;
+          }
+          // Buffer text during native tool-capable rounds so premature success claims are
+          // never streamed before tool calls execute and verify. Ordinary conversational
+          // / read-only turns stream immediately for responsiveness.
+          roundShouldBufferText = roundToolMode === 'native_tools';
           if (evt.routedModelId) activeModelUsed = evt.routedModelId;
           params.onMeta?.({
             routedModelId: evt.routedModelId,
             intent: streamIntent,
             toolMode,
             semantic: evt.semantic,
+            interpreterSource: evt.interpreterSource,
             usedStructuredInterpreter: evt.usedStructuredInterpreter,
+            interpreterFallbackReason: evt.interpreterFallbackReason,
+            interpreterConsistencyAdjusted: evt.interpreterConsistencyAdjusted,
           });
         } else if (evt.type === 'model_failover') {
           const fromModel = evt.fromModel || activeModelUsed;
@@ -666,8 +758,30 @@ export async function runIterativeAiTurn(
                 actionLedger: [...liveLedger],
               });
             }
+          } else if (evt.id?.trim()) {
+            // Preserve strict 1:1 pairing without inventing a success result for failed retries
+            if (prevFailures >= 2 && !appliedFingerprints.has(fp)) {
+              pushRoundToolResultOnce({
+                callId: evt.id.trim(),
+                name: evt.toolName,
+                status: 'failed',
+                ok: false,
+                summary: 'Skipped repeated failing operation after maximum retry attempts.',
+                result: { skippedAfterRepeatedFailure: true },
+              });
+            } else if (appliedFingerprints.has(fp)) {
+              pushRoundToolResultOnce({
+                callId: evt.id.trim(),
+                name: evt.toolName,
+                status: 'applied',
+                ok: true,
+                summary: 'Already applied earlier in this turn; skipped duplicate execution.',
+                result: { deduplicated: true, skippedDuplicateExecution: true },
+              });
+            }
           }
         } else if (evt.type === 'clarification_request' && evt.payload) {
+          roundClarificationRequests++;
           const clarId = evt.id || `${params.aMsgId}_clarify`;
           const clarObj = buildClarificationFromPayload(clarId, evt.payload);
           livePendingClarification = clarObj;
@@ -680,32 +794,51 @@ export async function runIterativeAiTurn(
             clarificationFallbackText: clarObj.question,
           });
         } else if (evt.type === 'action_error') {
+          roundActionErrors++;
+          if (evt.readOnlyBlocked) {
+            roundHadBlockedMutation = true;
+          }
           const errMsg = evt.error || 'Malformed tool action payload.';
-          const errId = evt.id || `${params.aMsgId}_err_${streamActionErrors.length}`;
+          const rawErrId = typeof evt.id === 'string' ? evt.id.trim() : '';
+          const errId = rawErrId || `${params.aMsgId}_err_${streamActionErrors.length}`;
           streamActionErrors.push({
             id: errId,
             label: evt.toolName || 'Action error',
             status: 'failed',
             message: errMsg,
           });
-          pushRoundToolResultOnce({
-            callId: errId,
-            name: evt.toolName || 'unknown_tool',
-            status: 'failed',
-            ok: false,
-            summary: errMsg,
-            result: { error: errMsg },
-          });
+          // Only create a pairable function_result when the server provided a real call ID.
+          // Never fabricate a fake callId that would become an orphan function_result.
+          if (rawErrId) {
+            pushRoundToolResultOnce({
+              callId: rawErrId,
+              name: evt.toolName || 'unknown_tool',
+              status: 'failed',
+              ok: false,
+              summary: errMsg,
+              result: {
+                error: errMsg,
+                ...(evt.readOnlyBlocked ? { readOnlyBlocked: true } : {}),
+                ...(evt.errorKind ? { errorKind: evt.errorKind } : {}),
+              },
+            });
+          }
         } else if (evt.type === 'alert_proposal' && evt.payload) {
+          roundAlertProposals++;
           serverAlertProposal = evt.payload;
           params.onAlertProposal?.(evt.payload);
         } else if (evt.type === 'delta' && evt.text) {
-          const isNewRoundBoundary =
-            !roundHadFirstDelta && accumulatedAssistantText.trim().length > 0 && !accumulatedAssistantText.endsWith('\n');
-          roundHadFirstDelta = true;
           roundText += evt.text;
-          accumulatedAssistantText += (isNewRoundBoundary ? '\n\n' : '') + evt.text;
-          params.onDeltaText?.(evt.text, isNewRoundBoundary);
+          if (!roundShouldBufferText) {
+            const isNewRoundBoundary =
+              !roundHadFirstDelta &&
+              accumulatedAssistantText.trim().length > 0 &&
+              !accumulatedAssistantText.endsWith('\n');
+            roundHadFirstDelta = true;
+            roundStreamedDirectlyText += evt.text;
+            accumulatedAssistantText += (isNewRoundBoundary ? '\n\n' : '') + evt.text;
+            params.onDeltaText?.(evt.text, isNewRoundBoundary);
+          }
         } else if (evt.type === 'turn_steps' && Array.isArray(evt.steps)) {
           roundStepsFromServer = evt.steps;
         } else if (evt.type === 'error') {
@@ -820,22 +953,81 @@ export async function runIterativeAiTurn(
       }
     }
 
+    const roundHadToolActivity =
+      roundInspectCalls > 0 ||
+      roundActionCalls > 0 ||
+      roundActionErrors > 0 ||
+      roundClarificationRequests > 0 ||
+      roundAlertProposals > 0;
+
+    // Guard streamed text against premature / unverified success claims on tool-calling rounds
+    if (roundText.trim().length > 0) {
+      if (roundShouldBufferText) {
+        if (!roundHadToolActivity) {
+          appendVisibleText(roundText);
+        } else {
+          intermediateModelTexts.push(roundText);
+          const roundAllVerifiedOk =
+            roundToolResults.length > 0 &&
+            roundActionErrors === 0 &&
+            roundToolResults.every((r) => r.ok === true);
+          if (roundAllVerifiedOk && !hasPrematureSuccessClaim(roundText)) {
+            appendVisibleText(roundText);
+          } else {
+            suppressedUnverifiedTexts.push(roundText);
+          }
+        }
+      } else if (roundHadToolActivity) {
+        intermediateModelTexts.push(roundText);
+        if ((roundHadBlockedMutation || roundActionErrors > 0) && hasPrematureSuccessClaim(roundText)) {
+          suppressedUnverifiedTexts.push(roundText);
+          if (roundStreamedDirectlyText && accumulatedAssistantText.endsWith(roundStreamedDirectlyText)) {
+            accumulatedAssistantText = accumulatedAssistantText
+              .slice(0, accumulatedAssistantText.length - roundStreamedDirectlyText.length)
+              .trimEnd();
+          } else if (roundStreamedDirectlyText) {
+            accumulatedAssistantText = accumulatedAssistantText
+              .replace(roundStreamedDirectlyText, '')
+              .trimEnd();
+          }
+          params.onReplaceText?.(accumulatedAssistantText);
+        }
+      }
+    }
+
     const decision = shouldContinueToolLoop({
       iteration,
       maxIterations,
       roundHadError,
       aborted: params.signal.aborted,
       hasPendingClarification: Boolean(livePendingClarification),
+      hasAlertProposal: roundAlertProposals > 0,
       roundToolResults,
     });
 
     if (decision.continueLoop) {
+      // Authoritatively verify every roundToolResult has a recorded function_call step
+      // before advancing to a continuation request (zero orphan results).
       const nextPayload = buildNextContinuationPayload({
         committedHistorySteps,
         previousTurnToolResults: pendingToolResultsForNextTurn,
         latestServerSteps: roundStepsFromServer,
         nextToolResults: roundToolResults,
       });
+
+      if (!nextPayload.pairing.ok) {
+        hadHttpOrStreamError = true;
+        const appliedCount = liveActionResults.filter((r) => r.status === 'applied').length;
+        params.onStreamError?.({
+          message: `Tool protocol pairing error: ${formatPairingErrorSummary(nextPayload.pairing)}. Completed chart actions were preserved.`,
+          anyApplied: appliedCount > 0,
+          appliedCount,
+          actionResults: [...liveActionResults, ...streamActionErrors],
+          actionLedger: [...liveLedger],
+        });
+        break;
+      }
+
       committedHistorySteps = nextPayload.nextCommittedHistorySteps;
       pendingToolResultsForNextTurn = nextPayload.toolResultsToSend;
 
@@ -855,9 +1047,7 @@ export async function runIterativeAiTurn(
         appliedResults: applied,
         remainingResults: remaining,
       });
-      const needsSep = accumulatedAssistantText.trim().length > 0 && !accumulatedAssistantText.endsWith('\n');
-      accumulatedAssistantText += (needsSep ? '\n\n' : '') + capReport;
-      params.onDeltaText?.(capReport, needsSep);
+      appendVisibleText(capReport);
     }
 
     break;
@@ -872,9 +1062,15 @@ export async function runIterativeAiTurn(
     hitMaxIterations,
     iterationsExecuted,
     accumulatedText: accumulatedAssistantText,
+    intermediateModelTexts,
+    suppressedUnverifiedTexts,
     activeModelUsed,
     streamIntent,
     semantic,
+    interpreterSource,
+    usedStructuredInterpreter,
+    interpreterFallbackReason,
+    interpreterConsistencyAdjusted,
     toolMode,
     failoverInfo: failoverNotice,
     serverAlertProposal,
@@ -888,6 +1084,10 @@ export async function runIterativeAiTurn(
       modelUsed: activeModelUsed,
       failoverOccurred: Boolean(failoverNotice),
       interpretationIntent: semantic?.primaryIntent,
+      interpreterSource,
+      usedStructuredInterpreter,
+      interpreterFallbackReason,
+      interpreterConsistencyAdjusted,
       toolCallCount: liveLedger.length,
       appliedCount: combinedResults.filter((r) => r.status === 'applied').length,
       failedCount: combinedResults.filter((r) => r.status === 'failed').length,

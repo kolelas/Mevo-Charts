@@ -9,12 +9,16 @@ import {
   type ConnectedAiModel,
 } from './aiModels.ts';
 import {
+  enforcePromptSafetyOnInterpretation,
   formatConversationMemoryContext,
   interpretUserPromptDeterministic,
-  interpretWithGeminiStructured,
+  type interpretWithGeminiStructured,
+  interpretWithGeminiStructuredDetailed,
   semanticIntentToAiIntent,
   shouldUseStructuredInterpreter,
+  validateSemanticInterpretation,
   type GeminiJsonInterpretClient,
+  type SemanticInterpreterSource,
 } from './aiSemanticInterpreter.ts';
 import {
   CONCISE_ACTION_SYSTEM_PROMPT,
@@ -33,6 +37,15 @@ import {
   type ToolResultInput,
   validateAiChatRequest,
 } from './requestProtection.ts';
+import {
+  formatPairingErrorSummary,
+  validateCallResultPairing,
+  type CallResultPairingReport,
+  type InteractionStepPayload,
+} from '../src/engine/ai/callResultPairing.ts';
+
+export { validateCallResultPairing, formatPairingErrorSummary };
+export type { CallResultPairingReport, InteractionStepPayload };
 
 export type AiExecutionStage =
   | 'queue'
@@ -64,8 +77,6 @@ export interface InteractionsStreamEventLike {
     thought?: string | null;
   } | null;
 }
-
-export type InteractionStepPayload = Record<string, unknown>;
 
 export interface GeminiInteractionsClientLike {
   interactions: {
@@ -110,6 +121,8 @@ interface PendingFunctionCall {
   id: string;
   name: string;
   initialArgs?: Record<string, unknown>;
+  rawInitialArguments?: unknown;
+  hasRawNonObjectInitialArgs?: boolean;
   argChunks: string[];
   thoughtSignature?: string;
 }
@@ -126,21 +139,33 @@ function isToolsUnsupportedError(err: unknown): boolean {
 
 function parseFunctionCallArgs(call: PendingFunctionCall):
   | { ok: true; args: Record<string, unknown> }
-  | { ok: false; error: string } {
-  const rawBuffer = call.argChunks.join('').trim();
-  if (rawBuffer.length > 0) {
+  | { ok: false; error: string; rawArguments: unknown } {
+  const rawBuffer = call.argChunks.join('');
+  if (rawBuffer.trim().length > 0) {
     try {
-      const parsed: unknown = JSON.parse(rawBuffer);
+      const parsed: unknown = JSON.parse(rawBuffer.trim());
       if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
         return { ok: true, args: parsed as Record<string, unknown> };
       }
-      return { ok: false, error: `Tool "${call.name}" returned non-object arguments.` };
+      return {
+        ok: false,
+        rawArguments: rawBuffer,
+        error: `Tool "${call.name}" returned non-object arguments.`,
+      };
     } catch (err) {
       return {
         ok: false,
+        rawArguments: rawBuffer,
         error: `Malformed tool arguments for "${call.name}": ${err instanceof Error ? err.message : 'invalid JSON'}.`,
       };
     }
+  }
+  if (call.hasRawNonObjectInitialArgs) {
+    return {
+      ok: false,
+      rawArguments: call.rawInitialArguments,
+      error: `Tool "${call.name}" returned non-object arguments.`,
+    };
   }
   if (call.initialArgs && typeof call.initialArgs === 'object' && !Array.isArray(call.initialArgs)) {
     return { ok: true, args: call.initialArgs };
@@ -162,64 +187,16 @@ function formatToolResultStep(tr: ToolResultInput): InteractionStepPayload {
   };
 }
 
-export interface CallResultPairingReport {
-  ok: boolean;
-  pairedCount: number;
-  duplicateCallResultIds: string[];
-  missingResultCallIds: string[];
-  orphanResultCallIds: string[];
-}
-
 /**
- * Validates that every `function_call` step has at most one matching `function_result`
- * and checks for duplicate or orphan `function_result` entries.
- */
-export function validateCallResultPairing(steps: InteractionStepPayload[]): CallResultPairingReport {
-  const callIdsInOrder: string[] = [];
-  const seenCallIds = new Set<string>();
-  const resultCounts = new Map<string, number>();
-
-  for (const step of steps) {
-    if (!step || typeof step !== 'object') continue;
-    const t = String(step.type || '');
-    if (t === 'function_call') {
-      const id = typeof step.id === 'string' ? step.id.trim() : '';
-      if (id && !seenCallIds.has(id)) {
-        seenCallIds.add(id);
-        callIdsInOrder.push(id);
-      }
-    } else if (t === 'function_result') {
-      const cid = typeof step.call_id === 'string' ? step.call_id.trim() : '';
-      if (cid) {
-        resultCounts.set(cid, (resultCounts.get(cid) ?? 0) + 1);
-      }
-    }
-  }
-
-  const duplicateCallResultIds = Array.from(resultCounts.entries())
-    .filter(([, count]) => count > 1)
-    .map(([cid]) => cid);
-  const missingResultCallIds = callIdsInOrder.filter((id) => !resultCounts.has(id));
-  const orphanResultCallIds = Array.from(resultCounts.keys()).filter((cid) => !seenCallIds.has(cid));
-  const pairedCount = callIdsInOrder.filter((id) => resultCounts.get(id) === 1).length;
-
-  return {
-    ok:
-      duplicateCallResultIds.length === 0 &&
-      missingResultCallIds.length === 0 &&
-      orphanResultCallIds.length === 0,
-    pairedCount,
-    duplicateCallResultIds,
-    missingResultCallIds,
-    orphanResultCallIds,
-  };
-}
-
-/**
- * Builds the canonical, deduplicated `priorInteractionSteps + toolResults` sequence
- * so a function_result is NEVER sent twice even if a caller included it in both fields.
+ * Builds the canonical `priorInteractionSteps + toolResults` sequence.
  * Preserves chronological order, `thought` steps (including `thought_signature`), `model_output`,
  * and exact 1:1 `function_call` -> `function_result` pairing.
+ *
+ * - Deduplicates overlapping incoming `toolResults` ONLY when the matching `call_id` already
+ *   exists as both a `function_call` and a `function_result` in `priorInteractionSteps`.
+ * - Preserves duplicate `function_call` IDs, duplicate `function_result` IDs already in
+ *   `priorInteractionSteps`, ordering violations, and orphan `function_result`s so that
+ *   `validateCallResultPairing()` authoritatively catches and blocks invalid provider requests.
  */
 export function reconcileCanonicalContinuationInput(params: {
   priorInteractionSteps?: InteractionStepPayload[];
@@ -233,12 +210,12 @@ export function reconcileCanonicalContinuationInput(params: {
   const incoming = params.toolResults ?? [];
 
   const canonicalSteps: InteractionStepPayload[] = [];
-  const seenResultCallIds = new Set<string>();
   const knownCallIds = new Set<string>();
+  const seenPriorResultCallIds = new Set<string>();
   let deduplicatedCount = 0;
 
   for (const step of prior) {
-    if (!step || typeof step !== 'object') continue;
+    if (!step || typeof step !== 'object' || Array.isArray(step)) continue;
     const t = String(step.type || '');
     if (t === 'function_call') {
       const id = typeof step.id === 'string' ? step.id.trim() : '';
@@ -248,11 +225,7 @@ export function reconcileCanonicalContinuationInput(params: {
     }
     if (t === 'function_result') {
       const cid = typeof step.call_id === 'string' ? step.call_id.trim() : '';
-      if (!cid || seenResultCallIds.has(cid)) {
-        deduplicatedCount++;
-        continue;
-      }
-      seenResultCallIds.add(cid);
+      if (cid) seenPriorResultCallIds.add(cid);
       canonicalSteps.push(step);
       continue;
     }
@@ -262,11 +235,10 @@ export function reconcileCanonicalContinuationInput(params: {
 
   for (const tr of incoming) {
     const cid = tr.callId.trim();
-    if (!cid || seenResultCallIds.has(cid)) {
+    if (cid && knownCallIds.has(cid) && seenPriorResultCallIds.has(cid)) {
       deduplicatedCount++;
       continue;
     }
-    seenResultCallIds.add(cid);
     canonicalSteps.push(formatToolResultStep(tr));
   }
 
@@ -432,22 +404,27 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
 
       setStage('setup');
       const hasAttachment = attachmentText.trim().length > 0;
-      const deterministicSemantic = interpretUserPromptDeterministic({
+      const deterministicRaw = interpretUserPromptDeterministic({
         prompt,
         hasAttachment,
         history,
         conversationMemory,
       });
+      const deterministicSafety = enforcePromptSafetyOnInterpretation(prompt, deterministicRaw);
 
-      let semantic = deterministicSemantic;
+      let semantic = deterministicSafety.interpretation;
+      let interpreterSource: SemanticInterpreterSource = 'deterministic_fallback';
       let usedStructuredInterpreter = false;
-      const interpretFn = deps.interpretPrompt ?? interpretWithGeminiStructured;
+      let interpreterFallbackReason: string | undefined;
+      let interpreterConsistencyAdjusted = deterministicSafety.adjusted;
+      let interpreterConsistencyNotes = deterministicSafety.notes;
+
       if (
         shouldUseStructuredInterpreter({
           prompt,
           hasAttachment,
           isContinuationTurn,
-          deterministic: deterministicSemantic,
+          deterministic: deterministicSafety.interpretation,
         })
       ) {
         const fastInterpretModel =
@@ -464,21 +441,65 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
           );
           if (typeof interpretTimer.unref === 'function') interpretTimer.unref();
           try {
-            semantic = await interpretFn({
-              client: ai as unknown as GeminiJsonInterpretClient,
-              model: fastInterpretModel.id,
-              prompt,
-              chartContext,
-              history,
-              conversationMemory,
-              signal: interpretController.signal,
-            });
-            usedStructuredInterpreter = true;
+            if (deps.interpretPrompt) {
+              const customOut = await deps.interpretPrompt({
+                client: ai as unknown as GeminiJsonInterpretClient,
+                model: fastInterpretModel.id,
+                prompt,
+                chartContext,
+                history,
+                conversationMemory,
+                signal: interpretController.signal,
+              });
+              const validatedCustom = validateSemanticInterpretation(customOut);
+              if (validatedCustom) {
+                const safetyCustom = enforcePromptSafetyOnInterpretation(prompt, validatedCustom);
+                semantic = safetyCustom.interpretation;
+                interpreterSource = 'gemini_structured';
+                usedStructuredInterpreter = true;
+                interpreterConsistencyAdjusted = safetyCustom.adjusted;
+                interpreterConsistencyNotes = safetyCustom.notes;
+              } else {
+                interpreterFallbackReason =
+                  'Custom semantic interpreter output failed schema or consistency validation.';
+              }
+            } else {
+              const detailed = await interpretWithGeminiStructuredDetailed({
+                client: ai as unknown as GeminiJsonInterpretClient,
+                model: fastInterpretModel.id,
+                prompt,
+                chartContext,
+                history,
+                conversationMemory,
+                signal: interpretController.signal,
+              });
+              semantic = detailed.interpretation;
+              interpreterSource = detailed.source;
+              usedStructuredInterpreter = detailed.usedStructuredInterpreter;
+              interpreterFallbackReason = detailed.fallbackReason;
+              interpreterConsistencyAdjusted = detailed.consistencyAdjusted;
+              interpreterConsistencyNotes = detailed.consistencyNotes;
+            }
+          } catch (interpretErr) {
+            interpreterSource = 'deterministic_fallback';
+            usedStructuredInterpreter = false;
+            interpreterFallbackReason =
+              interpretErr instanceof Error && interpretErr.message
+                ? `Semantic interpreter failed: ${interpretErr.message}`
+                : 'Semantic interpreter failed.';
           } finally {
             clearTimeout(interpretTimer);
             controller.signal.removeEventListener('abort', onOuterAbort);
           }
+        } else {
+          interpreterFallbackReason = 'No verified model available for structured interpretation.';
         }
+      } else {
+        interpreterFallbackReason = isContinuationTurn
+          ? 'Continuation turn reuses prior semantic context.'
+          : hasAttachment
+            ? 'Attachment turn uses deterministic routing.'
+            : 'Prompt qualified for fast deterministic routing.';
       }
 
       if (controller.signal.aborted) {
@@ -567,9 +588,11 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
       const semanticHint =
         isReadOnlyQuestion
           ? `\nSemanticNote: READ-ONLY QUESTION/ADVISORY TURN (${semantic.reasoningSummary}). Answer using observed telemetry or inspect_chart_state only; DO NOT add, remove, modify, or draw anything on the chart.`
-          : semantic.primaryIntent === 'follow_up_correction' || semantic.primaryIntent === 'follow_up_clarification'
-            ? `\nSemanticNote: Follow-up resolution (${semantic.reasoningSummary}; targets=${semantic.targetObjects.join(', ')}; refs=${semantic.ambiguousReferences.join(', ')}). Use ActiveReferences and PendingClarification to target the exact object.`
-            : `\nSemanticNote: ${semantic.reasoningSummary}${semantic.targetObjects.length ? ` Targets: ${semantic.targetObjects.join(', ')}.` : ''}${semantic.shouldClarify ? ' Request clarification if multiple live chart objects match.' : ''}`;
+          : semantic.shouldClarify
+            ? `\nSemanticNote: AMBIGUOUS INSTRUCTION (${semantic.reasoningSummary}; refs=${semantic.ambiguousReferences.join(', ')}). Invoke ask_clarification rather than performing speculative chart mutations.`
+            : semantic.primaryIntent === 'follow_up_correction' || semantic.primaryIntent === 'follow_up_clarification'
+              ? `\nSemanticNote: Follow-up resolution (${semantic.reasoningSummary}; targets=${semantic.targetObjects.join(', ')}; refs=${semantic.ambiguousReferences.join(', ')}). Use ActiveReferences and PendingClarification to target the exact object.`
+              : `\nSemanticNote: ${semantic.reasoningSummary}${semantic.targetObjects.length ? ` Targets: ${semantic.targetObjects.join(', ')}.` : ''}`;
 
       const systemInstruction = isActionRequest
         ? [
@@ -588,6 +611,7 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
             memorySummaryBlock ? `\nConversation Memory:\n${memorySummaryBlock}` : '',
             chartContext ? `\nObserved Chart Telemetry:\n${chartContext}` : '',
             semanticHint,
+            continuationInstruction,
             reduced.json
               ? `\nDeterministic Quantitative Engine Output (Valid JSON):\n${reduced.json}${reductionNotice}`
               : '',
@@ -596,11 +620,28 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
             .filter(Boolean)
             .join('\n');
 
-      // Reconcile stateless interaction steps cleanly so function_call / function_result pairs appear 1:1 with zero duplicates
+      // Reconcile stateless interaction steps and enforce authoritative 1:1 pairing BEFORE contacting Gemini
       const reconciledContinuation = reconcileCanonicalContinuationInput({
         priorInteractionSteps,
         toolResults,
       });
+
+      const hasToolProtocolSteps =
+        isContinuationTurn ||
+        Boolean(
+          priorInteractionSteps?.some(
+            (s) => s.type === 'function_call' || s.type === 'function_result'
+          )
+        );
+      if (hasToolProtocolSteps && !reconciledContinuation.pairing.ok) {
+        res.status(400).json({
+          error: `Invalid function-call/result protocol pairing: ${formatPairingErrorSummary(reconciledContinuation.pairing)}`,
+          code: 'INVALID_TOOL_PAIRING',
+          pairing: reconciledContinuation.pairing,
+          preservedCompletedActionIds: completedActionIds ?? [],
+        });
+        return;
+      }
 
       const inputSteps: Array<InteractionStepPayload> = [
         ...history.map((h) => ({
@@ -762,7 +803,13 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
           routeReason,
           intent: baseIntent,
           semantic,
+          interpreterSource,
           usedStructuredInterpreter,
+          ...(interpreterFallbackReason ? { interpreterFallbackReason } : {}),
+          interpreterConsistencyAdjusted,
+          ...(interpreterConsistencyNotes.length > 0
+            ? { interpreterConsistencyNotes }
+            : {}),
           readOnlyToolsOnly: isReadOnlyQuestion,
           deduplicatedResultsCount: reconciledContinuation.deduplicatedCount,
           toolMode,
@@ -785,6 +832,7 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
         const flushedCallIds = new Set<string>(completedActionIds ?? []);
         const recordedSteps: InteractionStepPayload[] = [];
         let emittedToolCallsCount = 0;
+        let rejectedToolCallsCount = 0;
         let emittedChunksCount = 0;
         let fallbackCallSeq = 0;
 
@@ -821,44 +869,59 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
           if (flushedCallIds.has(call.id)) return;
           flushedCallIds.add(call.id);
 
+          // Preserve exact chronological order: flush any prior model text BEFORE recording the function_call step
+          flushModelOutputStep();
+
           const parsedArgs = parseFunctionCallArgs(call);
+
+          // ALWAYS record the model-produced function_call BEFORE validation or policy rejection
+          // so that call ID, tool name, raw arguments, and thought_signature remain pairable and auditable.
+          recordedSteps.push({
+            type: 'function_call',
+            id: call.id,
+            name: call.name,
+            arguments: parsedArgs.ok ? parsedArgs.args : parsedArgs.rawArguments,
+            ...(call.thoughtSignature ? { thought_signature: call.thoughtSignature } : {}),
+          });
+
           if (!parsedArgs.ok) {
+            rejectedToolCallsCount++;
             sendEvent({
               type: 'action_error',
               id: call.id,
               toolName: call.name,
               error: parsedArgs.error,
+              rawArguments: parsedArgs.rawArguments,
+              recorded: true,
+              errorKind: 'malformed_arguments',
             });
             return;
           }
 
           if (isReadOnlyQuestion && call.name !== 'inspect_chart_state') {
+            rejectedToolCallsCount++;
             sendEvent({
               type: 'action_error',
               id: call.id,
               toolName: call.name,
               error: `Chart mutation "${call.name}" blocked on read-only question turn.`,
+              recorded: true,
+              readOnlyBlocked: true,
+              errorKind: 'readonly_blocked',
             });
             return;
           }
 
-          // Preserve exact chronological order: flush any prior model text before function_call step
-          flushModelOutputStep();
-          recordedSteps.push({
-            type: 'function_call',
-            id: call.id,
-            name: call.name,
-            arguments: parsedArgs.args,
-            ...(call.thoughtSignature ? { thought_signature: call.thoughtSignature } : {}),
-          });
-
           const mapped = mapToolCallToActionPayload(call.name, parsedArgs.args);
           if (mapped.kind === 'error') {
+            rejectedToolCallsCount++;
             sendEvent({
               type: 'action_error',
               id: call.id,
               toolName: call.name,
               error: mapped.error,
+              recorded: true,
+              errorKind: 'unsupported_tool',
             });
             return;
           }
@@ -934,21 +997,25 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
 
               if (event.event_type === 'step.start' && event.step?.type === 'function_call') {
                 const stepIdx = typeof event.index === 'number' ? event.index : fallbackCallSeq++;
-                const callId = event.step.id || `tc_${Date.now()}_${stepIdx}`;
-                const initialArgs =
-                  event.step.arguments &&
-                  typeof event.step.arguments === 'object' &&
-                  !Array.isArray(event.step.arguments)
-                    ? event.step.arguments
-                    : undefined;
+                const rawStepId = typeof event.step.id === 'string' ? event.step.id.trim() : '';
+                const callId = rawStepId || `tc_${Date.now()}_${stepIdx}`;
+                const stepArgs = event.step.arguments;
+                const isPlainObjectArgs =
+                  Boolean(stepArgs) && typeof stepArgs === 'object' && !Array.isArray(stepArgs);
+                const initialArgs = isPlainObjectArgs
+                  ? (stepArgs as Record<string, unknown>)
+                  : undefined;
                 const rawArgStr =
-                  typeof event.step.arguments === 'string' && event.step.arguments.trim()
-                    ? [event.step.arguments]
-                    : [];
+                  typeof stepArgs === 'string' && stepArgs.length > 0 ? [stepArgs] : [];
+                const hasRawNonObjectInitialArgs =
+                  stepArgs !== undefined && typeof stepArgs !== 'string' && !isPlainObjectArgs;
                 pendingCalls.set(stepIdx, {
                   id: callId,
                   name: event.step.name || '',
                   initialArgs,
+                  ...(hasRawNonObjectInitialArgs
+                    ? { rawInitialArguments: stepArgs, hasRawNonObjectInitialArgs: true }
+                    : {}),
                   argChunks: rawArgStr,
                   thoughtSignature: event.step.thought_signature,
                 });
@@ -994,6 +1061,7 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
             return {
               recordedSteps,
               emittedToolCallsCount,
+              rejectedToolCallsCount,
               emittedChunksCount,
               activeModel,
             };
@@ -1059,12 +1127,14 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
             modelUsed: consumeResult.activeModel.id,
             steps: consumeResult.recordedSteps,
             toolCallsEmitted: consumeResult.emittedToolCallsCount,
+            rejectedToolCalls: consumeResult.rejectedToolCallsCount,
           });
         }
         sendEvent({
           type: 'done',
           modelUsed: consumeResult.activeModel.id,
           toolCallsEmitted: consumeResult.emittedToolCallsCount,
+          rejectedToolCalls: consumeResult.rejectedToolCallsCount,
           timings: stageTimings,
         });
         res.end();

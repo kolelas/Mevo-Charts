@@ -447,7 +447,11 @@ export function validateAiChatRequest(body: unknown): AiValidationResult {
       }
       const cleanCallId = rec.callId.trim().slice(0, 120);
       if (seenCallIds.has(cleanCallId)) {
-        continue;
+        return {
+          ok: false,
+          status: 400,
+          error: `Duplicate toolResults entry for callId "${cleanCallId}".`,
+        };
       }
       seenCallIds.add(cleanCallId);
       toolResults.push({

@@ -53,6 +53,185 @@ export const SEMANTIC_INTERPRETATION_SCHEMA = {
   ],
 };
 
+export type SemanticInterpreterSource = 'gemini_structured' | 'deterministic_fallback';
+
+export interface SemanticInterpretationResult {
+  interpretation: SemanticInterpretation;
+  source: SemanticInterpreterSource;
+  usedStructuredInterpreter: boolean;
+  fallbackReason?: string;
+  consistencyAdjusted: boolean;
+  consistencyNotes: string[];
+}
+
+const READONLY_PRIMARY_INTENTS = new Set<SemanticInterpretation['primaryIntent']>([
+  'explain',
+  'analyze',
+  'script_or_strategy',
+]);
+
+const MUTATION_PRIMARY_INTENTS = new Set<SemanticInterpretation['primaryIntent']>([
+  'chart_action',
+  'modify_indicator',
+  'draw_object',
+  'open_module',
+]);
+
+/**
+ * Returns true for pure educational, analytical, or advisory questions that do not
+ * contain an imperative request to mutate the chart.
+ */
+export function isAdvisoryOrEducationalPrompt(prompt: string): boolean {
+  const ql = prompt.trim().toLowerCase();
+  if (!ql) return false;
+  const hasAdvisoryPattern =
+    /^(why|would|should|could\s+you\s+(explain|recommend|suggest|advise)|can\s+you\s+(explain|recommend|suggest|advise)|what\s+(is|are|does|would)|how\s+(does|to\s+read)|explain|define|describe|tell\s+me\s+about|is\s+.+\s+(useful|worth|good))\b/i.test(
+      ql
+    ) ||
+    /\b(useful here|good here|help on this|would you recommend|what would you recommend|what should i add|would .* be useful|looking weaker|looking stronger)\b/i.test(
+      ql
+    );
+  const hasImperativeMutation =
+    /\b(and\s+(add|put|remove|drop|delete|draw|plot|show|hide|change|switch|mark|set)|please\s+(add|put|remove|drop|delete|draw|plot|change|switch|mark|set)|go\s+ahead\s+and\s+(add|put|remove|drop|delete|draw|change|switch|set))\b/i.test(
+      ql
+    ) ||
+    /^(add|put|throw\s+on|attach|apply|remove|drop|delete|draw|plot|mark|change|switch|set|hide|show|make)\b/i.test(
+      ql
+    );
+  return hasAdvisoryPattern && !hasImperativeMutation;
+}
+
+export interface SemanticConsistencyReport {
+  ok: boolean;
+  violations: string[];
+  rejectReason?: string;
+  adjusted: boolean;
+  resolved: SemanticInterpretation;
+}
+
+/**
+ * Validates and enforces consistency invariants across `primaryIntent`,
+ * `requiresChartMutation`, `requiresToolCall`, and `shouldClarify`.
+ */
+export function validateSemanticConsistency(sem: SemanticInterpretation): SemanticConsistencyReport {
+  const violations: string[] = [];
+  let adjusted = false;
+  const resolved: SemanticInterpretation = {
+    ...sem,
+    ambiguousReferences: [...sem.ambiguousReferences],
+    targetObjects: [...sem.targetObjects],
+    requestedOperations: [...sem.requestedOperations],
+  };
+
+  if (READONLY_PRIMARY_INTENTS.has(sem.primaryIntent)) {
+    if (sem.requiresChartMutation || sem.requiresToolCall) {
+      violations.push(
+        `Contradictory interpretation: primaryIntent "${sem.primaryIntent}" must remain read-only (requiresChartMutation=false, requiresToolCall=false).`
+      );
+      resolved.requiresChartMutation = false;
+      resolved.requiresToolCall = false;
+      resolved.requestedOperations = [];
+      adjusted = true;
+    }
+    return { ok: violations.length === 0, violations, adjusted, resolved };
+  }
+
+  if (sem.primaryIntent === 'create_alert') {
+    if (sem.requiresChartMutation) {
+      violations.push(
+        'Contradictory interpretation: "create_alert" creates a confirmation proposal and must not set requiresChartMutation=true.'
+      );
+      resolved.requiresChartMutation = false;
+      adjusted = true;
+    }
+    return { ok: violations.length === 0, violations, adjusted, resolved };
+  }
+
+  if (MUTATION_PRIMARY_INTENTS.has(sem.primaryIntent)) {
+    if (!sem.requiresChartMutation && !sem.requiresToolCall) {
+      const rejectReason = `Contradictory interpretation: mutation intent "${sem.primaryIntent}" has requiresChartMutation=false and requiresToolCall=false.`;
+      return { ok: false, violations: [rejectReason], rejectReason, adjusted: false, resolved };
+    }
+    if (sem.requiresChartMutation && !sem.requiresToolCall && !sem.shouldClarify) {
+      const rejectReason = `Contradictory interpretation: "${sem.primaryIntent}" has requiresChartMutation=true but requiresToolCall=false.`;
+      return { ok: false, violations: [rejectReason], rejectReason, adjusted: false, resolved };
+    }
+  }
+
+  if (
+    (sem.primaryIntent === 'follow_up_clarification' || sem.primaryIntent === 'follow_up_correction') &&
+    sem.requiresChartMutation &&
+    !sem.requiresToolCall &&
+    !sem.shouldClarify
+  ) {
+    const rejectReason = `Contradictory interpretation: "${sem.primaryIntent}" has requiresChartMutation=true but requiresToolCall=false.`;
+    return { ok: false, violations: [rejectReason], rejectReason, adjusted: false, resolved };
+  }
+
+  if (sem.shouldClarify && resolved.requiresChartMutation) {
+    violations.push(
+      'Clarification-required instruction must not perform speculative chart mutations (forced requiresChartMutation=false).'
+    );
+    resolved.requiresChartMutation = false;
+    adjusted = true;
+  }
+
+  if (
+    MUTATION_PRIMARY_INTENTS.has(sem.primaryIntent) &&
+    resolved.ambiguousReferences.length > 0 &&
+    resolved.confidence < 0.72 &&
+    !resolved.shouldClarify
+  ) {
+    violations.push(
+      'Low-confidence ambiguous instruction must request clarification instead of speculative chart mutation.'
+    );
+    resolved.shouldClarify = true;
+    resolved.requiresChartMutation = false;
+    adjusted = true;
+  }
+
+  return { ok: violations.length === 0, violations, adjusted, resolved };
+}
+
+/**
+ * Ensures advisory or educational prompts never expose mutation tools even if
+ * an upstream structured interpretation misclassified them as a chart mutation.
+ */
+export function enforcePromptSafetyOnInterpretation(
+  prompt: string,
+  sem: SemanticInterpretation
+): { interpretation: SemanticInterpretation; adjusted: boolean; notes: string[] } {
+  const consistency = validateSemanticConsistency(sem);
+  const notes = [...consistency.violations];
+  let adjusted = consistency.adjusted;
+  let current = consistency.resolved;
+
+  if (isAdvisoryOrEducationalPrompt(prompt)) {
+    const needsAnalysis = /\b(here|this chart|current|market|price|4h|1h|15m|trend|setup|looking)\b/i.test(
+      prompt.toLowerCase()
+    );
+    if (
+      current.requiresChartMutation ||
+      current.requiresToolCall ||
+      (current.primaryIntent !== 'explain' && current.primaryIntent !== 'analyze')
+    ) {
+      notes.push(
+        `Advisory/educational prompt override: coerced intent "${current.primaryIntent}" to read-only "${needsAnalysis ? 'analyze' : 'explain'}".`
+      );
+      current = {
+        ...current,
+        primaryIntent: needsAnalysis ? 'analyze' : 'explain',
+        requiresChartMutation: false,
+        requiresToolCall: false,
+        requestedOperations: [],
+      };
+      adjusted = true;
+    }
+  }
+
+  return { interpretation: current, adjusted, notes };
+}
+
 export function validateSemanticInterpretation(raw: unknown): SemanticInterpretation | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const obj = raw as Record<string, unknown>;
@@ -67,7 +246,7 @@ export function validateSemanticInterpretation(raw: unknown): SemanticInterpreta
   const confRaw = typeof obj.confidence === 'number' && Number.isFinite(obj.confidence) ? obj.confidence : 0.7;
   const confidence = Math.max(0, Math.min(1, confRaw));
 
-  return {
+  const candidate: SemanticInterpretation = {
     primaryIntent,
     requiresChartMutation: Boolean(obj.requiresChartMutation),
     requiresToolCall: Boolean(obj.requiresToolCall),
@@ -81,6 +260,12 @@ export function validateSemanticInterpretation(raw: unknown): SemanticInterpreta
         ? obj.reasoningSummary.trim().slice(0, 400)
         : 'Validated semantic interpretation.',
   };
+
+  const consistency = validateSemanticConsistency(candidate);
+  if (consistency.rejectReason) {
+    return null;
+  }
+  return consistency.resolved;
 }
 
 export interface InterpretHeuristicContext {
@@ -282,11 +467,11 @@ export interface GeminiJsonInterpretClient {
 }
 
 /**
- * Gemini-backed structured semantic interpreter wired into the production chat flow.
- * Safely falls back to deterministic interpretation when upstream mocks, non-JSON stream responses,
- * or timeout constraints apply.
+ * Detailed variant of `interpretWithGeminiStructured` that truthfully reports whether
+ * the accepted interpretation originated from Gemini or the deterministic fallback,
+ * plus any consistency adjustments or fallback reasons.
  */
-export async function interpretWithGeminiStructured(params: {
+export async function interpretWithGeminiStructuredDetailed(params: {
   client: GeminiJsonInterpretClient;
   model: string;
   prompt: string;
@@ -294,11 +479,21 @@ export async function interpretWithGeminiStructured(params: {
   history: Array<{ role: 'user' | 'assistant'; text: string }>;
   conversationMemory?: Record<string, unknown> | null;
   signal?: AbortSignal;
-}): Promise<SemanticInterpretation> {
-  const deterministic = interpretUserPromptDeterministic({
+}): Promise<SemanticInterpretationResult> {
+  const deterministicRaw = interpretUserPromptDeterministic({
     prompt: params.prompt,
     history: params.history,
     conversationMemory: params.conversationMemory,
+  });
+  const deterministicSafe = enforcePromptSafetyOnInterpretation(params.prompt, deterministicRaw);
+
+  const fallback = (reason: string): SemanticInterpretationResult => ({
+    interpretation: deterministicSafe.interpretation,
+    source: 'deterministic_fallback',
+    usedStructuredInterpreter: false,
+    fallbackReason: reason,
+    consistencyAdjusted: deterministicSafe.adjusted,
+    consistencyNotes: deterministicSafe.notes,
   });
 
   try {
@@ -339,8 +534,11 @@ export async function interpretWithGeminiStructured(params: {
       [Symbol.asyncIterator]?: unknown;
     } | null;
 
-    if (!resp || typeof resp[Symbol.asyncIterator] === 'function') {
-      return deterministic;
+    if (!resp) {
+      return fallback('Empty response from Gemini structured interpreter.');
+    }
+    if (typeof resp[Symbol.asyncIterator] === 'function') {
+      return fallback('Unexpected streaming response from Gemini structured interpreter.');
     }
 
     const stepsText = Array.isArray(resp.steps)
@@ -359,20 +557,69 @@ export async function interpretWithGeminiStructured(params: {
       stepsText ||
       '';
 
-    if (rawText.trim()) {
-      const cleaned = rawText
-        .trim()
-        .replace(/^```json\s*/i, '')
-        .replace(/```$/i, '')
-        .trim();
-      const parsed = validateSemanticInterpretation(JSON.parse(cleaned));
-      if (parsed) return parsed;
+    if (!rawText.trim()) {
+      return fallback('Gemini structured interpreter returned no text payload.');
     }
-  } catch {
-    // Graceful fallback to validated deterministic semantic interpretation
-  }
 
-  return deterministic;
+    const cleaned = rawText
+      .trim()
+      .replace(/^```json\s*/i, '')
+      .replace(/```$/i, '')
+      .trim();
+    const rawJson: unknown = JSON.parse(cleaned);
+    const validated = validateSemanticInterpretation(rawJson);
+    if (!validated) {
+      return fallback('Gemini structured interpretation failed schema or consistency validation.');
+    }
+
+    const safety = enforcePromptSafetyOnInterpretation(params.prompt, validated);
+    const preObj = (rawJson && typeof rawJson === 'object' ? rawJson : {}) as Record<string, unknown>;
+    const rawReadonlyContradiction =
+      READONLY_PRIMARY_INTENTS.has(validated.primaryIntent) &&
+      (Boolean(preObj.requiresChartMutation) || Boolean(preObj.requiresToolCall));
+    const rawClarifyContradiction = Boolean(preObj.shouldClarify) && Boolean(preObj.requiresChartMutation);
+    const consistencyNotes = [...safety.notes];
+    if (rawReadonlyContradiction) {
+      consistencyNotes.push(
+        `Coerced contradictory read-only flags on "${validated.primaryIntent}" to false.`
+      );
+    }
+    if (rawClarifyContradiction) {
+      consistencyNotes.push('Coerced shouldClarify+requiresChartMutation to requiresChartMutation=false.');
+    }
+
+    return {
+      interpretation: safety.interpretation,
+      source: 'gemini_structured',
+      usedStructuredInterpreter: true,
+      consistencyAdjusted: safety.adjusted || rawReadonlyContradiction || rawClarifyContradiction,
+      consistencyNotes,
+    };
+  } catch (err) {
+    return fallback(
+      err instanceof Error && err.message
+        ? `Gemini structured interpreter failed: ${err.message}`
+        : 'Gemini structured interpreter failed.'
+    );
+  }
+}
+
+/**
+ * Gemini-backed structured semantic interpreter wired into the production chat flow.
+ * Safely falls back to deterministic interpretation when upstream mocks, non-JSON stream responses,
+ * or timeout constraints apply.
+ */
+export async function interpretWithGeminiStructured(params: {
+  client: GeminiJsonInterpretClient;
+  model: string;
+  prompt: string;
+  chartContext: string;
+  history: Array<{ role: 'user' | 'assistant'; text: string }>;
+  conversationMemory?: Record<string, unknown> | null;
+  signal?: AbortSignal;
+}): Promise<SemanticInterpretation> {
+  const res = await interpretWithGeminiStructuredDetailed(params);
+  return res.interpretation;
 }
 
 export function semanticIntentToAiIntent(sem: SemanticInterpretation): AiRequestIntent {
