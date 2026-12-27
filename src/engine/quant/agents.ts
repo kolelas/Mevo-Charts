@@ -18,6 +18,7 @@ import {
 } from '../indicators';
 import { auditMarketDataIntegrity } from './marketIntelligence';
 import { computeQuantStats } from './mathAndMl';
+import { compileMevoScript } from '../mevoscript/runtime';
 import { runWalkForwardResearchBacktest } from './strategyResearch';
 import { analyzeMarketStructure } from './structure';
 
@@ -502,6 +503,46 @@ export function runQuantAnalysis(params: {
       validationChallenges.push(`Contradiction check: Bearish ${lastEvent.type} occurs with oversold RSI(14)=${lastRsi.toFixed(1)}.`);
     }
   }
+  // Inspect active MEVO Script indicators for compile or lookahead/repainting hazards
+  const scriptRepaintWarnings: string[] = [];
+  for (const ind of chart.indicators) {
+    if (ind.kind === 'mevo-script' && ind.visible !== false && ind.scriptSource?.trim()) {
+      const compiled = compileMevoScript(ind.scriptSource);
+      const hasNegOffset = /\[-\d+\]/.test(ind.scriptSource);
+      if (compiled.repaintAudit.rating === 'REPAINT_RISK' || hasNegOffset) {
+        const prefix = ind.scriptName || ind.id;
+        if (compiled.repaintAudit.reasons.length > 0) {
+          for (const reason of compiled.repaintAudit.reasons) {
+            scriptRepaintWarnings.push(`${prefix}: ${reason}`);
+          }
+        } else {
+          scriptRepaintWarnings.push(`${prefix}: Future/negative bar lookahead detected.`);
+        }
+      }
+      if (!compiled.isValid) {
+        const errs = compiled.diagnostics.filter((d) => d.severity === 'error');
+        if (errs.length > 0) {
+          scriptRepaintWarnings.push(
+            `${ind.scriptName || ind.id}: Script compile error L${errs[0].line}: ${errs[0].message}`
+          );
+        }
+      }
+    }
+  }
+  if (scriptRepaintWarnings.length > 0) {
+    validationChallenges.push(...scriptRepaintWarnings);
+  }
+
+  const statusProviderLower = `${meta.status || ''} ${meta.provider || ''} ${meta.resolution || ''}`.toLowerCase();
+  const isDemoSample =
+    marketType === 'synthetic' || /\b(demo|sample|preview|synthetic)\b/i.test(statusProviderLower);
+  const isDelayedOrEod = /\b(delayed|end[\s_-]*of[\s_-]*day|eod|reference[\s_-]*rate)\b/i.test(
+    statusProviderLower
+  );
+  const liveDepthAvailable = Boolean(meta.hasL2);
+  const orderFlowAvailable = cvd20 != null;
+  const hasLookaheadBias = Boolean(backtest?.hasLookaheadBias) || scriptRepaintWarnings.length > 0;
+
   if (!validationChallenges.length) {
     validationChallenges.push('Causal checks passed: closed-bar structure, non-accumulating VWAP/VP, and out-of-sample separation verified.');
   }
@@ -534,7 +575,7 @@ export function runQuantAnalysis(params: {
     },
     {
       agent: 'Indicator Engineering',
-      status: bars.length < 20 ? 'INSUFFICIENT_DATA' : 'VERIFIED',
+      status: bars.length < 20 ? 'INSUFFICIENT_DATA' : scriptRepaintWarnings.length > 0 ? 'CAUTION' : 'VERIFIED',
       findings: indFindings,
       metrics: { rsi14: lastRsi ?? null, atr14: lastAtr ?? null, vwap: lastVwap ?? null },
     },
@@ -566,9 +607,9 @@ export function runQuantAnalysis(params: {
     },
     {
       agent: 'Validation & Quality',
-      status: !bars.length ? 'INSUFFICIENT_DATA' : validationChallenges.some((c) => c.startsWith('CAUTION') || c.startsWith('REJECT')) ? 'CAUTION' : 'VERIFIED',
+      status: !bars.length ? 'INSUFFICIENT_DATA' : hasLookaheadBias || validationChallenges.some((c) => c.startsWith('CAUTION') || c.startsWith('REJECT')) ? 'CAUTION' : 'VERIFIED',
       findings: validationChallenges,
-      metrics: { challenges: validationChallenges.length, lookaheadBias: 0 },
+      metrics: { challenges: validationChallenges.length, lookaheadBias: hasLookaheadBias ? 1 : 0 },
     },
   ];
 
@@ -583,6 +624,12 @@ export function runQuantAnalysis(params: {
       volumeProvenance,
       timestampUnit,
       integrityAudit,
+      liveDepthAvailable,
+      orderFlowAvailable,
+      isDemoSample,
+      isDelayedOrEod,
+      ...(scriptRepaintWarnings.length > 0 ? { repaintWarnings: scriptRepaintWarnings } : {}),
+      hasLookaheadBias,
     },
     structure,
     stats,

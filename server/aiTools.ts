@@ -637,6 +637,14 @@ export function isSupportedMevoToolName(name: string): boolean {
   return SUPPORTED_TOOL_NAMES.has(name);
 }
 
+export function filterToolsByEffectiveResolution(
+  tools: GeminiFunctionDeclaration[],
+  resolution: { exposedToolNames: string[] }
+): GeminiFunctionDeclaration[] {
+  const allowed = new Set(resolution.exposedToolNames);
+  return tools.filter((t) => allowed.has(t.name));
+}
+
 /**
  * Converts a native Gemini `function_call` into a normalized action payload
  * accepted by `validateMevoChatAction` on the client.

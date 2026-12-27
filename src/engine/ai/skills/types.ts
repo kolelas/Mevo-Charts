@@ -57,12 +57,27 @@ export interface MevoSkillDefinition {
   evidenceRequirements: string[];
   qualityValidationRules: string[];
   knownLimitations: string[];
+  dependencies: SkillId[];
   relatedSkills: SkillId[];
   learningResourceIds: string[];
   executionPhase: SkillExecutionPhase;
   priorityOrder: number;
   maxPromptChars: number;
   isAuditor?: boolean;
+}
+
+export interface ConflictDecision {
+  code:
+    | 'readonly_mutation_suppression'
+    | 'clarification_mode_suppression'
+    | 'script_vs_builtin_priority'
+    | 'orderflow_asset_provenance'
+    | 'multi_asset_session_alignment'
+    | 'unrequested_navigation_or_playback_suppression'
+    | 'compound_explain_action_coordination';
+  description: string;
+  suppressedOperations: string[];
+  retainedSkillIds: SkillId[];
 }
 
 export interface DetectedSelfCorrection {
@@ -112,6 +127,9 @@ export interface SkillExecutionPlan {
   dependencyOrder: SkillExecutionStep[];
   resolvedKnowledgeDomains: KnowledgeDomainId[];
   permittedToolOperations: string[];
+  suppressedOperations: string[];
+  conflictDecisions: ConflictDecision[];
+  effectiveToolSet: string[];
   requiredContextFields: string[];
   tokenBudget: {
     actionFastPath: boolean;
@@ -137,6 +155,9 @@ export interface CompactSkillPlanSummary {
   routingReason: string;
   isVoiceNormalized?: boolean;
   selfCorrectionApplied?: boolean;
+  dependencyOrderIds?: SkillId[];
+  effectiveToolCount?: number;
+  suppressedOperationsCount?: number;
 }
 
 export type SpecialistValidationStatus =

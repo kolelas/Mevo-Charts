@@ -167,3 +167,71 @@ export function buildIndicatorConfigFromCompiledScript(params: {
     params: defaultParams,
   };
 }
+
+export interface ExtractedMevoScriptInspectionSummary {
+  blockCount: number;
+  inspections: MevoScriptInspectionResult[];
+  repaintWarnings: string[];
+  hasLookaheadRisk: boolean;
+  hasCompileErrors: boolean;
+}
+
+/**
+ * Extracts fenced MEVO Script / Pine blocks (or standalone `//@version=1` code)
+ * from prompts or attachments and inspects each block with the real compiler.
+ */
+export function extractAndInspectMevoScriptBlocks(
+  text: string
+): ExtractedMevoScriptInspectionSummary {
+  const blocks: string[] = [];
+  const fenceRegex = /```([a-zA-Z0-9_-]*)\n([\s\S]*?)```/g;
+  for (let m = fenceRegex.exec(text); m !== null; m = fenceRegex.exec(text)) {
+    const lang = (m[1] || '').toLowerCase();
+    const code = m[2] || '';
+    if (
+      lang === 'mevoscript' ||
+      lang === 'pine' ||
+      lang === 'pinescript' ||
+      /\/\/@version\s*=/i.test(code) ||
+      /^\s*(?:indicator|study)\s*\(/m.test(code)
+    ) {
+      blocks.push(code);
+    }
+  }
+
+  if (blocks.length === 0 && /\/\/@version\s*=/.test(text)) {
+    const idx = text.indexOf('//@version');
+    if (idx >= 0) {
+      blocks.push(text.slice(idx));
+    }
+  }
+
+  const inspections = blocks.map((src) => inspectMevoScriptSource(src));
+  const repaintWarnings: string[] = [];
+  let hasLookaheadRisk = false;
+  let hasCompileErrors = false;
+
+  for (const res of inspections) {
+    if (res.errorDiagnostics.length > 0) hasCompileErrors = true;
+    if (res.hasLookaheadRisk || res.repaintAudit.rating === 'REPAINT_RISK') {
+      if (res.hasLookaheadRisk) hasLookaheadRisk = true;
+      for (const reason of res.repaintAudit.reasons) {
+        if (reason && !repaintWarnings.includes(reason)) {
+          repaintWarnings.push(reason);
+        }
+      }
+      if (res.hasLookaheadRisk && res.repaintAudit.reasons.length === 0) {
+        repaintWarnings.push('Future/negative bar lookahead risk detected in MEVO Script source.');
+      }
+    }
+  }
+
+  return {
+    blockCount: inspections.length,
+    inspections,
+    repaintWarnings,
+    hasLookaheadRisk,
+    hasCompileErrors,
+  };
+}
+

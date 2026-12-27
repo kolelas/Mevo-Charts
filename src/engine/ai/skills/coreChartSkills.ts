@@ -45,6 +45,7 @@ export const CORE_CHART_SKILLS: MevoSkillDefinition[] = [
       'set_chart',
       'control_replay',
       'create_alert',
+      'open_module',
       'ask_clarification',
     ],
     expectedOutputStructure: [
@@ -63,6 +64,7 @@ export const CORE_CHART_SKILLS: MevoSkillDefinition[] = [
     knownLimitations: [
       'OHLCV bars alone cannot verify intrabar tick sequence or hidden limit order depth',
     ],
+    dependencies: [],
     relatedSkills: [
       'market_structure_price_action',
       'multi_timeframe_sessions',
@@ -88,6 +90,7 @@ export const CORE_CHART_SKILLS: MevoSkillDefinition[] = [
     ],
     triggerConcepts: [
       'indicator',
+      'moving average',
       'rsi',
       'ema',
       'sma',
@@ -147,6 +150,7 @@ export const CORE_CHART_SKILLS: MevoSkillDefinition[] = [
     knownLimitations: [
       'Indicators lag price by smoothing window and suffer whipsaws during sideways compression regimes',
     ],
+    dependencies: [],
     relatedSkills: [
       'indicator_mevo_script_creation',
       'chart_visualization_rendering',
@@ -256,6 +260,7 @@ export const CORE_CHART_SKILLS: MevoSkillDefinition[] = [
     knownLimitations: [
       'Standard OHLC candles do not reveal the intrabar tick sequence inside a single wick sweep',
     ],
+    dependencies: ['chart_intelligence'],
     relatedSkills: [
       'chart_visualization_rendering',
       'multi_timeframe_sessions',
@@ -341,6 +346,7 @@ export const CORE_CHART_SKILLS: MevoSkillDefinition[] = [
     knownLimitations: [
       'Hidden iceberg orders, dark-pool liquidity, and off-exchange OTC flow are never observable from exchange klines or top-N depth',
     ],
+    dependencies: ['chart_intelligence'],
     relatedSkills: [
       'multi_asset_market_intelligence',
       'technical_indicator_engineering',
@@ -409,6 +415,7 @@ export const CORE_CHART_SKILLS: MevoSkillDefinition[] = [
     requiredAnalyticalTools: ['inspect_chart_state', 'inspect_market_structure'],
     permittedToolOperations: [
       'inspect_chart_state',
+      'query_knowledge_centre',
       'inspect_market_structure',
       'add_drawing',
       'remove_drawing',
@@ -435,6 +442,7 @@ export const CORE_CHART_SKILLS: MevoSkillDefinition[] = [
     knownLimitations: [
       'Linear trendlines project differently visually when toggled to logarithmic scale unless log-projected',
     ],
+    dependencies: ['chart_intelligence'],
     relatedSkills: [
       'market_structure_price_action',
       'technical_indicator_engineering',

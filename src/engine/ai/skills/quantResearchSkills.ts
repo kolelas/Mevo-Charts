@@ -77,6 +77,7 @@ export const QUANT_RESEARCH_SKILLS: MevoSkillDefinition[] = [
     knownLimitations: [
       'Intraday MTF backtests on coarse daily providers cannot reconstruct sub-session sequencing',
     ],
+    dependencies: ['chart_intelligence'],
     relatedSkills: [
       'chart_intelligence',
       'multi_asset_market_intelligence',
@@ -177,6 +178,7 @@ export const QUANT_RESEARCH_SKILLS: MevoSkillDefinition[] = [
     knownLimitations: [
       'Historical conditional return stability does not imply stationarity across structural regime shifts',
     ],
+    dependencies: ['chart_intelligence'],
     relatedSkills: ['strategy_research', 'validation_quality_auditor', 'chart_intelligence'],
     learningResourceIds: [
       'src_nber_w7613',
@@ -247,6 +249,7 @@ export const QUANT_RESEARCH_SKILLS: MevoSkillDefinition[] = [
     knownLimitations: [
       'MEVO Script v1.0 supports indicator plotting & inputs only (strategy order submission belongs in Quant Lab `mevo-strategy` definitions)',
     ],
+    dependencies: ['technical_indicator_engineering'],
     relatedSkills: [
       'technical_indicator_engineering',
       'chart_visualization_rendering',
@@ -334,6 +337,7 @@ export const QUANT_RESEARCH_SKILLS: MevoSkillDefinition[] = [
     knownLimitations: [
       'OHLC bar simulation cannot model exact tick-level queue priority or exchange-specific market-impact slippage',
     ],
+    dependencies: ['quantitative_mathematics'],
     relatedSkills: [
       'quantitative_mathematics',
       'multi_timeframe_sessions',
@@ -445,6 +449,7 @@ export const QUANT_RESEARCH_SKILLS: MevoSkillDefinition[] = [
     knownLimitations: [
       'Alpha Vantage free tier enforces strict daily quota caps; certain regional exchanges or commodities may fall back to delayed/EOD or Demo/Sample Preview without a broker link',
     ],
+    dependencies: ['chart_intelligence'],
     relatedSkills: [
       'multi_timeframe_sessions',
       'volume_order_flow',
@@ -513,6 +518,7 @@ export const QUANT_RESEARCH_SKILLS: MevoSkillDefinition[] = [
     knownLimitations: [
       'Auditor guarantees methodological rigor on available inputs, not future out-of-sample profitability',
     ],
+    dependencies: [],
     relatedSkills: [
       'quantitative_mathematics',
       'strategy_research',

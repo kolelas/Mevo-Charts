@@ -23,11 +23,9 @@ import {
 import {
   CONCISE_ACTION_SYSTEM_PROMPT,
   MEVO_CHART_TOOLS,
-  MEVO_CLARIFICATION_TOOLS,
-  MEVO_READONLY_TOOLS,
   classifyUserIntent,
+  filterToolsByEffectiveResolution,
   isActionIntent,
-  isReadOnlyResearchTool,
   mapToolCallToActionPayload,
   type GeminiFunctionDeclaration,
 } from './aiTools.ts';
@@ -47,7 +45,10 @@ import {
 } from '../src/engine/ai/callResultPairing.ts';
 import { buildKnowledgeRagPacket } from '../src/engine/knowledge/index.ts';
 import {
+  authorizeSkillToolCall,
+  extractAndInspectMevoScriptBlocks,
   planSkillsForRequest,
+  resolveEffectiveSkillTools,
   summarizeSkillPlan,
   synthesizeSpecialistEvidence,
 } from '../src/engine/ai/skills/index.ts';
@@ -679,6 +680,13 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
         : '';
 
       const activeIndicatorIdsForRag = extractActiveIndicatorsForRag(chartContext, conversationMemory);
+      const activeDrawingMatch = chartContext.match(/ActiveDrawings=\[([^\]]*)\]/i);
+      const activeDrawingTools = activeDrawingMatch?.[1]
+        ? activeDrawingMatch[1]
+            .split(',')
+            .map((s) => s.trim().split(/[\s[#]/)[0]?.toLowerCase())
+            .filter((s): s is string => Boolean(s && s !== 'none'))
+        : [];
       const quantReportObj =
         quantReport && typeof quantReport === 'object' && !Array.isArray(quantReport)
           ? (quantReport as Record<string, unknown>)
@@ -689,15 +697,26 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
           : null;
       const provStr = String(dataQualityObj?.volumeProvenance ?? '').toLowerCase();
       const orderFlowAvailable =
-        provStr.length > 0
-          ? !provStr.includes('unavailable') &&
-            !provStr.includes('synthetic') &&
-            !provStr.includes('tick')
-          : undefined;
+        typeof dataQualityObj?.orderFlowAvailable === 'boolean'
+          ? dataQualityObj.orderFlowAvailable
+          : provStr.length > 0
+            ? !provStr.includes('unavailable') &&
+              !provStr.includes('synthetic') &&
+              !provStr.includes('tick')
+            : undefined;
       const liveDepthAvailable =
         typeof dataQualityObj?.liveDepthAvailable === 'boolean'
           ? dataQualityObj.liveDepthAvailable
           : undefined;
+      const sampleBars =
+        typeof quantReportObj?.sampleBars === 'number' ? quantReportObj.sampleBars : undefined;
+      const scriptInspection = extractAndInspectMevoScriptBlocks(`${prompt}\n${attachmentText}`);
+      const reportRepaintWarnings = Array.isArray(dataQualityObj?.repaintWarnings)
+        ? dataQualityObj.repaintWarnings.filter((x): x is string => typeof x === 'string')
+        : [];
+      const mergedRepaintWarnings = Array.from(
+        new Set([...reportRepaintWarnings, ...scriptInspection.repaintWarnings])
+      );
       const activeMarketMatch = chartContext.match(/Market(?:Type)?[=:]\s*([a-z0-9_-]+)/i);
       const activeSymbolMatch = chartContext.match(/Symbol[=:]\s*([^\s|]+)/i);
       const activeTfMatch = chartContext.match(/TF[=:]\s*([a-z0-9]+)/i);
@@ -717,9 +736,16 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
           ? conversationMemory.activeTimeframe
           : undefined);
       const providerLabel = providerMatch?.[1]?.trim();
-      const isDelayedOrEod = /\b(delayed|end of day|eod|reference rate)\b/i.test(chartContext);
+      const isDelayedOrEod =
+        Boolean(dataQualityObj?.isDelayedOrEod) ||
+        /\b(delayed|end of day|eod|reference rate)\b/i.test(chartContext);
       const isDemoSample =
-        /\b(demo|sample preview|synthetic)\b/i.test(chartContext) || provStr.includes('synthetic');
+        Boolean(dataQualityObj?.isDemoSample) ||
+        /\b(demo|sample preview|synthetic)\b/i.test(chartContext) ||
+        provStr.includes('synthetic');
+      const feedStatus = /\bNO OHLCV BARS LOADED\b/i.test(chartContext)
+        ? 'NO OHLCV BARS LOADED'
+        : undefined;
 
       const skillPlan = planSkillsForRequest({
         prompt,
@@ -729,10 +755,23 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
         isVoiceTranscript,
         hasAttachment,
         activeIndicatorIds: activeIndicatorIdsForRag,
+        activeDrawingTools,
         activeSymbol,
         activeMarketType,
         volumeProvenance: String(dataQualityObj?.volumeProvenance ?? ''),
+        sampleBars,
+        hasRepaintWarnings: mergedRepaintWarnings.length > 0,
+        isDemoOrDelayed: isDemoSample || isDelayedOrEod,
         hasChartState: Boolean(chartContext.trim()) || Boolean(quantReportObj),
+      });
+
+      const isStrategyResearchTurn = baseIntent === 'script_or_strategy';
+      const effectiveToolRes = resolveEffectiveSkillTools({
+        plan: skillPlan,
+        isReadOnlyQuestion,
+        isClarificationTurn,
+        isStrategyResearchTurn,
+        baseIntent,
       });
 
       const ragPacket = buildKnowledgeRagPacket(
@@ -757,12 +796,14 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
           symbol: activeSymbol,
           timeframe: activeTimeframe,
           marketType: activeMarketType,
-          barCount: typeof quantReportObj?.sampleBars === 'number' ? quantReportObj.sampleBars : undefined,
+          barCount: sampleBars,
           provider: providerLabel,
+          feedStatus,
           isDelayedOrEod,
           isDemoSample,
           orderFlowAvailable,
           liveDepthAvailable,
+          ...(mergedRepaintWarnings.length > 0 ? { repaintWarnings: mergedRepaintWarnings } : {}),
         },
       });
       const auditorChallengesMeta = specialistSynthesis.auditorChallenges.slice(0, 5);
@@ -782,12 +823,17 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
           baseIntent === 'explain');
 
       const knowledgeContextMeta =
-        ragPacket.citations.length > 0 || isReadOnlyQuestion
+        ragPacket.citations.length > 0 ||
+        isReadOnlyQuestion ||
+        specialistSynthesis.evidenceSupportLevel === 'Unsupported or unavailable'
           ? {
               primarySpecialist: ragPacket.specialistPlan.primaryRole.title,
               secondarySpecialists: ragPacket.specialistPlan.secondaryRoles.map((r) => r.title),
-              evidenceLevel: ragPacket.evidenceAssessment.level,
-              evidenceBasis: ragPacket.evidenceAssessment.basisSummary,
+              evidenceLevel: specialistSynthesis.evidenceSupportLevel,
+              evidenceBasis:
+                specialistSynthesis.evidenceSupportLevel !== ragPacket.evidenceAssessment.level
+                  ? `${ragPacket.evidenceAssessment.basisSummary} [Auditor adjusted to "${specialistSynthesis.evidenceSupportLevel}"]`
+                  : ragPacket.evidenceAssessment.basisSummary,
               prioritizedDomains: ragPacket.specialistPlan.prioritizedDomains,
               citations: ragPacket.citations.slice(0, 4).map((c) => ({
                 entryId: c.entryId,
@@ -803,11 +849,18 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
             }
           : undefined;
 
+      const voiceTraceNote =
+        isVoiceTranscript &&
+        skillPlan.normalization.normalizedPrompt !== skillPlan.normalization.originalPrompt
+          ? `\nVoiceNormalizationTrace: original="${skillPlan.normalization.originalPrompt.slice(0, 140)}" -> normalized="${skillPlan.normalization.normalizedPrompt.slice(0, 140)}"`
+          : '';
+
       const systemInstruction = isActionRequest
         ? [
             CONCISE_ACTION_SYSTEM_PROMPT,
             `\n${skillPlan.promptGuidanceBlock}`,
             blockerAuditorNote ? `\nAuditor Safeguards:\n${blockerAuditorNote}` : '',
+            voiceTraceNote,
             memorySummaryBlock ? `\nConversation Memory:\n${memorySummaryBlock}` : '',
             chartContext ? `\nActive Chart State & Telemetry:\n${chartContext}` : '',
             shouldInjectRagContext ? `\n${ragPacket.promptContextBlock}` : '',
@@ -826,6 +879,7 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
             specialistSynthesis.unavailableInformation.length > 0
               ? `\nUnavailable Data Guardrails:\n${specialistSynthesis.unavailableInformation.slice(0, 3).join(' ; ')}`
               : '',
+            voiceTraceNote,
             memorySummaryBlock ? `\nConversation Memory:\n${memorySummaryBlock}` : '',
             chartContext ? `\nObserved Chart Telemetry:\n${chartContext}` : '',
             shouldInjectRagContext ? `\n${ragPacket.promptContextBlock}` : '',
@@ -891,19 +945,10 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
         }
       };
 
-      const isStrategyResearchTurn = baseIntent === 'script_or_strategy';
       const useTools = true;
-      const activeToolsList = isReadOnlyQuestion || isStrategyResearchTurn
-        ? MEVO_READONLY_TOOLS
-        : isClarificationTurn
-          ? MEVO_CLARIFICATION_TOOLS
-          : MEVO_CHART_TOOLS;
+      const activeToolsList = filterToolsByEffectiveResolution(MEVO_CHART_TOOLS, effectiveToolRes);
       let toolMode: 'native_tools' | 'readonly_tools' | 'clarification_tools' | 'structured_fallback' =
-        isReadOnlyQuestion || isStrategyResearchTurn
-          ? 'readonly_tools'
-          : isClarificationTurn
-            ? 'clarification_tools'
-            : 'native_tools';
+        effectiveToolRes.toolMode;
 
       const interactionsClient = (ai as unknown as GeminiInteractionsClientLike).interactions;
       const attemptStreamOpen = async (
@@ -1039,6 +1084,9 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
           isContinuationTurn,
           ...(knowledgeContextMeta ? { knowledgeContext: knowledgeContextMeta } : {}),
           skillPlan: skillPlanSummary,
+          evidenceSupportLevel: specialistSynthesis.evidenceSupportLevel,
+          effectiveToolSet: effectiveToolRes.exposedToolNames,
+          suppressedTools: effectiveToolRes.suppressedToolNames,
           ...(auditorChallengesMeta.length > 0 ? { auditorChallenges: auditorChallengesMeta } : {}),
           methodologyNote: specialistSynthesis.methodologyNote,
           timings: stageTimings,
@@ -1125,39 +1173,19 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
             return;
           }
 
-          if (
-            (isReadOnlyQuestion || isStrategyResearchTurn) &&
-            call.name !== 'inspect_chart_state' &&
-            call.name !== 'query_knowledge_centre' &&
-            !isReadOnlyResearchTool(call.name)
-          ) {
+          const auth = authorizeSkillToolCall(call.name, effectiveToolRes, skillPlan);
+          if (!auth.allowed) {
             rejectedToolCallsCount++;
             sendEvent({
               type: 'action_error',
               id: call.id,
               toolName: call.name,
-              error: `Chart mutation "${call.name}" blocked on read-only question turn.`,
+              error: auth.reason,
               recorded: true,
-              readOnlyBlocked: true,
-              errorKind: 'readonly_blocked',
-            });
-            return;
-          }
-
-          if (
-            isClarificationTurn &&
-            call.name !== 'inspect_chart_state' &&
-            call.name !== 'ask_clarification'
-          ) {
-            rejectedToolCallsCount++;
-            sendEvent({
-              type: 'action_error',
-              id: call.id,
-              toolName: call.name,
-              error: `Chart mutation "${call.name}" blocked on clarification turn. You may only inspect chart state or ask clarification.`,
-              recorded: true,
-              clarificationBlocked: true,
-              errorKind: 'clarification_blocked',
+              errorKind: auth.errorKind,
+              ...(auth.errorKind === 'readonly_blocked' ? { readOnlyBlocked: true } : {}),
+              ...(auth.errorKind === 'clarification_blocked' ? { clarificationBlocked: true } : {}),
+              ...(auth.errorKind === 'skill_permission_denied' ? { skillPermissionDenied: true } : {}),
             });
             return;
           }

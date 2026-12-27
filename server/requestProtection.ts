@@ -491,10 +491,28 @@ export function validateAiChatRequest(body: unknown): AiValidationResult {
       .slice(-64);
   }
 
-  const voiceTurnContext =
-    obj.voiceTurnContext && typeof obj.voiceTurnContext === 'object' && !Array.isArray(obj.voiceTurnContext)
-      ? (obj.voiceTurnContext as Record<string, unknown>)
-      : null;
+  let voiceTurnContext: Record<string, unknown> | null = null;
+  if (obj.voiceTurnContext !== undefined && obj.voiceTurnContext !== null) {
+    if (typeof obj.voiceTurnContext !== 'object' || Array.isArray(obj.voiceTurnContext)) {
+      return { ok: false, status: 400, error: 'voiceTurnContext must be a JSON object.' };
+    }
+    const rawVtc = obj.voiceTurnContext as Record<string, unknown>;
+    const modality = rawVtc.inputModality === 'voice_transcript' ? 'voice_transcript' : 'text';
+    const cleanVtc: Record<string, unknown> = { inputModality: modality };
+    if (typeof rawVtc.locale === 'string' && rawVtc.locale.trim()) {
+      cleanVtc.locale = rawVtc.locale.trim().slice(0, 24);
+    }
+    if (typeof rawVtc.transcriptConfidence === 'number' && Number.isFinite(rawVtc.transcriptConfidence)) {
+      cleanVtc.transcriptConfidence = Math.min(1, Math.max(0, rawVtc.transcriptConfidence));
+    }
+    if (typeof rawVtc.bargeInInterrupted === 'boolean') {
+      cleanVtc.bargeInInterrupted = rawVtc.bargeInInterrupted;
+    }
+    if (rawVtc.spokenResponseStyle === 'concise' || rawVtc.spokenResponseStyle === 'detailed') {
+      cleanVtc.spokenResponseStyle = rawVtc.spokenResponseStyle;
+    }
+    voiceTurnContext = cleanVtc;
+  }
 
   return {
     ok: true,

@@ -1557,6 +1557,12 @@ export interface QuantAnalysisReport {
     volumeProvenance: string;
     timestampUnit: string;
     integrityAudit?: DataIntegrityAudit;
+    liveDepthAvailable?: boolean;
+    orderFlowAvailable?: boolean;
+    isDemoSample?: boolean;
+    isDelayedOrEod?: boolean;
+    repaintWarnings?: string[];
+    hasLookaheadBias?: boolean;
   };
   structure: MarketStructureReport;
   stats: QuantStatsReport;

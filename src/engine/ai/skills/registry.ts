@@ -8,6 +8,7 @@
 import type { KnowledgeDomainId } from '../../knowledge/types.ts';
 import { KNOWLEDGE_SOURCE_MAP } from '../../knowledge/sources.ts';
 import { CORE_CHART_SKILLS } from './coreChartSkills.ts';
+import { isKnownCanonicalTool } from './permissions.ts';
 import { QUANT_RESEARCH_SKILLS } from './quantResearchSkills.ts';
 import type { MevoSkillDefinition, SkillCategory, SkillId } from './types.ts';
 
@@ -52,27 +53,81 @@ export function getSkillsForKnowledgeDomain(domainId: KnowledgeDomainId): MevoSk
   return MEVO_AI_SKILLS.filter((skill) => skill.knowledgeDomains.includes(domainId));
 }
 
+export function resolveSkillDependencyOrder(
+  seedSkillIds: SkillId[],
+  skillMap: Readonly<Record<string, MevoSkillDefinition>> = MEVO_AI_SKILL_MAP
+): { ordered: MevoSkillDefinition[]; addedDependencies: SkillId[] } {
+  const seedSet = new Set<SkillId>(seedSkillIds);
+  const visited = new Set<SkillId>();
+  const visiting = new Set<SkillId>();
+  const ordered: MevoSkillDefinition[] = [];
+  const addedDependencies: SkillId[] = [];
+
+  const visit = (id: SkillId, isDirectSeed: boolean) => {
+    if (visited.has(id) || visiting.has(id)) return;
+    const def = skillMap[id];
+    if (!def) return;
+    visiting.add(id);
+    const deps = [...def.dependencies].sort((a, b) => {
+      const pa = skillMap[a]?.priorityOrder ?? 999;
+      const pb = skillMap[b]?.priorityOrder ?? 999;
+      return pa - pb;
+    });
+    for (const depId of deps) {
+      visit(depId, false);
+    }
+    visiting.delete(id);
+    visited.add(id);
+    ordered.push(def);
+    if (!isDirectSeed && !seedSet.has(id)) {
+      addedDependencies.push(id);
+    }
+  };
+
+  const sortedSeeds = [...seedSkillIds].sort((a, b) => {
+    const pa = skillMap[a]?.priorityOrder ?? 999;
+    const pb = skillMap[b]?.priorityOrder ?? 999;
+    return pa - pb;
+  });
+
+  for (const id of sortedSeeds) {
+    visit(id, true);
+  }
+
+  return { ordered, addedDependencies };
+}
+
 export interface SkillRegistryValidationResult {
   ok: boolean;
   totalSkills: number;
   missingRequiredSkills: SkillId[];
   duplicateSkillIds: string[];
   missingLearningResources: Array<{ skillId: SkillId; resourceId: string }>;
+  missingDependencies: Array<{ skillId: SkillId; dependencyId: string }>;
+  circularDependencies: string[];
+  unknownToolOperations: Array<{ skillId: SkillId; toolName: string }>;
   errors: string[];
 }
 
-export function validateSkillRegistryIntegrity(): SkillRegistryValidationResult {
+export function validateSkillRegistryIntegrity(
+  skillsInput: readonly MevoSkillDefinition[] = MEVO_AI_SKILLS
+): SkillRegistryValidationResult {
   const seen = new Set<string>();
   const duplicateSkillIds: string[] = [];
   const missingLearningResources: Array<{ skillId: SkillId; resourceId: string }> = [];
+  const missingDependencies: Array<{ skillId: SkillId; dependencyId: string }> = [];
+  const circularDependencies: string[] = [];
+  const unknownToolOperations: Array<{ skillId: SkillId; toolName: string }> = [];
   const errors: string[] = [];
 
-  for (const skill of MEVO_AI_SKILLS) {
+  const localMap = new Map<string, MevoSkillDefinition>();
+  for (const skill of skillsInput) {
     if (seen.has(skill.skillId)) {
       duplicateSkillIds.push(skill.skillId);
       errors.push(`Duplicate skillId "${skill.skillId}".`);
     }
     seen.add(skill.skillId);
+    localMap.set(skill.skillId, skill);
 
     if (!skill.version.trim() || !skill.name.trim() || !skill.description.trim()) {
       errors.push(`Skill "${skill.skillId}" is missing required metadata.`);
@@ -86,6 +141,59 @@ export function validateSkillRegistryIntegrity(): SkillRegistryValidationResult 
         errors.push(`Skill "${skill.skillId}" references unknown learningResourceId "${rid}".`);
       }
     }
+    for (const toolName of skill.permittedToolOperations) {
+      if (!isKnownCanonicalTool(toolName)) {
+        unknownToolOperations.push({ skillId: skill.skillId, toolName });
+        errors.push(
+          `Skill "${skill.skillId}" declares unknown tool operation "${toolName}".`
+        );
+      }
+    }
+  }
+
+  // Dependency integrity + cycle detection
+  for (const skill of skillsInput) {
+    for (const depId of skill.dependencies || []) {
+      if (depId === skill.skillId) {
+        circularDependencies.push(`${skill.skillId}->${depId}`);
+        errors.push(`Skill "${skill.skillId}" cannot depend on itself.`);
+      } else if (!localMap.has(depId)) {
+        missingDependencies.push({ skillId: skill.skillId, dependencyId: depId });
+        errors.push(
+          `Skill "${skill.skillId}" depends on missing skill "${depId}".`
+        );
+      }
+    }
+  }
+
+  const visitState = new Map<string, 'visiting' | 'visited'>();
+  const stack: string[] = [];
+  const detectCycle = (id: string) => {
+    const st = visitState.get(id);
+    if (st === 'visited') return;
+    if (st === 'visiting') {
+      const idx = stack.indexOf(id);
+      const cycle = [...stack.slice(idx), id].join('->');
+      circularDependencies.push(cycle);
+      errors.push(`Circular skill dependency detected: ${cycle}`);
+      return;
+    }
+    visitState.set(id, 'visiting');
+    stack.push(id);
+    const def = localMap.get(id);
+    if (def) {
+      for (const dep of def.dependencies || []) {
+        if (localMap.has(dep) && dep !== id) {
+          detectCycle(dep);
+        }
+      }
+    }
+    stack.pop();
+    visitState.set(id, 'visited');
+  };
+
+  for (const skill of skillsInput) {
+    detectCycle(skill.skillId);
   }
 
   const missingRequiredSkills = REQUIRED_SKILL_IDS.filter((id) => !seen.has(id));
@@ -94,11 +202,14 @@ export function validateSkillRegistryIntegrity(): SkillRegistryValidationResult 
   }
 
   return {
-    ok: errors.length === 0 && MEVO_AI_SKILLS.length === REQUIRED_SKILL_IDS.length,
-    totalSkills: MEVO_AI_SKILLS.length,
+    ok: errors.length === 0 && skillsInput.length === REQUIRED_SKILL_IDS.length,
+    totalSkills: skillsInput.length,
     missingRequiredSkills,
     duplicateSkillIds,
     missingLearningResources,
+    missingDependencies,
+    circularDependencies: Array.from(new Set(circularDependencies)),
+    unknownToolOperations,
     errors,
   };
 }

@@ -11,12 +11,18 @@ import type { KnowledgeDomainId } from '../../knowledge/types.ts';
 import type { MarketType, SemanticInterpretation } from '../../../types/mevo.ts';
 import { normalizeConversationalPrompt } from './naturalLanguage.ts';
 import {
+  CANONICAL_MEVO_TOOL_SPECS,
+  MUTATING_CHART_TOOL_NAMES,
+} from './permissions.ts';
+import {
   MEVO_AI_SKILLS,
   MEVO_SKILL_REGISTRY_VERSION,
   getSkillById,
+  resolveSkillDependencyOrder,
 } from './registry.ts';
 import type {
   CompactSkillPlanSummary,
+  ConflictDecision,
   MevoSkillDefinition,
   SkillActivationCandidate,
   SkillExecutionPlan,
@@ -36,12 +42,15 @@ export interface SkillRoutingInput {
   activeSymbol?: string;
   activeMarketType?: MarketType | string;
   volumeProvenance?: string;
+  sampleBars?: number;
+  hasRepaintWarnings?: boolean;
+  isDemoOrDelayed?: boolean;
   hasChartState?: boolean;
   maxSkillPromptChars?: number;
 }
 
 const COMPOUND_SCRIPT_RE =
-  /\b(mevo\s*script|mevoscript|\/\/@version=1|custom\s+indicator|write\s+(?:me\s+)?(?:an?\s+)?indicator|create\s+(?:an?\s+)?indicator|build\s+(?:an?\s+)?indicator|code\s+(?:an?\s+)?indicator|fix\s+(?:the\s+)?compile\s+error|pine\s*script)\b/i;
+  /\b(mevo\s*script|mevoscript|\/\/@version=1|custom\s+indicator|write\s+(?:me\s+)?(?:an?\s+)?indicator|create\s+(?:an?\s+)?indicator|build\s+(?:an?\s+)?indicator|code\s+(?:an?\s+)?indicator|fix\s+(?:the\s+)?compile\s+error|pine\s*script|script\s+studio)\b/i;
 
 const STRATEGY_CREATION_OR_TEST_RE =
   /\b(strategy|backtest|walk-?forward|timeseriessplit|monte\s+carlo|quant\s+lab|profit\s+factor|sharpe|max\s+drawdown|risk\s+of\s+ruin|rule-based|mevo-strategy)\b/i;
@@ -56,10 +65,13 @@ const STRUCTURE_PA_RE =
   /\b(market\s+structure|structural\s+levels?|bos|choch|mss|fvg|fair\s+value\s+gap|order\s+block|liquidity\s+sweep|eqh|eql|swing\s+(?:high|low)s?|smc|ict|wyckoff|spring|upthrust|candlestick|pin\s+bar|engulfing|doji|head\s+and\s+shoulders|double\s+(?:top|bottom)|wedge|triangle|flag|fakeout)\b/i;
 
 const DRAWING_RENDER_RE =
-  /\b(draw|trendlines?|ray|channel|fib|fibonacci|retracement|extension|ote|hline|vline|rectangle|box|long\s+position|short\s+position|overlay|log\s+scale|auto\s+scale|heikin|renko)\b/i;
+  /\b(draw|drawings?|trendlines?|rays?|channels?|fib|fibonacci|retracement|extension|ote|hline|vline|rectangle|rect|box|long\s+position|short\s+position|overlay|log\s+scale|auto\s+scale|heikin|renko|support\s+line|resistance\s+line)\b/i;
+
+const EXPLICIT_OVERLAY_ACTION_RE =
+  /\b(enable|disable|turn\s+on|turn\s+off|show|hide|toggle|switch)\b.*\b(volume\s+profile|vp|sessions?|footprint|events?|drawings?|log\s*scale|auto\s*scale|linear\s+scale)\b/i;
 
 const INDICATOR_ENGINEERING_RE =
-  /\b(rsi|ema|sma|wma|hma|kama|macd|bollinger|bb|keltner|kc|donchian|dc|supertrend|ichimoku|kumo|pivot|stoch(?:astic)?|cci|adx|atr|obv|mfi|indicator|different\s+reading|tradingview|warmup|population\s+std)\b/i;
+  /\b(rsi|ema|sma|wma|hma|kama|macd|bollinger|bb|keltner|kc|donchian|dc|supertrend|ichimoku|kumo|pivot|stoch(?:astic)?|cci|adx|atr|obv|mfi|moving\s+averages?|indicator|different\s+reading|tradingview|warmup|population\s+std)\b/i;
 
 const MTF_SESSION_RE =
   /\b(multi-?timeframe|mtf|higher\s+timeframe|htf|lower\s+timeframe|ltf|top-?down|session|tokyo|asia|london|new\s+york|ny\s+open|overlap|dst|lookahead|resampl(?:e|ed))\b/i;
@@ -68,7 +80,26 @@ const MULTI_ASSET_RE =
   /\b(forex|fx|eur\/?usd|gbp\/?usd|usd\/?jpy|usd\/?zar|eur\/?zar|gbp\/?zar|aud\/?usd|stock|stocks|equit(?:y|ies)|etf|indices|index|commodit(?:y|ies)|gold|xau|oil|wti|nyse|nasdaq|jse|lse|euronext|tsx|hkex|alpha\s+vantage|frankfurter|coin-m|usd-m|dividend|split|delayed|end\s+of\s+day|eod)\b/i;
 
 const AUDITOR_EXPLICIT_RE =
-  /\b(audit|validate|verify|insufficient\s+data|repaint|lookahead|leakage|small\s+sample|overfit|confidence|provenance|unavailable)\b/i;
+  /\b(audit|validate|validation|verify|insufficient\s+data|repaint|lookahead|leakage|small\s+sample|overfit|overfitting|confidence|provenance|unavailable|different\s+reading|mismatch|discrepancy)\b/i;
+
+const SET_CHART_CUE_RE =
+  /\b(switch|change|set|flip|move|go)\b.*\b(symbol|pair|ticker|timeframe|tf|chart\s*type|candlestick|candles|hollow|ohlc|line\s*chart|heikin|renko|1s|1m|3m|5m|15m|30m|1h|2h|4h|6h|12h|1d|1w)\b|\b(switch|change|flip)\s+(?:to\s+)?(?:btc|eth|sol|eur\/?usd|gbp\/?usd|1m|5m|15m|1h|4h|1d|1w)\b/i;
+
+const OPEN_MODULE_CUE_RE =
+  /\b(open|launch|go\s+to|navigate\s+to|show\s+me(?:\s+the)?|switch\s+to)\b.*\b(scanner|quant\s*lab|script\s*studio|journal|calendar|fundamentals|intelligence|replay\s+sessions|indicator\s+library|knowledge\s*cent(?:re|er)|module)\b/i;
+
+const REPLAY_CUE_RE = /\b(replay|playback|step\s+forward|step\s+back)\b/i;
+
+const ALERT_CUE_RE = /\b(alert|notify|notification|reminder)\b/i;
+
+const CASUAL_GREETING_RE =
+  /^\s*(?:hi|hello|hey|yo|sup|good\s+(?:morning|afternoon|evening)|thanks?|thank\s+you|ok(?:ay)?|cool|got\s+it|bye)\b[\s!.,?]*$/i;
+
+const SIMPLE_TERMINOLOGY_Q_RE =
+  /^\s*(?:what\s+(?:is|are)|define|explain\s+(?:what|how)|meaning\s+of|what'?s\s+the\s+difference\s+between)\b/i;
+
+const BUILTIN_ACTION_ALSO_REQUESTED_RE =
+  /\b(add|remove|delete|toggle|hide|show|modify|update)\b.*\b(rsi|ema|sma|wma|hma|kama|macd|bollinger|bb|vwap|atr|stoch|supertrend|ichimoku|adx|cci|obv|mfi)\b/i;
 
 function scoreSkills(
   normText: string,
@@ -100,6 +131,15 @@ function scoreSkills(
     }
   }
 
+  // Semantic primary-intent alignment boosts
+  if (input.semantic?.primaryIntent === 'modify_indicator') {
+    bump('technical_indicator_engineering', 4.0, 'semantic:modify_indicator');
+  } else if (input.semantic?.primaryIntent === 'draw_object') {
+    bump('chart_visualization_rendering', 4.0, 'semantic:draw_object');
+  } else if (input.semantic?.primaryIntent === 'open_module') {
+    bump('chart_intelligence', 4.0, 'semantic:open_module');
+  }
+
   // Domain-precision multipliers
   if (COMPOUND_SCRIPT_RE.test(normText)) {
     bump('indicator_mevo_script_creation', 5.5, 'script_creation_pattern');
@@ -119,7 +159,7 @@ function scoreSkills(
   if (INDICATOR_ENGINEERING_RE.test(normText)) {
     bump('technical_indicator_engineering', 4.0, 'indicator_pattern');
   }
-  if (DRAWING_RENDER_RE.test(normText)) {
+  if (DRAWING_RENDER_RE.test(normText) || EXPLICIT_OVERLAY_ACTION_RE.test(normText)) {
     bump('chart_visualization_rendering', 3.9, 'drawing_render_pattern');
   }
   if (MTF_SESSION_RE.test(normText)) {
@@ -130,6 +170,14 @@ function scoreSkills(
   }
   if (AUDITOR_EXPLICIT_RE.test(normText)) {
     bump('validation_quality_auditor', 3.8, 'auditor_explicit');
+  }
+  if (
+    SET_CHART_CUE_RE.test(normText) ||
+    OPEN_MODULE_CUE_RE.test(normText) ||
+    REPLAY_CUE_RE.test(normText) ||
+    ALERT_CUE_RE.test(normText)
+  ) {
+    bump('chart_intelligence', 3.6, 'chart_control_navigation_alert');
   }
 
   // Contextual chart boosts
@@ -149,7 +197,7 @@ function scoreSkills(
   }
   if (
     (input.activeDrawingTools?.length ?? 0) > 0 &&
-    /\b(drawing|trendline|line|fib|channel|box|remove|delete|it|that)\b/i.test(normText)
+    /\b(drawing|drawings|trendline|line|fib|channel|box|remove|delete|it|that)\b/i.test(normText)
   ) {
     bump('chart_visualization_rendering', 2.4, 'active_chart_drawings');
   }
@@ -159,13 +207,20 @@ function scoreSkills(
   }
 
   // Specific chart intelligence fallback signal
-  if (/\b(chart|what'?s happening|overview|summarize|summarise|latest bar|price|replay|journal)\b/i.test(normText)) {
+  if (
+    /\b(chart|what'?s happening|overview|summarize|summarise|latest bar|price|replay|journal)\b/i.test(
+      normText
+    )
+  ) {
     bump('chart_intelligence', 3.4, 'chart_situation_query');
   }
 
   // Pure action disambiguation boost: draw/overlay -> rendering; add/modify indicator -> indicator_engineering
   if (input.isActionFastPath) {
-    if (DRAWING_RENDER_RE.test(normText) && !INDICATOR_ENGINEERING_RE.test(normText)) {
+    if (
+      (DRAWING_RENDER_RE.test(normText) || EXPLICIT_OVERLAY_ACTION_RE.test(normText)) &&
+      !INDICATOR_ENGINEERING_RE.test(normText)
+    ) {
       bump('chart_visualization_rendering', 2.4, 'fast_action_draw');
     } else if (INDICATOR_ENGINEERING_RE.test(normText)) {
       bump('technical_indicator_engineering', 2.4, 'fast_action_indicator');
@@ -181,41 +236,236 @@ function scoreSkills(
     .sort((a, b) => b.score - a.score);
 }
 
-function resolveConflicts(
-  candidates: SkillActivationCandidate[],
-  normText: string,
-  semantic?: SemanticInterpretation
-): string[] {
-  const conflicts: string[] = [];
-  const hasExplainVsMutationCue =
-    semantic?.requiresChartMutation === false &&
-    candidates.some((c) => c.skillId === 'chart_visualization_rendering');
+function shouldAttachQualityAuditor(params: {
+  primarySkill: MevoSkillDefinition;
+  supportingSkills: MevoSkillDefinition[];
+  normText: string;
+  input: SkillRoutingInput;
+  actionFastPath: boolean;
+  ambiguityReasons: string[];
+}): boolean {
+  const { primarySkill, supportingSkills, normText, input, actionFastPath, ambiguityReasons } =
+    params;
+  if (primarySkill.skillId === 'validation_quality_auditor') return false;
+  if (CASUAL_GREETING_RE.test(normText)) return false;
 
-  if (hasExplainVsMutationCue) {
-    conflicts.push(
-      'Resolved read-only intent: suppressed chart mutation tools while retaining geometry/indicator explanation skills.'
-    );
+  // High data-integrity / provenance / ambiguity risk ALWAYS attaches auditor
+  const hasProvenanceRisk = Boolean(
+    input.isDemoOrDelayed ||
+      input.hasRepaintWarnings ||
+      (input.sampleBars != null && input.sampleBars > 0 && input.sampleBars < 30) ||
+      (input.volumeProvenance && /unavailable|synthetic|tick/i.test(input.volumeProvenance))
+  );
+  if (hasProvenanceRisk || ambiguityReasons.length > 0 || input.hasAttachment) {
+    return true;
   }
 
-  const hasScriptVsBuiltinCue =
-    candidates.some((c) => c.skillId === 'indicator_mevo_script_creation') &&
-    candidates.some((c) => c.skillId === 'technical_indicator_engineering');
-  if (hasScriptVsBuiltinCue && COMPOUND_SCRIPT_RE.test(normText)) {
-    conflicts.push(
-      'Prioritized Indicator & MEVO Script Creation Skill for custom script authoring, using Technical Indicator Engineering as supporting math reference.'
-    );
+  // Explicit verification / audit / reading-mismatch requests attach auditor
+  if (AUDITOR_EXPLICIT_RE.test(normText)) {
+    return true;
   }
 
-  const hasFlowProvenanceCue =
-    candidates.some((c) => c.skillId === 'volume_order_flow') &&
-    candidates.some((c) => c.skillId === 'multi_asset_market_intelligence');
-  if (hasFlowProvenanceCue) {
-    conflicts.push(
-      'Aligned Volume/Order-Flow and Multi-Asset skills so FX/Equity tick or omitted volume is never misclassified as centralized exchange taker flow.'
-    );
+  // Straightforward fast actions without ambiguity or integrity risk skip auditor
+  if (actionFastPath) {
+    return false;
   }
 
-  return conflicts;
+  const activeMarket = String(input.activeMarketType || '').toLowerCase();
+  if (activeMarket && activeMarket !== 'spot' && !SIMPLE_TERMINOLOGY_Q_RE.test(normText)) {
+    return true;
+  }
+
+  const isSimpleTerminologyQuestion =
+    SIMPLE_TERMINOLOGY_Q_RE.test(normText) &&
+    !STRATEGY_CREATION_OR_TEST_RE.test(normText) &&
+    !QUANT_MATH_RE.test(normText) &&
+    !COMPOUND_SCRIPT_RE.test(normText) &&
+    !/\b(latest|current|active|this\s+chart|on\s+(?:btc|eth|sol|eur|gbp|spy|aapl))\b/i.test(
+      normText
+    );
+  if (isSimpleTerminologyQuestion) {
+    return false;
+  }
+
+  const allSelectedIds = new Set<SkillId>([
+    primarySkill.skillId,
+    ...supportingSkills.map((s) => s.skillId),
+  ]);
+
+  const auditorWorthyPrimaryOrSupport: SkillId[] = [
+    'quantitative_mathematics',
+    'strategy_research',
+    'indicator_mevo_script_creation',
+    'market_structure_price_action',
+    'volume_order_flow',
+    'multi_timeframe_sessions',
+    'multi_asset_market_intelligence',
+  ];
+
+  return auditorWorthyPrimaryOrSupport.some((id) => allSelectedIds.has(id));
+}
+
+function resolveConflictsAndTools(params: {
+  activatedSkills: MevoSkillDefinition[];
+  addedDependencyIds: SkillId[];
+  normText: string;
+  input: SkillRoutingInput;
+  isCompoundExplainAndAction: boolean;
+}): {
+  permittedToolOperations: string[];
+  suppressedOperations: string[];
+  conflictDecisions: ConflictDecision[];
+  conflictsResolved: string[];
+} {
+  const { activatedSkills, addedDependencyIds, normText, input, isCompoundExplainAndAction } =
+    params;
+  const activeIds = activatedSkills.map((s) => s.skillId);
+  const unionOps = new Set<string>(activatedSkills.flatMap((s) => s.permittedToolOperations));
+  const suppressedSet = new Set<string>();
+  const conflictDecisions: ConflictDecision[] = [];
+
+  const isClarificationMode = Boolean(
+    input.semantic?.shouldClarify && input.semantic?.requiresChartMutation !== true
+  );
+  const isReadOnlyTurn = Boolean(
+    input.semantic?.requiresChartMutation === false &&
+      (input.semantic.primaryIntent === 'explain' || input.semantic.primaryIntent === 'analyze')
+  );
+
+  // 1. Clarification mode vs mutations
+  if (isClarificationMode) {
+    const clarAllowed = new Set(['inspect_chart_state', 'ask_clarification']);
+    const suppressed = [...unionOps].filter((op) => !clarAllowed.has(op));
+    for (const op of suppressed) suppressedSet.add(op);
+    conflictDecisions.push({
+      code: 'clarification_mode_suppression',
+      description:
+        'Ambiguous request routed to clarification mode: suppressed all chart mutation and research tools except inspect_chart_state and ask_clarification.',
+      suppressedOperations: suppressed,
+      retainedSkillIds: activeIds,
+    });
+  } else if (isReadOnlyTurn) {
+    // 2. Read-only analytical/explain turn vs mutations
+    const suppressed = [...unionOps].filter(
+      (op) =>
+        MUTATING_CHART_TOOL_NAMES.has(op) ||
+        op === 'control_replay' ||
+        op === 'open_module' ||
+        op === 'create_alert' ||
+        op === 'ask_clarification'
+    );
+    for (const op of suppressed) suppressedSet.add(op);
+    if (suppressed.length > 0) {
+      conflictDecisions.push({
+        code: 'readonly_mutation_suppression',
+        description:
+          'Resolved read-only intent: suppressed chart mutation/navigation/alert tools while retaining analytical & explanation skills.',
+        suppressedOperations: suppressed,
+        retainedSkillIds: activeIds,
+      });
+    }
+  }
+
+  // 3. Custom MEVO Script authoring vs built-in indicator mutations
+  const hasScriptSkill = activeIds.includes('indicator_mevo_script_creation');
+  const hasIndicatorSkill = activeIds.includes('technical_indicator_engineering');
+  if (hasScriptSkill && hasIndicatorSkill && COMPOUND_SCRIPT_RE.test(normText)) {
+    const alsoWantsBuiltinMutation =
+      BUILTIN_ACTION_ALSO_REQUESTED_RE.test(normText) &&
+      !/\b(custom|mevo\s*script|mevoscript|pine\s*script|write|code)\b.*\b(ema|rsi|sma|macd|atr|bb)\b/i.test(
+        normText
+      );
+    const suppressedBuiltinOps = alsoWantsBuiltinMutation
+      ? []
+      : ['add_indicator', 'modify_indicator', 'toggle_indicator', 'remove_indicator'].filter((op) =>
+          unionOps.has(op)
+        );
+    for (const op of suppressedBuiltinOps) suppressedSet.add(op);
+    conflictDecisions.push({
+      code: 'script_vs_builtin_priority',
+      description:
+        'Prioritized Indicator & MEVO Script Creation Skill for custom script authoring, retaining Technical Indicator Engineering strictly for mathematical reference.',
+      suppressedOperations: suppressedBuiltinOps,
+      retainedSkillIds: ['indicator_mevo_script_creation', 'technical_indicator_engineering'],
+    });
+  }
+
+  // 4. Volume / Order-Flow vs Multi-Asset provenance
+  const hasFlow = activeIds.includes('volume_order_flow');
+  const hasMultiAsset = activeIds.includes('multi_asset_market_intelligence');
+  const activeMkt = String(input.activeMarketType || '').toLowerCase();
+  if (
+    (hasFlow && hasMultiAsset) ||
+    (hasFlow && activeMkt && !['spot', 'usdm', 'coinm', 'csv'].includes(activeMkt))
+  ) {
+    conflictDecisions.push({
+      code: 'orderflow_asset_provenance',
+      description:
+        'Aligned Volume/Order-Flow and Multi-Asset conventions so FX/Equity/Demo tick or omitted volume is never classified as centralized exchange taker flow.',
+      suppressedOperations: [],
+      retainedSkillIds: activeIds.filter(
+        (id) => id === 'volume_order_flow' || id === 'multi_asset_market_intelligence'
+      ),
+    });
+  }
+
+  // 5. Unrequested navigation (`open_module`), playback (`control_replay`), or dependency-only `set_chart`
+  if (!isClarificationMode && !isReadOnlyTurn) {
+    const navSuppressed: string[] = [];
+    if (
+      unionOps.has('open_module') &&
+      input.intent !== 'open_module' &&
+      !OPEN_MODULE_CUE_RE.test(normText)
+    ) {
+      suppressedSet.add('open_module');
+      navSuppressed.push('open_module');
+    }
+    if (unionOps.has('control_replay') && !REPLAY_CUE_RE.test(normText)) {
+      suppressedSet.add('control_replay');
+      navSuppressed.push('control_replay');
+    }
+    const chartIntelWasDependencyOnly =
+      addedDependencyIds.includes('chart_intelligence') &&
+      !SET_CHART_CUE_RE.test(normText) &&
+      !activeIds.includes('multi_asset_market_intelligence');
+    if (chartIntelWasDependencyOnly && unionOps.has('set_chart')) {
+      suppressedSet.add('set_chart');
+      navSuppressed.push('set_chart');
+    }
+    if (navSuppressed.length > 0) {
+      conflictDecisions.push({
+        code: 'unrequested_navigation_or_playback_suppression',
+        description:
+          'Suppressed unrequested workspace navigation, replay playback, or chart-switch mutations inherited from supporting context dependencies.',
+        suppressedOperations: navSuppressed,
+        retainedSkillIds: activeIds,
+      });
+    }
+  }
+
+  if (isCompoundExplainAndAction) {
+    conflictDecisions.push({
+      code: 'compound_explain_action_coordination',
+      description:
+        'Coordinated compound explain+action request so analytical skills explain causality while rendering/indicator skills handle chart operations.',
+      suppressedOperations: [],
+      retainedSkillIds: activeIds,
+    });
+  }
+
+  const permittedToolOperations = CANONICAL_MEVO_TOOL_SPECS.map((s) => s.name).filter(
+    (name) => unionOps.has(name) && !suppressedSet.has(name)
+  );
+  const suppressedOperations = CANONICAL_MEVO_TOOL_SPECS.map((s) => s.name).filter((name) =>
+    suppressedSet.has(name)
+  );
+
+  return {
+    permittedToolOperations,
+    suppressedOperations,
+    conflictDecisions,
+    conflictsResolved: conflictDecisions.map((d) => d.description),
+  };
 }
 
 function buildCompactGuidanceBlock(params: {
@@ -305,79 +555,109 @@ export function planSkillsForRequest(input: SkillRoutingInput): SkillExecutionPl
   }
   const primarySkill = getSkillById(primaryId);
 
-  // Select 0..3 distinct supporting skills strictly above score threshold (never load all 11 skills)
-  const maxSupporting = actionFastPath ? 1 : 3;
+  // Detect compound multi-domain requests so valid multi-step tools aren't starved on fast paths
+  const isCompoundAction =
+    actionFastPath &&
+    ((INDICATOR_ENGINEERING_RE.test(effectiveText) &&
+      (DRAWING_RENDER_RE.test(effectiveText) ||
+        EXPLICIT_OVERLAY_ACTION_RE.test(effectiveText) ||
+        SET_CHART_CUE_RE.test(effectiveText) ||
+        COMPOUND_SCRIPT_RE.test(effectiveText))) ||
+      (COMPOUND_SCRIPT_RE.test(effectiveText) && OPEN_MODULE_CUE_RE.test(effectiveText)));
+
+  const maxDirectSupporting = actionFastPath ? (isCompoundAction ? 2 : 1) : 3;
   const supportingSkills: MevoSkillDefinition[] = [];
-  const seenSkillIds = new Set<SkillId>([primarySkill.skillId]);
+  const selectedIds = new Set<SkillId>([primarySkill.skillId]);
   const deduplicatedSkillIds: SkillId[] = [];
 
   for (const cand of nonAuditorRanked) {
-    if (seenSkillIds.has(cand.skillId)) {
+    if (selectedIds.has(cand.skillId)) {
       if (cand.skillId !== primarySkill.skillId) deduplicatedSkillIds.push(cand.skillId);
       continue;
     }
     if (cand.score < (actionFastPath ? 3.2 : 2.1)) continue;
     supportingSkills.push(getSkillById(cand.skillId));
-    seenSkillIds.add(cand.skillId);
-    if (supportingSkills.length >= maxSupporting) break;
+    selectedIds.add(cand.skillId);
+    if (supportingSkills.length >= maxDirectSupporting) break;
   }
 
-  // Compound explain + action: ensure both analytical skill & rendering/chart skill participate
+  // Compound explain + draw or overlay: ensure rendering skill participates without deadlock
   if (
-    normalization.isCompoundExplainAndAction &&
-    !seenSkillIds.has('chart_visualization_rendering') &&
-    DRAWING_RENDER_RE.test(effectiveText) &&
-    supportingSkills.length < maxSupporting
+    (normalization.isCompoundExplainAndAction || EXPLICIT_OVERLAY_ACTION_RE.test(effectiveText)) &&
+    !selectedIds.has('chart_visualization_rendering') &&
+    (DRAWING_RENDER_RE.test(effectiveText) || EXPLICIT_OVERLAY_ACTION_RE.test(effectiveText))
   ) {
     const renderSkill = getSkillById('chart_visualization_rendering');
     supportingSkills.push(renderSkill);
-    seenSkillIds.add(renderSkill.skillId);
+    selectedIds.add(renderSkill.skillId);
   }
 
-  // Attach Validation & Quality Auditor for analytical/research/script/multi-asset turns
-  const needsAuditor =
-    primarySkill.skillId !== 'validation_quality_auditor' &&
-    (!actionFastPath ||
-      normalization.ambiguityReasons.length > 0 ||
-      Boolean(
-        input.volumeProvenance &&
-          /unavailable|synthetic|tick/i.test(input.volumeProvenance)
-      ));
+  // Deadlock prevention for explicit module navigation or chart switch paired with other actions
+  if (
+    (input.intent === 'open_module' || OPEN_MODULE_CUE_RE.test(effectiveText)) &&
+    !selectedIds.has('chart_intelligence') &&
+    !selectedIds.has('indicator_mevo_script_creation') &&
+    !selectedIds.has('strategy_research')
+  ) {
+    const ci = getSkillById('chart_intelligence');
+    supportingSkills.push(ci);
+    selectedIds.add(ci.skillId);
+  }
+
+  // Stage 6: Context-sensitive Validation & Quality Auditor activation
+  const needsAuditor = shouldAttachQualityAuditor({
+    primarySkill,
+    supportingSkills,
+    normText: effectiveText,
+    input,
+    actionFastPath,
+    ambiguityReasons: normalization.ambiguityReasons,
+  });
 
   const auditorSkill = needsAuditor ? getSkillById('validation_quality_auditor') : null;
   if (auditorSkill) {
-    seenSkillIds.add(auditorSkill.skillId);
+    selectedIds.add(auditorSkill.skillId);
   }
 
-  const activatedSkills: MevoSkillDefinition[] = [
-    primarySkill,
-    ...supportingSkills,
-    ...(auditorSkill ? [auditorSkill] : []),
+  // Stage 3: Expand explicit skill dependencies & resolve deterministic DAG topological order,
+  // while capping total activated skills strictly well below 11 (max 5).
+  const seedIds: SkillId[] = [
+    primarySkill.skillId,
+    ...supportingSkills.map((s) => s.skillId),
+    ...(auditorSkill ? [auditorSkill.skillId] : []),
   ];
+  const { ordered: orderedWithDeps, addedDependencies } = resolveSkillDependencyOrder(seedIds);
 
-  const dependencyOrder: SkillExecutionStep[] = [...activatedSkills]
-    .sort((a, b) => a.priorityOrder - b.priorityOrder)
-    .map((s, idx) => ({
-      stepOrder: idx + 1,
-      phase: s.executionPhase,
-      skillId: s.skillId,
-      purpose: s.supportedTasks[0] || s.description,
-      requiredTools: s.requiredAnalyticalTools,
-    }));
+  // Add newly discovered dependencies to supportingSkills (deduplicated) if space allows, keeping max <= 5
+  const finalOrderedSkills = orderedWithDeps.slice(0, 5);
+  const finalSkillIds = finalOrderedSkills.map((s) => s.skillId);
+  const finalSupporting = finalOrderedSkills.filter(
+    (s) => s.skillId !== primarySkill.skillId && s.skillId !== auditorSkill?.skillId
+  );
+
+  const dependencyOrder: SkillExecutionStep[] = finalOrderedSkills.map((s, idx) => ({
+    stepOrder: idx + 1,
+    phase: s.executionPhase,
+    skillId: s.skillId,
+    purpose: s.supportedTasks[0] || s.description,
+    requiredTools: s.requiredAnalyticalTools,
+  }));
 
   const resolvedKnowledgeDomains: KnowledgeDomainId[] = [
-    ...new Set(activatedSkills.flatMap((s) => s.knowledgeDomains)),
+    ...new Set(finalOrderedSkills.flatMap((s) => s.knowledgeDomains)),
   ];
 
-  const permittedToolOperations = [
-    ...new Set(activatedSkills.flatMap((s) => s.permittedToolOperations)),
-  ];
+  const conflictRes = resolveConflictsAndTools({
+    activatedSkills: finalOrderedSkills,
+    addedDependencyIds: addedDependencies.filter((id) => finalSkillIds.includes(id)),
+    normText: effectiveText,
+    input,
+    isCompoundExplainAndAction: normalization.isCompoundExplainAndAction,
+  });
 
   const requiredContextFields = [
-    ...new Set(activatedSkills.flatMap((s) => s.requiredChartContext)),
+    ...new Set(finalOrderedSkills.flatMap((s) => s.requiredChartContext)),
   ];
-
-  const conflictsResolved = resolveConflicts(ranked, effectiveText, input.semantic);
 
   const normNotes: string[] = [];
   if (normalization.isVoiceTranscript) {
@@ -394,17 +674,17 @@ export function planSkillsForRequest(input: SkillRoutingInput): SkillExecutionPl
 
   const { block: promptGuidanceBlock, allocatedChars } = buildCompactGuidanceBlock({
     primarySkill,
-    supportingSkills,
+    supportingSkills: finalSupporting,
     auditorSkill,
     actionFastPath,
     maxChars: maxSkillPromptChars,
     normalizationSummary: normNotes.join('; ') || undefined,
-    conflictsResolved,
+    conflictsResolved: conflictRes.conflictsResolved,
   });
 
   const routingReason = `Primary: ${primarySkill.name}${
-    supportingSkills.length > 0
-      ? ` + Support: ${supportingSkills.map((s) => s.name).join(', ')}`
+    finalSupporting.length > 0
+      ? ` + Support: ${finalSupporting.map((s) => s.name).join(', ')}`
       : ''
   }${auditorSkill ? ' + Validation Auditor' : ''}`;
 
@@ -414,19 +694,22 @@ export function planSkillsForRequest(input: SkillRoutingInput): SkillExecutionPl
     createdAtMs: Date.now(),
     normalization,
     primarySkill,
-    supportingSkills,
+    supportingSkills: finalSupporting,
     auditorSkill,
-    activatedSkillIds: [...seenSkillIds],
+    activatedSkillIds: finalSkillIds,
     dependencyOrder,
     resolvedKnowledgeDomains,
-    permittedToolOperations,
+    permittedToolOperations: conflictRes.permittedToolOperations,
+    suppressedOperations: conflictRes.suppressedOperations,
+    conflictDecisions: conflictRes.conflictDecisions,
+    effectiveToolSet: conflictRes.permittedToolOperations,
     requiredContextFields,
     tokenBudget: {
       actionFastPath,
       maxSkillPromptChars,
       allocatedChars,
     },
-    conflictsResolved,
+    conflictsResolved: conflictRes.conflictsResolved,
     deduplicatedSkillIds,
     routingReason,
     promptGuidanceBlock,
@@ -447,5 +730,8 @@ export function summarizeSkillPlan(plan: SkillExecutionPlan): CompactSkillPlanSu
     routingReason: plan.routingReason,
     ...(plan.normalization.isVoiceTranscript ? { isVoiceNormalized: true } : {}),
     ...(plan.normalization.selfCorrection.detected ? { selfCorrectionApplied: true } : {}),
+    dependencyOrderIds: plan.dependencyOrder.map((d) => d.skillId),
+    effectiveToolCount: plan.effectiveToolSet.length,
+    suppressedOperationsCount: plan.suppressedOperations.length,
   };
 }

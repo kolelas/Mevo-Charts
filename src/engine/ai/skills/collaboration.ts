@@ -87,6 +87,18 @@ function buildPacketForSkill(
   }
 
   const cs = input.chartSummary;
+  const dq = report?.dataQuality;
+  const orderFlowAvailable = cs?.orderFlowAvailable ?? dq?.orderFlowAvailable;
+  const liveDepthAvailable = cs?.liveDepthAvailable ?? dq?.liveDepthAvailable;
+  const isDemoSample = Boolean(
+    cs?.isDemoSample ||
+      dq?.isDemoSample ||
+      String(dq?.volumeProvenance ?? '').toLowerCase().includes('synthetic')
+  );
+  const repaintWarnings = cs?.repaintWarnings?.length
+    ? cs.repaintWarnings
+    : (dq?.repaintWarnings ?? []);
+
   if (cs?.symbol && cs?.timeframe) {
     sourceEvidence.push(`Active feed ${cs.symbol} (${cs.timeframe}, provider=${cs.provider || 'unknown'})`);
   }
@@ -96,9 +108,9 @@ function buildPacketForSkill(
     : 'partial';
 
   if (skill.skillId === 'volume_order_flow') {
-    const prov = String(report?.dataQuality?.volumeProvenance ?? '').toLowerCase();
+    const prov = String(dq?.volumeProvenance ?? '').toLowerCase();
     const unavailable =
-      cs?.orderFlowAvailable === false ||
+      orderFlowAvailable === false ||
       prov.includes('unavailable') ||
       prov.includes('synthetic');
     if (unavailable) {
@@ -106,20 +118,28 @@ function buildPacketForSkill(
       missingInformation.push(
         'Verified exchange taker buy/sell delta provenance or L2 DOM depth is unavailable on the current feed.'
       );
+    } else if (liveDepthAvailable === false) {
+      missingInformation.push(
+        'Live L2 order-book depth (DOM) is disconnected or unavailable on the current feed.'
+      );
     }
   }
 
-  if (skill.skillId === 'multi_asset_market_intelligence' && cs?.isDemoSample) {
+  if (skill.skillId === 'multi_asset_market_intelligence' && isDemoSample) {
     validationStatus = 'challenged';
     limitations.push('Active dataset is a deterministic Demo/Sample Preview — not live exchange data.');
   }
 
-  if (skill.skillId === 'indicator_mevo_script_creation' && cs?.repaintWarnings?.length) {
+  if (skill.skillId === 'indicator_mevo_script_creation' && repaintWarnings.length > 0) {
     validationStatus = 'challenged';
-    limitations.push(...cs.repaintWarnings);
+    limitations.push(...repaintWarnings);
   }
 
-  if ((cs?.barCount ?? report?.sampleBars ?? 0) > 0 && (cs?.barCount ?? report?.sampleBars ?? 0) < 30) {
+  const effectiveBarCount = cs?.barCount ?? report?.sampleBars;
+  if (effectiveBarCount === 0) {
+    validationStatus = 'insufficient_data';
+    missingInformation.push('No OHLCV bars loaded on the active chart.');
+  } else if (effectiveBarCount != null && effectiveBarCount > 0 && effectiveBarCount < 30) {
     validationStatus = 'insufficient_data';
     missingInformation.push('Sample window contains fewer than 30 bars.');
   }
@@ -147,11 +167,22 @@ export function runAuditorCrossChecks(
 ): AuditorChallengeFlag[] {
   const flags: AuditorChallengeFlag[] = [];
   const report = input.quantReport;
+  const dq = report?.dataQuality;
   const cs = input.chartSummary;
   const activated = input.plan.activatedSkillIds;
 
-  const sampleBars = cs?.barCount ?? report?.sampleBars ?? 0;
-  if (sampleBars > 0 && sampleBars < 30) {
+  const sampleBars = cs?.barCount ?? report?.sampleBars;
+  const feedDisconnected = Boolean(
+    cs?.feedStatus && /\b(disconnected|unavailable|error|no\s+ohcl?v|no\s+bars)\b/i.test(cs.feedStatus)
+  );
+  if (sampleBars === 0 || feedDisconnected) {
+    flags.push({
+      code: 'missing_market_data',
+      severity: 'blocker',
+      summary: 'No verified OHLCV bars are currently loaded or the active feed is disconnected.',
+      affectedSkillIds: activated.filter((id) => id !== 'validation_quality_auditor'),
+    });
+  } else if (sampleBars != null && sampleBars > 0 && sampleBars < 30) {
     flags.push({
       code: 'insufficient_sample',
       severity: 'warning',
@@ -160,7 +191,7 @@ export function runAuditorCrossChecks(
     });
   }
 
-  if (report?.dataQuality?.incompleteTrailingBar) {
+  if (dq?.incompleteTrailingBar) {
     flags.push({
       code: 'unclosed_forming_bar',
       severity: 'info',
@@ -171,39 +202,44 @@ export function runAuditorCrossChecks(
     });
   }
 
-  if ((report?.dataQuality?.missingBarsDetected ?? 0) > 0) {
+  if ((dq?.missingBarsDetected ?? 0) > 0) {
     flags.push({
       code: 'missing_bar_gaps',
       severity: 'warning',
-      summary: `Detected ${report?.dataQuality?.missingBarsDetected} missing base-bar intervals; structure and volatility calculations span discontinuous gaps.`,
+      summary: `Detected ${dq?.missingBarsDetected} missing base-bar intervals; structure and volatility calculations span discontinuous gaps.`,
       affectedSkillIds: ['chart_intelligence', 'quantitative_mathematics'],
     });
   }
 
-  const provStr = String(report?.dataQuality?.volumeProvenance ?? '').toLowerCase();
+  const provStr = String(dq?.volumeProvenance ?? '').toLowerCase();
+  const orderFlowAvailable = cs?.orderFlowAvailable ?? dq?.orderFlowAvailable;
+  const liveDepthAvailable = cs?.liveDepthAvailable ?? dq?.liveDepthAvailable;
+  const flowSkillActive = activated.includes('volume_order_flow');
+
   if (
-    cs?.orderFlowAvailable === false ||
+    orderFlowAvailable === false ||
     provStr.includes('unavailable') ||
     provStr.includes('tick')
   ) {
     flags.push({
       code: 'unavailable_order_flow',
-      severity: 'blocker',
+      severity: flowSkillActive ? 'blocker' : 'warning',
       summary: 'Centralized exchange taker delta / order-flow provenance is unavailable on this asset or window; CVD and footprint claims are blocked.',
       affectedSkillIds: ['volume_order_flow'],
     });
   }
 
-  if (cs?.liveDepthAvailable === false) {
+  if (liveDepthAvailable === false) {
     flags.push({
       code: 'unavailable_l2_depth',
-      severity: 'blocker',
+      severity: flowSkillActive ? 'blocker' : 'info',
       summary: 'Live L2 order-book depth (DOM) is disconnected or unavailable; resting bid/ask wall claims cannot be verified.',
       affectedSkillIds: ['volume_order_flow'],
     });
   }
 
-  if (cs?.isDemoSample || provStr.includes('synthetic')) {
+  const isDemoSample = Boolean(cs?.isDemoSample || dq?.isDemoSample || provStr.includes('synthetic'));
+  if (isDemoSample) {
     flags.push({
       code: 'synthetic_or_demo_data',
       severity: 'warning',
@@ -212,7 +248,8 @@ export function runAuditorCrossChecks(
     });
   }
 
-  if (cs?.isDelayedOrEod) {
+  const isDelayedOrEod = Boolean(cs?.isDelayedOrEod || dq?.isDelayedOrEod);
+  if (isDelayedOrEod) {
     flags.push({
       code: 'delayed_or_eod_feed',
       severity: 'info',
@@ -263,12 +300,33 @@ export function runAuditorCrossChecks(
     }
   }
 
-  if (cs?.repaintWarnings?.length) {
+  const repaintWarnings = cs?.repaintWarnings?.length
+    ? cs.repaintWarnings
+    : (dq?.repaintWarnings ?? []);
+  if (repaintWarnings.length > 0) {
     flags.push({
       code: 'anti_repainting_violation',
       severity: 'blocker',
-      summary: `Repainting or lookahead violation flagged: ${cs.repaintWarnings.join('; ')}`,
+      summary: `Repainting or lookahead violation flagged: ${repaintWarnings.join('; ')}`,
       affectedSkillIds: ['indicator_mevo_script_creation'],
+    });
+  }
+
+  const hasBacktestLookahead = Boolean(report?.backtest?.hasLookaheadBias || dq?.hasLookaheadBias);
+  const kernelPatterns = report?.stats?.mlClustering?.patterns ?? [];
+  if (hasBacktestLookahead) {
+    flags.push({
+      code: 'retrospective_kernel_lookahead',
+      severity: 'blocker',
+      summary: 'Lookahead / non-causal indexing detected in strategy backtest or active script; results cannot be trusted.',
+      affectedSkillIds: ['strategy_research', 'indicator_mevo_script_creation', 'quantitative_mathematics'],
+    });
+  } else if (kernelPatterns.length > 0) {
+    flags.push({
+      code: 'retrospective_kernel_lookahead',
+      severity: 'info',
+      summary: `NBER W7613 kernel smoother detected ${kernelPatterns.length} retrospective formation(s); treat strictly as historical descriptive classification rather than causal live entry signals.`,
+      affectedSkillIds: ['quantitative_mathematics', 'market_structure_price_action'],
     });
   }
 
@@ -316,9 +374,17 @@ export function synthesizeSpecialistEvidence(
   }
 
   const cs = input.chartSummary;
+  const dq = input.quantReport?.dataQuality;
+  const provLower = String(dq?.volumeProvenance ?? '').toLowerCase();
+  const isDemoOrSynthetic = Boolean(
+    cs?.isDemoSample || dq?.isDemoSample || provLower.includes('synthetic')
+  );
+  const sampleBars = cs?.barCount ?? input.quantReport?.sampleBars;
+
   if (cs?.symbol) {
+    const demoTag = isDemoOrSynthetic ? ' [DEMO/SYNTHETIC PREVIEW — non-live]' : '';
     directObservations.push(
-      `Chart loaded: ${cs.symbol} (${cs.timeframe || 'unknown TF'}, ${cs.barCount ?? input.quantReport?.sampleBars ?? 0} bars, provider=${cs.provider || 'unknown'}).`
+      `Chart loaded: ${cs.symbol} (${cs.timeframe || 'unknown TF'}, ${sampleBars ?? 0} bars, provider=${cs.provider || 'unknown'})${demoTag}.`
     );
   }
   for (const obs of input.toolObservations ?? []) {
@@ -338,10 +404,16 @@ export function synthesizeSpecialistEvidence(
   }
 
   for (const flag of auditorChallenges) {
-    if (flag.code === 'unavailable_order_flow' || flag.code === 'unavailable_l2_depth') {
+    if (
+      flag.code === 'unavailable_order_flow' ||
+      flag.code === 'unavailable_l2_depth' ||
+      flag.code === 'missing_market_data' ||
+      flag.code === 'anti_repainting_violation' ||
+      (flag.code === 'retrospective_kernel_lookahead' && flag.severity === 'blocker')
+    ) {
       unavailableInformation.push(flag.summary);
     }
-    if (flag.code === 'unclosed_forming_bar') {
+    if (flag.code === 'unclosed_forming_bar' || flag.code === 'retrospective_kernel_lookahead') {
       hypotheses.push(flag.summary);
     }
   }
@@ -352,11 +424,31 @@ export function synthesizeSpecialistEvidence(
     );
   }
 
-  const evidenceSupportLevel =
-    input.ragPacket?.evidenceAssessment.level ??
-    (auditorChallenges.some((c) => c.severity === 'blocker')
-      ? 'Unsupported or unavailable'
-      : 'Partially supported');
+  // Stage 4 Evidence Precedence:
+  // Empirical / causality / missing-data blockers ALWAYS override RAG theoretical support.
+  const ragLevel = input.ragPacket?.evidenceAssessment.level ?? null;
+  const hasBlocker = auditorChallenges.some((c) => c.severity === 'blocker');
+  const warningCount = auditorChallenges.filter((c) => c.severity === 'warning').length;
+  const hasWarning = warningCount > 0;
+
+  let evidenceSupportLevel: StructuredEvidenceSynthesis['evidenceSupportLevel'];
+  if (hasBlocker) {
+    evidenceSupportLevel = 'Unsupported or unavailable';
+  } else if (isDemoOrSynthetic || hasWarning) {
+    if (ragLevel === 'Interpretative') {
+      evidenceSupportLevel = 'Interpretative';
+    } else if (!ragLevel && warningCount >= 3) {
+      evidenceSupportLevel = 'Interpretative';
+    } else {
+      evidenceSupportLevel = 'Partially supported';
+    }
+  } else if (ragLevel) {
+    evidenceSupportLevel = ragLevel;
+  } else if (input.quantReport && (sampleBars ?? 0) >= 30) {
+    evidenceSupportLevel = 'Partially supported';
+  } else {
+    evidenceSupportLevel = 'Interpretative';
+  }
 
   return {
     planId: input.plan.planId,

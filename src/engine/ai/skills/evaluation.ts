@@ -113,6 +113,30 @@ const DEFAULT_BENCHMARK_CASES: SkillBenchmarkCase[] = [
     expectSupportingSkill: 'market_structure_price_action',
     expectAuditor: true,
   },
+  {
+    caseId: 'eval_selective_auditor_skip_simple_q',
+    title: 'Selective auditor skips simple educational terminology question',
+    prompt: 'What is an EMA?',
+    expectedPrimarySkill: 'technical_indicator_engineering',
+    expectAuditor: false,
+  },
+  {
+    caseId: 'eval_selective_auditor_skip_fast_action',
+    title: 'Selective auditor skips straightforward fast chart action',
+    prompt: 'Add RSI 14',
+    expectedPrimarySkill: 'technical_indicator_engineering',
+    isActionFastPath: true,
+    expectAuditor: false,
+  },
+  {
+    caseId: 'eval_voice_asr_macd_supertrend',
+    title: 'Voice ASR shorthand expansion for MACD & SuperTrend',
+    prompt: 'uh add mac d and super trend please',
+    expectedPrimarySkill: 'technical_indicator_engineering',
+    isActionFastPath: true,
+    isVoiceTranscript: true,
+    expectAuditor: false,
+  },
 ];
 
 export function runSkillSystemSelfEvaluation(): SkillSelfEvaluationReport {

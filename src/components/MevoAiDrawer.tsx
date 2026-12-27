@@ -583,6 +583,7 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
     if (!activeConv) return;
     pendingClarificationRef.current = null;
     recentRefsRef.current = {};
+    voiceUsedForInputRef.current = false;
     setConversations((prev) =>
       prev.map((c) =>
         c.id === activeConv.id
@@ -598,6 +599,7 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
 
   const pendingClarificationRef = useRef<PendingClarification | null>(null);
   const voiceUsedForInputRef = useRef<boolean>(false);
+  const recognitionRef = useRef<{ stop?: () => void; abort?: () => void } | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
   const msgEndRef = useRef<HTMLDivElement>(null);
   const bodyScrollRef = useRef<HTMLDivElement>(null);
@@ -605,6 +607,17 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const modeAnchorRef = useRef<HTMLDivElement>(null);
   const moreMenuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    return () => {
+      try {
+        recognitionRef.current?.abort?.();
+      } catch {
+        // ignore cleanup error
+      }
+      recognitionRef.current = null;
+    };
+  }, []);
 
   const activeConv = conversations.find((c) => c.id === activeConvId) || conversations[0];
   const lastClarificationConvIdRef = useRef<string | null>(activeConvId);
@@ -1195,9 +1208,19 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
       );
     }
 
+    const statusParts = [
+      `L2Depth=${report.dataQuality.liveDepthAvailable ? 'true' : 'false'}`,
+      `OrderFlow=${report.dataQuality.orderFlowAvailable ? 'true' : 'false'}`,
+      ...(report.dataQuality.isDemoSample ? ['DemoSample=true'] : []),
+      ...(report.dataQuality.isDelayedOrEod ? ['DelayedOrEod=true'] : []),
+      ...(report.dataQuality.repaintWarnings?.length
+        ? [`RepaintWarnings=${report.dataQuality.repaintWarnings.length}`]
+        : []),
+    ].join(' | ');
+
     const headerLines = [
       `Symbol: ${liveChart.symbol} (${instOf(liveChart.symbol).name}) | Market: ${(meta.marketType || 'spot').toUpperCase()} | Series: ${liveChart.seriesType || 'kline'} | Timeframe: ${liveChart.tf} | Chart Mode: ${liveChart.type} | Dock Tab: ${rightTab}`,
-      `Feed: ${meta.provider} (${meta.status}) | Layers: ${meta.layersLoaded?.join(' + ') || 'none'} | Timestamp Unit: ${report.dataQuality.timestampUnit} | Bars Loaded: ${liveBars.length} | Missing Base Bars: ${report.dataQuality.missingBarsDetected} | Incomplete Trailing: ${report.dataQuality.incompleteTrailingBar}`,
+      `Feed: ${meta.provider} (${meta.status}) | ${statusParts} | Layers: ${meta.layersLoaded?.join(' + ') || 'none'} | Timestamp Unit: ${report.dataQuality.timestampUnit} | Bars Loaded: ${liveBars.length} | Missing Base Bars: ${report.dataQuality.missingBarsDetected} | Incomplete Trailing: ${report.dataQuality.incompleteTrailingBar}`,
       `Volume Provenance: ${report.dataQuality.volumeProvenance} | Last Close=${fmtPx(last.c, liveChart.symbol)} O=${fmtPx(last.o, liveChart.symbol)} H=${fmtPx(last.h, liveChart.symbol)} L=${fmtPx(last.l, liveChart.symbol)} V=${last.v.toLocaleString()} (Quote=${last.quoteAssetVolume ?? 'N/A'}, Trades=${last.numberOfTrades ?? 'N/A'})`,
       `Active Indicators: ${activeInds}`,
       structureTelemetry + pendingClarificationLine,
@@ -1788,6 +1811,7 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
 
   useEffect(() => {
     if (open && externalPrompt) {
+      voiceUsedForInputRef.current = false;
       externalHandlersRef.current.onConsumeExternalPrompt();
       void externalHandlersRef.current.sendPrompt(externalPrompt);
     }
@@ -1806,6 +1830,7 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
     };
     pendingClarificationRef.current = null;
     recentRefsRef.current = {};
+    voiceUsedForInputRef.current = false;
     setConversations((prev) => [cv, ...prev]);
     setActiveConvId(cv.id);
     setHistoryOpen(false);
@@ -2002,6 +2027,16 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
   }, [chart.symbol, chart.tf, chart.type, chart.indicators, rightTab, lastAssistantMsg]);
 
   const handleMicToggle = () => {
+    if (listening && recognitionRef.current) {
+      try {
+        recognitionRef.current.stop?.();
+      } catch {
+        // ignore stop failure
+      }
+      setListening(false);
+      return;
+    }
+
     const win = window as unknown as {
       SpeechRecognition?: new () => {
         lang: string;
@@ -2010,6 +2045,8 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
         onerror: (() => void) | null;
         onend: (() => void) | null;
         start: () => void;
+        stop: () => void;
+        abort: () => void;
       };
       webkitSpeechRecognition?: new () => {
         lang: string;
@@ -2018,6 +2055,8 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
         onerror: (() => void) | null;
         onend: (() => void) | null;
         start: () => void;
+        stop: () => void;
+        abort: () => void;
       };
     };
     const SR = win.SpeechRecognition || win.webkitSpeechRecognition;
@@ -2028,8 +2067,9 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
     }
     try {
       const rec = new SR();
-      rec.lang = 'en-US';
+      rec.lang = typeof navigator !== 'undefined' && navigator.language ? navigator.language : 'en-US';
       rec.interimResults = false;
+      recognitionRef.current = rec;
       setListening(true);
       rec.onresult = (e) => {
         const transcript = e.results?.[0]?.[0]?.transcript || '';
@@ -2045,10 +2085,17 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
           });
         }
       };
-      rec.onerror = () => setListening(false);
-      rec.onend = () => setListening(false);
+      rec.onerror = () => {
+        recognitionRef.current = null;
+        setListening(false);
+      };
+      rec.onend = () => {
+        recognitionRef.current = null;
+        setListening(false);
+      };
       rec.start();
     } catch {
+      recognitionRef.current = null;
       setListening(false);
       textareaRef.current?.focus();
     }
@@ -2807,7 +2854,10 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
                 <button type="button"
                   key={ch.label}
                   className={`mai-qchip ${ch.featured ? 'featured' : ''}`}
-                  onClick={() => sendPrompt(ch.prompt)}
+                  onClick={() => {
+                    voiceUsedForInputRef.current = false;
+                    void sendPrompt(ch.prompt);
+                  }}
                   title={ch.prompt}
                 >
                   {ch.featured && <span className="mai-neon-dot" aria-hidden="true" />}
@@ -2819,7 +2869,10 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
                   <button type="button"
                     key={ch.label}
                     className="mai-qchip"
-                    onClick={() => sendPrompt(ch.prompt)}
+                    onClick={() => {
+                      voiceUsedForInputRef.current = false;
+                      void sendPrompt(ch.prompt);
+                    }}
                     title={ch.prompt}
                   >
                     <span>{ch.label}</span>
@@ -2899,6 +2952,9 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
                   value={inputVal}
                   onChange={(e) => {
                     const val = e.target.value;
+                    if (!val.trim()) {
+                      voiceUsedForInputRef.current = false;
+                    }
                     setInputVal(val);
                     const el = e.currentTarget;
                     el.style.height = 'auto';
