@@ -963,6 +963,25 @@ export interface ConnectedAiModel {
   connected: boolean;
 }
 
+export type AiActionExecutionStatus =
+  | 'requested'
+  | 'validated'
+  | 'executing'
+  | 'applied'
+  | 'partially_applied'
+  | 'failed'
+  | 'awaiting_clarification'
+  | 'awaiting_approval';
+
+export interface AiActionResultRecord {
+  id: string;
+  label: string;
+  status: AiActionExecutionStatus;
+  message: string;
+  rawAction?: unknown;
+  destructive?: boolean;
+}
+
 export interface AiMessage {
   id: string;
   role: 'user' | 'assistant';
@@ -975,6 +994,7 @@ export interface AiMessage {
   workedMs?: number;
   chartUpdated?: boolean;
   processNotes?: string[];
+  actionResults?: AiActionResultRecord[];
   isContext?: boolean;
   label?: string;
   summaryText?: string;

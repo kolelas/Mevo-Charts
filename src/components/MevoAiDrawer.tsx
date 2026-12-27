@@ -7,15 +7,23 @@ import {
   MarketDataAdapter,
 } from '../engine/marketData';
 import { buildAlertDraftProposalFromPrompt, type InstitutionalAlert } from '../engine/alerts';
+import { IND_CATALOG } from '../engine/indicators';
 import {
+  type AiConversationRefs,
   buildStructureTelemetryForAi,
   type ChatModuleTarget,
   type ChatOverlayKey,
   extractMevoActionsFromText,
   type MevoChatAction,
-  resolveDrawingFromAction,
+  type ReplayCommand,
   summarizeActionLabel,
 } from '../engine/ai/chatActions';
+import {
+  type ActionExecutionAdapters,
+  type ActionExecutionItem,
+  executeValidatedActionBatch,
+  type OverlayStateSnapshot,
+} from '../engine/ai/actionExecutor';
 import {
   MevoActionInlineCard,
   MevoScriptInlineCard,
@@ -24,6 +32,7 @@ import {
 import { runQuantAnalysis } from '../engine/quant/agents';
 import type {
   AdapterMeta,
+  AiActionResultRecord,
   AiAttachment,
   AiConversation,
   AiMessage,
@@ -62,19 +71,63 @@ interface MevoAiDrawerProps {
   onOpenScriptStudio?: (scriptSource?: string) => void;
   onApplyScriptToChart?: (cfg: IndicatorConfig) => void;
   onAddIndicator?: (indicatorId: string, opts?: { period?: number; color?: string; width?: number }) => void;
+  onUpdateIndicator?: (uid: string, patch: Partial<IndicatorConfig>) => void;
   onToggleIndicator?: (indicatorIdOrUid: string, visible?: boolean) => void;
   onRemoveIndicator?: (indicatorIdOrUid: string) => void;
   onSetOverlay?: (overlay: ChatOverlayKey, enabled?: boolean) => void;
   onAddDrawing?: (drawing: DrawingObject) => void;
+  onRemoveDrawing?: (target: { drawingId?: number; tool?: DrawingTool; name?: string }) => boolean | void;
   onDeleteLastDrawing?: (tool?: DrawingTool) => void;
   onClearDrawings?: (tool?: DrawingTool) => void;
   onChangeTf?: (tf: Timeframe) => void;
   onChangeChartType?: (type: ChartType) => void;
+  onControlReplay?: (command: ReplayCommand) => boolean | void;
   onOpenModule?: (module: ChatModuleTarget) => void;
   replayContextSummary?: string;
   journalContextSummary?: string;
   intelligenceContextSummary?: string;
   onOpenIntelligence?: () => void;
+}
+
+function isExplicitAlertPrompt(q: string): boolean {
+  return (
+    /\b(create|set|add|make|send|propose)\b.*\b(alert|notification|reminder)\b/i.test(q) ||
+    /\b(alert me|notify me|ping me|warn me)\b/i.test(q)
+  );
+}
+
+function compactHistoryForRequest(
+  messages: AiMessage[],
+  maxTurns = 10,
+  maxCharsPerMsg = 2200
+): Array<{ role: 'user' | 'assistant'; text: string }> {
+  return messages
+    .filter((m) => !m.isContext && !m.id.startsWith('welcome') && m.status !== 'error' && m.text.trim().length > 0)
+    .slice(-maxTurns)
+    .map((m) => {
+      const clean = m.text.trim();
+      if (clean.length <= maxCharsPerMsg) {
+        return { role: m.role, text: clean };
+      }
+      const head = clean.slice(0, maxCharsPerMsg - 240);
+      const tail = clean.slice(-180);
+      return { role: m.role, text: `${head}\n[...truncated for context...]\n${tail}` };
+    });
+}
+
+function actionFingerprint(action: Record<string, unknown>): string {
+  const type = String(action.type || '').toLowerCase();
+  const key =
+    type === 'add_indicator' || type === 'modify_indicator' || type === 'toggle_indicator' || type === 'remove_indicator'
+      ? `${type}:${String(action.indicatorId || action.uid || '')}:${String(action.period ?? '')}:${String(action.color ?? '')}:${String(action.width ?? '')}:${String(action.visible ?? '')}`
+      : type === 'set_chart'
+        ? `${type}:${String(action.symbol || '')}:${String(action.timeframe || '')}:${String(action.chartType || '')}`
+        : type === 'add_drawing'
+          ? `${type}:${String(action.tool || '')}:${String(action.swingPair || action.levelMode || JSON.stringify([action.anchor1 || {}, action.anchor2 || {}]))}`
+          : type === 'set_overlay'
+            ? `${type}:${String(action.overlay || '')}:${String(action.enabled ?? '')}`
+            : JSON.stringify(action);
+  return key.toLowerCase();
 }
 
 function formatInlineMarkdown(line: string, keyPrefix: string): React.ReactNode {
@@ -293,11 +346,12 @@ interface MessageRenderContext {
   marketType: MarketType;
   meta?: AdapterMeta;
   appliedActionKeys: Record<string, boolean>;
+  actionResultsByKey?: Record<string, AiActionResultRecord>;
   onOpenScriptStudio?: (code: string) => void;
   onApplyScriptToChart?: (cfg: IndicatorConfig) => void;
   onOpenModule?: (module: ChatModuleTarget) => void;
-  onExecuteAction: (action: MevoChatAction, actionKey: string) => void;
-  onExecuteAllActions: (actions: Array<{ action: MevoChatAction; key: string }>) => void;
+  onExecuteAction: (action: MevoChatAction, actionKey: string, approved?: boolean) => void;
+  onExecuteAllActions: (actions: Array<{ action: MevoChatAction; key: string }>, approved?: boolean) => void;
   onFixWithAi?: (prompt: string) => void;
   onToast?: (msg: string) => void;
 }
@@ -342,6 +396,7 @@ function formatMessageContent(text: string, ctx: MessageRenderContext): React.Re
           cardId={cardId}
           rawJson={code}
           appliedKeys={ctx.appliedActionKeys}
+          actionResults={ctx.actionResultsByKey}
           onExecuteAction={ctx.onExecuteAction}
           onExecuteAll={ctx.onExecuteAllActions}
         />
@@ -434,14 +489,17 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
   onOpenScriptStudio,
   onApplyScriptToChart,
   onAddIndicator,
+  onUpdateIndicator,
   onToggleIndicator,
   onRemoveIndicator,
   onSetOverlay,
   onAddDrawing,
+  onRemoveDrawing,
   onDeleteLastDrawing,
   onClearDrawings,
   onChangeTf,
   onChangeChartType,
+  onControlReplay,
   onOpenModule,
   replayContextSummary,
   journalContextSummary,
@@ -483,6 +541,11 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
     }
   });
   const [appliedActionKeys, setAppliedActionKeys] = useState<Record<string, boolean>>({});
+  const [actionResultsByKey, setActionResultsByKey] = useState<Record<string, AiActionResultRecord>>({});
+  const recentRefsRef = useRef<AiConversationRefs>({});
+  const liveChartRef = useRef<ChartConfig>(chart);
+  const liveBarsRef = useRef<Bar[]>(bars);
+  const liveOverlaysRef = useRef<OverlayStateSnapshot>({ showVP, showSessions, showDrawings });
   const [listening, setListening] = useState(false);
 
   const [conversations, setConversations] = useState<AiConversation[]>(() => {
@@ -672,6 +735,18 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
     }
   }, [autoApply]);
 
+  useEffect(() => {
+    liveChartRef.current = chart;
+  }, [chart]);
+
+  useEffect(() => {
+    liveBarsRef.current = bars;
+  }, [bars]);
+
+  useEffect(() => {
+    liveOverlaysRef.current = { showVP, showSessions, showDrawings };
+  }, [showVP, showSessions, showDrawings]);
+
   const activeMeta = useMemo(
     () =>
       adapter.getMeta(
@@ -687,80 +762,305 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
 
   const activeMarketType: MarketType = adapter.getEffectiveMarket(chart.marketType);
 
-  const executeChatAction = useCallback(
-    (action: MevoChatAction, actionKey: string, silent = false) => {
-      switch (action.type) {
-        case 'add_indicator':
-          onAddIndicator?.(action.indicatorId, {
-            period: action.period,
-            color: action.color,
-            width: action.width,
-          });
-          break;
-        case 'toggle_indicator':
-          onToggleIndicator?.(action.uid || action.indicatorId, action.visible);
-          break;
-        case 'remove_indicator':
-          onRemoveIndicator?.(action.uid || action.indicatorId);
-          break;
-        case 'set_overlay':
-          onSetOverlay?.(action.overlay, action.enabled);
-          break;
-        case 'add_drawing': {
-          if (!onAddDrawing) break;
-          const drawing = resolveDrawingFromAction(action, bars);
-          onAddDrawing(drawing);
-          break;
+  const runActionBatchVerified = useCallback(
+    (
+      items: ActionExecutionItem[],
+      opts?: { approvedIds?: ReadonlySet<string>; autoApplyMode?: boolean; silent?: boolean }
+    ) => {
+      if (!items.length) return null;
+
+      // Build synchronous shadow-updating adapters so sequential actions
+      // in the same batch verify against live mutated state immediately.
+      const adapters: ActionExecutionAdapters = {
+        addIndicator: onAddIndicator
+          ? (indId, indOpts) => {
+              const meta = IND_CATALOG.find((x) => x.id === indId);
+              if (!meta) return;
+              onAddIndicator(indId, indOpts);
+              const shadowUid = `i_ai_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+              const shadow: IndicatorConfig = {
+                uid: shadowUid,
+                id: indId,
+                period: indOpts?.period ?? meta.period ?? 14,
+                color: indOpts?.color ?? meta.color ?? '#2EC4B6',
+                width: indOpts?.width ?? 1.5,
+                visible: true,
+              };
+              liveChartRef.current = {
+                ...liveChartRef.current,
+                indicators: [...liveChartRef.current.indicators, shadow],
+              };
+            }
+          : undefined,
+        updateIndicator: onUpdateIndicator
+          ? (uid, patch) => {
+              onUpdateIndicator(uid, patch);
+              liveChartRef.current = {
+                ...liveChartRef.current,
+                indicators: liveChartRef.current.indicators.map((ind) =>
+                  ind.uid === uid ? { ...ind, ...patch } : ind
+                ),
+              };
+            }
+          : undefined,
+        toggleIndicator: onToggleIndicator
+          ? (idOrUid, visible) => {
+              onToggleIndicator(idOrUid, visible);
+              liveChartRef.current = {
+                ...liveChartRef.current,
+                indicators: liveChartRef.current.indicators.map((ind) =>
+                  ind.uid === idOrUid || ind.id === idOrUid
+                    ? { ...ind, visible: visible !== undefined ? visible : !ind.visible }
+                    : ind
+                ),
+              };
+            }
+          : undefined,
+        removeIndicator: onRemoveIndicator
+          ? (idOrUid) => {
+              onRemoveIndicator(idOrUid);
+              liveChartRef.current = {
+                ...liveChartRef.current,
+                indicators:
+                  idOrUid === 'all'
+                    ? []
+                    : liveChartRef.current.indicators.filter((ind) => ind.uid !== idOrUid && ind.id !== idOrUid),
+              };
+            }
+          : undefined,
+        setOverlay: onSetOverlay
+          ? (overlay, enabled) => {
+              onSetOverlay(overlay, enabled);
+              const curOv = liveOverlaysRef.current;
+              const curChart = liveChartRef.current;
+              if (overlay === 'vp') {
+                liveOverlaysRef.current = { ...curOv, showVP: enabled ?? !curOv.showVP };
+              } else if (overlay === 'sessions') {
+                liveOverlaysRef.current = { ...curOv, showSessions: enabled ?? !curOv.showSessions };
+              } else if (overlay === 'drawings') {
+                liveOverlaysRef.current = { ...curOv, showDrawings: enabled ?? curOv.showDrawings === false };
+              } else if (overlay === 'events') {
+                liveOverlaysRef.current = { ...curOv, showEvents: enabled ?? !curOv.showEvents };
+              } else if (overlay === 'footprint') {
+                liveChartRef.current = { ...curChart, showFootprint: enabled ?? !curChart.showFootprint };
+              } else if (overlay === 'logScale') {
+                liveChartRef.current = { ...curChart, logScale: enabled ?? !curChart.logScale };
+              } else if (overlay === 'autoScale') {
+                liveChartRef.current = { ...curChart, autoScale: enabled ?? curChart.autoScale === false };
+              }
+            }
+          : undefined,
+        addDrawing: onAddDrawing
+          ? (drawing) => {
+              onAddDrawing(drawing);
+              liveChartRef.current = {
+                ...liveChartRef.current,
+                drawings: [...liveChartRef.current.drawings, drawing],
+              };
+            }
+          : undefined,
+        removeDrawing: onRemoveDrawing
+          ? (target) => {
+              const cur = liveChartRef.current;
+              let match =
+                target.drawingId !== undefined
+                  ? cur.drawings.find((d) => d.id === target.drawingId)
+                  : undefined;
+              if (!match && target.name) {
+                const nq = target.name.toLowerCase();
+                match = [...cur.drawings]
+                  .reverse()
+                  .find((d) => (d.name || d.text || '').toLowerCase().includes(nq));
+              }
+              if (!match && target.tool) {
+                match = [...cur.drawings].reverse().find((d) => d.tool === target.tool);
+              }
+              if (!match && target.drawingId === undefined && !target.name && !target.tool) {
+                match = cur.drawings[cur.drawings.length - 1];
+              }
+              const ok = onRemoveDrawing(target);
+              if (ok !== false && match) {
+                liveChartRef.current = {
+                  ...cur,
+                  drawings: cur.drawings.filter((d) => d.id !== match.id),
+                };
+              }
+              return ok;
+            }
+          : undefined,
+        deleteLastDrawing: onDeleteLastDrawing
+          ? (tool) => {
+              onDeleteLastDrawing(tool);
+              const cur = liveChartRef.current;
+              const match = [...cur.drawings].reverse().find((d) => !tool || d.tool === tool);
+              if (match) {
+                liveChartRef.current = {
+                  ...cur,
+                  drawings: cur.drawings.filter((d) => d.id !== match.id),
+                };
+              }
+            }
+          : undefined,
+        clearDrawings: onClearDrawings
+          ? (tool) => {
+              onClearDrawings(tool);
+              liveChartRef.current = {
+                ...liveChartRef.current,
+                drawings: tool ? liveChartRef.current.drawings.filter((d) => d.tool !== tool) : [],
+              };
+            }
+          : undefined,
+        changeSymbol: (sym) => {
+          onJumpSymbol(sym);
+          liveChartRef.current = { ...liveChartRef.current, symbol: sym };
+        },
+        changeTimeframe: onChangeTf
+          ? (tf) => {
+              onChangeTf(tf);
+              liveChartRef.current = { ...liveChartRef.current, tf };
+            }
+          : undefined,
+        changeChartType: onChangeChartType
+          ? (t) => {
+              onChangeChartType(t);
+              liveChartRef.current = { ...liveChartRef.current, type: t };
+            }
+          : undefined,
+        controlReplay: onControlReplay,
+        openModule: onOpenModule,
+      };
+
+      const batch = executeValidatedActionBatch(
+        items,
+        {
+          getChart: () => liveChartRef.current,
+          getBars: () => liveBarsRef.current,
+          getOverlays: () => liveOverlaysRef.current,
+          recentRefs: recentRefsRef.current,
+          autoApply: opts?.autoApplyMode ?? false,
+          approvedIds: opts?.approvedIds,
+        },
+        adapters
+      );
+
+      recentRefsRef.current = batch.updatedRefs;
+
+      const appliedPatch: Record<string, boolean> = {};
+      const resultPatch: Record<string, AiActionResultRecord> = {};
+      for (const r of batch.results) {
+        resultPatch[r.id] = r;
+        if (r.status === 'applied') appliedPatch[r.id] = true;
+      }
+      setActionResultsByKey((prev) => ({ ...prev, ...resultPatch }));
+      if (Object.keys(appliedPatch).length > 0) {
+        setAppliedActionKeys((prev) => ({ ...prev, ...appliedPatch }));
+      }
+      if (!opts?.silent) {
+        if (batch.results.length === 1) {
+          onToast(batch.results[0].message);
+        } else {
+          onToast(`Chart actions: ${batch.summary}`);
         }
-        case 'delete_last_drawing':
-          onDeleteLastDrawing?.(action.tool);
-          break;
-        case 'clear_drawings':
-          onClearDrawings?.(action.tool);
-          break;
-        case 'set_chart':
-          if (action.symbol && action.symbol !== chart.symbol) onJumpSymbol(action.symbol);
-          if (action.timeframe && action.timeframe !== chart.tf) onChangeTf?.(action.timeframe);
-          if (action.chartType && action.chartType !== chart.type) onChangeChartType?.(action.chartType);
-          break;
-        case 'open_module':
-          onOpenModule?.(action.module);
-          break;
       }
-      setAppliedActionKeys((prev) => ({ ...prev, [actionKey]: true }));
-      if (!silent) {
-        onToast(`Applied: ${summarizeActionLabel(action)}`);
-      }
+      return batch;
     },
     [
-      bars,
-      chart.symbol,
-      chart.tf,
-      chart.type,
       onAddDrawing,
       onAddIndicator,
       onChangeChartType,
       onChangeTf,
       onClearDrawings,
+      onControlReplay,
       onDeleteLastDrawing,
       onJumpSymbol,
       onOpenModule,
+      onRemoveDrawing,
       onRemoveIndicator,
       onSetOverlay,
       onToast,
       onToggleIndicator,
+      onUpdateIndicator,
     ]
   );
 
-  const executeAllChatActions = useCallback(
-    (items: Array<{ action: MevoChatAction; key: string }>) => {
-      if (!items.length) return;
-      for (const item of items) {
-        executeChatAction(item.action, item.key, true);
-      }
-      onToast(`Applied ${items.length} chart action${items.length === 1 ? '' : 's'}`);
+  const executeChatAction = useCallback(
+    (action: MevoChatAction, actionKey: string, approved = true, silent = false) => {
+      const approvedIds = approved ? new Set([actionKey]) : new Set<string>();
+      runActionBatchVerified([{ id: actionKey, action }], {
+        approvedIds,
+        autoApplyMode: false,
+        silent,
+      });
     },
-    [executeChatAction, onToast]
+    [runActionBatchVerified]
+  );
+
+  const executeAllChatActions = useCallback(
+    (items: Array<{ action: MevoChatAction; key: string }>, approved = false) => {
+      if (!items.length) return;
+      const approvedIds = approved ? new Set(items.map((i) => i.key)) : new Set<string>();
+      runActionBatchVerified(
+        items.map((i) => ({ id: i.key, action: i.action })),
+        { approvedIds, autoApplyMode: false, silent: false }
+      );
+    },
+    [runActionBatchVerified]
+  );
+
+  const confirmMessageAction = useCallback(
+    (msgId: string, result: AiActionResultRecord) => {
+      if (!activeConv || !result.rawAction) return;
+      const batch = runActionBatchVerified([{ id: result.id, raw: result.rawAction }], {
+        approvedIds: new Set([result.id]),
+        autoApplyMode: false,
+        silent: false,
+      });
+      if (!batch) return;
+      setConversations((prev) =>
+        prev.map((c) => {
+          if (c.id !== activeConv.id) return c;
+          return {
+            ...c,
+            messages: c.messages.map((m) => {
+              if (m.id !== msgId) return m;
+              const updatedResults = (m.actionResults || []).map((r) =>
+                r.id === result.id ? batch.results[0] : r
+              );
+              return {
+                ...m,
+                actionResults: updatedResults,
+                chartUpdated: m.chartUpdated || batch.appliedCount > 0,
+              };
+            }),
+          };
+        })
+      );
+    },
+    [activeConv, runActionBatchVerified]
+  );
+
+  const cancelMessageAction = useCallback(
+    (msgId: string, resultId: string) => {
+      if (!activeConv) return;
+      setConversations((prev) =>
+        prev.map((c) => {
+          if (c.id !== activeConv.id) return c;
+          return {
+            ...c,
+            messages: c.messages.map((m) => {
+              if (m.id !== msgId) return m;
+              return {
+                ...m,
+                actionResults: (m.actionResults || []).map((r) =>
+                  r.id === resultId ? { ...r, status: 'failed' as const, message: 'Cancelled by user.' } : r
+                ),
+              };
+            }),
+          };
+        })
+      );
+    },
+    [activeConv]
   );
 
   const buildQuantPayload = () => {
@@ -771,11 +1071,16 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
         .filter((i) => i.visible)
         .map((i) => `${i.id.toUpperCase()}(${i.period || 'auto'})`)
         .join(', ') || 'None';
-    const structureTelemetry = buildStructureTelemetryForAi(bars, chart, {
-      showVP,
-      showSessions,
-      showDrawings,
-    });
+    const structureTelemetry = buildStructureTelemetryForAi(
+      bars,
+      chart,
+      {
+        showVP,
+        showSessions,
+        showDrawings,
+      },
+      recentRefsRef.current
+    );
 
     if (!bars.length) {
       return {
@@ -832,10 +1137,10 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
 
     const targetConvId = activeConv.id;
     const ts = new Date().toISOString().slice(11, 16);
-    const wantsAction = /alert|notify|propose|watch|when|cross|rsi|vwap|bos|choch|sweep/i.test(q);
+    const wantsAlertProposal = isExplicitAlertPrompt(q);
     const lb = bars[bars.length - 1];
     const dec = inferDecimalsFromSymbol(chart.symbol);
-    const aiDraft = wantsAction
+    const aiDraft = wantsAlertProposal
       ? buildAlertDraftProposalFromPrompt({
           text: q,
           defaultSymbol: chart.symbol,
@@ -851,29 +1156,26 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
           type: 'alert' as const,
           title: aiDraft.title,
           status: 'Pending Approval' as const,
-          price: lb ? Number((lb.c).toFixed(dec)) : 0,
+          price: lb ? Number(lb.c.toFixed(dec)) : 0,
           rationale: aiDraft.rationale,
           guard: 'Confirmation-gated notification rule only (no auto-trading)',
           alertDraft: aiDraft.alert,
           unsupportedClauses: aiDraft.unsupportedClauses,
           validationErrors: aiDraft.validation.errors,
         }
-      : wantsAction && bars.length > 0 && lb
+      : wantsAlertProposal && bars.length > 0 && lb
         ? {
             type: 'alert' as const,
             title: `Create Price Alert · ${chart.symbol}`,
             status: 'Pending Approval' as const,
-            price: Number((lb.c * 1.005).toFixed(dec)),
-            rationale: `Set a watch level +0.5% above last observed close (${fmtPx(lb.c, chart.symbol)}).`,
-            guard: 'Local terminal mutation only',
+            price: Number(lb.c.toFixed(dec)),
+            rationale: `Alert at last observed close (${fmtPx(lb.c, chart.symbol)}).`,
+            guard: 'Local terminal notification only',
           }
         : null;
 
     const currentAttachment = attachment;
-    const priorHistory = activeConv.messages
-      .filter((m) => !m.isContext && !m.id.startsWith('welcome') && m.status !== 'error' && m.text.trim().length > 0)
-      .slice(-8)
-      .map((m) => ({ role: m.role, text: m.text }));
+    const priorHistory = compactHistoryForRequest(activeConv.messages);
 
     const uMsg: AiMessage = {
       id: 'u_' + Date.now(),
@@ -969,6 +1271,11 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
       const reader = response.body.getReader();
       const decoder = new TextDecoder();
       let buffer = '';
+      let streamIntent = '';
+      let toolMode = '';
+      const nativeActions: Array<{ id: string; toolName: string; payload: Record<string, unknown> }> = [];
+      const streamActionErrors: AiActionResultRecord[] = [];
+      let serverAlertProposal: Record<string, unknown> | null = null;
 
       while (true) {
         const { done, value } = await reader.read();
@@ -988,8 +1295,32 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
                 type?: string;
                 text?: string;
                 message?: string;
+                intent?: string;
+                toolMode?: string;
+                id?: string;
+                toolName?: string;
+                payload?: Record<string, unknown>;
+                error?: string;
               };
-              if (evt.type === 'delta' && evt.text) {
+              if (evt.type === 'meta') {
+                if (evt.intent) streamIntent = evt.intent;
+                if (evt.toolMode) toolMode = evt.toolMode;
+              } else if (evt.type === 'action' && evt.payload && evt.toolName) {
+                nativeActions.push({
+                  id: evt.id || `${aMsgId}_tool_${nativeActions.length}`,
+                  toolName: evt.toolName,
+                  payload: evt.payload,
+                });
+              } else if (evt.type === 'action_error') {
+                streamActionErrors.push({
+                  id: evt.id || `${aMsgId}_err_${streamActionErrors.length}`,
+                  label: evt.toolName || 'Action error',
+                  status: 'failed',
+                  message: evt.error || 'Malformed tool action payload.',
+                });
+              } else if (evt.type === 'alert_proposal' && evt.payload) {
+                serverAlertProposal = evt.payload;
+              } else if (evt.type === 'delta' && evt.text) {
                 updateAssistantMsg((m) => ({
                   ...m,
                   text: m.text + evt.text,
@@ -1009,10 +1340,48 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
               } else if (evt.type === 'done') {
                 let completedText = '';
                 const finishedWorkedMs = Math.max(0, Date.now() - startedAtMs);
+
+                // First snapshot final text & any alert proposal
                 updateAssistantMsg((m) => {
                   completedText = m.text;
                   let nextAction = m.proposedAction;
-                  if (m.text.includes('```mevo-alert')) {
+                  if (serverAlertProposal && !nextAction) {
+                    const priceNum =
+                      typeof serverAlertProposal.price === 'number' && Number.isFinite(serverAlertProposal.price)
+                        ? serverAlertProposal.price
+                        : lb
+                          ? Number(lb.c.toFixed(dec))
+                          : 0;
+                    const condText =
+                      typeof serverAlertProposal.condition === 'string' && serverAlertProposal.condition.trim()
+                        ? serverAlertProposal.condition.trim()
+                        : `Alert at ${priceNum}`;
+                    const draftFromTool = buildAlertDraftProposalFromPrompt({
+                      text: `create alert ${condText} ${typeof serverAlertProposal.symbol === 'string' ? serverAlertProposal.symbol : chart.symbol}`,
+                      defaultSymbol:
+                        typeof serverAlertProposal.symbol === 'string' && serverAlertProposal.symbol.trim()
+                          ? serverAlertProposal.symbol.trim().toUpperCase()
+                          : chart.symbol,
+                      defaultMarket: adapter.getEffectiveMarket(chart.marketType),
+                      defaultTimeframe: chart.tf,
+                      lastPrice: priceNum || lb?.c || null,
+                      knownSymbols: INSTRUMENTS.map((i) => i.symbol),
+                    });
+                    nextAction = {
+                      type: 'alert',
+                      title: draftFromTool?.title || `Create Alert · ${chart.symbol}`,
+                      status: 'Pending Approval',
+                      price: priceNum,
+                      rationale:
+                        typeof serverAlertProposal.message === 'string' && serverAlertProposal.message.trim()
+                          ? serverAlertProposal.message.trim()
+                          : draftFromTool?.rationale || condText,
+                      guard: 'Confirmation-gated notification rule only (no auto-trading)',
+                      alertDraft: draftFromTool?.alert,
+                      unsupportedClauses: draftFromTool?.unsupportedClauses,
+                      validationErrors: draftFromTool?.validation.errors,
+                    };
+                  } else if (m.text.includes('```mevo-alert')) {
                     const parsed = buildAlertDraftProposalFromPrompt({
                       text: m.text,
                       defaultSymbol: chart.symbol,
@@ -1043,31 +1412,116 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
                     proposedAction: nextAction,
                   };
                 });
-                if (autoApply && completedText.includes('```mevo-action')) {
+
+                // Gather & deduplicate actions from native tool calls + fallback mevo-action blocks
+                const seenFingerprints = new Set<string>();
+                const batchItems: ActionExecutionItem[] = [];
+                for (const na of nativeActions) {
+                  const fp = actionFingerprint(na.payload);
+                  if (seenFingerprints.has(fp)) continue;
+                  seenFingerprints.add(fp);
+                  batchItems.push({ id: na.id, raw: na.payload });
+                }
+                if (completedText.includes('```mevo-action')) {
                   const blocks = extractMevoActionsFromText(completedText);
-                  const safeToRun: Array<{ action: MevoChatAction; key: string }> = [];
                   blocks.forEach((blk, blkSeq) => {
+                    blk.errors.forEach((errMsg, errIdx) => {
+                      streamActionErrors.push({
+                        id: `${aMsgId}_blkerr_${blkSeq}_${errIdx}`,
+                        label: 'Invalid action block',
+                        status: 'failed',
+                        message: errMsg,
+                      });
+                    });
                     blk.actions.forEach((act, actIdx) => {
-                      if (act.type !== 'open_module' && act.type !== 'clear_drawings') {
-                        safeToRun.push({
-                          action: act,
-                          key: `${aMsgId}_act_${blkSeq}_${act.type}_${actIdx}`,
-                        });
-                      }
+                      const fp = actionFingerprint(act as unknown as Record<string, unknown>);
+                      if (seenFingerprints.has(fp)) return;
+                      seenFingerprints.add(fp);
+                      batchItems.push({
+                        id: `${aMsgId}_act_${blkSeq}_${act.type}_${actIdx}`,
+                        action: act,
+                      });
                     });
                   });
-                  if (safeToRun.length > 0) {
-                    const appliedLabels = safeToRun.map((item) => summarizeActionLabel(item.action));
-                    updateAssistantMsg((m) => ({
-                      ...m,
-                      chartUpdated: true,
-                      processNotes: [
-                        ...(m.processNotes || []),
-                        `Applied ${safeToRun.length} chart action${safeToRun.length === 1 ? '' : 's'}: ${appliedLabels.join(', ')}.`,
-                      ],
-                    }));
-                    setTimeout(() => executeAllChatActions(safeToRun), 0);
-                  }
+                }
+
+                // Execute actions synchronously with post-execution state verification
+                const isActionRequest =
+                  streamIntent === 'chart_action' ||
+                  streamIntent === 'modify_indicator' ||
+                  streamIntent === 'draw_object';
+
+                if (batchItems.length > 0 && autoApply) {
+                  const batch = runActionBatchVerified(batchItems, {
+                    autoApplyMode: true,
+                    silent: false,
+                  });
+                  const combinedResults = [...(batch?.results || []), ...streamActionErrors];
+                  const appliedCount = batch?.appliedCount ?? 0;
+                  const noteLines = combinedResults.map(
+                    (r) => `[${r.status.toUpperCase()}] ${r.label}: ${r.message}`
+                  );
+                  updateAssistantMsg((m) => ({
+                    ...m,
+                    text:
+                      m.text.trim().length > 0
+                        ? m.text
+                        : combinedResults.map((r) => r.message).join(' '),
+                    chartUpdated: appliedCount > 0,
+                    actionResults: combinedResults,
+                    processNotes: [
+                      ...(m.processNotes || []),
+                      ...(toolMode ? [`Mode: ${toolMode}`] : []),
+                      ...noteLines,
+                    ],
+                  }));
+                } else if (batchItems.length > 0 && !autoApply) {
+                  // Auto-apply is OFF: surface honest awaiting_approval state without executing
+                  const pendingResults: AiActionResultRecord[] = batchItems.map((it) => ({
+                    id: it.id,
+                    label: it.action ? summarizeActionLabel(it.action) : String((it.raw as { type?: string })?.type || 'Action'),
+                    status: 'awaiting_approval',
+                    message: 'Auto-Apply is OFF. Click Confirm to execute on the chart.',
+                    rawAction: (it.action || it.raw) as Record<string, unknown>,
+                  }));
+                  updateAssistantMsg((m) => ({
+                    ...m,
+                    text:
+                      m.text.trim().length > 0
+                        ? m.text
+                        : 'Ready to execute the requested chart action(s) after your confirmation.',
+                    chartUpdated: false,
+                    actionResults: [...pendingResults, ...streamActionErrors],
+                  }));
+                } else if (streamActionErrors.length > 0) {
+                  updateAssistantMsg((m) => ({
+                    ...m,
+                    chartUpdated: false,
+                    actionResults: streamActionErrors,
+                    processNotes: [
+                      ...(m.processNotes || []),
+                      ...streamActionErrors.map((e) => `[FAILED] ${e.message}`),
+                    ],
+                  }));
+                } else if (isActionRequest && !serverAlertProposal) {
+                  // Model returned prose with zero executable action payloads — NEVER pretend it succeeded
+                  updateAssistantMsg((m) => ({
+                    ...m,
+                    chartUpdated: false,
+                    actionResults: [
+                      {
+                        id: `${aMsgId}_noact`,
+                        label: 'No chart action executed',
+                        status: 'awaiting_clarification',
+                        message:
+                          'The model replied without issuing a chart action. Rephrase with the exact indicator, drawing, or timeframe if you want it applied.',
+                      },
+                    ],
+                    processNotes: [
+                      ...(m.processNotes || []),
+                      'No executable chart action payload was returned; chart was not modified.',
+                    ],
+                  }));
                 }
               }
             } catch {
@@ -1545,9 +1999,12 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
                             marketType: activeMarketType,
                             meta: activeMeta,
                             appliedActionKeys,
+                            actionResultsByKey,
                             onToast,
-                            onExecuteAction: (action, key) => executeChatAction(action, key, false),
-                            onExecuteAllActions: executeAllChatActions,
+                            onExecuteAction: (action, key, approved) =>
+                              executeChatAction(action, key, approved !== false, false),
+                            onExecuteAllActions: (items, approved) =>
+                              executeAllChatActions(items, Boolean(approved)),
                           })}
                         </div>
                       </>
@@ -1625,16 +2082,77 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
                             marketType: activeMarketType,
                             meta: activeMeta,
                             appliedActionKeys,
+                            actionResultsByKey,
                             onOpenScriptStudio,
                             onApplyScriptToChart,
                             onOpenModule,
-                            onExecuteAction: (action, key) => executeChatAction(action, key, false),
-                            onExecuteAllActions: executeAllChatActions,
+                            onExecuteAction: (action, key, approved) =>
+                              executeChatAction(action, key, approved !== false, false),
+                            onExecuteAllActions: (items, approved) =>
+                              executeAllChatActions(items, Boolean(approved)),
                             onFixWithAi: (fixPrompt) => void sendPrompt(fixPrompt),
                             onToast,
                           })}
                           {m.streaming && <span className="mai-cursor" />}
                         </div>
+                        {m.actionResults && m.actionResults.length > 0 && (
+                          <div className="mai-studio-card" style={{ marginTop: 6 }}>
+                            <div className="mai-action-list">
+                              {m.actionResults.map((res) => {
+                                const badgeClass =
+                                  res.status === 'applied'
+                                    ? 'ok'
+                                    : res.status === 'failed'
+                                      ? 'bad'
+                                      : '';
+                                const badgeLabel =
+                                  res.status === 'applied'
+                                    ? 'Applied'
+                                    : res.status === 'partially_applied'
+                                      ? 'Partial'
+                                      : res.status === 'failed'
+                                        ? 'Failed'
+                                        : res.status === 'awaiting_approval'
+                                          ? 'Confirm'
+                                          : res.status === 'awaiting_clarification'
+                                            ? 'Needs Info'
+                                            : res.status;
+                                return (
+                                  <div
+                                    key={res.id}
+                                    className="mai-action-row"
+                                    style={{ flexWrap: 'wrap', gap: 6, alignItems: 'center' }}
+                                  >
+                                    <span className="mai-action-row-lbl" style={{ flex: 1 }}>
+                                      <strong>{res.label}</strong>
+                                      <span style={{ display: 'block', fontSize: 11, color: 'var(--text-secondary)' }}>
+                                        {res.message}
+                                      </span>
+                                    </span>
+                                    <span className={`mai-status ${badgeClass}`}>{badgeLabel}</span>
+                                    {res.status === 'awaiting_approval' && Boolean(res.rawAction) && (
+                                      <div className="mai-action-btns" style={{ marginTop: 2 }}>
+                                        <button
+                                          type="button"
+                                          className={res.destructive ? 'reject' : 'approve'}
+                                          onClick={() => confirmMessageAction(m.id, res)}
+                                        >
+                                          Confirm
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => cancelMessageAction(m.id, res.id)}
+                                        >
+                                          Cancel
+                                        </button>
+                                      </div>
+                                    )}
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        )}
                         {m.isContext && (
                           <div style={{ display: 'flex', gap: 4, marginTop: 6 }}>
                             <button

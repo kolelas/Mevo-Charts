@@ -3,11 +3,11 @@
  *
  * Parses, validates, resolves, and executes structured workspace actions emitted
  * by MEVO AI directly inside chat:
- *   - Built-in indicators (add / toggle / remove)
+ *   - Built-in indicators (add / modify / toggle / remove)
  *   - Chart overlays & scales (VP, sessions, footprint, events, drawings, log/auto)
  *   - Chart drawings (trendlines, rays, channels, hlines, vlines, fibs, boxes,
  *     long/short positions, arrows, notes, callouts, text, anchored VWAP/VP)
- *   - Chart settings (symbol, timeframe, chart mode)
+ *   - Chart settings (symbol, timeframe, chart mode) & replay control
  *   - MEVO Script v1.0 inline compilation, saving & chart attachment
  *   - Quant Lab StrategyDefinition normalization, inline backtesting & saving
  *   - Explicit-intent-only module navigation (`open_module`)
@@ -93,6 +93,18 @@ export interface AddIndicatorAction {
   period?: number;
   color?: string;
   width?: number;
+  allowDuplicate?: boolean;
+  label?: string;
+}
+
+export interface ModifyIndicatorAction {
+  type: 'modify_indicator';
+  indicatorId?: string;
+  uid?: string;
+  period?: number;
+  color?: string;
+  width?: number;
+  visible?: boolean;
   label?: string;
 }
 
@@ -118,12 +130,33 @@ export interface SetOverlayAction {
   label?: string;
 }
 
+export type SwingPairMode =
+  | 'latest_two_swing_lows'
+  | 'latest_two_swing_highs'
+  | 'latest_swing_range';
+
+export type HorizontalLevelMode =
+  | 'nearest_support'
+  | 'nearest_resistance'
+  | 'recent_high'
+  | 'recent_low';
+
+export type ReplayCommand =
+  | 'start'
+  | 'stop'
+  | 'play'
+  | 'pause'
+  | 'step_forward'
+  | 'step_back';
+
 export interface AddDrawingAction {
   type: 'add_drawing';
   tool: DrawingTool;
-  anchor1: DrawingAnchorSpec;
+  anchor1?: DrawingAnchorSpec;
   anchor2?: DrawingAnchorSpec;
   anchor3?: DrawingAnchorSpec;
+  swingPair?: SwingPairMode;
+  levelMode?: HorizontalLevelMode;
   color?: string;
   fillColor?: string;
   fillOpacity?: number;
@@ -135,6 +168,14 @@ export interface AddDrawingAction {
   targetPrice?: number;
   extendLeft?: boolean;
   extendRight?: boolean;
+  label?: string;
+}
+
+export interface RemoveDrawingAction {
+  type: 'remove_drawing';
+  drawingId?: number;
+  tool?: DrawingTool;
+  name?: string;
   label?: string;
 }
 
@@ -158,6 +199,12 @@ export interface SetChartAction {
   label?: string;
 }
 
+export interface ControlReplayAction {
+  type: 'control_replay';
+  command: ReplayCommand;
+  label?: string;
+}
+
 export interface OpenModuleAction {
   type: 'open_module';
   module: ChatModuleTarget;
@@ -167,13 +214,16 @@ export interface OpenModuleAction {
 
 export type MevoChatAction =
   | AddIndicatorAction
+  | ModifyIndicatorAction
   | ToggleIndicatorAction
   | RemoveIndicatorAction
   | SetOverlayAction
   | AddDrawingAction
+  | RemoveDrawingAction
   | DeleteLastDrawingAction
   | ClearDrawingsAction
   | SetChartAction
+  | ControlReplayAction
   | OpenModuleAction;
 
 export interface ExtractedScriptBlock {
@@ -264,19 +314,66 @@ const DRAWING_TOOL_ALIASES: Record<string, DrawingTool> = {
 };
 
 const INDICATOR_ALIASES: Record<string, string> = {
+  exponential_moving_average: 'ema',
+  simple_moving_average: 'sma',
+  moving_average: 'sma',
+  weighted_moving_average: 'wma',
+  hull_moving_average: 'hma',
+  hull_ma: 'hma',
+  kaufman_adaptive_moving_average: 'kama',
+  volume_weighted_average_price: 'vwap',
+  anchored_vwap: 'avwap',
   bollinger: 'bb',
+  bollinger_band: 'bb',
   bollinger_bands: 'bb',
   bbands: 'bb',
   keltner: 'kc',
+  keltner_channel: 'kc',
+  keltner_channels: 'kc',
   donchian: 'dc',
-  stochastic: 'stoch',
+  donchian_channel: 'dc',
+  donchian_channels: 'dc',
+  super_trend: 'supertrend',
+  ichimoku_cloud: 'ichimoku',
+  pivot_points: 'pivots',
+  pivot: 'pivots',
   market_structure: 'structure',
   smc: 'structure',
   bos: 'structure',
-  pivot_points: 'pivots',
-  anchored_vwap: 'avwap',
+  relative_strength_index: 'rsi',
+  moving_average_convergence_divergence: 'macd',
+  commodity_channel_index: 'cci',
+  average_directional_index: 'adx',
+  average_true_range: 'atr',
+  stochastic: 'stoch',
+  stochastic_oscillator: 'stoch',
+  on_balance_volume: 'obv',
+  money_flow_index: 'mfi',
+  cumulative_volume_delta: 'cvd',
   bar_delta: 'bardelta',
 };
+
+const VALID_SWING_PAIRS = new Set<SwingPairMode>([
+  'latest_two_swing_lows',
+  'latest_two_swing_highs',
+  'latest_swing_range',
+]);
+
+const VALID_LEVEL_MODES = new Set<HorizontalLevelMode>([
+  'nearest_support',
+  'nearest_resistance',
+  'recent_high',
+  'recent_low',
+]);
+
+const VALID_REPLAY_COMMANDS = new Set<ReplayCommand>([
+  'start',
+  'stop',
+  'play',
+  'pause',
+  'step_forward',
+  'step_back',
+]);
 
 function sanitizeColor(raw: unknown): string | undefined {
   if (typeof raw !== 'string') return undefined;
@@ -284,11 +381,19 @@ function sanitizeColor(raw: unknown): string | undefined {
   return HEX_COLOR_RE.test(trimmed) ? trimmed : undefined;
 }
 
-function normalizeIndicatorId(raw: unknown): string | null {
+export function normalizeIndicatorId(raw: unknown): string | null {
   if (typeof raw !== 'string') return null;
   const key = raw.trim().toLowerCase().replace(/[\s-]+/g, '_');
   const mapped = INDICATOR_ALIASES[key] || key;
   return VALID_INDICATOR_IDS.has(mapped) ? mapped : null;
+}
+
+export function isDestructiveAction(action: MevoChatAction): boolean {
+  if (action.type === 'clear_drawings') return true;
+  if (action.type === 'remove_indicator' && action.indicatorId.toLowerCase() === 'all') {
+    return true;
+  }
+  return false;
 }
 
 function normalizeDrawingTool(raw: unknown): DrawingTool | null {
@@ -363,7 +468,7 @@ export function validateMevoChatAction(raw: unknown): {
       if (!id) {
         return {
           ok: false,
-          error: `Unknown indicator "${String(obj.indicatorId ?? obj.id ?? '')}".`,
+          error: `Unknown indicator "${String(obj.indicatorId ?? obj.id ?? obj.indicator ?? '')}".`,
         };
       }
       const period =
@@ -374,14 +479,56 @@ export function validateMevoChatAction(raw: unknown): {
         typeof obj.width === 'number' && Number.isFinite(obj.width) && obj.width >= 0.5 && obj.width <= 6
           ? Number(obj.width.toFixed(2))
           : undefined;
+      const action: AddIndicatorAction = {
+        type: 'add_indicator',
+        indicatorId: id,
+        period,
+        color: sanitizeColor(obj.color),
+        width,
+        label,
+      };
+      if (typeof obj.allowDuplicate === 'boolean') {
+        action.allowDuplicate = obj.allowDuplicate;
+      }
+      return { ok: true, action };
+    }
+
+    case 'modify_indicator': {
+      const rawId = obj.indicatorId ?? obj.id ?? obj.indicator;
+      const id = rawId !== undefined ? normalizeIndicatorId(rawId) : undefined;
+      const uid = typeof obj.uid === 'string' && obj.uid.trim() ? obj.uid.trim() : undefined;
+      if (rawId !== undefined && !id && !uid) {
+        return {
+          ok: false,
+          error: `Unknown indicator "${String(rawId)}".`,
+        };
+      }
+      const period =
+        typeof obj.period === 'number' && Number.isFinite(obj.period) && obj.period >= 1 && obj.period <= 500
+          ? Math.round(obj.period)
+          : undefined;
+      const width =
+        typeof obj.width === 'number' && Number.isFinite(obj.width) && obj.width >= 0.5 && obj.width <= 6
+          ? Number(obj.width.toFixed(2))
+          : undefined;
+      const color = sanitizeColor(obj.color);
+      const visible = typeof obj.visible === 'boolean' ? obj.visible : undefined;
+      if (period === undefined && width === undefined && color === undefined && visible === undefined) {
+        return {
+          ok: false,
+          error: 'modify_indicator requires at least one change (period, color, width, or visible).',
+        };
+      }
       return {
         ok: true,
         action: {
-          type: 'add_indicator',
-          indicatorId: id,
+          type: 'modify_indicator',
+          indicatorId: id ?? undefined,
+          uid,
           period,
-          color: sanitizeColor(obj.color),
+          color,
           width,
+          visible,
           label,
         },
       };
@@ -389,15 +536,16 @@ export function validateMevoChatAction(raw: unknown): {
 
     case 'toggle_indicator': {
       const id = normalizeIndicatorId(obj.indicatorId ?? obj.id ?? obj.indicator);
-      if (!id && typeof obj.uid !== 'string') {
-        return { ok: false, error: 'toggle_indicator requires indicatorId or uid.' };
+      const uid = typeof obj.uid === 'string' && obj.uid.trim() ? obj.uid.trim() : undefined;
+      if (!id && !uid) {
+        return { ok: false, error: 'toggle_indicator requires a valid indicatorId or uid.' };
       }
       return {
         ok: true,
         action: {
           type: 'toggle_indicator',
           indicatorId: id || String(obj.indicatorId ?? ''),
-          uid: typeof obj.uid === 'string' ? obj.uid : undefined,
+          uid,
           visible: typeof obj.visible === 'boolean' ? obj.visible : undefined,
           label,
         },
@@ -410,15 +558,16 @@ export function validateMevoChatAction(raw: unknown): {
         return { ok: true, action: { type: 'remove_indicator', indicatorId: 'all', label } };
       }
       const id = normalizeIndicatorId(obj.indicatorId ?? obj.id ?? obj.indicator);
-      if (!id && typeof obj.uid !== 'string') {
-        return { ok: false, error: 'remove_indicator requires indicatorId, "all", or uid.' };
+      const uid = typeof obj.uid === 'string' && obj.uid.trim() ? obj.uid.trim() : undefined;
+      if (!id && !uid) {
+        return { ok: false, error: 'remove_indicator requires a valid indicatorId, "all", or uid.' };
       }
       return {
         ok: true,
         action: {
           type: 'remove_indicator',
           indicatorId: id || String(obj.indicatorId ?? ''),
-          uid: typeof obj.uid === 'string' ? obj.uid : undefined,
+          uid,
           label,
         },
       };
@@ -452,20 +601,39 @@ export function validateMevoChatAction(raw: unknown): {
         return { ok: false, error: `Unsupported drawing tool "${String(obj.tool ?? '')}".` };
       }
       const meta = TOOL_META_MAP[tool];
+      const swingPair =
+        typeof obj.swingPair === 'string' && VALID_SWING_PAIRS.has(obj.swingPair as SwingPairMode)
+          ? (obj.swingPair as SwingPairMode)
+          : undefined;
+      const levelMode =
+        typeof obj.levelMode === 'string' && VALID_LEVEL_MODES.has(obj.levelMode as HorizontalLevelMode)
+          ? (obj.levelMode as HorizontalLevelMode)
+          : undefined;
+
       const anchor1 =
         parseAnchorSpec(obj.anchor1 ?? obj.start ?? obj.p1) ||
         (typeof obj.price === 'number' && Number.isFinite(obj.price)
           ? { barOffset: -20, price: obj.price }
-          : null);
-      if (!anchor1) {
-        return { ok: false, error: `Drawing "${tool}" is missing a valid anchor1.` };
-      }
+          : undefined);
       const anchor2 = parseAnchorSpec(obj.anchor2 ?? obj.end ?? obj.p2) || undefined;
       const anchor3 = parseAnchorSpec(obj.anchor3 ?? obj.p3) || undefined;
-      if (meta.anchors >= 2 && !anchor2 && tool !== 'long_pos' && tool !== 'short_pos') {
+
+      if (!anchor1 && !swingPair && !levelMode) {
         return {
           ok: false,
-          error: `Drawing "${tool}" requires anchor1 and anchor2.`,
+          error: `Drawing "${tool}" is missing a valid anchor1, swingPair, or levelMode.`,
+        };
+      }
+      if (
+        meta.anchors >= 2 &&
+        !anchor2 &&
+        !swingPair &&
+        tool !== 'long_pos' &&
+        tool !== 'short_pos'
+      ) {
+        return {
+          ok: false,
+          error: `Drawing "${tool}" requires anchor1 and anchor2 (or swingPair).`,
         };
       }
       const lineStyle =
@@ -488,6 +656,8 @@ export function validateMevoChatAction(raw: unknown): {
           anchor1,
           anchor2,
           anchor3,
+          swingPair,
+          levelMode,
           color: sanitizeColor(obj.color),
           fillColor: sanitizeColor(obj.fillColor),
           fillOpacity,
@@ -506,6 +676,16 @@ export function validateMevoChatAction(raw: unknown): {
       };
     }
 
+    case 'remove_drawing': {
+      const drawingId =
+        typeof obj.drawingId === 'number' && Number.isFinite(obj.drawingId)
+          ? obj.drawingId
+          : undefined;
+      const tool = obj.tool ? normalizeDrawingTool(obj.tool) ?? undefined : undefined;
+      const name = typeof obj.name === 'string' && obj.name.trim() ? obj.name.trim().slice(0, 60) : undefined;
+      return { ok: true, action: { type: 'remove_drawing', drawingId, tool, name, label } };
+    }
+
     case 'delete_last_drawing': {
       const tool = obj.tool ? normalizeDrawingTool(obj.tool) ?? undefined : undefined;
       return { ok: true, action: { type: 'delete_last_drawing', tool, label } };
@@ -521,18 +701,22 @@ export function validateMevoChatAction(raw: unknown): {
         typeof obj.symbol === 'string' && obj.symbol.trim()
           ? obj.symbol.trim().toUpperCase().slice(0, 20)
           : undefined;
-      const timeframe =
-        typeof obj.timeframe === 'string' && VALID_TIMEFRAMES.has(obj.timeframe.trim() as Timeframe)
-          ? (obj.timeframe.trim() as Timeframe)
-          : undefined;
-      const chartType =
-        typeof obj.chartType === 'string' && VALID_CHART_TYPES.has(obj.chartType.trim() as ChartType)
-          ? (obj.chartType.trim() as ChartType)
-          : undefined;
+      const rawTf = typeof obj.timeframe === 'string' ? obj.timeframe.trim().toLowerCase() : '';
+      const timeframe = rawTf && VALID_TIMEFRAMES.has(rawTf as Timeframe) ? (rawTf as Timeframe) : undefined;
+      const rawType = typeof obj.chartType === 'string' ? obj.chartType.trim().toLowerCase() : '';
+      const chartType = rawType && VALID_CHART_TYPES.has(rawType as ChartType) ? (rawType as ChartType) : undefined;
       if (!symbol && !timeframe && !chartType) {
-        return { ok: false, error: 'set_chart requires symbol, timeframe, or chartType.' };
+        return { ok: false, error: 'set_chart requires a valid symbol, timeframe, or chartType.' };
       }
       return { ok: true, action: { type: 'set_chart', symbol, timeframe, chartType, label } };
+    }
+
+    case 'control_replay': {
+      const cmd = typeof obj.command === 'string' ? obj.command.trim().toLowerCase() : '';
+      if (!VALID_REPLAY_COMMANDS.has(cmd as ReplayCommand)) {
+        return { ok: false, error: `Unknown replay command "${cmd}".` };
+      }
+      return { ok: true, action: { type: 'control_replay', command: cmd as ReplayCommand, label } };
     }
 
     case 'open_module': {
@@ -929,18 +1113,15 @@ function resolveAnchorCoordinate(
   };
 }
 
-export function resolveDrawingFromAction(
+function buildDrawingObject(
   action: AddDrawingAction,
   bars: Bar[],
+  a1: { i: number; p: number; t?: number },
+  a2: { i: number; p: number; t?: number },
   nextId?: number
 ): DrawingObject {
   const meta = TOOL_META_MAP[action.tool];
   const lastIdx = Math.max(0, bars.length - 1);
-  const a1 = resolveAnchorCoordinate(action.anchor1, bars, Math.max(0, lastIdx - 30));
-  const a2 = action.anchor2
-    ? resolveAnchorCoordinate(action.anchor2, bars, lastIdx)
-    : { i: a1.i, p: a1.p, t: a1.t };
-
   const drawing: DrawingObject = {
     id: nextId ?? Date.now() + Math.floor(Math.random() * 10000),
     tool: action.tool,
@@ -999,6 +1180,299 @@ export function resolveDrawingFromAction(
   return drawing;
 }
 
+export type StrictDrawingResolution =
+  | { ok: true; drawing: DrawingObject }
+  | { ok: false; status: 'awaiting_clarification' | 'failed'; reason: string };
+
+/**
+ * Strict drawing anchor resolver that refuses to fabricate prices (0),
+ * fallback bars, or degenerate same-bar swing pairs when real OHLCV bars
+ * or confirmed swings are missing.
+ */
+export function resolveDrawingFromActionStrict(
+  action: AddDrawingAction,
+  bars: Bar[],
+  nextId?: number
+): StrictDrawingResolution {
+  const hasExplicitNumericPrice =
+    action.anchor1 && typeof action.anchor1.price === 'number' && Number.isFinite(action.anchor1.price);
+
+  if (!bars.length && !hasExplicitNumericPrice) {
+    return {
+      ok: false,
+      status: 'failed',
+      reason: 'No OHLCV bars are loaded on the active chart, so drawing anchors cannot be placed accurately.',
+    };
+  }
+
+  const lastIdx = Math.max(0, bars.length - 1);
+  const swings = bars.length ? detectRecentSwings(bars, 3, 200) : [];
+
+  if (action.swingPair) {
+    const lows = swings.filter((s) => s.kind === 'LOW');
+    const highs = swings.filter((s) => s.kind === 'HIGH');
+    if (action.swingPair === 'latest_two_swing_lows') {
+      if (lows.length < 2) {
+        return {
+          ok: false,
+          status: 'awaiting_clarification',
+          reason: `Found only ${lows.length} confirmed swing low(s) in the loaded bars. Need at least 2 distinct swing lows, or specify explicit anchor bars/prices.`,
+        };
+      }
+      const p1 = lows[lows.length - 2];
+      const p2 = lows[lows.length - 1];
+      return {
+        ok: true,
+        drawing: buildDrawingObject(
+          action,
+          bars,
+          { i: p1.index, p: p1.price, t: p1.t },
+          { i: p2.index, p: p2.price, t: p2.t },
+          nextId
+        ),
+      };
+    }
+    if (action.swingPair === 'latest_two_swing_highs') {
+      if (highs.length < 2) {
+        return {
+          ok: false,
+          status: 'awaiting_clarification',
+          reason: `Found only ${highs.length} confirmed swing high(s) in the loaded bars. Need at least 2 distinct swing highs, or specify explicit anchor bars/prices.`,
+        };
+      }
+      const p1 = highs[highs.length - 2];
+      const p2 = highs[highs.length - 1];
+      return {
+        ok: true,
+        drawing: buildDrawingObject(
+          action,
+          bars,
+          { i: p1.index, p: p1.price, t: p1.t },
+          { i: p2.index, p: p2.price, t: p2.t },
+          nextId
+        ),
+      };
+    }
+    if (action.swingPair === 'latest_swing_range') {
+      if (lows.length < 1 || highs.length < 1) {
+        return {
+          ok: false,
+          status: 'awaiting_clarification',
+          reason: 'Need at least one confirmed swing low and one confirmed swing high in the loaded bars.',
+        };
+      }
+      const lastLow = lows[lows.length - 1];
+      const lastHigh = highs[highs.length - 1];
+      const first = lastLow.index < lastHigh.index ? lastLow : lastHigh;
+      const second = lastLow.index < lastHigh.index ? lastHigh : lastLow;
+      return {
+        ok: true,
+        drawing: buildDrawingObject(
+          action,
+          bars,
+          { i: first.index, p: first.price, t: first.t },
+          { i: second.index, p: second.price, t: second.t },
+          nextId
+        ),
+      };
+    }
+  }
+
+  if (action.levelMode) {
+    if (!bars.length) {
+      return {
+        ok: false,
+        status: 'failed',
+        reason: 'Cannot resolve a support/resistance level without loaded OHLCV bars.',
+      };
+    }
+    const lastClose = bars[lastIdx].c;
+    const lookback = bars.slice(Math.max(0, bars.length - 120));
+    const offsetBase = Math.max(0, bars.length - lookback.length);
+    if (action.levelMode === 'nearest_support') {
+      const below = swings.filter((s) => s.kind === 'LOW' && s.price < lastClose);
+      if (below.length > 0) {
+        const nearest = below.reduce((a, b) => (a.price > b.price ? a : b));
+        const anchor = { i: nearest.index, p: nearest.price, t: nearest.t };
+        return { ok: true, drawing: buildDrawingObject(action, bars, anchor, anchor, nextId) };
+      }
+      let lowBarIdx = offsetBase;
+      let minLow = lookback[0].l;
+      for (let k = 1; k < lookback.length; k++) {
+        if (lookback[k].l < minLow) {
+          minLow = lookback[k].l;
+          lowBarIdx = offsetBase + k;
+        }
+      }
+      if (!(minLow < lastClose)) {
+        return {
+          ok: false,
+          status: 'awaiting_clarification',
+          reason: 'No support level was found below the current close. Specify an exact price level.',
+        };
+      }
+      const anchor = { i: lowBarIdx, p: minLow, t: bars[lowBarIdx].t };
+      return { ok: true, drawing: buildDrawingObject(action, bars, anchor, anchor, nextId) };
+    }
+    if (action.levelMode === 'nearest_resistance') {
+      const above = swings.filter((s) => s.kind === 'HIGH' && s.price > lastClose);
+      if (above.length > 0) {
+        const nearest = above.reduce((a, b) => (a.price < b.price ? a : b));
+        const anchor = { i: nearest.index, p: nearest.price, t: nearest.t };
+        return { ok: true, drawing: buildDrawingObject(action, bars, anchor, anchor, nextId) };
+      }
+      let highBarIdx = offsetBase;
+      let maxHigh = lookback[0].h;
+      for (let k = 1; k < lookback.length; k++) {
+        if (lookback[k].h > maxHigh) {
+          maxHigh = lookback[k].h;
+          highBarIdx = offsetBase + k;
+        }
+      }
+      if (!(maxHigh > lastClose)) {
+        return {
+          ok: false,
+          status: 'awaiting_clarification',
+          reason: 'No resistance level was found above the current close. Specify an exact price level.',
+        };
+      }
+      const anchor = { i: highBarIdx, p: maxHigh, t: bars[highBarIdx].t };
+      return { ok: true, drawing: buildDrawingObject(action, bars, anchor, anchor, nextId) };
+    }
+    if (action.levelMode === 'recent_high') {
+      let idx = offsetBase;
+      let maxHigh = lookback[0].h;
+      for (let k = 1; k < lookback.length; k++) {
+        if (lookback[k].h > maxHigh) {
+          maxHigh = lookback[k].h;
+          idx = offsetBase + k;
+        }
+      }
+      const anchor = { i: idx, p: maxHigh, t: bars[idx].t };
+      return { ok: true, drawing: buildDrawingObject(action, bars, anchor, anchor, nextId) };
+    }
+    if (action.levelMode === 'recent_low') {
+      let idx = offsetBase;
+      let minLow = lookback[0].l;
+      for (let k = 1; k < lookback.length; k++) {
+        if (lookback[k].l < minLow) {
+          minLow = lookback[k].l;
+          idx = offsetBase + k;
+        }
+      }
+      const anchor = { i: idx, p: minLow, t: bars[idx].t };
+      return { ok: true, drawing: buildDrawingObject(action, bars, anchor, anchor, nextId) };
+    }
+  }
+
+  if (!action.anchor1) {
+    return {
+      ok: false,
+      status: 'awaiting_clarification',
+      reason: `Drawing "${action.tool}" is missing anchor coordinates. Specify which bars or price level to use.`,
+    };
+  }
+
+  const meta = TOOL_META_MAP[action.tool];
+  const needsTwoPoints = meta.anchors >= 2 && action.tool !== 'long_pos' && action.tool !== 'short_pos';
+  if (needsTwoPoints && !action.anchor2) {
+    return {
+      ok: false,
+      status: 'awaiting_clarification',
+      reason: `Drawing "${action.tool}" requires two distinct anchor points.`,
+    };
+  }
+
+  // Require real confirmed swings when swing_high/swing_low keywords are requested
+  for (const [label, spec] of [
+    ['anchor1', action.anchor1],
+    ['anchor2', action.anchor2],
+  ] as const) {
+    if (!spec) continue;
+    if (spec.price === 'swing_high' && swings.filter((s) => s.kind === 'HIGH').length === 0) {
+      return {
+        ok: false,
+        status: 'awaiting_clarification',
+        reason: `No confirmed swing high exists for ${label} in the loaded bars. Specify an explicit bar or price.`,
+      };
+    }
+    if (spec.price === 'swing_low' && swings.filter((s) => s.kind === 'LOW').length === 0) {
+      return {
+        ok: false,
+        status: 'awaiting_clarification',
+        reason: `No confirmed swing low exists for ${label} in the loaded bars. Specify an explicit bar or price.`,
+      };
+    }
+  }
+
+  const a1 = resolveAnchorCoordinate(action.anchor1, bars, Math.max(0, lastIdx - 30));
+  const a2 = action.anchor2
+    ? resolveAnchorCoordinate(action.anchor2, bars, lastIdx)
+    : { i: a1.i, p: a1.p, t: a1.t };
+
+  if (needsTwoPoints && a1.i === a2.i && a1.p === a2.p) {
+    // If both requested the same swing keyword without offset separation, pick the two latest distinct swings
+    if (action.anchor1.price === 'swing_low' && action.anchor2?.price === 'swing_low') {
+      const lows = swings.filter((s) => s.kind === 'LOW');
+      if (lows.length >= 2) {
+        const s1 = lows[lows.length - 2];
+        const s2 = lows[lows.length - 1];
+        return {
+          ok: true,
+          drawing: buildDrawingObject(
+            action,
+            bars,
+            { i: s1.index, p: s1.price, t: s1.t },
+            { i: s2.index, p: s2.price, t: s2.t },
+            nextId
+          ),
+        };
+      }
+    }
+    if (action.anchor1.price === 'swing_high' && action.anchor2?.price === 'swing_high') {
+      const highs = swings.filter((s) => s.kind === 'HIGH');
+      if (highs.length >= 2) {
+        const s1 = highs[highs.length - 2];
+        const s2 = highs[highs.length - 1];
+        return {
+          ok: true,
+          drawing: buildDrawingObject(
+            action,
+            bars,
+            { i: s1.index, p: s1.price, t: s1.t },
+            { i: s2.index, p: s2.price, t: s2.t },
+            nextId
+          ),
+        };
+      }
+    }
+    return {
+      ok: false,
+      status: 'awaiting_clarification',
+      reason: `Both anchor points for "${action.tool}" resolved to the exact same bar and price. Specify two distinct points.`,
+    };
+  }
+
+  return { ok: true, drawing: buildDrawingObject(action, bars, a1, a2, nextId) };
+}
+
+export function resolveDrawingFromAction(
+  action: AddDrawingAction,
+  bars: Bar[],
+  nextId?: number
+): DrawingObject {
+  const strict = resolveDrawingFromActionStrict(action, bars, nextId);
+  if (strict.ok) return strict.drawing;
+  const lastIdx = Math.max(0, bars.length - 1);
+  const a1 = action.anchor1
+    ? resolveAnchorCoordinate(action.anchor1, bars, Math.max(0, lastIdx - 30))
+    : { i: Math.max(0, lastIdx - 30), p: bars[Math.max(0, lastIdx - 30)]?.c ?? 0, t: bars[Math.max(0, lastIdx - 30)]?.t };
+  const a2 = action.anchor2
+    ? resolveAnchorCoordinate(action.anchor2, bars, lastIdx)
+    : { i: a1.i, p: a1.p, t: a1.t };
+  return buildDrawingObject(action, bars, a1, a2, nextId);
+}
+
 export function runInlineStrategyBacktest(
   bars: Bar[],
   strategy: StrategyDefinition,
@@ -1026,6 +1500,13 @@ export function runInlineStrategyBacktest(
   return runUniversalBacktest(bars, strategy, config);
 }
 
+export interface AiConversationRefs {
+  lastIndicatorUid?: string;
+  lastIndicatorId?: string;
+  lastDrawingId?: number;
+  lastDrawingTool?: DrawingTool;
+}
+
 export function summarizeActionLabel(action: MevoChatAction): string {
   if (action.label) return action.label;
   switch (action.type) {
@@ -1033,6 +1514,15 @@ export function summarizeActionLabel(action: MevoChatAction): string {
       const meta = IND_CATALOG.find((i) => i.id === action.indicatorId);
       const name = meta?.name || action.indicatorId.toUpperCase();
       return `Add ${name}${action.period ? ` (${action.period})` : ''}`;
+    }
+    case 'modify_indicator': {
+      const target = action.indicatorId ? action.indicatorId.toUpperCase() : 'indicator';
+      const changes: string[] = [];
+      if (action.period !== undefined) changes.push(`p=${action.period}`);
+      if (action.color) changes.push(action.color);
+      if (action.width !== undefined) changes.push(`w=${action.width}`);
+      if (action.visible !== undefined) changes.push(action.visible ? 'show' : 'hide');
+      return `Update ${target}${changes.length ? ` (${changes.join(', ')})` : ''}`;
     }
     case 'toggle_indicator':
       return `${action.visible === false ? 'Hide' : action.visible === true ? 'Show' : 'Toggle'} ${action.indicatorId.toUpperCase()}`;
@@ -1044,9 +1534,25 @@ export function summarizeActionLabel(action: MevoChatAction): string {
       return `${action.enabled === false ? 'Disable' : action.enabled === true ? 'Enable' : 'Toggle'} ${action.overlay}`;
     case 'add_drawing': {
       const meta = TOOL_META_MAP[action.tool];
-      const suffix = action.text ? ` "${action.text.slice(0, 24)}"` : action.name ? ` · ${action.name}` : '';
+      const suffix = action.text
+        ? ` "${action.text.slice(0, 24)}"`
+        : action.name
+          ? ` · ${action.name}`
+          : action.levelMode
+            ? ` · ${action.levelMode.replace(/_/g, ' ')}`
+            : action.swingPair
+              ? ` · ${action.swingPair.replace(/_/g, ' ')}`
+              : '';
       return `Draw ${meta?.shortName || action.tool}${suffix}`;
     }
+    case 'remove_drawing':
+      return action.drawingId !== undefined
+        ? `Remove drawing #${action.drawingId}`
+        : action.name
+          ? `Remove "${action.name}"`
+          : action.tool
+            ? `Remove last ${TOOL_META_MAP[action.tool]?.shortName || action.tool}`
+            : 'Remove last drawing';
     case 'delete_last_drawing':
       return action.tool ? `Delete last ${TOOL_META_MAP[action.tool]?.shortName || action.tool}` : 'Delete last drawing';
     case 'clear_drawings':
@@ -1058,6 +1564,8 @@ export function summarizeActionLabel(action: MevoChatAction): string {
       if (action.chartType) parts.push(action.chartType);
       return `Switch chart → ${parts.join(' · ')}`;
     }
+    case 'control_replay':
+      return `Replay: ${action.command.replace(/_/g, ' ')}`;
     case 'open_module':
       return `Open ${action.module.replace(/_/g, ' ')}`;
   }
@@ -1066,14 +1574,30 @@ export function summarizeActionLabel(action: MevoChatAction): string {
 export function buildStructureTelemetryForAi(
   bars: Bar[],
   chart: ChartConfig,
-  overlays: { showVP?: boolean; showSessions?: boolean; showDrawings?: boolean }
+  overlays: { showVP?: boolean; showSessions?: boolean; showDrawings?: boolean },
+  recentRefs?: AiConversationRefs
 ): string {
   const activeIndList = chart.indicators.map(
-    (i) => `${i.kind === 'mevo-script' ? i.scriptName || i.id : i.id}(p=${i.period || 'auto'},vis=${i.visible})`
+    (i) =>
+      `${i.kind === 'mevo-script' ? i.scriptName || i.id : i.id}[uid=${i.uid},p=${i.period || 'auto'},vis=${i.visible}]`
   );
   const overlayStr = `VP=${Boolean(overlays.showVP)}, Sessions=${Boolean(overlays.showSessions)}, DrawingsVis=${overlays.showDrawings !== false}, Footprint=${Boolean(chart.showFootprint)}, LogScale=${Boolean(chart.logScale)}`;
+  const drawingSummary =
+    chart.drawings.length > 0
+      ? ` | DrawingList=[${chart.drawings
+          .slice(-8)
+          .map((d) => `#${d.id}:${d.tool}${d.name ? `(${d.name.slice(0, 18)})` : ''}`)
+          .join(', ')}]`
+      : '';
+  const refParts: string[] = [];
+  if (recentRefs?.lastIndicatorUid) refParts.push(`ind=${recentRefs.lastIndicatorUid}`);
+  else if (recentRefs?.lastIndicatorId) refParts.push(`ind=${recentRefs.lastIndicatorId}`);
+  if (recentRefs?.lastDrawingId !== undefined) refParts.push(`drw=#${recentRefs.lastDrawingId}`);
+  else if (recentRefs?.lastDrawingTool) refParts.push(`drw=${recentRefs.lastDrawingTool}`);
+  const refStr = refParts.length ? ` | LastRef=[${refParts.join(', ')}]` : '';
+
   if (!bars.length) {
-    return `Chart Controls: Indicators=[${activeIndList.join(', ') || 'none'}] | Overlays=[${overlayStr}] | Drawings=${chart.drawings.length} | Swings=none (no bars loaded)`;
+    return `Chart Controls: Indicators=[${activeIndList.join(', ') || 'none'}] | Overlays=[${overlayStr}] | Drawings=${chart.drawings.length}${drawingSummary}${refStr} | Swings=none (no bars loaded)`;
   }
 
   const swings = detectRecentSwings(bars, 3, 120);
@@ -1083,7 +1607,7 @@ export function buildStructureTelemetryForAi(
   const lowStr = lastLows.map((s) => `${s.price.toPrecision(6)}@${s.offset}`).join(', ') || 'none';
 
   return [
-    `Chart State: bars=${bars.length} (barOffset 0=latest, negative=past) | ActiveIndicators=[${activeIndList.join(', ') || 'none'}] | Overlays=[${overlayStr}] | Drawings=${chart.drawings.length}`,
+    `Chart State: bars=${bars.length} (barOffset 0=latest, negative=past) | ActiveIndicators=[${activeIndList.join(', ') || 'none'}] | Overlays=[${overlayStr}] | Drawings=${chart.drawings.length}${drawingSummary}${refStr}`,
     `Recent Swing Highs (price@barOffset): ${highStr}`,
     `Recent Swing Lows (price@barOffset): ${lowStr}`,
   ].join('\n');

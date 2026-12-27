@@ -1,3 +1,5 @@
+import { classifyUserIntent, isActionIntent } from './aiTools.ts';
+
 export interface ConnectedAiModel {
   id: string;
   label: string;
@@ -223,12 +225,23 @@ export function selectOptimumModel(
 
   const ql = prompt.toLowerCase();
   const byId = (id: string) => available.find((m) => m.id === id);
+  const intent = classifyUserIntent(prompt, hasAttachment);
+
+  // Route direct chart operations to the fast balanced model for crisp tool calling.
+  if (!hasAttachment && isActionIntent(intent)) {
+    const preferred = byId('gemini-helium') || byId('gemini-3.5-flash-lite') || available[0];
+    return {
+      model: preferred,
+      reason: 'Chart command routed to fast tool-calling model',
+    };
+  }
 
   const needsDeepQuant =
     hasAttachment ||
     prompt.length > 95 ||
     historyCount >= 6 ||
-    /\b(backtest|strategy|test strategy|blueprint|structure|bos|multi-timeframe|mtf|order flow|cvd|poc|divergence|indicator|pine|drawdown|risk|sharpe|volatility|sigma|stress-test|explain|plan)\b/i.test(
+    intent === 'script_or_strategy' ||
+    /\b(backtest|strategy|test strategy|blueprint|structure|bos|multi-timeframe|mtf|order flow|cvd|poc|divergence|pine|drawdown|risk|sharpe|volatility|sigma|stress-test|plan)\b/i.test(
       ql
     );
 

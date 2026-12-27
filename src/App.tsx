@@ -4483,6 +4483,7 @@ export default function App() {
                   )
                 );
               }}
+              onUpdateIndicator={handleUpdateIndicator}
               onToggleIndicator={(idOrUid, visible) => {
                 setCharts((prev) =>
                   prev.map((c, i) => {
@@ -4549,6 +4550,43 @@ export default function App() {
               onAddDrawing={(drawing) => {
                 handleAddDrawing(safeFocusedIdx, drawing, false);
               }}
+              onRemoveDrawing={(target) => {
+                const current = charts[safeFocusedIdx];
+                if (!current || !current.drawings.length) return false;
+                let match =
+                  target.drawingId !== undefined
+                    ? current.drawings.find((d) => d.id === target.drawingId)
+                    : undefined;
+                if (!match && target.name) {
+                  const q = target.name.toLowerCase();
+                  match = [...current.drawings]
+                    .reverse()
+                    .find((d) => (d.name || d.text || '').toLowerCase().includes(q));
+                }
+                if (!match && target.tool) {
+                  match = [...current.drawings].reverse().find((d) => d.tool === target.tool);
+                }
+                if (!match && target.drawingId === undefined && !target.name && !target.tool) {
+                  match = current.drawings[current.drawings.length - 1];
+                }
+                if (!match) return false;
+                historyRef.current.pushBeforeChange(
+                  current.id,
+                  current.drawings,
+                  current.drawingGroups || [],
+                  'Remove Drawing'
+                );
+                bumpHistory();
+                const removeId = match.id;
+                setCharts((prev) =>
+                  prev.map((c, i) =>
+                    i === safeFocusedIdx
+                      ? { ...c, drawings: c.drawings.filter((d) => d.id !== removeId) }
+                      : c
+                  )
+                );
+                return true;
+              }}
               onDeleteLastDrawing={(toolFilter) => {
                 const target = charts[safeFocusedIdx];
                 if (!target || !target.drawings.length) return;
@@ -4591,6 +4629,44 @@ export default function App() {
               }}
               onChangeTf={handleTfChange}
               onChangeChartType={handleTypeChange}
+              onControlReplay={(command) => {
+                if (command === 'start') {
+                  if (!activeFullBars.length) return false;
+                  const idx = Math.max(0, activeFullBars.length - 50);
+                  setReplay((prev) => ({
+                    ...prev,
+                    active: true,
+                    playing: false,
+                    currentTimestampMs: activeFullBars[idx].t,
+                  }));
+                  return true;
+                }
+                if (command === 'stop') {
+                  setReplay((prev) => ({ ...prev, active: false, playing: false }));
+                  return true;
+                }
+                if (command === 'play') {
+                  setReplay((prev) => ({ ...prev, active: true, playing: true }));
+                  return true;
+                }
+                if (command === 'pause') {
+                  setReplay((prev) => ({ ...prev, playing: false }));
+                  return true;
+                }
+                if (command === 'step_forward' || command === 'step_back') {
+                  const delta = command === 'step_forward' ? 1 : -1;
+                  const st = stepReplayTimestamp(activeFullBars, replay.currentTimestampMs, delta);
+                  if (!st) return false;
+                  setReplay((prev) => ({
+                    ...prev,
+                    active: true,
+                    playing: false,
+                    currentTimestampMs: st.timestampMs,
+                  }));
+                  return true;
+                }
+                return false;
+              }}
               onOpenModule={(mod) => {
                 if (mod === 'script_studio') handleOpenScriptStudio();
                 else if (mod === 'quant_lab') setQuantLabOpen(true);

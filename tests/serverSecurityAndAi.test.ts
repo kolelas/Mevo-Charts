@@ -443,7 +443,7 @@ describe('Follow-Up Priority 4: Gemini upstream SSE request cancellation & abort
       formatErrorMessage: () => ({ status: 500, message: 'Internal error' }),
       createGeminiClient: () => ({
         interactions: {
-          async create(_params, options) {
+          async create(_params: unknown, options?: { signal?: AbortSignal }) {
             capturedSignal = options?.signal;
             capturedSignal?.addEventListener('abort', () => {
               upstreamAbortCallbackFired = true;
@@ -537,7 +537,7 @@ describe('Follow-Up Priority 4: Gemini upstream SSE request cancellation & abort
       formatErrorMessage: () => ({ status: 500, message: 'err' }),
       createGeminiClient: () => ({
         interactions: {
-          async create(_params, options) {
+          async create(_params: unknown, options?: { signal?: AbortSignal }) {
             capturedSignal = options?.signal;
             capturedSignal?.addEventListener('abort', () => {
               upstreamAbortFired = true;
@@ -613,7 +613,7 @@ describe('Follow-Up Priority 4: Gemini upstream SSE request cancellation & abort
       slotWaitMs: 5_000,
       createGeminiClient: () => ({
         interactions: {
-          async create(params) {
+          async create(params: { input: Array<{ content: Array<{ text: string }> }> }) {
             const text = params.input[params.input.length - 1]?.content[0]?.text ?? '';
             invokedPrompts.push(text);
             return {

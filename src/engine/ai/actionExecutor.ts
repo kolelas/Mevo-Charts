@@ -1,0 +1,905 @@
+/**
+ * MEVO AI — Deterministic, State-Verified Chart Action Executor
+ *
+ * Pure orchestration layer shared by `MevoAiDrawer.tsx` and automated
+ * integration tests. Enforces:
+ *   1. Schema validation & canonical indicator/tool lookup
+ *   2. Missing active chart guard
+ *   3. Conversational reference resolution ("that indicator", "its period", "last line")
+ *   4. Duplicate indicator prevention (unless allowDuplicate=true)
+ *   5. Explicit confirmation gating for destructive actions (remove all indicators, clear drawings)
+ *   6. Strict real-data drawing anchor resolution (never fabricates coordinates)
+ *   7. Sequential multi-action execution with accurate partial failure reporting
+ *   8. Post-execution state verification on the live chart before reporting `applied`
+ */
+
+import { IND_CATALOG } from '../indicators';
+import {
+  type AiConversationRefs,
+  type ChatModuleTarget,
+  type ChatOverlayKey,
+  isDestructiveAction,
+  type MevoChatAction,
+  type ReplayCommand,
+  resolveDrawingFromActionStrict,
+  summarizeActionLabel,
+  validateMevoChatAction,
+} from './chatActions';
+import type {
+  AiActionExecutionStatus,
+  AiActionResultRecord,
+  Bar,
+  ChartConfig,
+  ChartType,
+  DrawingObject,
+  DrawingTool,
+  IndicatorConfig,
+  Timeframe,
+} from '../../types/mevo';
+
+export interface OverlayStateSnapshot {
+  showVP?: boolean;
+  showSessions?: boolean;
+  showDrawings?: boolean;
+  showEvents?: boolean;
+}
+
+export interface ActionExecutionItem {
+  id: string;
+  raw?: unknown;
+  action?: MevoChatAction;
+}
+
+export interface ActionExecutionAdapters {
+  addIndicator?: (
+    indicatorId: string,
+    opts?: { period?: number; color?: string; width?: number }
+  ) => void;
+  updateIndicator?: (uid: string, patch: Partial<IndicatorConfig>) => void;
+  toggleIndicator?: (indicatorIdOrUid: string, visible?: boolean) => void;
+  removeIndicator?: (indicatorIdOrUid: string) => void;
+  setOverlay?: (overlay: ChatOverlayKey, enabled?: boolean) => void;
+  addDrawing?: (drawing: DrawingObject) => void;
+  removeDrawing?: (target: { drawingId?: number; tool?: DrawingTool; name?: string }) => boolean | void;
+  deleteLastDrawing?: (tool?: DrawingTool) => void;
+  clearDrawings?: (tool?: DrawingTool) => void;
+  changeSymbol?: (symbol: string) => void;
+  changeTimeframe?: (tf: Timeframe) => void;
+  changeChartType?: (type: ChartType) => void;
+  controlReplay?: (command: ReplayCommand) => boolean | void;
+  openModule?: (module: ChatModuleTarget) => void;
+}
+
+export interface ActionExecutionContext {
+  getChart: () => ChartConfig | null;
+  getBars: () => Bar[];
+  getOverlays: () => OverlayStateSnapshot;
+  recentRefs?: AiConversationRefs;
+  autoApply?: boolean;
+  approvedIds?: ReadonlySet<string>;
+}
+
+export interface ExecutedActionBatchResult {
+  overallStatus: AiActionExecutionStatus;
+  results: AiActionResultRecord[];
+  appliedCount: number;
+  failedCount: number;
+  awaitingApprovalCount: number;
+  awaitingClarificationCount: number;
+  summary: string;
+  updatedRefs: AiConversationRefs;
+}
+
+function getIndicatorMeta(indicatorId: string) {
+  return IND_CATALOG.find((i) => i.id === indicatorId) || null;
+}
+
+function findMatchingIndicator(
+  chart: ChartConfig,
+  opts: { uid?: string; indicatorId?: string },
+  recentRefs: AiConversationRefs
+): IndicatorConfig | null {
+  if (opts.uid) {
+    const byUid = chart.indicators.find((i) => i.uid === opts.uid);
+    if (byUid) return byUid;
+  }
+  if (opts.indicatorId) {
+    const matches = chart.indicators.filter((i) => i.id === opts.indicatorId);
+    if (matches.length > 0) return matches[matches.length - 1];
+  }
+  if (!opts.uid && !opts.indicatorId) {
+    if (recentRefs.lastIndicatorUid) {
+      const refUid = chart.indicators.find((i) => i.uid === recentRefs.lastIndicatorUid);
+      if (refUid) return refUid;
+    }
+    if (recentRefs.lastIndicatorId) {
+      const refId = [...chart.indicators]
+        .reverse()
+        .find((i) => i.id === recentRefs.lastIndicatorId);
+      if (refId) return refId;
+    }
+    if (chart.indicators.length === 1) {
+      return chart.indicators[0];
+    }
+  }
+  return null;
+}
+
+function readOverlayFlag(
+  chart: ChartConfig,
+  overlays: OverlayStateSnapshot,
+  overlay: ChatOverlayKey
+): boolean {
+  switch (overlay) {
+    case 'vp':
+      return Boolean(overlays.showVP);
+    case 'sessions':
+      return Boolean(overlays.showSessions);
+    case 'drawings':
+      return overlays.showDrawings !== false;
+    case 'events':
+      return Boolean(overlays.showEvents);
+    case 'footprint':
+      return Boolean(chart.showFootprint);
+    case 'logScale':
+      return Boolean(chart.logScale);
+    case 'autoScale':
+      return chart.autoScale !== false;
+  }
+}
+
+export function executeValidatedActionBatch(
+  items: ActionExecutionItem[],
+  ctx: ActionExecutionContext,
+  adapters: ActionExecutionAdapters
+): ExecutedActionBatchResult {
+  const updatedRefs: AiConversationRefs = { ...(ctx.recentRefs || {}) };
+  const results: AiActionResultRecord[] = [];
+  const approvedIds = ctx.approvedIds ?? new Set<string>();
+
+  for (const item of items) {
+    let action: MevoChatAction;
+    if (item.action) {
+      const recheck = validateMevoChatAction(item.action);
+      if (!recheck.ok) {
+        results.push({
+          id: item.id,
+          label: summarizeActionLabel(item.action),
+          status: 'failed',
+          message: recheck.error,
+          rawAction: item.action as unknown as Record<string, unknown>,
+        });
+        continue;
+      }
+      action = recheck.action;
+    } else {
+      const parsed = validateMevoChatAction(item.raw);
+      if (!parsed.ok) {
+        results.push({
+          id: item.id,
+          label: 'Invalid action',
+          status: 'failed',
+          message: parsed.error,
+          rawAction:
+            item.raw && typeof item.raw === 'object' && !Array.isArray(item.raw)
+              ? (item.raw as Record<string, unknown>)
+              : undefined,
+        });
+        continue;
+      }
+      action = parsed.action;
+    }
+
+    const label = summarizeActionLabel(action);
+    const destructive = isDestructiveAction(action);
+
+    // Module navigation is never auto-applied unless explicitly approved/clicked
+    if (action.type === 'open_module' && ctx.autoApply && !approvedIds.has(item.id)) {
+      results.push({
+        id: item.id,
+        label,
+        status: 'awaiting_approval',
+        message: 'Click Open to switch modules.',
+        rawAction: action as unknown as Record<string, unknown>,
+        destructive: false,
+      });
+      continue;
+    }
+
+    // Confirmation gate for destructive chart mutations
+    if (destructive && !approvedIds.has(item.id)) {
+      const chartNow = ctx.getChart();
+      const targetCount =
+        action.type === 'clear_drawings'
+          ? (chartNow?.drawings.filter((d) => !action.tool || d.tool === action.tool).length ?? 0)
+          : (chartNow?.indicators.length ?? 0);
+      results.push({
+        id: item.id,
+        label,
+        status: 'awaiting_approval',
+        message:
+          targetCount > 0
+            ? `Confirmation required before removing ${targetCount} item${targetCount === 1 ? '' : 's'}.`
+            : 'Confirmation required for this destructive action.',
+        rawAction: action as unknown as Record<string, unknown>,
+        destructive: true,
+      });
+      continue;
+    }
+
+    const chartBefore = ctx.getChart();
+    if (!chartBefore && action.type !== 'open_module') {
+      results.push({
+        id: item.id,
+        label,
+        status: 'failed',
+        message: 'No active chart is available. Open a chart tab and try again.',
+        rawAction: action as unknown as Record<string, unknown>,
+        destructive,
+      });
+      continue;
+    }
+
+    try {
+      switch (action.type) {
+        case 'add_indicator': {
+          const chart = chartBefore as ChartConfig;
+          const meta = getIndicatorMeta(action.indicatorId);
+          if (!meta) {
+            results.push({
+              id: item.id,
+              label,
+              status: 'failed',
+              message: `Unknown indicator "${action.indicatorId}".`,
+              rawAction: action as unknown as Record<string, unknown>,
+            });
+            break;
+          }
+          const existing = chart.indicators.find(
+            (i) => i.id === action.indicatorId && (action.period === undefined || i.period === action.period)
+          );
+          if (existing && !action.allowDuplicate) {
+            updatedRefs.lastIndicatorUid = existing.uid;
+            updatedRefs.lastIndicatorId = existing.id;
+            results.push({
+              id: item.id,
+              label,
+              status: 'applied',
+              message: `${meta.name}${existing.period ? ` (${existing.period})` : ''} is already on the chart.`,
+              rawAction: action as unknown as Record<string, unknown>,
+            });
+            break;
+          }
+          if (!adapters.addIndicator) {
+            results.push({
+              id: item.id,
+              label,
+              status: 'failed',
+              message: 'Add indicator adapter is not connected.',
+            });
+            break;
+          }
+          const beforeIds = new Set(chart.indicators.map((i) => i.uid));
+          const beforeCount = chart.indicators.length;
+          adapters.addIndicator(action.indicatorId, {
+            period: action.period,
+            color: action.color,
+            width: action.width,
+          });
+          const after = ctx.getChart();
+          const added = after?.indicators.find((i) => !beforeIds.has(i.uid));
+          if (after && (after.indicators.length > beforeCount || added)) {
+            const target = added || after.indicators[after.indicators.length - 1];
+            if (target) {
+              updatedRefs.lastIndicatorUid = target.uid;
+              updatedRefs.lastIndicatorId = target.id;
+            }
+            results.push({
+              id: item.id,
+              label,
+              status: 'applied',
+              message: `Added ${meta.name}${target?.period ? ` (${target.period})` : ''} to ${after.symbol}.`,
+              rawAction: action as unknown as Record<string, unknown>,
+            });
+          } else {
+            results.push({
+              id: item.id,
+              label,
+              status: 'failed',
+              message: `Tried to add ${meta.name}, but chart state did not confirm it.`,
+              rawAction: action as unknown as Record<string, unknown>,
+            });
+          }
+          break;
+        }
+
+        case 'modify_indicator': {
+          const chart = chartBefore as ChartConfig;
+          const target = findMatchingIndicator(
+            chart,
+            { uid: action.uid, indicatorId: action.indicatorId },
+            updatedRefs
+          );
+          if (!target) {
+            results.push({
+              id: item.id,
+              label,
+              status: 'failed',
+              message: action.indicatorId
+                ? `${action.indicatorId.toUpperCase()} is not currently on the chart.`
+                : 'No target indicator found on the chart to modify. Specify which indicator.',
+              rawAction: action as unknown as Record<string, unknown>,
+            });
+            break;
+          }
+          if (!adapters.updateIndicator) {
+            results.push({
+              id: item.id,
+              label,
+              status: 'failed',
+              message: 'Modify indicator adapter is not connected.',
+            });
+            break;
+          }
+          const patch: Partial<IndicatorConfig> = {};
+          if (action.period !== undefined) patch.period = action.period;
+          if (action.color !== undefined) patch.color = action.color;
+          if (action.width !== undefined) patch.width = action.width;
+          if (action.visible !== undefined) patch.visible = action.visible;
+          adapters.updateIndicator(target.uid, patch);
+          const after = ctx.getChart();
+          const updated = after?.indicators.find((i) => i.uid === target.uid);
+          const verified =
+            Boolean(updated) &&
+            (patch.period === undefined || updated?.period === patch.period) &&
+            (patch.color === undefined || updated?.color === patch.color) &&
+            (patch.width === undefined || updated?.width === patch.width) &&
+            (patch.visible === undefined || updated?.visible === patch.visible);
+          if (verified && updated) {
+            updatedRefs.lastIndicatorUid = updated.uid;
+            updatedRefs.lastIndicatorId = updated.id;
+            const details: string[] = [];
+            if (patch.period !== undefined) details.push(`period=${patch.period}`);
+            if (patch.color !== undefined) details.push(`color=${patch.color}`);
+            if (patch.width !== undefined) details.push(`width=${patch.width}`);
+            if (patch.visible !== undefined) details.push(patch.visible ? 'visible' : 'hidden');
+            results.push({
+              id: item.id,
+              label,
+              status: 'applied',
+              message: `Updated ${updated.id.toUpperCase()} (${details.join(', ')}).`,
+              rawAction: action as unknown as Record<string, unknown>,
+            });
+          } else {
+            results.push({
+              id: item.id,
+              label,
+              status: 'failed',
+              message: `Tried to update ${target.id.toUpperCase()}, but chart state did not confirm the change.`,
+              rawAction: action as unknown as Record<string, unknown>,
+            });
+          }
+          break;
+        }
+
+        case 'toggle_indicator': {
+          const chart = chartBefore as ChartConfig;
+          const target = findMatchingIndicator(
+            chart,
+            { uid: action.uid, indicatorId: action.indicatorId },
+            updatedRefs
+          );
+          if (!target) {
+            results.push({
+              id: item.id,
+              label,
+              status: 'failed',
+              message: `${action.indicatorId ? action.indicatorId.toUpperCase() : 'Indicator'} is not currently on the chart.`,
+              rawAction: action as unknown as Record<string, unknown>,
+            });
+            break;
+          }
+          const expectedVis = action.visible !== undefined ? action.visible : !target.visible;
+          if (adapters.updateIndicator) {
+            adapters.updateIndicator(target.uid, { visible: expectedVis });
+          } else if (adapters.toggleIndicator) {
+            adapters.toggleIndicator(target.uid, expectedVis);
+          } else {
+            results.push({
+              id: item.id,
+              label,
+              status: 'failed',
+              message: 'Toggle indicator adapter is not connected.',
+            });
+            break;
+          }
+          const after = ctx.getChart();
+          const updated = after?.indicators.find((i) => i.uid === target.uid);
+          if (updated && updated.visible === expectedVis) {
+            updatedRefs.lastIndicatorUid = updated.uid;
+            updatedRefs.lastIndicatorId = updated.id;
+            results.push({
+              id: item.id,
+              label,
+              status: 'applied',
+              message: `${expectedVis ? 'Shown' : 'Hidden'} ${updated.id.toUpperCase()}.`,
+              rawAction: action as unknown as Record<string, unknown>,
+            });
+          } else {
+            results.push({
+              id: item.id,
+              label,
+              status: 'failed',
+              message: `Could not verify visibility change for ${target.id.toUpperCase()}.`,
+              rawAction: action as unknown as Record<string, unknown>,
+            });
+          }
+          break;
+        }
+
+        case 'remove_indicator': {
+          const chart = chartBefore as ChartConfig;
+          if (!adapters.removeIndicator) {
+            results.push({
+              id: item.id,
+              label,
+              status: 'failed',
+              message: 'Remove indicator adapter is not connected.',
+            });
+            break;
+          }
+          if (action.indicatorId.toLowerCase() === 'all') {
+            const removedCount = chart.indicators.length;
+            adapters.removeIndicator('all');
+            const after = ctx.getChart();
+            if (after && after.indicators.length === 0) {
+              updatedRefs.lastIndicatorUid = undefined;
+              updatedRefs.lastIndicatorId = undefined;
+              results.push({
+                id: item.id,
+                label,
+                status: 'applied',
+                message:
+                  removedCount > 0
+                    ? `Removed all ${removedCount} indicator${removedCount === 1 ? '' : 's'}.`
+                    : 'No indicators were on the chart.',
+                rawAction: action as unknown as Record<string, unknown>,
+                destructive: true,
+              });
+            } else {
+              results.push({
+                id: item.id,
+                label,
+                status: 'failed',
+                message: 'Tried to remove all indicators, but some remain on the chart.',
+                rawAction: action as unknown as Record<string, unknown>,
+                destructive: true,
+              });
+            }
+            break;
+          }
+
+          const target = findMatchingIndicator(
+            chart,
+            { uid: action.uid, indicatorId: action.indicatorId },
+            updatedRefs
+          );
+          if (!target) {
+            results.push({
+              id: item.id,
+              label,
+              status: 'failed',
+              message: `${action.indicatorId ? action.indicatorId.toUpperCase() : 'Indicator'} is not currently on the chart.`,
+              rawAction: action as unknown as Record<string, unknown>,
+            });
+            break;
+          }
+          const beforeCount = chart.indicators.length;
+          adapters.removeIndicator(target.uid);
+          const after = ctx.getChart();
+          const stillThere = after?.indicators.some((i) => i.uid === target.uid);
+          if (after && !stillThere && after.indicators.length < beforeCount) {
+            if (updatedRefs.lastIndicatorUid === target.uid) {
+              updatedRefs.lastIndicatorUid = undefined;
+              updatedRefs.lastIndicatorId = undefined;
+            }
+            results.push({
+              id: item.id,
+              label,
+              status: 'applied',
+              message: `Removed ${target.id.toUpperCase()}.`,
+              rawAction: action as unknown as Record<string, unknown>,
+            });
+          } else {
+            results.push({
+              id: item.id,
+              label,
+              status: 'failed',
+              message: `Tried to remove ${target.id.toUpperCase()}, but it is still on the chart.`,
+              rawAction: action as unknown as Record<string, unknown>,
+            });
+          }
+          break;
+        }
+
+        case 'set_overlay': {
+          const chart = chartBefore as ChartConfig;
+          if (!adapters.setOverlay) {
+            results.push({
+              id: item.id,
+              label,
+              status: 'failed',
+              message: 'Overlay adapter is not connected.',
+            });
+            break;
+          }
+          const beforeVal = readOverlayFlag(chart, ctx.getOverlays(), action.overlay);
+          const expected = action.enabled !== undefined ? action.enabled : !beforeVal;
+          adapters.setOverlay(action.overlay, expected);
+          const afterChart = ctx.getChart();
+          const afterVal = afterChart
+            ? readOverlayFlag(afterChart, ctx.getOverlays(), action.overlay)
+            : beforeVal;
+          if (afterVal === expected) {
+            results.push({
+              id: item.id,
+              label,
+              status: 'applied',
+              message: `${expected ? 'Enabled' : 'Disabled'} ${action.overlay}.`,
+              rawAction: action as unknown as Record<string, unknown>,
+            });
+          } else {
+            results.push({
+              id: item.id,
+              label,
+              status: 'failed',
+              message: `Could not verify ${action.overlay} state change.`,
+              rawAction: action as unknown as Record<string, unknown>,
+            });
+          }
+          break;
+        }
+
+        case 'add_drawing': {
+          const chart = chartBefore as ChartConfig;
+          if (!adapters.addDrawing) {
+            results.push({
+              id: item.id,
+              label,
+              status: 'failed',
+              message: 'Add drawing adapter is not connected.',
+            });
+            break;
+          }
+          const bars = ctx.getBars();
+          const resolution = resolveDrawingFromActionStrict(action, bars);
+          if (!resolution.ok) {
+            results.push({
+              id: item.id,
+              label,
+              status: resolution.status,
+              message: resolution.reason,
+              rawAction: action as unknown as Record<string, unknown>,
+            });
+            break;
+          }
+          const beforeCount = chart.drawings.length;
+          adapters.addDrawing(resolution.drawing);
+          const after = ctx.getChart();
+          const added =
+            after?.drawings.find((d) => d.id === resolution.drawing.id) ||
+            (after && after.drawings.length > beforeCount
+              ? after.drawings[after.drawings.length - 1]
+              : undefined);
+          if (added) {
+            updatedRefs.lastDrawingId = added.id;
+            updatedRefs.lastDrawingTool = added.tool;
+            results.push({
+              id: item.id,
+              label,
+              status: 'applied',
+              message: `Drew ${added.name || added.tool} (#${added.id}) at ${added.p1.toPrecision(6)}${
+                added.p2 !== added.p1 ? ` → ${added.p2.toPrecision(6)}` : ''
+              }.`,
+              rawAction: action as unknown as Record<string, unknown>,
+            });
+          } else {
+            results.push({
+              id: item.id,
+              label,
+              status: 'failed',
+              message: 'Drawing was submitted, but chart state did not confirm it.',
+              rawAction: action as unknown as Record<string, unknown>,
+            });
+          }
+          break;
+        }
+
+        case 'remove_drawing':
+        case 'delete_last_drawing': {
+          const chart = chartBefore as ChartConfig;
+          const drawingId = action.type === 'remove_drawing' ? action.drawingId : undefined;
+          const nameFilter = action.type === 'remove_drawing' ? action.name?.toLowerCase() : undefined;
+          const toolFilter = action.tool;
+
+          let target: DrawingObject | undefined;
+          if (drawingId !== undefined) {
+            target = chart.drawings.find((d) => d.id === drawingId);
+          } else if (nameFilter) {
+            target = [...chart.drawings]
+              .reverse()
+              .find((d) => (d.name || d.text || '').toLowerCase().includes(nameFilter));
+          } else if (toolFilter) {
+            target = [...chart.drawings].reverse().find((d) => d.tool === toolFilter);
+          } else if (updatedRefs.lastDrawingId !== undefined) {
+            target =
+              chart.drawings.find((d) => d.id === updatedRefs.lastDrawingId) ||
+              chart.drawings[chart.drawings.length - 1];
+          } else {
+            target = chart.drawings[chart.drawings.length - 1];
+          }
+
+          if (!target) {
+            results.push({
+              id: item.id,
+              label,
+              status: 'failed',
+              message: toolFilter
+                ? `No ${toolFilter} drawing found on the chart to remove.`
+                : 'No matching drawing found on the chart to remove.',
+              rawAction: action as unknown as Record<string, unknown>,
+            });
+            break;
+          }
+
+          const beforeCount = chart.drawings.length;
+          if (adapters.removeDrawing) {
+            adapters.removeDrawing({ drawingId: target.id, tool: toolFilter, name: nameFilter });
+          } else if (adapters.deleteLastDrawing) {
+            adapters.deleteLastDrawing(toolFilter ?? target.tool);
+          } else {
+            results.push({
+              id: item.id,
+              label,
+              status: 'failed',
+              message: 'Remove drawing adapter is not connected.',
+            });
+            break;
+          }
+          const after = ctx.getChart();
+          const stillExists = after?.drawings.some((d) => d.id === target?.id);
+          if (after && (!stillExists || after.drawings.length < beforeCount)) {
+            if (updatedRefs.lastDrawingId === target.id) {
+              updatedRefs.lastDrawingId = undefined;
+              updatedRefs.lastDrawingTool = undefined;
+            }
+            results.push({
+              id: item.id,
+              label,
+              status: 'applied',
+              message: `Removed drawing ${target.name || target.tool} (#${target.id}).`,
+              rawAction: action as unknown as Record<string, unknown>,
+            });
+          } else {
+            results.push({
+              id: item.id,
+              label,
+              status: 'failed',
+              message: `Could not verify removal of drawing #${target.id}.`,
+              rawAction: action as unknown as Record<string, unknown>,
+            });
+          }
+          break;
+        }
+
+        case 'clear_drawings': {
+          const chart = chartBefore as ChartConfig;
+          if (!adapters.clearDrawings) {
+            results.push({
+              id: item.id,
+              label,
+              status: 'failed',
+              message: 'Clear drawings adapter is not connected.',
+              destructive: true,
+            });
+            break;
+          }
+          const matchingBefore = chart.drawings.filter((d) => !action.tool || d.tool === action.tool).length;
+          adapters.clearDrawings(action.tool);
+          const after = ctx.getChart();
+          const matchingAfter = after
+            ? after.drawings.filter((d) => !action.tool || d.tool === action.tool).length
+            : matchingBefore;
+          if (matchingAfter === 0) {
+            updatedRefs.lastDrawingId = undefined;
+            updatedRefs.lastDrawingTool = undefined;
+            results.push({
+              id: item.id,
+              label,
+              status: 'applied',
+              message:
+                matchingBefore > 0
+                  ? `Cleared ${matchingBefore} drawing${matchingBefore === 1 ? '' : 's'}.`
+                  : 'No matching drawings were on the chart.',
+              rawAction: action as unknown as Record<string, unknown>,
+              destructive: true,
+            });
+          } else {
+            results.push({
+              id: item.id,
+              label,
+              status: 'failed',
+              message: `Tried to clear drawings, but ${matchingAfter} remain.`,
+              rawAction: action as unknown as Record<string, unknown>,
+              destructive: true,
+            });
+          }
+          break;
+        }
+
+        case 'set_chart': {
+          const chart = chartBefore as ChartConfig;
+          const updates: string[] = [];
+          const failures: string[] = [];
+
+          if (action.symbol && action.symbol !== chart.symbol) {
+            if (!adapters.changeSymbol) {
+              failures.push('symbol switching is unavailable');
+            } else {
+              adapters.changeSymbol(action.symbol);
+              if (ctx.getChart()?.symbol === action.symbol) updates.push(`symbol=${action.symbol}`);
+              else failures.push(`symbol did not switch to ${action.symbol}`);
+            }
+          } else if (action.symbol) {
+            updates.push(`symbol=${action.symbol} (already active)`);
+          }
+
+          if (action.timeframe && action.timeframe !== chart.tf) {
+            if (!adapters.changeTimeframe) {
+              failures.push('timeframe switching is unavailable');
+            } else {
+              adapters.changeTimeframe(action.timeframe);
+              if (ctx.getChart()?.tf === action.timeframe) updates.push(`timeframe=${action.timeframe}`);
+              else failures.push(`timeframe did not switch to ${action.timeframe}`);
+            }
+          } else if (action.timeframe) {
+            updates.push(`timeframe=${action.timeframe} (already active)`);
+          }
+
+          if (action.chartType && action.chartType !== chart.type) {
+            if (!adapters.changeChartType) {
+              failures.push('chart type switching is unavailable');
+            } else {
+              adapters.changeChartType(action.chartType);
+              if (ctx.getChart()?.type === action.chartType) updates.push(`type=${action.chartType}`);
+              else failures.push(`chart type did not switch to ${action.chartType}`);
+            }
+          } else if (action.chartType) {
+            updates.push(`type=${action.chartType} (already active)`);
+          }
+
+          if (failures.length === 0) {
+            results.push({
+              id: item.id,
+              label,
+              status: 'applied',
+              message: `Chart updated (${updates.join(', ')}).`,
+              rawAction: action as unknown as Record<string, unknown>,
+            });
+          } else if (updates.length > 0) {
+            results.push({
+              id: item.id,
+              label,
+              status: 'partially_applied',
+              message: `Updated ${updates.join(', ')}; failed: ${failures.join(', ')}.`,
+              rawAction: action as unknown as Record<string, unknown>,
+            });
+          } else {
+            results.push({
+              id: item.id,
+              label,
+              status: 'failed',
+              message: `Failed to update chart: ${failures.join(', ')}.`,
+              rawAction: action as unknown as Record<string, unknown>,
+            });
+          }
+          break;
+        }
+
+        case 'control_replay': {
+          if (!adapters.controlReplay) {
+            results.push({
+              id: item.id,
+              label,
+              status: 'failed',
+              message: 'Replay control is not connected on this view.',
+              rawAction: action as unknown as Record<string, unknown>,
+            });
+            break;
+          }
+          const ok = adapters.controlReplay(action.command);
+          results.push({
+            id: item.id,
+            label,
+            status: ok === false ? 'failed' : 'applied',
+            message:
+              ok === false
+                ? `Could not run replay command "${action.command}".`
+                : `Replay command "${action.command}" executed.`,
+            rawAction: action as unknown as Record<string, unknown>,
+          });
+          break;
+        }
+
+        case 'open_module': {
+          if (!adapters.openModule) {
+            results.push({
+              id: item.id,
+              label,
+              status: 'failed',
+              message: 'Module navigation is not connected.',
+              rawAction: action as unknown as Record<string, unknown>,
+            });
+            break;
+          }
+          adapters.openModule(action.module);
+          results.push({
+            id: item.id,
+            label,
+            status: 'applied',
+            message: `Opened ${action.module.replace(/_/g, ' ')}.`,
+            rawAction: action as unknown as Record<string, unknown>,
+          });
+          break;
+        }
+      }
+    } catch (err) {
+      results.push({
+        id: item.id,
+        label,
+        status: 'failed',
+        message: err instanceof Error ? err.message : 'Unexpected execution error.',
+        rawAction: action as unknown as Record<string, unknown>,
+        destructive,
+      });
+    }
+  }
+
+  const appliedCount = results.filter((r) => r.status === 'applied').length;
+  const failedCount = results.filter((r) => r.status === 'failed').length;
+  const awaitingApprovalCount = results.filter((r) => r.status === 'awaiting_approval').length;
+  const awaitingClarificationCount = results.filter((r) => r.status === 'awaiting_clarification').length;
+  const partialCount = results.filter((r) => r.status === 'partially_applied').length;
+
+  let overallStatus: AiActionExecutionStatus = 'applied';
+  if (results.length === 0) {
+    overallStatus = 'failed';
+  } else if (appliedCount === results.length) {
+    overallStatus = 'applied';
+  } else if (appliedCount > 0 || partialCount > 0) {
+    overallStatus = 'partially_applied';
+  } else if (awaitingApprovalCount > 0 && failedCount === 0 && awaitingClarificationCount === 0) {
+    overallStatus = 'awaiting_approval';
+  } else if (awaitingClarificationCount > 0 && failedCount === 0) {
+    overallStatus = 'awaiting_clarification';
+  } else {
+    overallStatus = 'failed';
+  }
+
+  const parts: string[] = [];
+  if (appliedCount > 0) parts.push(`${appliedCount} applied`);
+  if (awaitingApprovalCount > 0) parts.push(`${awaitingApprovalCount} awaiting confirmation`);
+  if (awaitingClarificationCount > 0) parts.push(`${awaitingClarificationCount} need clarification`);
+  if (failedCount > 0) parts.push(`${failedCount} failed`);
+
+  return {
+    overallStatus,
+    results,
+    appliedCount,
+    failedCount,
+    awaitingApprovalCount,
+    awaitingClarificationCount,
+    summary: parts.length ? parts.join(' · ') : 'No actions executed.',
+    updatedRefs,
+  };
+}

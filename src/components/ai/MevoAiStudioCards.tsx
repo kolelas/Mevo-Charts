@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import {
+  isDestructiveAction,
   type MevoChatAction,
   normalizeStrategyDraft,
   runInlineStrategyBacktest,
@@ -14,7 +15,14 @@ import {
   upsertStrategy,
 } from '../../engine/quant/lab/storage';
 import type { PerformanceReport, StrategyDefinition } from '../../engine/quant/lab/types';
-import type { AdapterMeta, Bar, ChartConfig, IndicatorConfig, MarketType } from '../../types/mevo';
+import type {
+  AdapterMeta,
+  AiActionResultRecord,
+  Bar,
+  ChartConfig,
+  IndicatorConfig,
+  MarketType,
+} from '../../types/mevo';
 
 export interface MevoScriptInlineCardProps {
   code: string;
@@ -400,14 +408,16 @@ export const MevoStrategyInlineCard: React.FC<MevoStrategyInlineCardProps> = ({
 export interface MevoActionInlineCardProps {
   rawJson: string;
   appliedKeys: Record<string, boolean>;
-  onExecuteAction: (action: MevoChatAction, actionKey: string) => void;
-  onExecuteAll: (actions: Array<{ action: MevoChatAction; key: string }>) => void;
+  actionResults?: Record<string, AiActionResultRecord>;
+  onExecuteAction: (action: MevoChatAction, actionKey: string, approved?: boolean) => void;
+  onExecuteAll: (actions: Array<{ action: MevoChatAction; key: string }>, approved?: boolean) => void;
   cardId: string;
 }
 
 export const MevoActionInlineCard: React.FC<MevoActionInlineCardProps> = ({
   rawJson,
   appliedKeys,
+  actionResults,
   onExecuteAction,
   onExecuteAll,
   cardId,
@@ -441,9 +451,18 @@ export const MevoActionInlineCard: React.FC<MevoActionInlineCardProps> = ({
   const keyed = parsed.actions.map((action, idx) => ({
     action,
     key: `${cardId}_${action.type}_${idx}`,
+    destructive: isDestructiveAction(action),
+    result: actionResults?.[`${cardId}_${action.type}_${idx}`],
   }));
-  const pendingCount = keyed.filter((k) => !appliedKeys[k.key]).length;
-  const allApplied = keyed.length > 0 && pendingCount === 0;
+  const isDone = (k: (typeof keyed)[number]) =>
+    Boolean(appliedKeys[k.key] || k.result?.status === 'applied');
+  const pendingSafe = keyed.filter((k) => !isDone(k) && !k.destructive);
+  const pendingCount = keyed.filter((k) => !isDone(k)).length;
+  const failedCount = keyed.filter((k) => k.result?.status === 'failed').length;
+  const awaitingCount = keyed.filter(
+    (k) => !isDone(k) && (k.result?.status === 'awaiting_approval' || k.destructive)
+  ).length;
+  const allApplied = keyed.length > 0 && pendingCount === 0 && failedCount === 0;
 
   return (
     <div className="mai-studio-card">
@@ -455,25 +474,57 @@ export const MevoActionInlineCard: React.FC<MevoActionInlineCardProps> = ({
             {keyed.length} action{keyed.length === 1 ? '' : 's'}
           </span>
         </div>
-        <span className={`mai-status ${allApplied ? 'ok' : parsed.errors.length && !keyed.length ? 'bad' : ''}`}>
-          {allApplied ? 'Applied' : pendingCount > 0 ? `${pendingCount} Ready` : 'Error'}
+        <span
+          className={`mai-status ${
+            allApplied ? 'ok' : failedCount > 0 || (parsed.errors.length && !keyed.length) ? 'bad' : ''
+          }`}
+        >
+          {allApplied
+            ? 'Applied'
+            : failedCount > 0
+              ? `${failedCount} Failed`
+              : awaitingCount > 0
+                ? 'Confirm'
+                : pendingCount > 0
+                  ? `${pendingCount} Ready`
+                  : 'Error'}
         </span>
       </div>
 
       {keyed.length > 0 && (
         <div className="mai-action-list">
-          {keyed.map(({ action, key }) => {
-            const done = Boolean(appliedKeys[key]);
+          {keyed.map((item) => {
+            const { action, key, destructive, result } = item;
+            const done = isDone(item);
+            const btnLabel = done
+              ? '✓ Applied'
+              : result?.status === 'failed'
+                ? 'Retry'
+                : result?.status === 'awaiting_clarification'
+                  ? 'Retry'
+                  : destructive
+                    ? 'Confirm'
+                    : action.type === 'open_module'
+                      ? 'Open ↗'
+                      : 'Apply';
             return (
-              <div key={key} className="mai-action-row">
+              <div key={key} className="mai-action-row" style={{ flexWrap: 'wrap', gap: 4 }}>
                 <span className="mai-action-row-lbl">{summarizeActionLabel(action)}</span>
                 <button
                   type="button"
-                  className={done ? 'done' : ''}
-                  onClick={() => onExecuteAction(action, key)}
+                  className={done ? 'done' : destructive ? 'reject' : ''}
+                  onClick={() => onExecuteAction(action, key, true)}
                 >
-                  {done ? '✓ Done' : action.type === 'open_module' ? 'Open ↗' : 'Apply'}
+                  {btnLabel}
                 </button>
+                {result?.message && result.status !== 'applied' && (
+                  <div
+                    className={`mai-diag-row ${result.status === 'failed' ? 'err' : 'warn'}`}
+                    style={{ width: '100%' }}
+                  >
+                    {result.message}
+                  </div>
+                )}
               </div>
             );
           })}
@@ -505,13 +556,18 @@ export const MevoActionInlineCard: React.FC<MevoActionInlineCardProps> = ({
       )}
 
       <div className="mai-action-btns wrap">
-        {keyed.length > 1 && pendingCount > 0 && (
+        {pendingSafe.length > 1 && (
           <button
             type="button"
             className="approve"
-            onClick={() => onExecuteAll(keyed.filter((k) => !appliedKeys[k.key]))}
+            onClick={() =>
+              onExecuteAll(
+                pendingSafe.map(({ action, key }) => ({ action, key })),
+                false
+              )
+            }
           >
-            Apply All ({pendingCount})
+            Apply All ({pendingSafe.length})
           </button>
         )}
         <button type="button" onClick={() => setShowJson((v) => !v)}>

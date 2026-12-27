@@ -1,10 +1,18 @@
 import type { Request, Response } from 'express';
-import type { GoogleGenAIRequestOptions } from '@google/genai';
+import type { GoogleGenAI, GoogleGenAIRequestOptions } from '@google/genai';
 import {
   reduceQuantReport,
   selectOptimumModel,
   type ConnectedAiModel,
 } from './aiModels.ts';
+import {
+  CONCISE_ACTION_SYSTEM_PROMPT,
+  MEVO_CHART_TOOLS,
+  classifyUserIntent,
+  isActionIntent,
+  mapToolCallToActionPayload,
+  type GeminiFunctionDeclaration,
+} from './aiTools.ts';
 import { QUANT_SPECIALIST_SYSTEM_PROMPT } from './quantKnowledge.ts';
 import {
   bindClientDisconnect,
@@ -15,7 +23,18 @@ import {
 
 export interface InteractionsStreamEventLike {
   event_type?: string;
-  delta?: { type?: string; text?: string | null } | null;
+  index?: number;
+  step?: {
+    type?: string;
+    id?: string;
+    name?: string;
+    arguments?: Record<string, unknown> | string;
+  } | null;
+  delta?: {
+    type?: string;
+    text?: string | null;
+    arguments?: string | null;
+  } | null;
 }
 
 export interface GeminiInteractionsClientLike {
@@ -28,7 +47,10 @@ export interface GeminiInteractionsClientLike {
           content: Array<{ type: 'text'; text: string }>;
         }>;
         system_instruction?: string;
-        generation_config?: Record<string, unknown>;
+        tools?: GeminiFunctionDeclaration[];
+        generation_config?: {
+          thinking_level?: 'minimal' | 'low' | 'medium' | 'high';
+        };
         stream: true;
         store: false;
       },
@@ -38,7 +60,7 @@ export interface GeminiInteractionsClientLike {
 }
 
 export interface AiChatHandlerDeps {
-  createGeminiClient: () => GeminiInteractionsClientLike | null;
+  createGeminiClient: () => GoogleGenAI | GeminiInteractionsClientLike | null;
   discoverConnectedModels: (
     force?: boolean,
     signal?: AbortSignal
@@ -47,6 +69,51 @@ export interface AiChatHandlerDeps {
   formatErrorMessage: (err: unknown) => { status: number; message: string };
   slotWaitMs?: number;
   requestTimeoutMs?: number;
+}
+
+interface PendingFunctionCall {
+  id: string;
+  name: string;
+  initialArgs?: Record<string, unknown>;
+  argChunks: string[];
+}
+
+function isToolsUnsupportedError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const msg = (err instanceof Error ? err.message : String(err)).toLowerCase();
+  const status = (err as { status?: number }).status;
+  return (
+    (status === 400 || msg.includes('400') || msg.includes('invalid argument')) &&
+    (msg.includes('tool') || msg.includes('function') || msg.includes('declaration'))
+  );
+}
+
+function parseFunctionCallArgs(call: PendingFunctionCall): {
+  ok: true;
+  args: Record<string, unknown>;
+} | {
+  ok: false;
+  error: string;
+} {
+  const rawBuffer = call.argChunks.join('').trim();
+  if (rawBuffer.length > 0) {
+    try {
+      const parsed: unknown = JSON.parse(rawBuffer);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        return { ok: true, args: parsed as Record<string, unknown> };
+      }
+      return { ok: false, error: `Tool "${call.name}" returned non-object arguments.` };
+    } catch (err) {
+      return {
+        ok: false,
+        error: `Malformed tool arguments for "${call.name}": ${err instanceof Error ? err.message : 'invalid JSON'}.`,
+      };
+    }
+  }
+  if (call.initialArgs && typeof call.initialArgs === 'object' && !Array.isArray(call.initialArgs)) {
+    return { ok: true, args: call.initialArgs };
+  }
+  return { ok: true, args: {} };
 }
 
 export function createAiChatHandler(deps: AiChatHandlerDeps) {
@@ -73,10 +140,6 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
     let releaseSlot: (() => void) | null = null;
 
     if (requestTimeoutMs > 0) {
-      // NOTE: In @google/genai v2.32.0 (`_createRequest`), providing `options.signal` disables the SDK's
-      // internal `context.timeout_ms` attempt timer, and `TimeoutError` triggers retry attempts.
-      // Aborting our shared `AbortController` with standard `AbortError` cancels upstream immediately
-      // without retries while `timedOut` lets us return HTTP/SSE 504 cleanly.
       timeoutHandle = setTimeout(() => {
         if (!clientDisconnected && !controller.signal.aborted) {
           timedOut = true;
@@ -141,6 +204,9 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
       }
 
       const hasAttachment = attachmentText.trim().length > 0;
+      const intent = classifyUserIntent(prompt, hasAttachment);
+      const isActionRequest = isActionIntent(intent);
+
       let chosen: ConnectedAiModel;
       let routeReason: string;
 
@@ -171,21 +237,34 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
         return;
       }
 
-      const reduced = reduceQuantReport(quantReport, 14_000);
+      // Send concise report & focused prompt for direct chart commands so the model
+      // executes native tools decisively instead of writing an essay or hitting limits.
+      const reportBudget = isActionRequest ? 3_500 : 14_000;
+      const reduced = isActionRequest
+        ? { json: '', reduced: false, omittedFields: [] as string[] }
+        : reduceQuantReport(quantReport, reportBudget);
       const reductionNotice = reduced.reduced
-        ? `\nReport Size Notice: Optional fields omitted to stay within 14KB valid JSON (${reduced.omittedFields.join(', ')}).`
+        ? `\nReport Size Notice: Optional fields omitted to stay within ${reportBudget} bytes valid JSON (${reduced.omittedFields.join(', ')}).`
         : '';
 
-      const systemInstruction = [
-        QUANT_SPECIALIST_SYSTEM_PROMPT.trim(),
-        chartContext ? `\nObserved Chart Telemetry:\n${chartContext}` : '',
-        reduced.json
-          ? `\nDeterministic Quantitative Engine Output (Valid JSON):\n${reduced.json}${reductionNotice}`
-          : '',
-        hasAttachment ? `\nAttached Research File Context:\n${attachmentText}` : '',
-      ]
-        .filter(Boolean)
-        .join('\n');
+      const systemInstruction = isActionRequest
+        ? [
+            CONCISE_ACTION_SYSTEM_PROMPT,
+            chartContext ? `\nActive Chart State & Telemetry:\n${chartContext}` : '',
+            hasAttachment ? `\nAttached Context:\n${attachmentText}` : '',
+          ]
+            .filter(Boolean)
+            .join('\n')
+        : [
+            QUANT_SPECIALIST_SYSTEM_PROMPT.trim(),
+            chartContext ? `\nObserved Chart Telemetry:\n${chartContext}` : '',
+            reduced.json
+              ? `\nDeterministic Quantitative Engine Output (Valid JSON):\n${reduced.json}${reductionNotice}`
+              : '',
+            hasAttachment ? `\nAttached Research File Context:\n${attachmentText}` : '',
+          ]
+            .filter(Boolean)
+            .join('\n');
 
       const inputSteps = [
         ...history.map((h) => ({
@@ -201,21 +280,18 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
       res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
       res.setHeader('Cache-Control', 'no-cache, no-transform');
       res.setHeader('Connection', 'keep-alive');
+      if (typeof (res as { flushHeaders?: () => void }).flushHeaders === 'function') {
+        (res as { flushHeaders: () => void }).flushHeaders();
+      }
+      if (!res.headersSent) {
+        (res as { headersSent: boolean }).headersSent = true;
+      }
 
       const sendEvent = (payload: Record<string, unknown>) => {
         if (!res.writableEnded) {
           res.write(`data: ${JSON.stringify(payload)}\n\n`);
         }
       };
-
-      sendEvent({
-        type: 'meta',
-        requestedModel,
-        routedModelId: chosen.id,
-        routedModelLabel: chosen.label,
-        routedModelShort: chosen.shortLabel,
-        routeReason,
-      });
 
       const generationConfig =
         chosen.id === 'gemini-3.5-flash-lite'
@@ -224,28 +300,163 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
             ? { thinking_level: chosen.thinkingLevel }
             : undefined;
 
-      // Pass the AbortSignal through `GoogleGenAIRequestOptions.signal` (`ai.interactions.create(params, options)`),
-      // which propagates to the SDK's underlying Fetch Request & streaming reader for genuine upstream cancellation.
-      const stream = await ai.interactions.create(
-        {
-          model: chosen.id,
-          input: inputSteps,
-          system_instruction: systemInstruction,
-          ...(generationConfig ? { generation_config: generationConfig } : {}),
-          stream: true,
-          store: false,
-        },
-        {
-          signal: controller.signal,
+      // Enable native Gemini function/tool calling on every request except pure script/strategy essays
+      // so natural-language chart instructions always have structured tool definitions available.
+      const useTools = intent !== 'script_or_strategy';
+      let toolMode: 'native_tools' | 'structured_fallback' = useTools
+        ? 'native_tools'
+        : 'structured_fallback';
+
+      const interactionsClient = (ai as unknown as GeminiInteractionsClientLike).interactions;
+      let stream: AsyncIterable<InteractionsStreamEventLike>;
+      try {
+        stream = await interactionsClient.create(
+          {
+            model: chosen.id,
+            input: inputSteps,
+            system_instruction: systemInstruction,
+            ...(useTools ? { tools: MEVO_CHART_TOOLS } : {}),
+            ...(generationConfig ? { generation_config: generationConfig } : {}),
+            stream: true,
+            store: false,
+          },
+          {
+            signal: controller.signal,
+          }
+        );
+      } catch (toolErr) {
+        if (useTools && !controller.signal.aborted && isToolsUnsupportedError(toolErr)) {
+          toolMode = 'structured_fallback';
+          const fallbackInstruction = `${systemInstruction}\n\nFallback Output Mode: Emit chart operations inside a \`\`\`mevo-action JSON array block using valid action types (add_indicator, modify_indicator, toggle_indicator, remove_indicator, add_drawing, remove_drawing, clear_drawings, set_overlay, set_chart, control_replay, open_module).`;
+          stream = await interactionsClient.create(
+            {
+              model: chosen.id,
+              input: inputSteps,
+              system_instruction: fallbackInstruction,
+              ...(generationConfig ? { generation_config: generationConfig } : {}),
+              stream: true,
+              store: false,
+            },
+            {
+              signal: controller.signal,
+            }
+          );
+        } else {
+          throw toolErr;
         }
-      );
+      }
+
+      sendEvent({
+        type: 'meta',
+        requestedModel,
+        routedModelId: chosen.id,
+        routedModelLabel: chosen.label,
+        routedModelShort: chosen.shortLabel,
+        routeReason,
+        intent,
+        toolMode,
+      });
+
+      const pendingCalls = new Map<number, PendingFunctionCall>();
+      const flushedCallIds = new Set<string>();
+      let fallbackCallSeq = 0;
+
+      const emitFunctionCall = (call: PendingFunctionCall) => {
+        if (flushedCallIds.has(call.id)) return;
+        flushedCallIds.add(call.id);
+
+        const parsedArgs = parseFunctionCallArgs(call);
+        if (!parsedArgs.ok) {
+          sendEvent({
+            type: 'action_error',
+            id: call.id,
+            toolName: call.name,
+            error: parsedArgs.error,
+          });
+          return;
+        }
+
+        const mapped = mapToolCallToActionPayload(call.name, parsedArgs.args);
+        if (mapped.kind === 'error') {
+          sendEvent({
+            type: 'action_error',
+            id: call.id,
+            toolName: call.name,
+            error: mapped.error,
+          });
+          return;
+        }
+
+        if (mapped.kind === 'alert') {
+          sendEvent({
+            type: 'alert_proposal',
+            id: call.id,
+            toolName: call.name,
+            payload: mapped.payload,
+          });
+          return;
+        }
+
+        sendEvent({
+          type: 'action',
+          id: call.id,
+          toolName: call.name,
+          payload: mapped.payload,
+        });
+      };
 
       for await (const event of stream) {
         if (controller.signal.aborted) break;
-        if (event.event_type === 'step.delta' && event.delta?.type === 'text' && event.delta.text) {
-          sendEvent({ type: 'delta', text: event.delta.text });
+
+        if (event.event_type === 'step.start' && event.step?.type === 'function_call') {
+          const stepIdx = typeof event.index === 'number' ? event.index : fallbackCallSeq++;
+          const callId = event.step.id || `tc_${Date.now()}_${stepIdx}`;
+          const initialArgs =
+            event.step.arguments && typeof event.step.arguments === 'object' && !Array.isArray(event.step.arguments)
+              ? event.step.arguments
+              : undefined;
+          const rawArgStr =
+            typeof event.step.arguments === 'string' && event.step.arguments.trim()
+              ? [event.step.arguments]
+              : [];
+          pendingCalls.set(stepIdx, {
+            id: callId,
+            name: event.step.name || '',
+            initialArgs,
+            argChunks: rawArgStr,
+          });
+          continue;
+        }
+
+        if (event.event_type === 'step.delta') {
+          if (event.delta?.type === 'text' && event.delta.text) {
+            sendEvent({ type: 'delta', text: event.delta.text });
+          } else if (event.delta?.type === 'arguments_delta' && event.delta.arguments) {
+            const stepIdx = typeof event.index === 'number' ? event.index : 0;
+            const call = pendingCalls.get(stepIdx);
+            if (call) {
+              call.argChunks.push(event.delta.arguments);
+            }
+          }
+          continue;
+        }
+
+        if (event.event_type === 'step.stop' && typeof event.index === 'number') {
+          const call = pendingCalls.get(event.index);
+          if (call) {
+            emitFunctionCall(call);
+            pendingCalls.delete(event.index);
+          }
         }
       }
+
+      // Flush any trailing function_call steps that ended without an explicit step.stop
+      for (const call of pendingCalls.values()) {
+        if (!controller.signal.aborted) {
+          emitFunctionCall(call);
+        }
+      }
+      pendingCalls.clear();
 
       if (timedOut && !res.writableEnded) {
         sendEvent({ type: 'error', status: 504, message: 'AI generation request timed out.' });
