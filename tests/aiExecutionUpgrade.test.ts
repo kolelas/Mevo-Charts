@@ -2,7 +2,21 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { ConcurrencyGuard } from '../server/requestProtection';
 import { createAiChatHandler } from '../server/aiChatHandler';
-import { selectOptimumModel, type ConnectedAiModel } from '../server/aiModels';
+import {
+  BLOCKED_OR_DEPRECATED,
+  classifyGeminiError,
+  type ConnectedAiModel,
+  ModelCircuitBreaker,
+  probeSupportedGeminiModels,
+  selectFailoverModel,
+  selectOptimumModel,
+  SUPPORTED_GEMINI_MODELS,
+} from '../server/aiModels';
+import {
+  interpretUserPromptDeterministic,
+  interpretWithGeminiStructured,
+  validateSemanticInterpretation,
+} from '../server/aiSemanticInterpreter';
 import {
   classifyUserIntent,
   isActionIntent,
@@ -22,8 +36,17 @@ import {
   resolveDrawingFromActionStrict,
   validateMevoChatAction,
 } from '../src/engine/ai/chatActions';
+import {
+  buildInspectChartStateResult,
+  createActionLedgerEntry,
+  createEmptyConversationMemory,
+  hydrateConversationsFromStorage,
+  recordExecutionInMemory,
+  resolveFollowUpWithMemory,
+  saveConversationsToStorage,
+} from '../src/engine/ai/conversationMemory';
 import { IND_CATALOG } from '../src/engine/indicators';
-import type { Bar, ChartConfig, DrawingObject, IndicatorConfig } from '../src/types/mevo';
+import type { AiConversation, Bar, ChartConfig, DrawingObject, IndicatorConfig } from '../src/types/mevo';
 
 function findLastIdx<T>(arr: T[], pred: (item: T) => boolean): number {
   for (let i = arr.length - 1; i >= 0; i--) {
@@ -269,7 +292,7 @@ describe('MEVO AI Intelligence & Real Chart Action Execution Upgrade', () => {
     const models: ConnectedAiModel[] = [
       { id: 'gemini-4-hydrogen', label: 'H', shortLabel: 'H', provider: 'Google', tier: 'reasoning', badge: 'R', description: '', thinkingLevel: 'high', connected: true },
       { id: 'gemini-helium', label: 'He', shortLabel: 'He', provider: 'Google', tier: 'balanced', badge: 'F', description: '', thinkingLevel: 'low', connected: true },
-      { id: 'gemini-3.5-flash-lite', label: 'FL', shortLabel: 'FL', provider: 'Google', tier: 'fast', badge: 'L', description: '', thinkingLevel: 'minimal', connected: true },
+      { id: 'gemini-3.8-flash', label: 'Flash', shortLabel: 'G3.8', provider: 'Google', tier: 'fast', badge: 'FLASH', description: '', thinkingLevel: 'low', connected: true },
     ];
     const routingAction = selectOptimumModel('Add a 20-period Bollinger Bands indicator', models, false, 0);
     assert.ok(routingAction);
@@ -606,8 +629,9 @@ describe('MEVO AI Intelligence & Real Chart Action Execution Upgrade', () => {
   });
 
   it('streams native Gemini function_call tool events and handles malformed JSON and tools fallback retry', async () => {
-    // Verify MEVO_CHART_TOOLS declares all 13 tools cleanly
-    assert.equal(MEVO_CHART_TOOLS.length, 13);
+    // Verify MEVO_CHART_TOOLS declares all 14 tools cleanly (13 chart ops + inspect_chart_state)
+    assert.equal(MEVO_CHART_TOOLS.length, 14);
+    assert.ok(MEVO_CHART_TOOLS.some((t) => t.name === 'inspect_chart_state'));
 
     // 1) Native streaming step.start -> arguments_delta -> step.stop emits structured SSE `action` + `alert_proposal`
     let capturedParams: Record<string, unknown> | null = null;
@@ -941,12 +965,12 @@ describe('Conversational Disambiguation, Custom Scripts, Trendline Intelligence 
   it('Test E & G: server streams ask_clarification events cleanly and triggers stage-level TTFT timeouts instead of 120s hangs', async () => {
     const connectedModels: ConnectedAiModel[] = [
       {
-        id: 'gemini-3.5-flash-lite',
-        label: 'Fast Execution',
-        shortLabel: 'Flash-Lite',
+        id: 'gemini-3.8-flash',
+        label: 'Gemini 3.8 Flash',
+        shortLabel: 'Gemini 3.8',
         provider: 'Google Gemini API',
         tier: 'fast',
-        badge: 'Fast',
+        badge: 'FLASH',
         description: 'Fast',
         connected: true,
       },
@@ -1065,3 +1089,518 @@ describe('Conversational Disambiguation, Custom Scripts, Trendline Intelligence 
   });
 });
 
+describe('MEVO AI Batch 2: Iterative Tool Results, Memory Persistence, NLU & Gemini 3.8 Flash Failover', () => {
+  it('Batch 2 Test A & B: iterative multi-turn tool-result feedback loop executes inspect -> mutate -> returns verified results -> continues to dependent explanation', async () => {
+    const models: ConnectedAiModel[] = [
+      { id: 'gemini-helium', label: 'Gemini Helium', shortLabel: 'Helium', provider: 'Google', tier: 'balanced', badge: 'FAST', description: '', thinkingLevel: 'low', connected: true },
+      { id: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash', shortLabel: 'Gemini 3.8', provider: 'Google', tier: 'fast', badge: 'FLASH', description: '', thinkingLevel: 'low', connected: true },
+    ];
+
+    const capturedInputs: Array<Array<Record<string, unknown>>> = [];
+    const mockAi = {
+      interactions: {
+        create: async (params: { input: Array<Record<string, unknown>> }) => {
+          capturedInputs.push(params.input);
+          const hasFunctionResult = params.input.some((step) => step.type === 'function_result');
+          if (!hasFunctionResult) {
+            // Turn 1: Gemini inspects live chart, removes MACD, adds RSI, draws support line
+            return {
+              async *[Symbol.asyncIterator]() {
+                yield {
+                  event_type: 'step.start',
+                  index: 0,
+                  step: { id: 'tc_inspect', type: 'function_call', name: 'inspect_chart_state', arguments: { scope: 'all' } },
+                };
+                yield { event_type: 'step.stop', index: 0 };
+                yield {
+                  event_type: 'step.start',
+                  index: 1,
+                  step: { id: 'tc_rem_macd', type: 'function_call', name: 'remove_indicator', arguments: { indicatorId: 'macd' } },
+                };
+                yield { event_type: 'step.stop', index: 1 };
+                yield {
+                  event_type: 'step.start',
+                  index: 2,
+                  step: { id: 'tc_add_rsi', type: 'function_call', name: 'add_indicator', arguments: { indicatorId: 'rsi', period: 14 } },
+                };
+                yield { event_type: 'step.stop', index: 2 };
+                yield {
+                  event_type: 'step.start',
+                  index: 3,
+                  step: { id: 'tc_draw_sup', type: 'function_call', name: 'add_drawing', arguments: { tool: 'hline', levelMode: 'nearest_support' } },
+                };
+                yield { event_type: 'step.stop', index: 3 };
+              },
+            };
+          }
+          // Turn 2: After receiving verified function_result steps, Gemini summarizes actual state changes
+          const lastResult = params.input.filter((s) => s.type === 'function_result').map((s) => String(s.result)).join(' ');
+          return {
+            async *[Symbol.asyncIterator]() {
+              yield {
+                event_type: 'step.delta',
+                delta: {
+                  type: 'text',
+                  text: `Verified changes complete: ${lastResult.includes('RSI') ? 'MACD removed, RSI(14) added, and support line placed.' : 'Done.'}`,
+                },
+              };
+            },
+          };
+        },
+      },
+    };
+
+    const handler = createAiChatHandler({
+      concurrencyGuard: new ConcurrencyGuard(2, 1),
+      discoverConnectedModels: async () => ({ models, error: null }),
+      formatErrorMessage: (err) => ({ status: 500, message: err instanceof Error ? err.message : 'err' }),
+      createGeminiClient: () => mockAi as never,
+    });
+
+    const harness = makeChartHarness([
+      { uid: 'u_macd', id: 'macd', period: 12, color: '#8B5CF6', width: 1.5, visible: true },
+    ]);
+    const bars = makeSyntheticBars(80);
+
+    // Execute Turn 1
+    const res1 = makeMockRes();
+    await handler(
+      {
+        ip: '127.0.0.1',
+        body: {
+          prompt: 'Remove MACD, add RSI, draw a support line and explain what you changed.',
+          requestedModel: 'auto',
+          history: [],
+          conversationId: 'conv_loop_1',
+          requestId: 'req_loop_1',
+        },
+      } as never,
+      res1 as never
+    );
+    const evts1 = parseSseEvents(res1.body);
+    const inspectEvt = evts1.find((e) => e.type === 'inspect_request');
+    const actionEvts = evts1.filter((e) => e.type === 'action');
+    const turnStepsEvt = evts1.find((e) => e.type === 'turn_steps') as { steps?: Array<Record<string, unknown>> } | undefined;
+    assert.ok(inspectEvt);
+    assert.equal(actionEvts.length, 3);
+    assert.ok(Array.isArray(turnStepsEvt?.steps) && turnStepsEvt.steps.length === 4);
+
+    // Client executes inspect + real chart mutations cleanly
+    const inspectData = buildInspectChartStateResult(harness.getChart(), bars, harness.getOverlays(), { scope: 'all' });
+    const execRes = executeValidatedActionBatch(
+      actionEvts.map((e) => ({ id: String(e.id), raw: e.payload })),
+      {
+        getChart: harness.getChart,
+        getBars: () => bars,
+        getOverlays: harness.getOverlays,
+        autoApply: true,
+      },
+      harness.adapters
+    );
+    assert.equal(execRes.appliedCount, 3);
+    assert.equal(harness.getChart().indicators.some((i) => i.id === 'macd'), false);
+    assert.equal(harness.getChart().indicators.some((i) => i.id === 'rsi'), true);
+    assert.equal(harness.getChart().drawings.length, 1);
+
+    // Turn 2: Feed verified function_results & prior steps back to Gemini
+    const toolResults = [
+      {
+        callId: String(inspectEvt?.id),
+        name: 'inspect_chart_state',
+        status: 'inspected',
+        ok: true,
+        summary: 'Inspected chart before mutations',
+        result: inspectData,
+      },
+      ...execRes.results.map((r, i) => ({
+        callId: String(actionEvts[i].id),
+        name: String(actionEvts[i].toolName),
+        status: r.status,
+        ok: r.status === 'applied',
+        summary: r.message,
+        result: { indicators: harness.getChart().indicators.map((x) => x.id), drawings: harness.getChart().drawings.length },
+      })),
+    ];
+
+    const res2 = makeMockRes();
+    await handler(
+      {
+        ip: '127.0.0.1',
+        body: {
+          prompt: 'Remove MACD, add RSI, draw a support line and explain what you changed.',
+          requestedModel: 'auto',
+          history: [],
+          conversationId: 'conv_loop_1',
+          requestId: 'req_loop_1_cont',
+          priorInteractionSteps: turnStepsEvt?.steps,
+          toolResults,
+          completedActionIds: execRes.results.map((r) => r.id),
+        },
+      } as never,
+      res2 as never
+    );
+
+    const evts2 = parseSseEvents(res2.body);
+    const deltas = evts2.filter((e) => e.type === 'delta').map((e) => String(e.text || '')).join('');
+    assert.match(deltas, /Verified changes complete/i);
+    assert.equal(capturedInputs.length, 2);
+    assert.ok(capturedInputs[1].some((s) => s.type === 'function_result'));
+  });
+
+  it('Batch 2 Test C & D: persists memory across reload without re-executing completed actions and isolates conversations', () => {
+    const store = new Map<string, string>();
+    const storageMock: Storage = {
+      get length() {
+        return store.size;
+      },
+      clear: () => store.clear(),
+      key: (idx: number) => Array.from(store.keys())[idx] ?? null,
+      removeItem: (k: string) => store.delete(k),
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => {
+        store.set(k, v);
+      },
+    };
+
+    const conv1: AiConversation = {
+      id: 'conv_alpha',
+      title: 'Thread 1',
+      symbol: 'BTCUSDT',
+      updatedAt: '10:00',
+      messages: [
+        {
+          id: 'm1',
+          role: 'assistant',
+          text: 'Which indicator should I modify to 50?',
+          timestamp: '10:00',
+          status: 'complete',
+          actionLedger: [
+            {
+              requestId: 'req_1',
+              conversationId: 'conv_alpha',
+              actionId: 'act_done_already',
+              toolName: 'add_indicator',
+              status: 'applied',
+              timestamp: 1000,
+              payload: { type: 'add_indicator', indicatorId: 'ema' },
+            },
+          ],
+        },
+      ],
+      memory: {
+        ...createEmptyConversationMemory('conv_alpha', { symbol: 'BTCUSDT', tf: '1h' }),
+        pendingClarification: {
+          id: 'clar_mod_1',
+          conversationId: 'conv_alpha',
+          originalInstruction: 'Change indicator period to 50',
+          question: 'Which EMA should I update to 50?',
+          operation: 'modify_indicator',
+          pendingParameters: { period: 50 },
+          candidates: [
+            { uid: 'u_ema20', id: 'ema', name: 'EMA (20)', period: 20 },
+            { uid: 'u_ema200', id: 'ema', name: 'EMA (200)', period: 200 },
+          ],
+        },
+      },
+    };
+    const conv2: AiConversation = {
+      id: 'conv_beta',
+      title: 'Thread 2',
+      symbol: 'ETHUSDT',
+      updatedAt: '10:05',
+      messages: [],
+      memory: createEmptyConversationMemory('conv_beta', { symbol: 'ETHUSDT', tf: '4h' }),
+    };
+
+    saveConversationsToStorage([conv1, conv2], storageMock);
+    const reloaded = hydrateConversationsFromStorage(storageMock.getItem('mevo_ai_convs'), 'BTCUSDT', '1h');
+    assert.equal(reloaded.length, 2);
+
+    const restored1 = reloaded[0];
+    const restored2 = reloaded[1];
+    assert.ok(restored1.memory?.completedActionIds.includes('act_done_already'));
+    assert.equal(restored1.memory?.pendingClarification?.pendingParameters?.period, 50);
+    assert.equal(restored2.memory?.pendingClarification, null);
+
+    // Conversation 2 must NOT resolve Conversation 1's pending clarification
+    const chart = makeChartHarness([
+      { uid: 'u_ema20', id: 'ema', period: 20, color: '#2EC4B6', width: 1.5, visible: true },
+      { uid: 'u_ema200', id: 'ema', period: 200, color: '#F59E0B', width: 1.5, visible: true },
+    ]).getChart();
+    assert.ok(restored1.memory);
+    assert.ok(restored2.memory);
+    if (!restored1.memory || !restored2.memory) {
+      throw new Error('Expected conversation memory to hydrate');
+    }
+
+    const resConv2 = resolveFollowUpWithMemory('the second one', restored2.memory, chart);
+    assert.equal(resConv2.kind, 'none');
+
+    // Batch 2 Test E: Conversation 1 preserves modify_indicator + period: 50 (fixes toggle_indicator defect!)
+    const resConv1 = resolveFollowUpWithMemory('the second one', restored1.memory, chart);
+    assert.equal(resConv1.kind, 'action');
+    if (resConv1.kind === 'action') {
+      assert.equal(resConv1.action.type, 'modify_indicator');
+      assert.equal(resConv1.action.uid, 'u_ema200');
+      assert.equal(resConv1.action.period, 50);
+    }
+  });
+
+  it('Batch 2 Test F & G: resolves follow-up corrections ("Actually, make it 50", "Change it back") and detects stale references', () => {
+    const harness = makeChartHarness([
+      { uid: 'u_ema_live', id: 'ema', period: 20, color: '#2EC4B6', width: 1.5, visible: true },
+    ]);
+    let mem = createEmptyConversationMemory('conv_corr', { symbol: 'BTCUSDT', tf: '1h' });
+    mem = recordExecutionInMemory(mem, {
+      actionId: 'a1',
+      fingerprint: 'add_indicator:ema:20',
+      toolName: 'add_indicator',
+      status: 'applied',
+      summary: 'Added EMA (20)',
+      rawAction: { type: 'add_indicator', indicatorId: 'ema', period: 20 },
+      updatedRefs: { lastIndicatorUid: 'u_ema_live', lastIndicatorId: 'ema' },
+      chartAfter: harness.getChart(),
+    });
+
+    const step1 = resolveFollowUpWithMemory('Actually, make it 50', mem, harness.getChart());
+    assert.equal(step1.kind, 'action');
+    if (step1.kind === 'action') {
+      assert.equal(step1.action.type, 'modify_indicator');
+      assert.equal(step1.action.uid, 'u_ema_live');
+      assert.equal(step1.action.period, 50);
+      const exec1 = executeValidatedActionBatch(
+        [{ id: 'corr_1', raw: step1.action }],
+        { getChart: harness.getChart, getBars: () => makeSyntheticBars(30), getOverlays: harness.getOverlays, autoApply: true },
+        harness.adapters
+      );
+      assert.equal(exec1.appliedCount, 1);
+      assert.equal(harness.getChart().indicators[0].period, 50);
+      mem = step1.nextMemory;
+    }
+
+    const step2 = resolveFollowUpWithMemory('Change it back', mem, harness.getChart());
+    assert.equal(step2.kind, 'action');
+    if (step2.kind === 'action') {
+      assert.equal(step2.action.period, 20);
+      executeValidatedActionBatch(
+        [{ id: 'corr_2', raw: step2.action }],
+        { getChart: harness.getChart, getBars: () => makeSyntheticBars(30), getOverlays: harness.getOverlays, autoApply: true },
+        harness.adapters
+      );
+      assert.equal(harness.getChart().indicators[0].period, 20);
+    }
+
+    // Stale reference protection after user manually removes indicator
+    harness.adapters.removeIndicator?.('u_ema_live');
+    const stale = resolveFollowUpWithMemory('Actually, make it 100', mem, harness.getChart());
+    assert.equal(stale.kind, 'stale_reference');
+  });
+
+  it('Batch 2 Test H: distinguishes natural-language chart mutations from advisory/educational questions using NLU', async () => {
+    const whyQ = interpretUserPromptDeterministic({ prompt: 'Why is RSI useful?' });
+    assert.equal(whyQ.requiresChartMutation, false);
+    assert.equal(whyQ.requiresToolCall, false);
+    assert.equal(whyQ.primaryIntent, 'explain');
+
+    const advisoryQ = interpretUserPromptDeterministic({ prompt: 'Would RSI be useful here on this 4h setup?' });
+    assert.equal(advisoryQ.requiresChartMutation, false);
+    assert.equal(advisoryQ.requiresToolCall, false);
+    assert.equal(advisoryQ.primaryIntent, 'analyze');
+
+    const casualAction = interpretUserPromptDeterministic({ prompt: 'Throw on Bollinger Bands and get rid of MACD' });
+    assert.equal(casualAction.requiresChartMutation, true);
+    assert.equal(casualAction.requiresToolCall, true);
+
+    const validated = validateSemanticInterpretation({
+      primaryIntent: 'chart_action',
+      requiresChartMutation: true,
+      requiresToolCall: true,
+      shouldClarify: false,
+      targetObjects: ['bb', 'macd'],
+      requestedOperations: ['add', 'remove'],
+      confidence: 0.91,
+      reasoningSummary: 'User wants to add Bollinger Bands and remove MACD.',
+    });
+    assert.ok(validated);
+    assert.equal(validated?.primaryIntent, 'chart_action');
+
+    // Structured Gemini interpretation mock
+    const structured = await interpretWithGeminiStructured({
+      client: {
+        interactions: {
+          create: async () => ({
+            text: JSON.stringify({
+              primaryIntent: 'analyze',
+              requiresChartMutation: false,
+              requiresToolCall: false,
+              shouldClarify: false,
+              ambiguousReferences: [],
+              targetObjects: ['rsi'],
+              requestedOperations: [],
+              confidence: 0.95,
+              reasoningSummary: 'User is asking whether RSI helps without requesting chart changes.',
+            }),
+          }),
+        },
+      },
+      model: 'gemini-3.8-flash',
+      prompt: 'Would RSI help here?',
+      chartContext: 'BTCUSDT 4h',
+      history: [],
+    });
+    assert.equal(structured.requiresChartMutation, false);
+    assert.equal(structured.primaryIntent, 'analyze');
+  });
+
+  it('Batch 2 Test I & J: uses Gemini 3.8 Flash, blocks Flash Lite, and fails over cleanly preserving completed actions', async () => {
+    assert.equal(BLOCKED_OR_DEPRECATED.has('gemini-3.5-flash-lite'), true);
+    assert.equal(SUPPORTED_GEMINI_MODELS.some((m) => m.id === 'gemini-3.8-flash'), true);
+    assert.equal(SUPPORTED_GEMINI_MODELS.some((m) => m.id === 'gemini-3.5-flash-lite'), false);
+
+    // Probe filtering
+    const probe = await probeSupportedGeminiModels({
+      models: {
+        list: async () => ({
+          async *[Symbol.asyncIterator]() {
+            yield { name: 'models/gemini-4-hydrogen' };
+            yield { name: 'models/gemini-3.5-flash-lite' };
+            yield { name: 'models/gemini-3.8-flash' };
+          },
+        }),
+      },
+    });
+    assert.deepEqual(
+      probe.models.map((m) => m.id),
+      ['gemini-4-hydrogen', 'gemini-3.8-flash']
+    );
+
+    const breaker = new ModelCircuitBreaker({ failureThreshold: 1, cooldownMs: 30_000 });
+    const quotaErr = classifyGeminiError(Object.assign(new Error('429 RESOURCE_EXHAUSTED quota exceeded'), { status: 429 }));
+    assert.equal(quotaErr.category, 'quota_exhausted');
+    assert.equal(quotaErr.failoverEligible, true);
+
+    const available: ConnectedAiModel[] = [
+      { id: 'gemini-4-hydrogen', label: 'H', shortLabel: 'H', provider: 'Google', tier: 'reasoning', badge: 'R', description: '', thinkingLevel: 'high', connected: true },
+      { id: 'gemini-helium', label: 'He', shortLabel: 'He', provider: 'Google', tier: 'balanced', badge: 'FAST', description: '', thinkingLevel: 'low', connected: true },
+      { id: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash', shortLabel: 'Gemini 3.8', provider: 'Google', tier: 'fast', badge: 'FLASH', description: '', thinkingLevel: 'low', connected: true },
+    ];
+    breaker.recordFailure('gemini-helium', 'quota_exhausted');
+    const failoverPick = selectFailoverModel('gemini-helium', quotaErr, available, breaker);
+    assert.equal(failoverPick?.model.id, 'gemini-3.8-flash');
+
+    // Live handler failover: primary model fails with 429 quota -> automatic failover to gemini-3.8-flash WITHOUT repeating completed actions
+    const calls: string[] = [];
+    const failoverHandler = createAiChatHandler({
+      concurrencyGuard: new ConcurrencyGuard(2, 1),
+      discoverConnectedModels: async () => ({ models: available, error: null }),
+      formatErrorMessage: (err) => ({ status: 500, message: err instanceof Error ? err.message : 'err' }),
+      circuitBreaker: new ModelCircuitBreaker(),
+      createGeminiClient: () =>
+        ({
+          interactions: {
+            create: async (params: { model: string }) => {
+              calls.push(params.model);
+              if (params.model === 'gemini-helium') {
+                throw Object.assign(new Error('Quota exhausted for gemini-helium (RESOURCE_EXHAUSTED)'), { status: 429 });
+              }
+              return {
+                async *[Symbol.asyncIterator]() {
+                  yield {
+                    event_type: 'step.start',
+                    index: 0,
+                    step: { id: 'act_already_done', type: 'function_call', name: 'add_indicator', arguments: { indicatorId: 'macd' } },
+                  };
+                  yield { event_type: 'step.stop', index: 0 };
+                  yield {
+                    event_type: 'step.start',
+                    index: 1,
+                    step: { id: 'act_new_rsi', type: 'function_call', name: 'add_indicator', arguments: { indicatorId: 'rsi' } },
+                  };
+                  yield { event_type: 'step.stop', index: 1 };
+                  yield { event_type: 'step.delta', delta: { type: 'text', text: 'Applied RSI via Gemini 3.8 Flash.' } };
+                },
+              };
+            },
+          },
+        }) as never,
+    });
+
+    const fRes = makeMockRes();
+    await failoverHandler(
+      {
+        ip: '127.0.0.1',
+        body: {
+          prompt: 'Add RSI.',
+          requestedModel: 'auto',
+          history: [],
+          completedActionIds: ['act_already_done'],
+        },
+      } as never,
+      fRes as never
+    );
+
+    const fEvts = parseSseEvents(fRes.body);
+    assert.deepEqual(calls, ['gemini-helium', 'gemini-3.8-flash']);
+    assert.ok(fEvts.some((e) => e.type === 'model_failover' && e.toModel === 'gemini-3.8-flash'));
+    const emittedActions = fEvts.filter((e) => e.type === 'action');
+    // Completed action ID 'act_already_done' MUST NOT be re-emitted/re-executed!
+    assert.equal(emittedActions.length, 1);
+    assert.equal(emittedActions[0].id, 'act_new_rsi');
+  });
+
+  it('Batch 2 Test K & L: preserves partial successes on failure and records complete structured ActionLedgerEntry objects', () => {
+    const harness = makeChartHarness([]);
+    const bars = makeSyntheticBars(60);
+
+    // Step 1 succeeds (add RSI), Step 2 fails (remove non-existent drawing / unknown indicator)
+    const batch = executeValidatedActionBatch(
+      [
+        { id: 'act_ok_1', raw: { type: 'add_indicator', indicatorId: 'rsi', period: 14 } },
+        { id: 'act_bad_2', raw: { type: 'remove_indicator', indicatorId: 'nonexistent_script_xyz' } },
+        { id: 'act_confirm_3', raw: { type: 'clear_drawings' } },
+      ],
+      {
+        getChart: harness.getChart,
+        getBars: () => bars,
+        getOverlays: harness.getOverlays,
+        autoApply: true,
+      },
+      harness.adapters
+    );
+
+    assert.equal(batch.overallStatus, 'partially_applied');
+    assert.equal(batch.appliedCount, 1);
+    assert.equal(batch.failedCount, 1);
+    assert.equal(batch.awaitingApprovalCount, 1);
+    // RSI remains applied on the chart despite subsequent failure
+    assert.equal(harness.getChart().indicators.some((i) => i.id === 'rsi'), true);
+
+    const ledgerEntries = batch.results.map((r, idx) =>
+      createActionLedgerEntry({
+        requestId: 'req_audit_1',
+        conversationId: 'conv_audit_1',
+        actionId: r.id,
+        modelUsed: 'gemini-3.8-flash',
+        toolName: idx === 0 ? 'add_indicator' : idx === 1 ? 'remove_indicator' : 'clear_drawings',
+        chart: harness.getChart(),
+        rawPayload: r.rawAction,
+        result: r,
+        actualResult: { activeIndicators: harness.getChart().indicators.map((i) => i.id) },
+      })
+    );
+
+    assert.equal(ledgerEntries[0].status, 'applied');
+    assert.equal(ledgerEntries[0].validationResult, 'valid');
+    assert.equal(ledgerEntries[0].requestId, 'req_audit_1');
+    assert.equal(ledgerEntries[0].conversationId, 'conv_audit_1');
+    assert.equal(ledgerEntries[0].modelUsed, 'gemini-3.8-flash');
+    assert.equal(ledgerEntries[0].targetChart?.symbol, 'BTCUSDT');
+
+    assert.equal(ledgerEntries[1].status, 'failed');
+    assert.equal(ledgerEntries[1].validationResult, 'invalid');
+    assert.ok(typeof ledgerEntries[1].errorDetails === 'string' && ledgerEntries[1].errorDetails.length > 0);
+
+    assert.equal(ledgerEntries[2].status, 'awaiting_approval');
+    assert.equal(ledgerEntries[2].validationResult, 'needs_confirmation');
+  });
+});

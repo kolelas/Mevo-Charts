@@ -6,6 +6,7 @@ import { fileURLToPath } from 'url';
 import { GoogleGenAI } from '@google/genai';
 import { createAiChatHandler } from './server/aiChatHandler.ts';
 import {
+  classifyGeminiError,
   createModelDiscoveryCache,
   type ConnectedAiModel,
   type ModelDiscoveryResult,
@@ -46,26 +47,17 @@ async function discoverConnectedModels(
 }
 
 function formatErrorMessage(err: unknown): { status: number; message: string } {
-  const raw = err instanceof Error ? err.message : String(err || 'Unknown AI service error');
-  if (/API_KEY_INVALID|403|PERMISSION_DENIED/i.test(raw)) {
-    return {
-      status: 403,
-      message: 'Gemini API authentication failed. Verify GEMINI_API_KEY in Settings > Secrets.',
-    };
-  }
-  if (/429|RESOURCE_EXHAUSTED|quota/i.test(raw)) {
+  const classified = classifyGeminiError(err);
+  if (classified.category === 'quota_exhausted' || classified.category === 'rate_limit') {
     return {
       status: 429,
-      message: 'Rate limit or quota reached on the selected model. Retry shortly or switch models.',
+      message: `${classified.summary} Automatic failover to Gemini 3.8 Flash applies when available.`,
     };
   }
-  if (/404|NOT_FOUND/i.test(raw)) {
-    return {
-      status: 404,
-      message: 'Selected model was not found on the Gemini endpoint.',
-    };
-  }
-  return { status: 500, message: raw };
+  return {
+    status: classified.statusHint,
+    message: classified.summary,
+  };
 }
 
 async function startServer() {

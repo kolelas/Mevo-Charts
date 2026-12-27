@@ -270,7 +270,19 @@ export const AI_REQUEST_LIMITS = {
   maxHistoryMessageChars: 2_500,
   maxAttachmentChars: 12_000,
   maxChartContextChars: 16_000,
+  maxToolResultsPerTurn: 16,
+  maxPriorSteps: 48,
+  maxMemoryChars: 8_000,
 } as const;
+
+export interface ToolResultInput {
+  callId: string;
+  name: string;
+  status: string;
+  ok: boolean;
+  summary: string;
+  result: Record<string, unknown>;
+}
 
 export interface ValidatedAiChatInput {
   prompt: string;
@@ -279,6 +291,13 @@ export interface ValidatedAiChatInput {
   chartContext: string;
   attachmentText: string;
   quantReport: unknown;
+  conversationId?: string;
+  requestId?: string;
+  conversationMemory?: Record<string, unknown> | null;
+  toolResults?: ToolResultInput[];
+  priorInteractionSteps?: Array<Record<string, unknown>>;
+  completedActionIds?: string[];
+  voiceTurnContext?: Record<string, unknown> | null;
 }
 
 export type AiValidationResult =
@@ -381,6 +400,92 @@ export function validateAiChatRequest(body: unknown): AiValidationResult {
     return { ok: false, status: 400, error: 'quantReport must be a JSON object when provided.' };
   }
 
+  const conversationId =
+    typeof obj.conversationId === 'string' && obj.conversationId.trim()
+      ? obj.conversationId.trim().slice(0, 120)
+      : undefined;
+  const requestId =
+    typeof obj.requestId === 'string' && obj.requestId.trim()
+      ? obj.requestId.trim().slice(0, 120)
+      : undefined;
+
+  let conversationMemory: Record<string, unknown> | null = null;
+  if (obj.conversationMemory !== undefined && obj.conversationMemory !== null) {
+    if (typeof obj.conversationMemory !== 'object' || Array.isArray(obj.conversationMemory)) {
+      return { ok: false, status: 400, error: 'conversationMemory must be a JSON object.' };
+    }
+    try {
+      const encoded = JSON.stringify(obj.conversationMemory);
+      if (encoded.length <= AI_REQUEST_LIMITS.maxMemoryChars) {
+        conversationMemory = obj.conversationMemory as Record<string, unknown>;
+      } else {
+        conversationMemory = { summary: encoded.slice(0, AI_REQUEST_LIMITS.maxMemoryChars - 20) };
+      }
+    } catch {
+      return { ok: false, status: 400, error: 'conversationMemory could not be serialized.' };
+    }
+  }
+
+  let toolResults: ToolResultInput[] | undefined;
+  if (obj.toolResults !== undefined) {
+    if (!Array.isArray(obj.toolResults)) {
+      return { ok: false, status: 400, error: 'toolResults must be an array.' };
+    }
+    if (obj.toolResults.length > AI_REQUEST_LIMITS.maxToolResultsPerTurn) {
+      return { ok: false, status: 413, error: 'toolResults exceeds per-turn limit.' };
+    }
+    toolResults = [];
+    for (let i = 0; i < obj.toolResults.length; i++) {
+      const tr = obj.toolResults[i];
+      if (!tr || typeof tr !== 'object' || Array.isArray(tr)) {
+        return { ok: false, status: 400, error: `toolResults[${i}] must be an object.` };
+      }
+      const rec = tr as Record<string, unknown>;
+      if (typeof rec.callId !== 'string' || !rec.callId.trim() || typeof rec.name !== 'string' || !rec.name.trim()) {
+        return { ok: false, status: 400, error: `toolResults[${i}] requires callId and name strings.` };
+      }
+      toolResults.push({
+        callId: rec.callId.trim().slice(0, 120),
+        name: rec.name.trim().slice(0, 80),
+        status: typeof rec.status === 'string' ? rec.status : 'applied',
+        ok: Boolean(rec.ok),
+        summary: typeof rec.summary === 'string' ? rec.summary.slice(0, 800) : '',
+        result:
+          rec.result && typeof rec.result === 'object' && !Array.isArray(rec.result)
+            ? (rec.result as Record<string, unknown>)
+            : {},
+      });
+    }
+  }
+
+  let priorInteractionSteps: Array<Record<string, unknown>> | undefined;
+  if (obj.priorInteractionSteps !== undefined) {
+    if (!Array.isArray(obj.priorInteractionSteps)) {
+      return { ok: false, status: 400, error: 'priorInteractionSteps must be an array.' };
+    }
+    if (obj.priorInteractionSteps.length > AI_REQUEST_LIMITS.maxPriorSteps) {
+      return { ok: false, status: 413, error: 'priorInteractionSteps exceeds maximum step limit.' };
+    }
+    priorInteractionSteps = obj.priorInteractionSteps.filter(
+      (s): s is Record<string, unknown> => Boolean(s && typeof s === 'object' && !Array.isArray(s))
+    );
+  }
+
+  let completedActionIds: string[] | undefined;
+  if (obj.completedActionIds !== undefined) {
+    if (!Array.isArray(obj.completedActionIds)) {
+      return { ok: false, status: 400, error: 'completedActionIds must be an array.' };
+    }
+    completedActionIds = obj.completedActionIds
+      .filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
+      .slice(-64);
+  }
+
+  const voiceTurnContext =
+    obj.voiceTurnContext && typeof obj.voiceTurnContext === 'object' && !Array.isArray(obj.voiceTurnContext)
+      ? (obj.voiceTurnContext as Record<string, unknown>)
+      : null;
+
   return {
     ok: true,
     value: {
@@ -390,6 +495,13 @@ export function validateAiChatRequest(body: unknown): AiValidationResult {
       chartContext,
       attachmentText,
       quantReport: obj.quantReport ?? null,
+      conversationId,
+      requestId,
+      conversationMemory,
+      toolResults,
+      priorInteractionSteps,
+      completedActionIds,
+      voiceTurnContext,
     },
   };
 }

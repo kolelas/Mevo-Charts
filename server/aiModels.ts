@@ -34,14 +34,14 @@ export const SUPPORTED_GEMINI_MODELS: Array<Omit<ConnectedAiModel, 'connected'>>
     thinkingLevel: 'low',
   },
   {
-    id: 'gemini-3.5-flash-lite',
-    label: 'Gemini 3.5 Flash Lite',
-    shortLabel: 'Flash Lite',
+    id: 'gemini-3.8-flash',
+    label: 'Gemini 3.8 Flash',
+    shortLabel: 'Gemini 3.8',
     provider: 'Google Gemini',
     tier: 'fast',
-    badge: 'LITE',
-    description: 'Ultra-fast telemetry checks, concise summaries & quick definitions',
-    thinkingLevel: 'minimal',
+    badge: 'FLASH',
+    description: 'Fast conversational NLU, tool-result synthesis, & resilient quota failover',
+    thinkingLevel: 'low',
   },
 ];
 
@@ -52,6 +52,7 @@ export const BLOCKED_OR_DEPRECATED = new Set([
   'gemini-2.0-flash',
   'gemini-2.0-pro',
   'gemini-2.0-flash-thinking',
+  'gemini-3.5-flash-lite',
   'gemini-4-neon',
   'gemini-4-carbon',
   'gemini-4-argon',
@@ -214,22 +215,219 @@ export function createModelDiscoveryCache(options: ModelDiscoveryCacheOptions): 
   };
 }
 
+export type GeminiErrorCategory =
+  | 'quota_exhausted'
+  | 'rate_limit'
+  | 'context_overflow'
+  | 'invalid_model'
+  | 'auth_failure'
+  | 'network_error'
+  | 'tool_call_error'
+  | 'generation_timeout'
+  | 'unsupported_capability'
+  | 'unknown';
+
+export interface ClassifiedGeminiError {
+  category: GeminiErrorCategory;
+  retryable: boolean;
+  failoverEligible: boolean;
+  statusHint: number;
+  summary: string;
+}
+
+export function classifyGeminiError(err: unknown): ClassifiedGeminiError {
+  const raw = err instanceof Error ? err.message : String(err || 'Unknown AI service error');
+  const lower = raw.toLowerCase();
+  const status = (err && typeof err === 'object' ? (err as { status?: number }).status : undefined) ?? 0;
+
+  if (
+    status === 401 ||
+    status === 403 ||
+    /api_key_invalid|permission_denied|unauthorized|forbidden|invalid api key/i.test(raw)
+  ) {
+    return {
+      category: 'auth_failure',
+      retryable: false,
+      failoverEligible: false,
+      statusHint: 403,
+      summary: 'Gemini API authentication failed. Verify GEMINI_API_KEY in Settings > Secrets.',
+    };
+  }
+
+  if (/quota|resource_exhausted|daily limit|billing|insufficient quota/i.test(lower)) {
+    return {
+      category: 'quota_exhausted',
+      retryable: false,
+      failoverEligible: true,
+      statusHint: 429,
+      summary: 'Quota exhausted on the selected Gemini model.',
+    };
+  }
+
+  if (status === 429 || /rate limit|too many requests|throttl/i.test(lower)) {
+    return {
+      category: 'rate_limit',
+      retryable: true,
+      failoverEligible: true,
+      statusHint: 429,
+      summary: 'Rate limit reached on the selected Gemini model.',
+    };
+  }
+
+  if (/context.*length|token limit|too many tokens|maximum context|payload too large/i.test(lower) || status === 413) {
+    return {
+      category: 'context_overflow',
+      retryable: false,
+      failoverEligible: false,
+      statusHint: 413,
+      summary: 'Request context exceeded the model input limit.',
+    };
+  }
+
+  if (status === 404 || /not_found|model.*not found|unknown model|deprecated model/i.test(lower)) {
+    return {
+      category: 'invalid_model',
+      retryable: false,
+      failoverEligible: true,
+      statusHint: 404,
+      summary: 'Selected model was unavailable or not found on the Gemini endpoint.',
+    };
+  }
+
+  if (/timed out|timeout|aborted due to timeout/i.test(lower) || status === 504) {
+    return {
+      category: 'generation_timeout',
+      retryable: true,
+      failoverEligible: true,
+      statusHint: 504,
+      summary: 'Gemini model generation timed out.',
+    };
+  }
+
+  if (
+    /econnreset|etimedout|enotfound|fetch failed|network|socket hang up|service unavailable|bad gateway/i.test(lower) ||
+    status === 502 ||
+    status === 503
+  ) {
+    return {
+      category: 'network_error',
+      retryable: true,
+      failoverEligible: true,
+      statusHint: status >= 500 ? status : 503,
+      summary: 'Transient Gemini network or service error.',
+    };
+  }
+
+  if (/tool|function_call|function declaration|schema/i.test(lower) && (status === 400 || lower.includes('invalid'))) {
+    return {
+      category: 'unsupported_capability',
+      retryable: false,
+      failoverEligible: false,
+      statusHint: 400,
+      summary: 'Tool schema or capability rejected by model.',
+    };
+  }
+
+  if (/malformed tool|tool execution|invalid tool/i.test(lower)) {
+    return {
+      category: 'tool_call_error',
+      retryable: false,
+      failoverEligible: false,
+      statusHint: 400,
+      summary: raw,
+    };
+  }
+
+  return {
+    category: 'unknown',
+    retryable: false,
+    failoverEligible: false,
+    statusHint: status >= 400 ? status : 500,
+    summary: raw,
+  };
+}
+
+interface BreakerEntry {
+  failures: number;
+  openUntilMs: number;
+  lastCategory: GeminiErrorCategory;
+}
+
+export class ModelCircuitBreaker {
+  private readonly entries = new Map<string, BreakerEntry>();
+  private readonly failureThreshold: number;
+  private readonly cooldownMs: number;
+  private readonly nowFn: () => number;
+
+  constructor(opts?: { failureThreshold?: number; cooldownMs?: number; now?: () => number }) {
+    this.failureThreshold = opts?.failureThreshold ?? 2;
+    this.cooldownMs = opts?.cooldownMs ?? 60_000;
+    this.nowFn = opts?.now ?? (() => Date.now());
+  }
+
+  isOpen(modelId: string): boolean {
+    const entry = this.entries.get(modelId);
+    if (!entry) return false;
+    if (this.nowFn() >= entry.openUntilMs) {
+      this.entries.delete(modelId);
+      return false;
+    }
+    return entry.openUntilMs > this.nowFn();
+  }
+
+  recordFailure(modelId: string, category: GeminiErrorCategory): void {
+    const now = this.nowFn();
+    const prev = this.entries.get(modelId);
+    const failures = (prev?.failures ?? 0) + 1;
+    // Open immediately on quota_exhausted or invalid_model; open after threshold on rate/network/timeout
+    const shouldOpen =
+      category === 'quota_exhausted' ||
+      category === 'invalid_model' ||
+      failures >= this.failureThreshold;
+    const cooldown =
+      category === 'quota_exhausted' ? Math.max(this.cooldownMs, 120_000) : this.cooldownMs;
+    this.entries.set(modelId, {
+      failures,
+      openUntilMs: shouldOpen ? now + cooldown : 0,
+      lastCategory: category,
+    });
+  }
+
+  recordSuccess(modelId: string): void {
+    this.entries.delete(modelId);
+  }
+
+  getSnapshot(): Record<string, BreakerEntry> {
+    const out: Record<string, BreakerEntry> = {};
+    for (const [k, v] of this.entries.entries()) {
+      out[k] = { ...v };
+    }
+    return out;
+  }
+}
+
 export function selectOptimumModel(
   prompt: string,
   connectedModels: ConnectedAiModel[],
   hasAttachment: boolean,
-  historyCount: number
+  historyCount: number,
+  circuitBreaker?: ModelCircuitBreaker
 ): { model: ConnectedAiModel; reason: string } | null {
-  const available = connectedModels.filter((m) => m.connected);
-  if (!available.length) return null;
+  const allAvailable = connectedModels.filter((m) => m.connected && !BLOCKED_OR_DEPRECATED.has(m.id));
+  if (!allAvailable.length) return null;
+
+  const healthy = circuitBreaker
+    ? allAvailable.filter((m) => !circuitBreaker.isOpen(m.id))
+    : allAvailable;
+  const pool = healthy.length > 0 ? healthy : allAvailable;
 
   const ql = prompt.toLowerCase();
-  const byId = (id: string) => available.find((m) => m.id === id);
+  const byId = (id: string) => pool.find((m) => m.id === id);
   const intent = classifyUserIntent(prompt, hasAttachment);
 
-  // Route direct chart operations to the fast balanced model for crisp tool calling.
+  // Route direct chart operations to fast balanced model with Gemini 3.8 Flash fallback.
   if (!hasAttachment && isActionIntent(intent)) {
-    const preferred = byId('gemini-helium') || byId('gemini-3.5-flash-lite') || available[0];
+    const preferred = byId('gemini-helium') || byId('gemini-3.8-flash') || pool[0];
     return {
       model: preferred,
       reason: 'Chart command routed to fast tool-calling model',
@@ -251,7 +449,7 @@ export function selectOptimumModel(
     !/\b(backtest|strategy|structure|scan|analyze|ema|rsi|atr|alert|volume|footprint)\b/i.test(ql);
 
   if (needsDeepQuant) {
-    const preferred = byId('gemini-4-hydrogen') || available[0];
+    const preferred = byId('gemini-4-hydrogen') || byId('gemini-helium') || byId('gemini-3.8-flash') || pool[0];
     return {
       model: preferred,
       reason: hasAttachment
@@ -261,17 +459,57 @@ export function selectOptimumModel(
   }
 
   if (isUltraShortLookup) {
-    const preferred = byId('gemini-3.5-flash-lite') || byId('gemini-helium') || available[0];
+    const preferred = byId('gemini-3.8-flash') || byId('gemini-helium') || pool[0];
     return {
       model: preferred,
-      reason: 'Short lookup routed to ultra-low-latency response model',
+      reason: 'Short lookup routed to Gemini 3.8 Flash low-latency model',
     };
   }
 
-  const preferred = byId('gemini-helium') || available[0];
+  const preferred = byId('gemini-helium') || byId('gemini-3.8-flash') || pool[0];
   return {
     model: preferred,
     reason: 'Live desk scan & indicator check routed to fast balanced model',
+  };
+}
+
+export function selectFailoverModel(
+  failedModelId: string,
+  classified: ClassifiedGeminiError,
+  connectedModels: ConnectedAiModel[],
+  circuitBreaker?: ModelCircuitBreaker
+): { model: ConnectedAiModel; reason: string } | null {
+  if (!classified.failoverEligible) return null;
+
+  const candidates = connectedModels.filter(
+    (m) =>
+      m.connected &&
+      !BLOCKED_OR_DEPRECATED.has(m.id) &&
+      m.id !== failedModelId &&
+      (!circuitBreaker || !circuitBreaker.isOpen(m.id))
+  );
+  if (!candidates.length) return null;
+
+  // Prefer verified Gemini 3.8 Flash fallback cleanly before other connected models
+  const flashFallback = candidates.find((m) => m.id === 'gemini-3.8-flash');
+  if (flashFallback) {
+    return {
+      model: flashFallback,
+      reason: `Automatic failover to Gemini 3.8 Flash (${classified.category})`,
+    };
+  }
+
+  const heliumFallback = candidates.find((m) => m.id === 'gemini-helium');
+  if (heliumFallback) {
+    return {
+      model: heliumFallback,
+      reason: `Automatic failover to ${heliumFallback.label} (${classified.category})`,
+    };
+  }
+
+  return {
+    model: candidates[0],
+    reason: `Automatic failover to ${candidates[0].label} (${classified.category})`,
   };
 }
 

@@ -994,23 +994,161 @@ export interface PendingClarificationCandidate {
 
 export interface PendingClarification {
   id: string;
+  conversationId?: string;
   originalInstruction: string;
   question: string;
   operation: 'remove_indicator' | 'add_drawing' | 'modify_indicator' | 'general';
   candidates: PendingClarificationCandidate[];
+  pendingParameters?: Record<string, unknown>;
+  createdAtMs?: number;
   chartContext?: {
     symbol?: string;
     timeframe?: string;
   };
 }
 
+export type ActionLedgerStatus =
+  | 'pending'
+  | 'executing'
+  | 'applied'
+  | 'partially_completed'
+  | 'failed'
+  | 'rejected'
+  | 'awaiting_clarification'
+  | 'awaiting_approval'
+  | 'cancelled';
+
 export interface ActionLedgerEntry {
+  requestId?: string;
+  conversationId?: string;
   actionId: string;
+  modelUsed?: string;
   toolName: string;
-  status: 'applied' | 'failed' | 'rejected' | 'awaiting_approval';
+  targetChart?: {
+    id?: string;
+    symbol?: string;
+    timeframe?: string;
+  };
+  targetObjectUid?: string;
+  requestedOperation?: string;
+  validationResult?: 'valid' | 'invalid' | 'needs_clarification' | 'needs_confirmation';
+  status: ActionLedgerStatus;
+  actualResult?: Record<string, unknown>;
+  errorDetails?: string;
   timestamp: number;
   payload: unknown;
   detail?: string;
+}
+
+export interface SemanticInterpretation {
+  primaryIntent:
+    | 'chart_action'
+    | 'modify_indicator'
+    | 'draw_object'
+    | 'create_alert'
+    | 'open_module'
+    | 'script_or_strategy'
+    | 'follow_up_clarification'
+    | 'follow_up_correction'
+    | 'explain'
+    | 'analyze';
+  requiresChartMutation: boolean;
+  requiresToolCall: boolean;
+  shouldClarify: boolean;
+  ambiguousReferences: string[];
+  targetObjects: string[];
+  requestedOperations: string[];
+  confidence: number;
+  reasoningSummary: string;
+}
+
+export interface ToolResultStepPayload {
+  callId: string;
+  name: string;
+  status: 'applied' | 'partially_applied' | 'failed' | 'awaiting_approval' | 'awaiting_clarification' | 'inspected';
+  ok: boolean;
+  summary: string;
+  result: Record<string, unknown>;
+}
+
+/** Batch 3 Prep Contract: Voice / Audio Session Turn Metadata (no audio streaming implemented in Batch 2) */
+export interface VoiceSessionTurnInput {
+  inputModality: 'text' | 'voice_transcript';
+  transcriptConfidence?: number;
+  bargeInInterrupted?: boolean;
+  spokenResponseStyle?: 'concise' | 'detailed';
+}
+
+/** Batch 3 Prep Contract: Knowledge Centre / RAG Source Reference */
+export interface KnowledgeRetrievalRef {
+  sourceId: string;
+  title: string;
+  category: 'documentation' | 'strategy_playbook' | 'quant_note' | 'journal_lesson';
+  relevanceScore?: number;
+}
+
+/** Batch 3 Prep Contract: Structured AI Evaluation & Fine-Tuning Telemetry Record */
+export interface AiEvaluationRecord {
+  requestId: string;
+  conversationId?: string;
+  modelUsed: string;
+  failoverOccurred?: boolean;
+  interpretationIntent?: SemanticInterpretation['primaryIntent'];
+  toolCallCount: number;
+  appliedCount: number;
+  failedCount: number;
+  latencyMs: number;
+}
+
+export interface ConversationExecutedActionSummary {
+  actionId: string;
+  fingerprint: string;
+  toolName: string;
+  targetObjectUid?: string;
+  targetId?: string;
+  status: ActionLedgerStatus;
+  summary: string;
+  parameters?: Record<string, unknown>;
+  timestamp: number;
+}
+
+export interface ConversationCorrectionRecord {
+  timestamp: number;
+  userText: string;
+  resolvedToolName: string;
+  targetObjectUid?: string;
+  updatedParameters?: Record<string, unknown>;
+}
+
+export interface ConversationMemoryRecord {
+  conversationId: string;
+  activeSymbol?: string;
+  activeTimeframe?: string;
+  summary?: string;
+  chartRefs: {
+    lastIndicatorUid?: string;
+    lastIndicatorId?: string;
+    lastModifiedIndicator?: {
+      uid?: string;
+      id: string;
+      name?: string;
+      period?: number;
+      color?: string;
+      width?: number;
+      visible?: boolean;
+      updatedAtMs: number;
+    };
+    lastDrawingId?: number;
+    lastDrawingTool?: DrawingTool;
+    lastReferencedObjectLabel?: string;
+  };
+  pendingClarification: PendingClarification | null;
+  executedActions: ConversationExecutedActionSummary[];
+  completedActionIds: string[];
+  previousCorrections: ConversationCorrectionRecord[];
+  voiceTurnContext?: VoiceSessionTurnInput;
+  knowledgeRefs?: KnowledgeRetrievalRef[];
+  updatedAtMs: number;
 }
 
 export interface AiMessage {
@@ -1028,6 +1166,13 @@ export interface AiMessage {
   actionResults?: AiActionResultRecord[];
   pendingClarification?: PendingClarification | null;
   actionLedger?: ActionLedgerEntry[];
+  modelUsed?: string;
+  failoverInfo?: {
+    fromModel: string;
+    toModel: string;
+    reason: string;
+  } | null;
+  evaluationRecord?: AiEvaluationRecord;
   isContext?: boolean;
   label?: string;
   summaryText?: string;
@@ -1042,6 +1187,7 @@ export interface AiConversation {
   symbol: string;
   updatedAt: string;
   messages: AiMessage[];
+  memory?: ConversationMemoryRecord;
 }
 
 export interface AiAttachment {

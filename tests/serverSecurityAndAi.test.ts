@@ -404,13 +404,13 @@ describe('Follow-Up Priority 4: Gemini upstream SSE request cancellation & abort
 
   function makeConnectedDiscovery(models = [
     {
-      id: 'gemini-3.5-flash-lite',
-      label: 'Gemini 3.5 Flash Lite',
-      shortLabel: '3.5 Lite',
+      id: 'gemini-3.8-flash',
+      label: 'Gemini 3.8 Flash',
+      shortLabel: 'Gemini 3.8',
       provider: 'Google Gemini',
       tier: 'fast' as const,
-      badge: 'LITE',
-      thinkingLevel: 'minimal' as const,
+      badge: 'FLASH',
+      thinkingLevel: 'low' as const,
       connected: true,
       description: 'Fast model',
     },
@@ -611,10 +611,11 @@ describe('Follow-Up Priority 4: Gemini upstream SSE request cancellation & abort
       discoverConnectedModels: makeConnectedDiscovery(),
       formatErrorMessage: () => ({ status: 500, message: 'err' }),
       slotWaitMs: 5_000,
-      createGeminiClient: () => ({
+      createGeminiClient: (() => ({
         interactions: {
-          async create(params: { input: Array<{ content: Array<{ text: string }> }> }) {
-            const text = params.input[params.input.length - 1]?.content[0]?.text ?? '';
+          async create(params: { input?: Array<{ content?: Array<{ text?: string }> }> }) {
+            const inputArr = Array.isArray(params.input) ? params.input : [];
+            const text = inputArr[inputArr.length - 1]?.content?.[0]?.text ?? '';
             invokedPrompts.push(text);
             return {
               async *[Symbol.asyncIterator]() {
@@ -624,7 +625,7 @@ describe('Follow-Up Priority 4: Gemini upstream SSE request cancellation & abort
             };
           },
         },
-      }),
+      })) as never,
     });
 
     const res1 = new MockExpressResponse();
@@ -771,13 +772,13 @@ describe('Outstanding Defect Priority 2: Real @google/genai SDK HTTP/SSE cancell
     return async () => ({
       models: [
         {
-          id: 'gemini-3.5-flash-lite',
-          label: 'Gemini 3.5 Flash Lite',
-          shortLabel: '3.5 Lite',
+          id: 'gemini-3.8-flash',
+          label: 'Gemini 3.8 Flash',
+          shortLabel: 'Gemini 3.8',
           provider: 'Google Gemini',
           tier: 'fast' as const,
-          badge: 'LITE',
-          thinkingLevel: 'minimal' as const,
+          badge: 'FLASH',
+          thinkingLevel: 'low' as const,
           connected: true,
           description: 'Fast model',
         },
@@ -959,7 +960,7 @@ describe('Outstanding Defect Priority 2: Real @google/genai SDK HTTP/SSE cancell
       const ctrl = new AbortController();
       const stream = await realAi.interactions.create(
         {
-          model: 'gemini-3.5-flash-lite',
+          model: 'gemini-3.8-flash',
           input: [{ type: 'user_input', content: [{ type: 'text', text: 'Abort me' }] }],
           stream: true,
           store: false,
@@ -1251,6 +1252,7 @@ describe('Final Mandate Priority 4: Real @google/genai SDK model discovery cance
               models: [
                 { name: 'models/gemini-4-hydrogen' },
                 { name: 'models/gemini-helium' },
+                { name: 'models/gemini-3.8-flash' },
                 { name: 'models/gemini-3.5-flash-lite' },
               ],
             })
@@ -1428,7 +1430,7 @@ describe('Final Mandate Priority 4: Real @google/genai SDK model discovery cance
       assert.equal(res2.error, null);
       assert.deepEqual(
         res2.models.map((m) => m.id),
-        ['gemini-4-hydrogen', 'gemini-helium', 'gemini-3.5-flash-lite']
+        ['gemini-4-hydrogen', 'gemini-helium', 'gemini-3.8-flash']
       );
       assert.equal(upstream.getDiscoveryRequests(), 2);
       assert.equal(cache.getSnapshot()?.models.length, 3);
@@ -1457,7 +1459,7 @@ describe('Final Mandate Priority 4: Real @google/genai SDK model discovery cance
       assert.equal(result.aborted, undefined);
       assert.deepEqual(
         result.models.map((m) => m.id),
-        ['gemini-4-hydrogen', 'gemini-helium', 'gemini-3.5-flash-lite']
+        ['gemini-4-hydrogen', 'gemini-helium', 'gemini-3.8-flash']
       );
       assert.equal(upstream.getDiscoveryRequests(), 1);
     } finally {

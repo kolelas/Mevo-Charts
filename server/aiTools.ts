@@ -72,6 +72,26 @@ const ANCHOR_SCHEMA = {
 export const MEVO_CHART_TOOLS: GeminiFunctionDeclaration[] = [
   {
     type: 'function',
+    name: 'inspect_chart_state',
+    description:
+      'Read-only tool that returns the live chart state (symbol, timeframe, chart type, active indicators with exact uid/period/visible/custom script names, active drawings with id/tool/anchors, overlays, and latest bar summary). Call BEFORE modifying or removing ambiguous objects or when summarizing live chart configuration.',
+    parameters: {
+      type: 'object',
+      properties: {
+        scope: {
+          type: 'string',
+          enum: ['all', 'indicators', 'drawings', 'market', 'overlays'],
+          description: 'Which portion of the live chart state to inspect. Defaults to "all".',
+        },
+        filterName: {
+          type: 'string',
+          description: 'Optional indicator name/id or drawing tool filter.',
+        },
+      },
+    },
+  },
+  {
+    type: 'function',
     name: 'add_indicator',
     description:
       'Add a built-in technical indicator to the active chart. Use canonical indicatorId (e.g. rsi, ema, sma, bb, macd, stoch, vwap, atr, dc, kc, supertrend, ichimoku, pivots, structure, cci, adx, obv, mfi, cvd, bardelta, wma, hma, kama, avwap).',
@@ -424,10 +444,14 @@ export function mapToolCallToActionPayload(
   name: string,
   args: Record<string, unknown>
 ):
+  | { kind: 'inspect'; payload: Record<string, unknown> }
   | { kind: 'action'; payload: Record<string, unknown> }
   | { kind: 'alert'; payload: Record<string, unknown> }
   | { kind: 'clarification'; payload: Record<string, unknown> }
   | { kind: 'error'; error: string } {
+  if (name === 'inspect_chart_state') {
+    return { kind: 'inspect', payload: { ...args, type: 'inspect_chart_state' } };
+  }
   if (name === 'create_alert') {
     return { kind: 'alert', payload: args };
   }
@@ -470,45 +494,48 @@ export function classifyUserIntent(prompt: string, hasAttachment = false): AiReq
     return 'create_alert';
   }
 
-  // Pure educational explanations should NOT mutate the chart
+  // Conversational educational / opinion questions that do NOT request a chart change
   if (
-    /^(what is|what does|explain|define|how does|tell me about|describe|why does)\b/i.test(ql) &&
-    !/\b(and\s+(add|remove|draw|show|hide|change|switch|mark|put))\b/i.test(ql)
+    (/^(what is|what are|what does|explain|define|how does|tell me about|describe|why is|why does|why are|would .+ be useful|is .+ useful|should i use|could .+ help)\b/i.test(ql) ||
+      /\b(why is|why does|would .* be useful|good for this|useful here)\b/i.test(ql)) &&
+    !/\b(and\s+(add|put|remove|drop|draw|show|hide|change|switch|mark|set)|please\s+(add|put|remove|draw|change|switch))\b/i.test(ql)
   ) {
-    return 'explain';
+    return /\b(here|this chart|current|regime|setup|trend)\b/i.test(ql) ? 'analyze' : 'explain';
   }
 
-  // Explicit drawing commands
+  // Explicit or conversational drawing commands
   if (
-    /\b(draw|mark|plot|place|add|sketch|connect|delete|remove|clear|erase|undo)\b.*\b(trend\s*line|line|hline|vline|ray|fib|fibonacci|retracement|extension|rectangle|rect|box|zone|channel|annotation|callout|text|label|support|resistance|s\/r|drawing|drawings|swing)\b/i.test(ql) ||
-    /\b(delete|remove)\s+(the\s+)?(last|that|this)\s+(line|trend\s*line|drawing|fib|box|zone|rect|channel)\b/i.test(ql)
+    /\b(draw|mark|plot|place|add|put|sketch|connect|delete|remove|clear|erase|undo|drop)\b.*\b(trend\s*line|line|hline|vline|ray|fib|fibonacci|retracement|extension|rectangle|rect|box|zone|channel|annotation|callout|text|label|support|resistance|s\/r|drawing|drawings|swing)\b/i.test(ql) ||
+    /\b(delete|remove|drop)\s+(the\s+)?(last|that|this)\s+(line|trend\s*line|drawing|fib|box|zone|rect|channel)\b/i.test(ql)
   ) {
     return 'draw_object';
   }
 
-  // Explicit indicator modification
+  // Explicit or conversational follow-up indicator modification ("actually make it 50", "change its period to 21", "make that yellow")
   if (
-    /\b(change|update|modify|set|adjust|switch)\b.*\b(period|length|colou?r|width|thickness|ema|sma|wma|hma|kama|rsi|macd|bb|bollinger|stoch|stochastic|atr|adx|cci|mfi|obv|kc|keltner|dc|donchian|supertrend|ichimoku|vwap|cvd|its)\b/i.test(ql)
+    /\b(change|update|modify|set|adjust|switch|make|bump|lower|raise|revert)\b.*\b(period|length|colou?r|width|thickness|ema|sma|wma|hma|kama|rsi|macd|bb|bollinger|stoch|stochastic|atr|adx|cci|mfi|obv|kc|keltner|dc|donchian|supertrend|ichimoku|vwap|cvd|its|it|that|back|50|20|14|200)\b/i.test(ql) &&
+    !/\b(timeframe|tf|symbol|4h|1h|15m|5m|1d|candlestick|candle|line chart|heikin)\b/i.test(ql)
   ) {
     return 'modify_indicator';
   }
 
-  // Explicit chart operations (indicators, overlays, scales, symbol, timeframe, chart type, replay)
+  // Conversational & explicit chart operations (including casual phrasings: "throw on rsi", "let's check 4h", "get rid of macd", "keep it clean without macd")
   if (
-    /\b(add|put|insert|attach|enable|apply|remove|delete|drop|clear|hide|show|toggle|turn on|turn off|disable|switch|change)\b/i.test(ql) &&
-    /\b(indicator|indicators|rsi|macd|ema|sma|wma|hma|kama|vwap|avwap|bollinger|bb|bbands|keltner|kc|donchian|dc|supertrend|ichimoku|pivots|structure|smc|cci|adx|atr|stoch|stochastic|obv|mfi|cvd|bardelta|delta|vp|volume profile|sessions?|footprint|events|drawings?|log\s*scale|logarithmic|auto\s*scale|linear|timeframe|tf|symbol|chart|candle|candles|hollow|ohlc|line|area|baseline|heikin|renko|range|replay|\d+\s*(s|m|h|d|w))\b/i.test(ql)
+    /\b(add|put|throw\s+on|insert|attach|enable|apply|remove|delete|drop|get\s+rid\s+of|clean\s+up|without|clear|hide|show|toggle|turn\s+on|turn\s+off|disable|switch|change|check|zoom\s+out|move\s+to|go\s+to|flip\s+to)\b/i.test(ql) &&
+    /\b(indicator|indicators|rsi|macd|ema|sma|wma|hma|kama|vwap|avwap|bollinger|bb|bbands|keltner|kc|donchian|dc|supertrend|ichimoku|pivots|structure|smc|cci|adx|atr|stoch|stochastic|obv|mfi|cvd|bardelta|delta|vp|volume\s+profile|sessions?|footprint|events|drawings?|log\s*scale|logarithmic|auto\s*scale|linear|timeframe|tf|symbol|chart|candle|candles|hollow|ohlc|line|area|baseline|heikin|renko|range|replay|script|key\s+levels|daily|weekly|hourly|\d+\s*(s|m|h|d|w))\b/i.test(ql)
   ) {
     return 'chart_action';
   }
 
-  // Explicit conversational reference action ("remove that indicator", "hide it", "change it to 50")
+  // Explicit conversational reference action ("remove that indicator", "hide it", "change it to 50", "actually make it 50", "change it back")
   if (
-    /\b(remove|delete|hide|show|toggle|change|update|modify)\s+(that|this|it|the\s+last|the\s+same)\b/i.test(ql)
+    /\b(remove|delete|drop|hide|show|toggle|change|update|modify|make|revert|undo|swap)\s+(that|this|it|the\s+last|the\s+same)\b/i.test(ql) ||
+    /^(actually|instead|make\s+it|change\s+it|switch\s+it|back\s+to)\b/i.test(ql)
   ) {
-    return 'chart_action';
+    return /\b(period|\d+|color|width|back)\b/i.test(ql) ? 'modify_indicator' : 'chart_action';
   }
 
-  // Ordinal and follow-up clarification responses ("the latter", "the later", "the former", "the first one", "the second one", "the other one", "the last one", "number one", "number two", "that one", "swing lows", "swing highs")
+  // Ordinal and follow-up clarification responses
   if (
     /^(the\s+)?(later|latter|former|first(\s+one)?|second(\s+one)?|other(\s+one)?|last(\s+one)?|that\s+one|number\s+(one|two|1|2)|#1|#2|1|2)$/i.test(ql) ||
     /^(swing\s+(lows|highs)|connect\s+swing\s+(lows|highs)|lows|highs)$/i.test(ql) ||
@@ -553,31 +580,28 @@ export function isActionIntent(intent: AiRequestIntent): boolean {
 export const CONCISE_ACTION_SYSTEM_PROMPT = `
 You are MEVO AI, the chart-operating assistant inside MEVO Charts.
 
-CORE RULE — ACT, DON'T JUST TALK:
-- When the user asks to add, remove, show, hide, or modify an indicator, draw or delete a chart object, change a timeframe/symbol/chart type/overlay, or control replay, ALWAYS invoke the appropriate native tool function(s) immediately!
-- Execute ALL requested actions in one turn (e.g., "Remove MACD, add RSI and draw a support line" -> call remove_indicator, add_indicator, AND add_drawing).
-- NEVER answer a simple chart command with a lecture, essay, or word-limit complaint.
+CORE RULE — ACT, INSPECT, VERIFY:
+- When the user asks or hints conversationally to add, remove, show, hide, or modify an indicator, draw or delete a chart object, change a timeframe/symbol/chart type/overlay, or control replay, invoke the appropriate native tool function(s) immediately.
+- Use \`inspect_chart_state\` whenever you need exact live UIDs, indicator periods, custom script names, drawing IDs, or current chart state before acting (especially for multi-step commands like "Remove MACD, add RSI, draw a support line and explain what you changed").
+- Execute dependent or multi-step operations through tool calls and wait for actual verified tool results before summarizing what changed on the chart.
+- NEVER answer a chart command with a lecture or word-limit complaint.
 - NEVER create an alert unless the user explicitly asks for an alert/notification.
+- If the user asks a discussion, educational, or advisory question ("Why is RSI useful?", "Would RSI be useful here?") WITHOUT asking to change the chart, answer clearly using observed telemetry and do NOT mutate the chart.
 
 TRENDLINE INTELLIGENCE:
 - When the user asks to "add a trendline" or "draw a trendline":
-  - If they did not specify exact coordinates, check the chart telemetry for confirmed swing points.
-  - If ascending swing lows (higher lows), connect the latest two swing lows (swingPair: 'latest_two_swing_lows').
-  - If descending swing highs (lower highs), connect the latest two swing highs (swingPair: 'latest_two_swing_highs').
-  - If ambiguous or direction is unclear, invoke ask_clarification with:
+  - Check telemetry or inspect_chart_state for confirmed swing points.
+  - If ascending swing lows (higher lows), connect latest_two_swing_lows; if descending swing highs (lower highs), connect latest_two_swing_highs.
+  - If ambiguous or direction is unclear, invoke \`ask_clarification\` with:
     question: "Should I connect the latest swing lows (rising support) or the latest swing highs (falling resistance)?"
     operation: "add_drawing"
-    candidates: [{ name: "Swing Lows (Rising Support)" }, { name: "Swing Highs (Falling Resistance)" }]
+    candidates: [{ name: "Swing Lows (Rising Support)", id: "swing_lows" }, { name: "Swing Highs (Falling Resistance)", id: "swing_highs" }]
   - NEVER fabricate coordinates (like 0, 0) or prices!
 
-CLARIFICATION & DISAMBIGUATION:
-- If an instruction specifies removing or modifying an indicator but multiple match, or target is ambiguous (e.g. "remove indicator" when both RSI and 10am Open Key Levels exist), invoke ask_clarification with structured candidate options.
-- If the user provides a follow-up answer (e.g. "the later", "the second one", "the former", "the first one", "RSI"), immediately execute the resolved action!
-- When removing an indicator, custom scripts (e.g. "10am Open Key Levels") can be removed by passing their script name into indicatorId or name. NEVER delete all indicators when a single indicator is requested.
-
+CLARIFICATION & CONVERSATIONAL MEMORY:
+- If multiple indicators/drawings match an ambiguous command, invoke \`ask_clarification\` with exact candidate objects and preserve any pendingParameters (e.g. period/color).
+- Resolve conversational follow-ups ("the later", "the former", "the second one", "actually make it 50", "change it back") using ActiveIndicators, LastRef, PendingClarification, and ConversationMemory.
+- For custom scripts (e.g. "10am Open Key Levels"), pass the script name into indicatorId/name or exact uid. NEVER delete all indicators when a single indicator is requested.
 - For support/resistance horizontal lines, set \`levelMode\` ("nearest_support", "nearest_resistance", "recent_high", or "recent_low") or use an actual observed price from telemetry.
-- Resolve references like "that indicator", "its period", or "the last line" using \`ActiveIndicators\`, \`ExistingDrawings\`, and \`LastReferenced\` in the telemetry.
-- If the user asks to remove ALL indicators or clear ALL drawings, call the tool — the UI automatically gates it with confirmation.
-- After calling tools, write ONLY a brief factual note of what you requested — do NOT claim the chart already changed until the app verifies the post-execution state.
-- If a user asks to explain an indicator ("What does RSI measure?") without requesting a chart change, answer concisely without calling any chart-mutating tool.
+- Base your final explanation strictly on verified \`function_result\` outcomes: never claim a change succeeded if a tool reported failure or awaiting approval.
 `.trim();

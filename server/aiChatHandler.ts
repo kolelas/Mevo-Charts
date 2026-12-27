@@ -1,10 +1,18 @@
 import type { Request, Response } from 'express';
 import type { GoogleGenAI, GoogleGenAIRequestOptions } from '@google/genai';
 import {
+  classifyGeminiError,
+  ModelCircuitBreaker,
   reduceQuantReport,
+  selectFailoverModel,
   selectOptimumModel,
   type ConnectedAiModel,
 } from './aiModels.ts';
+import {
+  formatConversationMemoryContext,
+  interpretUserPromptDeterministic,
+  semanticIntentToAiIntent,
+} from './aiSemanticInterpreter.ts';
 import {
   CONCISE_ACTION_SYSTEM_PROMPT,
   MEVO_CHART_TOOLS,
@@ -18,8 +26,21 @@ import {
   bindClientDisconnect,
   ConcurrencyGuard,
   getClientIdentifier,
+  type ToolResultInput,
   validateAiChatRequest,
 } from './requestProtection.ts';
+
+export type AiExecutionStage =
+  | 'queue'
+  | 'discovery'
+  | 'setup'
+  | 'connection'
+  | 'first_token'
+  | 'tool_call'
+  | 'tool_execution'
+  | 'tool_result'
+  | 'streaming'
+  | 'complete';
 
 export interface InteractionsStreamEventLike {
   event_type?: string;
@@ -29,23 +50,25 @@ export interface InteractionsStreamEventLike {
     id?: string;
     name?: string;
     arguments?: Record<string, unknown> | string;
+    content?: unknown;
+    thought_signature?: string;
   } | null;
   delta?: {
     type?: string;
     text?: string | null;
     arguments?: string | null;
+    thought?: string | null;
   } | null;
 }
+
+export type InteractionStepPayload = Record<string, unknown>;
 
 export interface GeminiInteractionsClientLike {
   interactions: {
     create(
       params: {
         model: string;
-        input: Array<{
-          type: 'user_input' | 'model_output';
-          content: Array<{ type: 'text'; text: string }>;
-        }>;
+        input: Array<InteractionStepPayload>;
         system_instruction?: string;
         tools?: GeminiFunctionDeclaration[];
         generation_config?: {
@@ -67,11 +90,14 @@ export interface AiChatHandlerDeps {
   ) => Promise<{ models: ConnectedAiModel[]; error: string | null; aborted?: boolean }>;
   concurrencyGuard: ConcurrencyGuard;
   formatErrorMessage: (err: unknown) => { status: number; message: string };
+  circuitBreaker?: ModelCircuitBreaker;
   slotWaitMs?: number;
   requestTimeoutMs?: number;
   discoveryTimeoutMs?: number;
   firstTokenTimeoutMs?: number;
   actionTimeoutMs?: number;
+  toolResultTimeoutMs?: number;
+  maxFailovers?: number;
 }
 
 interface PendingFunctionCall {
@@ -79,6 +105,7 @@ interface PendingFunctionCall {
   name: string;
   initialArgs?: Record<string, unknown>;
   argChunks: string[];
+  thoughtSignature?: string;
 }
 
 function isToolsUnsupportedError(err: unknown): boolean {
@@ -91,13 +118,9 @@ function isToolsUnsupportedError(err: unknown): boolean {
   );
 }
 
-function parseFunctionCallArgs(call: PendingFunctionCall): {
-  ok: true;
-  args: Record<string, unknown>;
-} | {
-  ok: false;
-  error: string;
-} {
+function parseFunctionCallArgs(call: PendingFunctionCall):
+  | { ok: true; args: Record<string, unknown> }
+  | { ok: false; error: string } {
   const rawBuffer = call.argChunks.join('').trim();
   if (rawBuffer.length > 0) {
     try {
@@ -119,9 +142,43 @@ function parseFunctionCallArgs(call: PendingFunctionCall): {
   return { ok: true, args: {} };
 }
 
+function formatToolResultStep(tr: ToolResultInput): InteractionStepPayload {
+  return {
+    type: 'function_result',
+    call_id: tr.callId,
+    name: tr.name,
+    result: JSON.stringify({
+      status: tr.status,
+      ok: tr.ok,
+      summary: tr.summary,
+      data: tr.result,
+    }),
+  };
+}
+
+function delayWithSignal(ms: number, signal: AbortSignal): Promise<boolean> {
+  return new Promise((resolve) => {
+    if (signal.aborted) {
+      resolve(false);
+      return;
+    }
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', onAbort);
+      resolve(true);
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve(false);
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
 export function createAiChatHandler(deps: AiChatHandlerDeps) {
   const slotWaitMs = deps.slotWaitMs ?? 2_500;
   const requestTimeoutMs = deps.requestTimeoutMs ?? 120_000;
+  const maxFailovers = deps.maxFailovers ?? 2;
+  const circuitBreaker = deps.circuitBreaker ?? new ModelCircuitBreaker();
 
   return async (req: Request, res: Response): Promise<void> => {
     const validation = validateAiChatRequest(req.body);
@@ -130,18 +187,31 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
       return;
     }
 
-    const { prompt, requestedModel, history, chartContext, attachmentText, quantReport } =
-      validation.value;
+    const {
+      prompt,
+      requestedModel,
+      history,
+      chartContext,
+      attachmentText,
+      quantReport,
+      conversationId,
+      requestId,
+      conversationMemory,
+      toolResults,
+      priorInteractionSteps,
+      completedActionIds,
+    } = validation.value;
 
+    const isContinuationTurn = Boolean(toolResults && toolResults.length > 0);
     const controller = new AbortController();
     let timedOut = false;
-    let timeoutStage: 'queue' | 'discovery' | 'setup' | 'first_token' | 'tool_call' | 'streaming' | 'complete' | null = null;
-    let stage: 'queue' | 'discovery' | 'setup' | 'first_token' | 'tool_call' | 'streaming' | 'complete' = 'queue';
+    let timeoutStage: AiExecutionStage | null = null;
+    let stage: AiExecutionStage = 'queue';
     const stageTimings: Partial<Record<string, number>> = {};
     const overallStartMs = Date.now();
     let stageStartMs = Date.now();
 
-    const setStage = (next: typeof stage) => {
+    const setStage = (next: AiExecutionStage) => {
       stageTimings[stage] = Date.now() - stageStartMs;
       stage = next;
       stageStartMs = Date.now();
@@ -241,11 +311,20 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
 
       setStage('setup');
       const hasAttachment = attachmentText.trim().length > 0;
-      const intent = classifyUserIntent(prompt, hasAttachment);
-      const isActionRequest = isActionIntent(intent);
+      const semantic = interpretUserPromptDeterministic({
+        prompt,
+        hasAttachment,
+        history,
+        conversationMemory,
+      });
+      const baseIntent = semanticIntentToAiIntent(semantic) || classifyUserIntent(prompt, hasAttachment);
+      const isActionRequest = isActionIntent(baseIntent) || isContinuationTurn;
 
-      // Tighten timeout for responsive interactive chart commands
-      if (isActionRequest) {
+      // Bounded timeouts separated by stage: responsive timeout for tool actions vs deeper reasoning budget
+      if (isContinuationTurn) {
+        const contTimeout = Math.min(requestTimeoutMs, deps.toolResultTimeoutMs ?? deps.actionTimeoutMs ?? 30_000);
+        armOverallTimeout(contTimeout);
+      } else if (isActionRequest) {
         const actionTimeout = Math.min(requestTimeoutMs, deps.actionTimeoutMs ?? 30_000);
         armOverallTimeout(actionTimeout);
       }
@@ -254,7 +333,13 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
       let routeReason: string;
 
       if (requestedModel === 'auto') {
-        const routed = selectOptimumModel(prompt, verifiedModels, hasAttachment, history.length);
+        const routed = selectOptimumModel(
+          prompt,
+          verifiedModels,
+          hasAttachment,
+          history.length,
+          circuitBreaker
+        );
         if (!routed) {
           res.status(503).json({ error: 'No verified AI model available for automatic routing.' });
           return;
@@ -284,8 +369,6 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
         return;
       }
 
-      // Send concise report & focused prompt for direct chart commands so the model
-      // executes native tools decisively instead of writing an essay or hitting limits.
       const reportBudget = isActionRequest ? 3_500 : 14_000;
       const reduced = isActionRequest
         ? { json: '', reduced: false, omittedFields: [] as string[] }
@@ -294,17 +377,39 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
         ? `\nReport Size Notice: Optional fields omitted to stay within ${reportBudget} bytes valid JSON (${reduced.omittedFields.join(', ')}).`
         : '';
 
+      const memorySummaryBlock = formatConversationMemoryContext(conversationMemory);
+      const alreadyAppliedNotice =
+        completedActionIds && completedActionIds.length > 0
+          ? `\nAlreadyCompletedActionIds (DO NOT repeat these): ${completedActionIds.join(', ')}`
+          : '';
+      const continuationInstruction = isContinuationTurn
+        ? '\nTOOL-RESULT CONTINUATION: Verified tool results have been returned below. Inspect them carefully, call any next dependent tool if needed, or give a concise factual summary strictly matching the actual verified results.'
+        : '';
+
+      const semanticHint =
+        semantic.primaryIntent === 'explain' || semantic.primaryIntent === 'analyze'
+          ? `\nSemanticNote: This prompt appears to be conversational/analytical (${semantic.reasoningSummary}). Answer directly using observed telemetry without mutating the chart unless explicitly requested.`
+          : semantic.primaryIntent === 'follow_up_correction' || semantic.primaryIntent === 'follow_up_clarification'
+            ? `\nSemanticNote: Follow-up resolution (${semantic.reasoningSummary}). Use ActiveReferences and PendingClarification to target the exact object.`
+            : '';
+
       const systemInstruction = isActionRequest
         ? [
             CONCISE_ACTION_SYSTEM_PROMPT,
+            memorySummaryBlock ? `\nConversation Memory:\n${memorySummaryBlock}` : '',
             chartContext ? `\nActive Chart State & Telemetry:\n${chartContext}` : '',
+            semanticHint,
+            alreadyAppliedNotice,
+            continuationInstruction,
             hasAttachment ? `\nAttached Context:\n${attachmentText}` : '',
           ]
             .filter(Boolean)
             .join('\n')
         : [
             QUANT_SPECIALIST_SYSTEM_PROMPT.trim(),
+            memorySummaryBlock ? `\nConversation Memory:\n${memorySummaryBlock}` : '',
             chartContext ? `\nObserved Chart Telemetry:\n${chartContext}` : '',
+            semanticHint,
             reduced.json
               ? `\nDeterministic Quantitative Engine Output (Valid JSON):\n${reduced.json}${reductionNotice}`
               : '',
@@ -313,15 +418,18 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
             .filter(Boolean)
             .join('\n');
 
-      const inputSteps = [
+      // Build stateless interaction input array, replaying prior tool calls & verified results
+      const inputSteps: Array<InteractionStepPayload> = [
         ...history.map((h) => ({
-          type: h.role === 'user' ? ('user_input' as const) : ('model_output' as const),
-          content: [{ type: 'text' as const, text: h.text }],
+          type: h.role === 'user' ? 'user_input' : 'model_output',
+          content: [{ type: 'text', text: h.text }],
         })),
         {
-          type: 'user_input' as const,
-          content: [{ type: 'text' as const, text: prompt }],
+          type: 'user_input',
+          content: [{ type: 'text', text: prompt }],
         },
+        ...(priorInteractionSteps ?? []),
+        ...(toolResults ?? []).map(formatToolResultStep),
       ];
 
       res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
@@ -340,202 +448,382 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
         }
       };
 
-      const generationConfig =
-        chosen.id === 'gemini-3.5-flash-lite'
-          ? { thinking_level: 'minimal' as const }
-          : chosen.thinkingLevel
-            ? { thinking_level: chosen.thinkingLevel }
-            : undefined;
-
-      // Enable native Gemini function/tool calling on every request except pure script/strategy essays
-      // so natural-language chart instructions always have structured tool definitions available.
-      const useTools = intent !== 'script_or_strategy';
+      const useTools = baseIntent !== 'script_or_strategy';
       let toolMode: 'native_tools' | 'structured_fallback' = useTools
         ? 'native_tools'
         : 'structured_fallback';
 
-      setStage('first_token');
-      const ttftLimit = deps.firstTokenTimeoutMs ?? 15_000;
-      if (ttftLimit > 0) {
-        firstTokenTimer = setTimeout(() => {
-          if (!clientDisconnected && !controller.signal.aborted) {
-            timedOut = true;
-            timeoutStage = 'first_token';
-            controller.abort();
-          }
-        }, ttftLimit);
-        if (typeof firstTokenTimer.unref === 'function') {
-          firstTokenTimer.unref();
-        }
-      }
-
       const interactionsClient = (ai as unknown as GeminiInteractionsClientLike).interactions;
-      let stream: AsyncIterable<InteractionsStreamEventLike>;
-      try {
-        stream = await interactionsClient.create(
-          {
-            model: chosen.id,
-            input: inputSteps,
-            system_instruction: systemInstruction,
-            ...(useTools ? { tools: MEVO_CHART_TOOLS } : {}),
-            ...(generationConfig ? { generation_config: generationConfig } : {}),
-            stream: true,
-            store: false,
-          },
-          {
-            signal: controller.signal,
-          }
-        );
-      } catch (toolErr) {
-        if (useTools && !controller.signal.aborted && isToolsUnsupportedError(toolErr)) {
-          toolMode = 'structured_fallback';
-          const fallbackInstruction = `${systemInstruction}\n\nFallback Output Mode: Emit chart operations inside a \`\`\`mevo-action JSON array block using valid action types (add_indicator, modify_indicator, toggle_indicator, remove_indicator, add_drawing, remove_drawing, clear_drawings, set_overlay, set_chart, control_replay, open_module).`;
-          stream = await interactionsClient.create(
+      const attemptStreamOpen = async (
+        modelCandidate: ConnectedAiModel
+      ): Promise<AsyncIterable<InteractionsStreamEventLike>> => {
+        const generationConfig = modelCandidate.thinkingLevel
+          ? { thinking_level: modelCandidate.thinkingLevel }
+          : undefined;
+        try {
+          return await interactionsClient.create(
             {
-              model: chosen.id,
+              model: modelCandidate.id,
               input: inputSteps,
-              system_instruction: fallbackInstruction,
+              system_instruction: systemInstruction,
+              ...(useTools ? { tools: MEVO_CHART_TOOLS } : {}),
               ...(generationConfig ? { generation_config: generationConfig } : {}),
               stream: true,
               store: false,
             },
-            {
-              signal: controller.signal,
-            }
+            { signal: controller.signal }
           );
-        } else {
+        } catch (toolErr) {
+          if (useTools && !controller.signal.aborted && isToolsUnsupportedError(toolErr)) {
+            toolMode = 'structured_fallback';
+            const fallbackInstruction = `${systemInstruction}\n\nFallback Output Mode: Emit chart operations inside a \`\`\`mevo-action JSON array block using valid action types (add_indicator, modify_indicator, toggle_indicator, remove_indicator, add_drawing, remove_drawing, clear_drawings, set_overlay, set_chart, control_replay, open_module).`;
+            return await interactionsClient.create(
+              {
+                model: modelCandidate.id,
+                input: inputSteps,
+                system_instruction: fallbackInstruction,
+                ...(generationConfig ? { generation_config: generationConfig } : {}),
+                stream: true,
+                store: false,
+              },
+              { signal: controller.signal }
+            );
+          }
           throw toolErr;
         }
-      }
-
-      sendEvent({
-        type: 'meta',
-        requestedModel,
-        routedModelId: chosen.id,
-        routedModelLabel: chosen.label,
-        routedModelShort: chosen.shortLabel,
-        routeReason,
-        intent,
-        toolMode,
-        timings: stageTimings,
-      });
-
-      const pendingCalls = new Map<number, PendingFunctionCall>();
-      const flushedCallIds = new Set<string>();
-      let fallbackCallSeq = 0;
-
-      const emitFunctionCall = (call: PendingFunctionCall) => {
-        if (flushedCallIds.has(call.id)) return;
-        flushedCallIds.add(call.id);
-
-        const parsedArgs = parseFunctionCallArgs(call);
-        if (!parsedArgs.ok) {
-          sendEvent({
-            type: 'action_error',
-            id: call.id,
-            toolName: call.name,
-            error: parsedArgs.error,
-          });
-          return;
-        }
-
-        const mapped = mapToolCallToActionPayload(call.name, parsedArgs.args);
-        if (mapped.kind === 'error') {
-          sendEvent({
-            type: 'action_error',
-            id: call.id,
-            toolName: call.name,
-            error: mapped.error,
-          });
-          return;
-        }
-
-        if (mapped.kind === 'alert') {
-          sendEvent({
-            type: 'alert_proposal',
-            id: call.id,
-            toolName: call.name,
-            payload: mapped.payload,
-          });
-          return;
-        }
-
-        if (mapped.kind === 'clarification') {
-          sendEvent({
-            type: 'clarification_request',
-            id: call.id,
-            toolName: call.name,
-            payload: mapped.payload,
-          });
-          return;
-        }
-
-        sendEvent({
-          type: 'action',
-          id: call.id,
-          toolName: call.name,
-          payload: mapped.payload,
-        });
       };
 
-      for await (const event of stream) {
-        if (controller.signal.aborted) break;
+      const openWithBoundedRetryAndFailover = async (): Promise<{
+        stream: AsyncIterable<InteractionsStreamEventLike>;
+        activeModel: ConnectedAiModel;
+        failoverInfo: { fromModel: string; toModel: string; reason: string } | null;
+      }> => {
+        let activeModel = chosen;
+        let failoverInfo: { fromModel: string; toModel: string; reason: string } | null = null;
+        let failoversUsed = 0;
 
-        if (firstTokenTimer) {
-          clearTimeout(firstTokenTimer);
-          firstTokenTimer = null;
-          setStage(event.step?.type === 'function_call' ? 'tool_call' : 'streaming');
-        }
+        for (;;) {
+          let lastAttemptErr: unknown;
+          const maxTransientRetries = 1;
+          for (let attempt = 0; attempt <= maxTransientRetries; attempt++) {
+            try {
+              setStage('connection');
+              const opened = await attemptStreamOpen(activeModel);
+              return { stream: opened, activeModel, failoverInfo };
+            } catch (err) {
+              lastAttemptErr = err;
+              if (timedOut || controller.signal.aborted) {
+                throw err;
+              }
+              const classified = classifyGeminiError(err);
+              if (classified.retryable && attempt < maxTransientRetries && classified.category !== 'rate_limit') {
+                const ok = await delayWithSignal(180 * (attempt + 1), controller.signal);
+                if (!ok) throw err;
+                continue;
+              }
+              circuitBreaker.recordFailure(activeModel.id, classified.category);
 
-        if (event.event_type === 'step.start' && event.step?.type === 'function_call') {
-          const stepIdx = typeof event.index === 'number' ? event.index : fallbackCallSeq++;
-          const callId = event.step.id || `tc_${Date.now()}_${stepIdx}`;
-          const initialArgs =
-            event.step.arguments && typeof event.step.arguments === 'object' && !Array.isArray(event.step.arguments)
-              ? event.step.arguments
-              : undefined;
-          const rawArgStr =
-            typeof event.step.arguments === 'string' && event.step.arguments.trim()
-              ? [event.step.arguments]
-              : [];
-          pendingCalls.set(stepIdx, {
-            id: callId,
-            name: event.step.name || '',
-            initialArgs,
-            argChunks: rawArgStr,
-          });
-          continue;
-        }
-
-        if (event.event_type === 'step.delta') {
-          if (event.delta?.type === 'text' && event.delta.text) {
-            sendEvent({ type: 'delta', text: event.delta.text });
-          } else if (event.delta?.type === 'arguments_delta' && event.delta.arguments) {
-            const stepIdx = typeof event.index === 'number' ? event.index : 0;
-            const call = pendingCalls.get(stepIdx);
-            if (call) {
-              call.argChunks.push(event.delta.arguments);
+              if (failoversUsed < maxFailovers && classified.failoverEligible) {
+                const next = selectFailoverModel(
+                  activeModel.id,
+                  classified,
+                  verifiedModels,
+                  circuitBreaker
+                );
+                if (next) {
+                  failoverInfo = {
+                    fromModel: activeModel.id,
+                    toModel: next.model.id,
+                    reason: next.reason,
+                  };
+                  activeModel = next.model;
+                  failoversUsed++;
+                  break;
+                }
+              }
+              throw err;
             }
           }
-          continue;
+          if (!lastAttemptErr) break;
+        }
+        throw new Error('Exhausted Gemini connection retries.');
+      };
+
+      const runStreamConsume = async (
+        initialOpened: {
+          stream: AsyncIterable<InteractionsStreamEventLike>;
+          activeModel: ConnectedAiModel;
+          failoverInfo: { fromModel: string; toModel: string; reason: string } | null;
+        }
+      ) => {
+        let currentStream = initialOpened.stream;
+        let activeModel = initialOpened.activeModel;
+        let failoversRemaining = Math.max(0, maxFailovers - (initialOpened.failoverInfo ? 1 : 0));
+
+        sendEvent({
+          type: 'meta',
+          requestId,
+          conversationId,
+          requestedModel,
+          routedModelId: activeModel.id,
+          routedModelLabel: activeModel.label,
+          routedModelShort: activeModel.shortLabel,
+          routeReason,
+          intent: baseIntent,
+          semantic,
+          toolMode,
+          isContinuationTurn,
+          timings: stageTimings,
+        });
+
+        if (initialOpened.failoverInfo) {
+          sendEvent({
+            type: 'model_failover',
+            fromModel: initialOpened.failoverInfo.fromModel,
+            toModel: initialOpened.failoverInfo.toModel,
+            reason: initialOpened.failoverInfo.reason,
+            modelLabel: activeModel.label,
+            preservedCompletedActionIds: completedActionIds ?? [],
+          });
         }
 
-        if (event.event_type === 'step.stop' && typeof event.index === 'number') {
-          const call = pendingCalls.get(event.index);
-          if (call) {
-            emitFunctionCall(call);
-            pendingCalls.delete(event.index);
+        const pendingCalls = new Map<number, PendingFunctionCall>();
+        const flushedCallIds = new Set<string>(completedActionIds ?? []);
+        const recordedSteps: InteractionStepPayload[] = [];
+        let emittedToolCallsCount = 0;
+        let emittedChunksCount = 0;
+        let fallbackCallSeq = 0;
+
+        const armFirstTokenTimer = () => {
+          setStage('first_token');
+          if (firstTokenTimer) clearTimeout(firstTokenTimer);
+          const ttftLimit = deps.firstTokenTimeoutMs ?? 15_000;
+          if (ttftLimit > 0) {
+            firstTokenTimer = setTimeout(() => {
+              if (!clientDisconnected && !controller.signal.aborted) {
+                timedOut = true;
+                timeoutStage = 'first_token';
+                controller.abort();
+              }
+            }, ttftLimit);
+            if (typeof firstTokenTimer.unref === 'function') {
+              firstTokenTimer.unref();
+            }
+          }
+        };
+
+        const emitFunctionCall = (call: PendingFunctionCall) => {
+          if (flushedCallIds.has(call.id)) return;
+          flushedCallIds.add(call.id);
+
+          const parsedArgs = parseFunctionCallArgs(call);
+          if (!parsedArgs.ok) {
+            sendEvent({
+              type: 'action_error',
+              id: call.id,
+              toolName: call.name,
+              error: parsedArgs.error,
+            });
+            return;
+          }
+
+          // Preserve exact Gemini function_call step for stateless multi-turn tool-result replay
+          recordedSteps.push({
+            type: 'function_call',
+            id: call.id,
+            name: call.name,
+            arguments: parsedArgs.args,
+            ...(call.thoughtSignature ? { thought_signature: call.thoughtSignature } : {}),
+          });
+
+          const mapped = mapToolCallToActionPayload(call.name, parsedArgs.args);
+          if (mapped.kind === 'error') {
+            sendEvent({
+              type: 'action_error',
+              id: call.id,
+              toolName: call.name,
+              error: mapped.error,
+            });
+            return;
+          }
+
+          emittedToolCallsCount++;
+
+          if (mapped.kind === 'inspect') {
+            sendEvent({
+              type: 'inspect_request',
+              id: call.id,
+              toolName: call.name,
+              payload: mapped.payload,
+              modelUsed: activeModel.id,
+            });
+            return;
+          }
+
+          if (mapped.kind === 'alert') {
+            sendEvent({
+              type: 'alert_proposal',
+              id: call.id,
+              toolName: call.name,
+              payload: mapped.payload,
+              modelUsed: activeModel.id,
+            });
+            return;
+          }
+
+          if (mapped.kind === 'clarification') {
+            sendEvent({
+              type: 'clarification_request',
+              id: call.id,
+              toolName: call.name,
+              payload: mapped.payload,
+              modelUsed: activeModel.id,
+            });
+            return;
+          }
+
+          sendEvent({
+            type: 'action',
+            id: call.id,
+            toolName: call.name,
+            payload: mapped.payload,
+            modelUsed: activeModel.id,
+          });
+        };
+
+        for (;;) {
+          armFirstTokenTimer();
+          let streamTextBuffer = '';
+
+          try {
+            for await (const event of currentStream) {
+              if (controller.signal.aborted) break;
+
+              if (firstTokenTimer) {
+                clearTimeout(firstTokenTimer);
+                firstTokenTimer = null;
+                setStage(event.step?.type === 'function_call' ? 'tool_call' : 'streaming');
+              }
+
+              if (event.event_type === 'step.start' && event.step?.type === 'thought') {
+                if (event.step.thought_signature) {
+                  recordedSteps.push({
+                    type: 'thought',
+                    thought_signature: event.step.thought_signature,
+                  });
+                }
+                continue;
+              }
+
+              if (event.event_type === 'step.start' && event.step?.type === 'function_call') {
+                const stepIdx = typeof event.index === 'number' ? event.index : fallbackCallSeq++;
+                const callId = event.step.id || `tc_${Date.now()}_${stepIdx}`;
+                const initialArgs =
+                  event.step.arguments &&
+                  typeof event.step.arguments === 'object' &&
+                  !Array.isArray(event.step.arguments)
+                    ? event.step.arguments
+                    : undefined;
+                const rawArgStr =
+                  typeof event.step.arguments === 'string' && event.step.arguments.trim()
+                    ? [event.step.arguments]
+                    : [];
+                pendingCalls.set(stepIdx, {
+                  id: callId,
+                  name: event.step.name || '',
+                  initialArgs,
+                  argChunks: rawArgStr,
+                  thoughtSignature: event.step.thought_signature,
+                });
+                continue;
+              }
+
+              if (event.event_type === 'step.delta') {
+                if (event.delta?.type === 'text' && event.delta.text) {
+                  emittedChunksCount++;
+                  streamTextBuffer += event.delta.text;
+                  sendEvent({ type: 'delta', text: event.delta.text });
+                } else if (event.delta?.type === 'arguments_delta' && event.delta.arguments) {
+                  const stepIdx = typeof event.index === 'number' ? event.index : 0;
+                  const call = pendingCalls.get(stepIdx);
+                  if (call) {
+                    call.argChunks.push(event.delta.arguments);
+                  }
+                }
+                continue;
+              }
+
+              if (event.event_type === 'step.stop' && typeof event.index === 'number') {
+                const call = pendingCalls.get(event.index);
+                if (call) {
+                  emitFunctionCall(call);
+                  pendingCalls.delete(event.index);
+                }
+              }
+            }
+
+            // Flush trailing function calls without explicit step.stop
+            for (const call of pendingCalls.values()) {
+              if (!controller.signal.aborted) {
+                emitFunctionCall(call);
+              }
+            }
+            pendingCalls.clear();
+
+            if (streamTextBuffer.trim()) {
+              recordedSteps.push({
+                type: 'model_output',
+                content: [{ type: 'text', text: streamTextBuffer }],
+              });
+            }
+
+            circuitBreaker.recordSuccess(activeModel.id);
+
+            return {
+              recordedSteps,
+              emittedToolCallsCount,
+              emittedChunksCount,
+              activeModel,
+            };
+          } catch (streamErr) {
+            if (timedOut || controller.signal.aborted) {
+              throw streamErr;
+            }
+            const classified = classifyGeminiError(streamErr);
+            circuitBreaker.recordFailure(activeModel.id, classified.category);
+
+            // Failover seamlessly mid-turn ONLY if no partial output or before repeating tools
+            if (failoversRemaining > 0 && classified.failoverEligible) {
+              const next = selectFailoverModel(
+                activeModel.id,
+                classified,
+                verifiedModels,
+                circuitBreaker
+              );
+              if (next) {
+                const fromId = activeModel.id;
+                activeModel = next.model;
+                failoversRemaining--;
+                pendingCalls.clear();
+                sendEvent({
+                  type: 'model_failover',
+                  fromModel: fromId,
+                  toModel: activeModel.id,
+                  reason: next.reason,
+                  modelLabel: activeModel.label,
+                  preservedCompletedActionIds: Array.from(flushedCallIds),
+                });
+                currentStream = await attemptStreamOpen(activeModel);
+                continue;
+              }
+            }
+            throw streamErr;
           }
         }
-      }
+      };
 
-      // Flush any trailing function_call steps that ended without an explicit step.stop
-      for (const call of pendingCalls.values()) {
-        if (!controller.signal.aborted) {
-          emitFunctionCall(call);
-        }
-      }
-      pendingCalls.clear();
+      const opened = await openWithBoundedRetryAndFailover();
+      const consumeResult = await runStreamConsume(opened);
 
       setStage('complete');
 
@@ -549,7 +837,24 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
         });
         res.end();
       } else if (!controller.signal.aborted && !res.writableEnded) {
-        sendEvent({ type: 'done' });
+        if (
+          consumeResult.recordedSteps.some(
+            (s) => s.type === 'function_call' || s.type === 'thought'
+          )
+        ) {
+          sendEvent({
+            type: 'turn_steps',
+            modelUsed: consumeResult.activeModel.id,
+            steps: consumeResult.recordedSteps,
+            toolCallsEmitted: consumeResult.emittedToolCallsCount,
+          });
+        }
+        sendEvent({
+          type: 'done',
+          modelUsed: consumeResult.activeModel.id,
+          toolCallsEmitted: consumeResult.emittedToolCallsCount,
+          timings: stageTimings,
+        });
         res.end();
       }
     } catch (err) {
@@ -581,13 +886,21 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
         }
         return;
       }
+      const classified = classifyGeminiError(err);
+      const formatted = deps.formatErrorMessage(err);
+      const outStatus = formatted.status !== 500 ? formatted.status : classified.statusHint;
+      const outMsg = formatted.message || classified.summary;
       if (!res.headersSent) {
-        const formatted = deps.formatErrorMessage(err);
-        res.status(formatted.status).json({ error: formatted.message });
+        res.status(outStatus).json({ error: outMsg, category: classified.category });
       } else if (!res.writableEnded) {
-        const formatted = deps.formatErrorMessage(err);
         res.write(
-          `data: ${JSON.stringify({ type: 'error', status: formatted.status, message: formatted.message })}\n\n`
+          `data: ${JSON.stringify({
+            type: 'error',
+            status: outStatus,
+            category: classified.category,
+            stage,
+            message: outMsg,
+          })}\n\n`
         );
         res.end();
       }

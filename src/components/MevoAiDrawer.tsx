@@ -16,7 +16,6 @@ import {
   extractMevoActionsFromText,
   type MevoChatAction,
   type ReplayCommand,
-  resolveClarificationSelection,
   summarizeActionLabel,
 } from '../engine/ai/chatActions';
 import {
@@ -25,6 +24,18 @@ import {
   executeValidatedActionBatch,
   type OverlayStateSnapshot,
 } from '../engine/ai/actionExecutor';
+import {
+  buildInspectChartStateResult,
+  createActionLedgerEntry,
+  createEmptyConversationMemory,
+  extractActionFingerprint,
+  hydrateConversationsFromStorage,
+  normalizeConversationMemory,
+  reconcileChartRefsAgainstChart,
+  recordExecutionInMemory,
+  resolveFollowUpWithMemory,
+  saveConversationsToStorage,
+} from '../engine/ai/conversationMemory';
 import {
   MevoActionInlineCard,
   MevoScriptInlineCard,
@@ -42,6 +53,7 @@ import type {
   ChartConfig,
   ChartType,
   ConnectedAiModel,
+  ConversationMemoryRecord,
   DrawingObject,
   DrawingTool,
   IndicatorConfig,
@@ -49,6 +61,7 @@ import type {
   PendingClarification,
   RightTab,
   Timeframe,
+  ToolResultStepPayload,
 } from '../types/mevo';
 
 interface MevoAiDrawerProps {
@@ -119,18 +132,7 @@ function compactHistoryForRequest(
 }
 
 function actionFingerprint(action: Record<string, unknown>): string {
-  const type = String(action.type || '').toLowerCase();
-  const key =
-    type === 'add_indicator' || type === 'modify_indicator' || type === 'toggle_indicator' || type === 'remove_indicator'
-      ? `${type}:${String(action.indicatorId || action.name || action.uid || '')}:${String(action.period ?? '')}:${String(action.color ?? '')}:${String(action.width ?? '')}:${String(action.visible ?? '')}`
-      : type === 'set_chart'
-        ? `${type}:${String(action.symbol || '')}:${String(action.timeframe || '')}:${String(action.chartType || '')}`
-        : type === 'add_drawing'
-          ? `${type}:${String(action.tool || '')}:${String(action.swingPair || action.levelMode || JSON.stringify([action.anchor1 || {}, action.anchor2 || {}]))}`
-          : type === 'set_overlay'
-            ? `${type}:${String(action.overlay || '')}:${String(action.enabled ?? '')}`
-            : JSON.stringify(action);
-  return key.toLowerCase();
+  return extractActionFingerprint(action);
 }
 
 function formatInlineMarkdown(line: string, keyPrefix: string): React.ReactNode {
@@ -553,34 +555,14 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
 
   const [conversations, setConversations] = useState<AiConversation[]>(() => {
     try {
-      const saved = JSON.parse(localStorage.getItem('mevo_ai_convs') || 'null');
-      if (Array.isArray(saved) && saved.length) {
-        return saved.map((c: AiConversation) => ({
-          ...c,
-          messages: Array.isArray(c.messages)
-            ? c.messages.filter((m) => {
-                if (!m || !m.text) return false;
-                if (m.id === 'welcome' || m.id.startsWith('welcome_')) return false;
-                if (m.text.includes('chartContext exceeds')) return false;
-                if (m.text.includes('Test strategy on')) return false;
-                return true;
-              })
-            : [],
-        }));
-      }
+      return hydrateConversationsFromStorage(
+        localStorage.getItem('mevo_ai_convs'),
+        chart.symbol,
+        chart.tf
+      );
     } catch {
-      // ignore
+      return hydrateConversationsFromStorage(null, chart.symbol, chart.tf);
     }
-    const ts = new Date().toISOString().slice(11, 16);
-    return [
-      {
-        id: 'conv_' + Date.now(),
-        title: `${chart.symbol} (${chart.tf})`,
-        symbol: chart.symbol,
-        updatedAt: ts,
-        messages: [],
-      },
-    ];
   });
   const [activeConvId, setActiveConvId] = useState<string | null>(() => conversations[0]?.id || null);
 
@@ -598,12 +580,22 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
   const clearCurrentChat = () => {
     if (!activeConv) return;
     pendingClarificationRef.current = null;
+    recentRefsRef.current = {};
     setConversations((prev) =>
-      prev.map((c) => (c.id === activeConv.id ? { ...c, messages: [] } : c))
+      prev.map((c) =>
+        c.id === activeConv.id
+          ? {
+              ...c,
+              messages: [],
+              memory: createEmptyConversationMemory(c.id, { symbol: chart.symbol, tf: chart.tf }),
+            }
+          : c
+      )
     );
   };
 
   const pendingClarificationRef = useRef<PendingClarification | null>(null);
+  const voiceUsedForInputRef = useRef<boolean>(false);
   const abortControllerRef = useRef<AbortController | null>(null);
   const msgEndRef = useRef<HTMLDivElement>(null);
   const bodyScrollRef = useRef<HTMLDivElement>(null);
@@ -616,8 +608,16 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
   const lastClarificationConvIdRef = useRef<string | null>(activeConvId);
   if (lastClarificationConvIdRef.current !== activeConvId) {
     lastClarificationConvIdRef.current = activeConvId;
-    pendingClarificationRef.current = null;
+    const restoredMem = activeConv ? normalizeConversationMemory(activeConv, chart) : null;
+    pendingClarificationRef.current = restoredMem?.pendingClarification ?? null;
+    recentRefsRef.current = restoredMem ? { ...restoredMem.chartRefs } : {};
   }
+  useEffect(() => {
+    if (!activeConv) return;
+    const restoredMem = normalizeConversationMemory(activeConv, liveChartRef.current);
+    pendingClarificationRef.current = restoredMem.pendingClarification;
+    recentRefsRef.current = { ...restoredMem.chartRefs };
+  }, [activeConv]);
 
   const fetchConnectedModels = useCallback(async (refresh = false) => {
     setModelsLoading(true);
@@ -686,11 +686,7 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
   }, [moreMenuOpen]);
 
   useEffect(() => {
-    try {
-      localStorage.setItem('mevo_ai_convs', JSON.stringify(conversations.slice(0, 30)));
-    } catch {
-      // ignore
-    }
+    saveConversationsToStorage(conversations);
   }, [conversations]);
 
   const handleBodyScroll = useCallback(() => {
@@ -1073,42 +1069,91 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
     [activeConv]
   );
 
-  const buildQuantPayload = () => {
+  const getConversationMemorySnapshot = useCallback(
+    (conv: AiConversation): ConversationMemoryRecord => {
+      const normalized = normalizeConversationMemory(conv, liveChartRef.current);
+      const merged: ConversationMemoryRecord = {
+        ...normalized,
+        pendingClarification:
+          pendingClarificationRef.current &&
+          (!pendingClarificationRef.current.conversationId ||
+            pendingClarificationRef.current.conversationId === conv.id)
+            ? pendingClarificationRef.current
+            : normalized.pendingClarification,
+        chartRefs: {
+          ...normalized.chartRefs,
+          ...(recentRefsRef.current.lastIndicatorUid
+            ? { lastIndicatorUid: recentRefsRef.current.lastIndicatorUid }
+            : {}),
+          ...(recentRefsRef.current.lastIndicatorId
+            ? { lastIndicatorId: recentRefsRef.current.lastIndicatorId }
+            : {}),
+          ...(recentRefsRef.current.lastDrawingId !== undefined
+            ? { lastDrawingId: recentRefsRef.current.lastDrawingId }
+            : {}),
+          ...(recentRefsRef.current.lastDrawingTool
+            ? { lastDrawingTool: recentRefsRef.current.lastDrawingTool }
+            : {}),
+        },
+      };
+      return reconcileChartRefsAgainstChart(merged, liveChartRef.current);
+    },
+    []
+  );
+
+  const persistConversationMemory = useCallback(
+    (convId: string, updater: (prev: ConversationMemoryRecord) => ConversationMemoryRecord) => {
+      setConversations((prev) =>
+        prev.map((c) => {
+          if (c.id !== convId) return c;
+          const base = normalizeConversationMemory(c, liveChartRef.current);
+          const nextMem = updater(base);
+          return { ...c, memory: nextMem };
+        })
+      );
+    },
+    []
+  );
+
+  const buildQuantPayload = (memorySnapshot?: ConversationMemoryRecord | null) => {
+    const liveChart = liveChartRef.current;
+    const liveBars = liveBarsRef.current;
+    const liveOv = liveOverlaysRef.current;
     const meta = activeMeta;
-    const report = runQuantAnalysis({ chart, bars, meta });
+    const report = runQuantAnalysis({ chart: liveChart, bars: liveBars, meta });
     const activeInds =
-      chart.indicators
+      liveChart.indicators
         .map((i) =>
           i.scriptName
-            ? `${i.scriptName}[custom,uid=${i.uid},vis=${i.visible}]`
+            ? `${i.scriptName}[custom,uid=${i.uid},p=${i.period || 'auto'},vis=${i.visible}]`
             : `${i.id.toUpperCase()}(${i.period || 'auto'})[uid=${i.uid},vis=${i.visible}]`
         )
         .join(', ') || 'None';
     const structureTelemetry = buildStructureTelemetryForAi(
-      bars,
-      chart,
+      liveBars,
+      liveChart,
       {
-        showVP,
-        showSessions,
-        showDrawings,
+        showVP: liveOv.showVP,
+        showSessions: liveOv.showSessions,
+        showDrawings: liveOv.showDrawings,
       },
-      recentRefsRef.current
+      memorySnapshot ? memorySnapshot.chartRefs : recentRefsRef.current
     );
-    const pendingCtx = pendingClarificationRef.current;
+    const pendingCtx = memorySnapshot?.pendingClarification ?? pendingClarificationRef.current;
     const pendingClarificationLine = pendingCtx
-      ? `\nPendingClarification: op=${pendingCtx.operation}, question="${pendingCtx.question}", candidates=[${pendingCtx.candidates
+      ? `\nPendingClarification: op=${pendingCtx.operation}, question="${pendingCtx.question}", params=${JSON.stringify(pendingCtx.pendingParameters || {})}, candidates=[${pendingCtx.candidates
           .map((c, idx) => `${idx + 1}:"${c.name}"(id=${c.id || ''},uid=${c.uid || ''})`)
           .join(', ')}]`
       : '';
 
-    if (!bars.length) {
+    if (!liveBars.length) {
       return {
         report,
-        telemetry: `Symbol: ${chart.symbol} | Market: ${(chart.marketType || meta.marketType || 'spot').toUpperCase()} | Timeframe: ${chart.tf} | Chart Mode: ${chart.type} | Dock Tab: ${rightTab} | Feed Status: ${meta.status} (NO OHLCV BARS LOADED) | Active Indicators: ${activeInds}\n${structureTelemetry}${pendingClarificationLine}`,
+        telemetry: `Symbol: ${liveChart.symbol} | Market: ${(liveChart.marketType || meta.marketType || 'spot').toUpperCase()} | Timeframe: ${liveChart.tf} | Chart Mode: ${liveChart.type} | Dock Tab: ${rightTab} | Feed Status: ${meta.status} (NO OHLCV BARS LOADED) | Active Indicators: ${activeInds}\n${structureTelemetry}${pendingClarificationLine}`,
       };
     }
 
-    const last = bars[bars.length - 1];
+    const last = liveBars[liveBars.length - 1];
     const specialistLines = report.specialists.map(
       (s) => `[${s.agent} · ${s.status}]: ${s.findings.join(' ')}`
     );
@@ -1136,9 +1181,9 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
     }
 
     const headerLines = [
-      `Symbol: ${chart.symbol} (${instOf(chart.symbol).name}) | Market: ${(meta.marketType || 'spot').toUpperCase()} | Series: ${chart.seriesType || 'kline'} | Timeframe: ${chart.tf} | Chart Mode: ${chart.type} | Dock Tab: ${rightTab}`,
-      `Feed: ${meta.provider} (${meta.status}) | Layers: ${meta.layersLoaded?.join(' + ') || 'none'} | Timestamp Unit: ${report.dataQuality.timestampUnit} | Bars Loaded: ${bars.length} | Missing Base Bars: ${report.dataQuality.missingBarsDetected} | Incomplete Trailing: ${report.dataQuality.incompleteTrailingBar}`,
-      `Volume Provenance: ${report.dataQuality.volumeProvenance} | Last Close=${fmtPx(last.c, chart.symbol)} O=${fmtPx(last.o, chart.symbol)} H=${fmtPx(last.h, chart.symbol)} L=${fmtPx(last.l, chart.symbol)} V=${last.v.toLocaleString()} (Quote=${last.quoteAssetVolume ?? 'N/A'}, Trades=${last.numberOfTrades ?? 'N/A'})`,
+      `Symbol: ${liveChart.symbol} (${instOf(liveChart.symbol).name}) | Market: ${(meta.marketType || 'spot').toUpperCase()} | Series: ${liveChart.seriesType || 'kline'} | Timeframe: ${liveChart.tf} | Chart Mode: ${liveChart.type} | Dock Tab: ${rightTab}`,
+      `Feed: ${meta.provider} (${meta.status}) | Layers: ${meta.layersLoaded?.join(' + ') || 'none'} | Timestamp Unit: ${report.dataQuality.timestampUnit} | Bars Loaded: ${liveBars.length} | Missing Base Bars: ${report.dataQuality.missingBarsDetected} | Incomplete Trailing: ${report.dataQuality.incompleteTrailingBar}`,
+      `Volume Provenance: ${report.dataQuality.volumeProvenance} | Last Close=${fmtPx(last.c, liveChart.symbol)} O=${fmtPx(last.o, liveChart.symbol)} H=${fmtPx(last.h, liveChart.symbol)} L=${fmtPx(last.l, liveChart.symbol)} V=${last.v.toLocaleString()} (Quote=${last.quoteAssetVolume ?? 'N/A'}, Trades=${last.numberOfTrades ?? 'N/A'})`,
       `Active Indicators: ${activeInds}`,
       structureTelemetry + pendingClarificationLine,
     ].join('\n');
@@ -1150,23 +1195,54 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
     return { report, telemetry };
   };
 
-  const resolvePendingClarification = (q: string, targetConvId: string, ts: string): boolean => {
-    const pending = pendingClarificationRef.current;
-    if (!pending) return false;
+  const resolvePendingClarificationOrFollowUp = (
+    q: string,
+    targetConv: AiConversation,
+    ts: string
+  ): boolean => {
+    const targetConvId = targetConv.id;
+    const baseMemory = getConversationMemorySnapshot(targetConv);
+    const resolution = resolveFollowUpWithMemory(q, baseMemory, liveChartRef.current);
+    if (resolution.kind === 'none') return false;
 
-    if (/^(cancel|nevermind|never mind|no|neither|stop)$/i.test(q.trim())) {
+    const uMsg: AiMessage = {
+      id: `u_${Date.now()}`,
+      role: 'user',
+      text: q,
+      timestamp: ts,
+      status: 'complete',
+    };
+
+    if (resolution.kind === 'cancelled') {
       pendingClarificationRef.current = null;
-      const uMsg: AiMessage = {
-        id: 'u_' + Date.now(),
-        role: 'user',
-        text: q,
+      const aMsg: AiMessage = {
+        id: `a_${Date.now() + 1}`,
+        role: 'assistant',
+        text: resolution.message,
         timestamp: ts,
         status: 'complete',
+        chartUpdated: false,
       };
+      setConversations((prev) =>
+        prev.map((c) =>
+          c.id === targetConvId
+            ? {
+                ...c,
+                updatedAt: ts,
+                messages: [...c.messages, uMsg, aMsg],
+                memory: resolution.nextMemory,
+              }
+            : c
+        )
+      );
+      return true;
+    }
+
+    if (resolution.kind === 'stale_reference') {
       const aMsg: AiMessage = {
-        id: 'a_' + (Date.now() + 1),
+        id: `a_${Date.now() + 1}`,
         role: 'assistant',
-        text: 'Cancelled — no changes were made to the chart.',
+        text: resolution.message,
         timestamp: ts,
         status: 'complete',
         chartUpdated: false,
@@ -1179,48 +1255,42 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
       return true;
     }
 
-    const chosen = resolveClarificationSelection(q, pending.candidates);
-    if (!chosen) return false;
-
-    const aMsgId = 'a_' + (Date.now() + 1);
-    let actionItem: ActionExecutionItem | null = null;
-    if (pending.operation === 'remove_indicator') {
-      actionItem = {
-        id: `${aMsgId}_clarified_remove`,
-        raw: {
-          type: 'remove_indicator',
-          indicatorId: chosen.id || chosen.name,
-          name: chosen.name,
-          uid: chosen.uid,
-          label: `Remove ${chosen.name}`,
-        },
+    if (resolution.kind === 'clarification') {
+      pendingClarificationRef.current = resolution.clarification;
+      const aMsg: AiMessage = {
+        id: `a_${Date.now() + 1}`,
+        role: 'assistant',
+        text: resolution.clarification.question,
+        timestamp: ts,
+        status: 'complete',
+        chartUpdated: false,
+        pendingClarification: resolution.clarification,
       };
-    } else if (pending.operation === 'add_drawing') {
-      const wantsLow = chosen.id === 'swing_lows' || /low|support/i.test(chosen.name);
-      actionItem = {
-        id: `${aMsgId}_clarified_draw`,
-        raw: {
-          type: 'add_drawing',
-          tool: 'trend',
-          swingPair: wantsLow ? 'latest_two_swing_lows' : 'latest_two_swing_highs',
-          label: wantsLow ? 'Trendline (swing lows)' : 'Trendline (swing highs)',
-        },
-      };
-    } else if (pending.operation === 'modify_indicator') {
-      actionItem = {
-        id: `${aMsgId}_clarified_mod`,
-        raw: {
-          type: 'toggle_indicator',
-          indicatorId: chosen.id || chosen.name,
-          uid: chosen.uid,
-          label: `Update ${chosen.name}`,
-        },
-      };
+      setConversations((prev) =>
+        prev.map((c) =>
+          c.id === targetConvId
+            ? {
+                ...c,
+                updatedAt: ts,
+                messages: [...c.messages, uMsg, aMsg],
+                memory: resolution.nextMemory,
+              }
+            : c
+        )
+      );
+      return true;
     }
 
-    if (!actionItem) return false;
+    const aMsgId = `a_${Date.now() + 1}`;
+    const actionItem: ActionExecutionItem = {
+      id: `${aMsgId}_followup`,
+      raw: resolution.action,
+    };
 
-    pendingClarificationRef.current = null;
+    if (resolution.clearPendingClarification) {
+      pendingClarificationRef.current = null;
+    }
+
     const startedAtMs = Date.now();
     const batch = runActionBatchVerified([actionItem], {
       autoApplyMode: autoApply,
@@ -1230,23 +1300,35 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
     const results = batch?.results || [];
     const appliedCount = batch?.appliedCount ?? 0;
     const replyText =
-      results.map((r) => r.message).join(' ') || `Resolved selection: ${chosen.name}.`;
-    const ledger: ActionLedgerEntry[] = results.map((r) => ({
-      actionId: r.id,
-      toolName: pending.operation,
-      status: r.status === 'applied' ? 'applied' : r.status === 'awaiting_approval' ? 'awaiting_approval' : 'failed',
-      timestamp: Date.now(),
-      payload: actionItem.raw,
-      detail: r.message,
-    }));
+      results.map((r) => r.message).join(' ') || `Resolved selection: ${resolution.resolvedLabel}.`;
 
-    const uMsg: AiMessage = {
-      id: 'u_' + Date.now(),
-      role: 'user',
-      text: q,
-      timestamp: ts,
-      status: 'complete',
-    };
+    let nextMemory = resolution.nextMemory;
+    const toolName = String(resolution.action.type || 'modify_indicator');
+    const fp = actionFingerprint(resolution.action);
+    const ledger: ActionLedgerEntry[] = results.map((r) => {
+      const entry = createActionLedgerEntry({
+        requestId: aMsgId,
+        conversationId: targetConvId,
+        actionId: r.id,
+        modelUsed: 'conversation-memory',
+        toolName,
+        chart: liveChartRef.current,
+        rawPayload: resolution.action,
+        result: r,
+      });
+      nextMemory = recordExecutionInMemory(nextMemory, {
+        actionId: r.id,
+        fingerprint: fp,
+        toolName,
+        status: entry.status,
+        summary: r.message,
+        rawAction: resolution.action,
+        updatedRefs: batch?.updatedRefs ?? recentRefsRef.current,
+        chartAfter: liveChartRef.current,
+      });
+      return entry;
+    });
+
     const aMsg: AiMessage = {
       id: aMsgId,
       role: 'assistant',
@@ -1257,12 +1339,19 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
       actionResults: results,
       actionLedger: ledger,
       workedMs: Math.max(0, Date.now() - startedAtMs),
-      processNotes: [`Clarification resolved: "${chosen.name}"`],
+      processNotes: [resolution.note],
     };
 
     setConversations((prev) =>
       prev.map((c) =>
-        c.id === targetConvId ? { ...c, updatedAt: ts, messages: [...c.messages, uMsg, aMsg] } : c
+        c.id === targetConvId
+          ? {
+              ...c,
+              updatedAt: ts,
+              messages: [...c.messages, uMsg, aMsg],
+              memory: nextMemory,
+            }
+          : c
       )
     );
     return true;
@@ -1274,14 +1363,19 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
 
     const targetConvId = activeConv.id;
     const ts = new Date().toISOString().slice(11, 16);
+    const usedVoiceInput = voiceUsedForInputRef.current;
+    voiceUsedForInputRef.current = false;
 
-    // Resolve active pending clarification turn immediately without re-asking the model
-    if (pendingClarificationRef.current && resolvePendingClarification(q, targetConvId, ts)) {
+    // Resolve active pending clarification or follow-up correction deterministically using conversation memory
+    if (resolvePendingClarificationOrFollowUp(q, activeConv, ts)) {
       setAttachment(null);
       setInputVal('');
       if (textareaRef.current) textareaRef.current.style.height = '7rem';
       return;
     }
+
+    const reconciledMemory = getConversationMemorySnapshot(activeConv);
+    const completedActionIdSet = new Set<string>(reconciledMemory.completedActionIds);
 
     const wantsAlertProposal = isExplicitAlertPrompt(q);
     const lb = bars[bars.length - 1];
@@ -1324,13 +1418,14 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
     const priorHistory = compactHistoryForRequest(activeConv.messages);
 
     const uMsg: AiMessage = {
-      id: 'u_' + Date.now(),
+      id: `u_${Date.now()}`,
       role: 'user',
       text: q + (currentAttachment ? ` [Attached: ${currentAttachment.name}]` : ''),
       timestamp: ts,
       status: 'complete',
     };
-    const aMsgId = 'a_' + (Date.now() + 1);
+    const aMsgId = `a_${Date.now() + 1}`;
+    const requestId = `req_${aMsgId}`;
     const requestedModel = selectedModelId || 'auto';
 
     const startedAtMs = Date.now();
@@ -1357,7 +1452,14 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
     setStreaming(true);
     setConversations((prev) =>
       prev.map((c) =>
-        c.id === targetConvId ? { ...c, updatedAt: ts, messages: [...c.messages, uMsg, aMsg] } : c
+        c.id === targetConvId
+          ? {
+              ...c,
+              updatedAt: ts,
+              messages: [...c.messages, uMsg, aMsg],
+              memory: reconciledMemory,
+            }
+          : c
       )
     );
 
@@ -1377,38 +1479,21 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
       );
     };
 
-    // Real-time execution tracking ledger across the stream
-    const executedActionIds = new Set<string>();
+    // Real-time iterative execution & ledger tracking across tool-result turns
+    const executedActionIds = new Set<string>(completedActionIdSet);
     const executedFingerprints = new Set<string>();
     const liveActionResults: AiActionResultRecord[] = [];
     const liveLedger: ActionLedgerEntry[] = [];
     const streamActionErrors: AiActionResultRecord[] = [];
+    let workingMemory: ConversationMemoryRecord = reconciledMemory;
     let livePendingClarification: PendingClarification | null = null;
     let streamIntent = '';
     let toolMode = '';
+    let activeModelUsed = requestedModel;
+    let failoverNotice: AiMessage['failoverInfo'] = null;
     let serverAlertProposal: Record<string, unknown> | null = null;
-
-    const appendLedgerEntry = (
-      id: string,
-      toolName: string,
-      status: AiActionResultRecord['status'],
-      payload: unknown,
-      detail?: string
-    ) => {
-      liveLedger.push({
-        actionId: id,
-        toolName,
-        status:
-          status === 'applied'
-            ? 'applied'
-            : status === 'awaiting_approval'
-              ? 'awaiting_approval'
-              : 'failed',
-        timestamp: Date.now(),
-        payload,
-        detail,
-      });
-    };
+    let cumulativePriorSteps: Array<Record<string, unknown>> = [];
+    let accumulatedAssistantText = '';
 
     const buildClarificationFromPayload = (
       id: string,
@@ -1430,7 +1515,7 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
             }))
         : [];
 
-      if (candidates.length === 0 && operation === 'remove_indicator') {
+      if (candidates.length === 0 && (operation === 'remove_indicator' || operation === 'modify_indicator')) {
         candidates = liveChartRef.current.indicators.map((ind) => ({
           uid: ind.uid,
           id: ind.id,
@@ -1445,8 +1530,21 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
         ];
       }
 
+      const pendingParameters =
+        payload.pendingParameters && typeof payload.pendingParameters === 'object' && !Array.isArray(payload.pendingParameters)
+          ? (payload.pendingParameters as Record<string, unknown>)
+          : operation === 'modify_indicator'
+            ? {
+                ...(typeof payload.period === 'number' ? { period: payload.period } : {}),
+                ...(typeof payload.color === 'string' ? { color: payload.color } : {}),
+                ...(typeof payload.width === 'number' ? { width: payload.width } : {}),
+                ...(typeof payload.visible === 'boolean' ? { visible: payload.visible } : {}),
+              }
+            : undefined;
+
       return {
         id,
+        conversationId: targetConvId,
         originalInstruction: q,
         question:
           typeof payload.question === 'string' && payload.question.trim()
@@ -1454,364 +1552,635 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
             : 'Which option would you like me to apply?',
         operation,
         candidates,
-        chartContext: { symbol: chart.symbol, timeframe: chart.tf },
+        pendingParameters,
+        createdAtMs: Date.now(),
+        chartContext: { symbol: liveChartRef.current.symbol, timeframe: liveChartRef.current.tf },
       };
     };
 
     try {
-      const { report, telemetry } = buildQuantPayload();
-      const response = await fetch('/api/ai/chat', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        signal: controller.signal,
-        body: JSON.stringify({
-          prompt: q,
-          requestedModel,
-          history: priorHistory,
-          chartContext: telemetry,
-          quantReport: report,
-          attachmentText: currentAttachment?.content || '',
-        }),
-      });
+      const MAX_TOOL_ITERATIONS = 4;
+      let pendingToolResultsForNextTurn: ToolResultStepPayload[] | undefined;
 
-      if (!response.ok || !response.body) {
-        let errText = `AI service returned HTTP ${response.status}.`;
-        try {
-          const errJson = (await response.json()) as { error?: string };
-          if (errJson.error) errText = errJson.error;
-        } catch {
-          // ignore parse failure
+      for (let iteration = 0; iteration < MAX_TOOL_ITERATIONS; iteration++) {
+        if (controller.signal.aborted) break;
+
+        const { report, telemetry } = buildQuantPayload(workingMemory);
+        const response = await fetch('/api/ai/chat', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          signal: controller.signal,
+          body: JSON.stringify({
+            prompt: q,
+            requestedModel,
+            history: priorHistory,
+            chartContext: telemetry,
+            quantReport: report,
+            attachmentText: currentAttachment?.content || '',
+            conversationId: targetConvId,
+            requestId: `${requestId}_iter${iteration}`,
+            conversationMemory: workingMemory,
+            completedActionIds: Array.from(executedActionIds),
+            ...(usedVoiceInput ? { voiceTurnContext: { inputModality: 'voice_transcript' } } : {}),
+            ...(pendingToolResultsForNextTurn && pendingToolResultsForNextTurn.length > 0
+              ? {
+                  toolResults: pendingToolResultsForNextTurn,
+                  priorInteractionSteps: cumulativePriorSteps,
+                }
+              : {}),
+          }),
+        });
+
+        if (!response.ok || !response.body) {
+          let errText = `AI service returned HTTP ${response.status}.`;
+          try {
+            const errJson = (await response.json()) as { error?: string };
+            if (errJson.error) errText = errJson.error;
+          } catch {
+            // ignore parse failure
+          }
+          const anyApplied = liveActionResults.some((r) => r.status === 'applied');
+          updateAssistantMsg((m) => ({
+            ...m,
+            text: anyApplied
+              ? `${m.text ? m.text + '\n\n' : ''}Applied ${liveActionResults.filter((r) => r.status === 'applied').length} action(s) before error: ${errText}`
+              : errText,
+            streaming: false,
+            toolUsed: null,
+            workedMs: Math.max(0, Date.now() - startedAtMs),
+            status: 'error',
+            chartUpdated: m.chartUpdated || anyApplied,
+            actionResults:
+              liveActionResults.length > 0 || streamActionErrors.length > 0
+                ? [...liveActionResults, ...streamActionErrors]
+                : m.actionResults,
+            actionLedger: liveLedger.length > 0 ? [...liveLedger] : m.actionLedger,
+          }));
+          persistConversationMemory(targetConvId, () => workingMemory);
+          return;
         }
-        updateAssistantMsg((m) => ({
-          ...m,
-          text: errText,
-          streaming: false,
-          toolUsed: null,
-          workedMs: Math.max(0, Date.now() - startedAtMs),
-          status: 'error',
-        }));
-        setStreaming(false);
-        abortControllerRef.current = null;
-        return;
-      }
 
-      const reader = response.body.getReader();
-      const decoder = new TextDecoder();
-      let buffer = '';
+        const reader = response.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = '';
+        let roundText = '';
+        let roundInspectCalls = 0;
+        let roundActionCalls = 0;
+        let roundHadError = false;
+        let roundDone = false;
+        let roundStepsFromServer: Array<Record<string, unknown>> = [];
+        const roundToolResults: ToolResultStepPayload[] = [];
 
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-        const events = buffer.split('\n\n');
-        buffer = events.pop() || '';
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const events = buffer.split('\n\n');
+          buffer = events.pop() || '';
 
-        for (const chunk of events) {
-          const lines = chunk.split('\n');
-          for (const line of lines) {
-            if (!line.startsWith('data: ')) continue;
-            const rawJson = line.slice(6).trim();
-            if (!rawJson) continue;
-            try {
-              const evt = JSON.parse(rawJson) as {
-                type?: string;
-                text?: string;
-                message?: string;
-                intent?: string;
-                toolMode?: string;
-                id?: string;
-                toolName?: string;
-                payload?: Record<string, unknown>;
-                error?: string;
-              };
-              if (evt.type === 'meta') {
-                if (evt.intent) streamIntent = evt.intent;
-                if (evt.toolMode) toolMode = evt.toolMode;
-              } else if (evt.type === 'action' && evt.payload && evt.toolName) {
-                const actId = evt.id || `${aMsgId}_tool_${executedActionIds.size}`;
-                const fp = actionFingerprint(evt.payload);
-                if (!executedActionIds.has(actId) && !executedFingerprints.has(fp)) {
-                  executedActionIds.add(actId);
-                  executedFingerprints.add(fp);
+          for (const chunk of events) {
+            const lines = chunk.split('\n');
+            for (const line of lines) {
+              if (!line.startsWith('data: ')) continue;
+              const rawJson = line.slice(6).trim();
+              if (!rawJson) continue;
+              try {
+                const evt = JSON.parse(rawJson) as {
+                  type?: string;
+                  text?: string;
+                  message?: string;
+                  intent?: string;
+                  toolMode?: string;
+                  id?: string;
+                  toolName?: string;
+                  modelUsed?: string;
+                  routedModelId?: string;
+                  routedModelShort?: string;
+                  fromModel?: string;
+                  toModel?: string;
+                  reason?: string;
+                  steps?: Array<Record<string, unknown>>;
+                  payload?: Record<string, unknown>;
+                  error?: string;
+                };
 
-                  if (autoApply) {
-                    const batch = runActionBatchVerified([{ id: actId, raw: evt.payload }], {
-                      autoApplyMode: true,
-                      silent: false,
-                    });
-                    if (batch) {
-                      for (const res of batch.results) {
-                        liveActionResults.push(res);
-                        appendLedgerEntry(res.id, evt.toolName, res.status, evt.payload, res.message);
-                        if (
-                          res.status === 'awaiting_clarification' &&
-                          (evt.payload.tool === 'trend' || evt.payload.tool === 'ray' || evt.payload.tool === 'ext_trend')
-                        ) {
-                          livePendingClarification = {
-                            id: `${actId}_clarify`,
-                            originalInstruction: q,
-                            question: res.message,
-                            operation: 'add_drawing',
-                            candidates: [
-                              { name: 'Connect latest swing lows (rising support)', id: 'swing_lows' },
-                              { name: 'Connect latest swing highs (falling resistance)', id: 'swing_highs' },
-                            ],
-                            chartContext: { symbol: chart.symbol, timeframe: chart.tf },
-                          };
-                          pendingClarificationRef.current = livePendingClarification;
+                if (evt.type === 'meta') {
+                  if (evt.intent) streamIntent = evt.intent;
+                  if (evt.toolMode) toolMode = evt.toolMode;
+                  if (evt.routedModelId) activeModelUsed = evt.routedModelId;
+                  updateAssistantMsg((m) => ({
+                    ...m,
+                    modelUsed: evt.routedModelId || m.modelUsed,
+                  }));
+                } else if (evt.type === 'model_failover') {
+                  const fromModel = evt.fromModel || activeModelUsed;
+                  const toModel = evt.toModel || 'gemini-3.8-flash';
+                  activeModelUsed = toModel;
+                  failoverNotice = {
+                    fromModel,
+                    toModel,
+                    reason: evt.reason || 'Automatic failover',
+                  };
+                  updateAssistantMsg((m) => ({
+                    ...m,
+                    modelUsed: toModel,
+                    failoverInfo: failoverNotice,
+                    processNotes: [
+                      ...(m.processNotes || []),
+                      `Model failover: ${fromModel} → ${toModel} (${evt.reason || 'failover'})`,
+                    ],
+                  }));
+                } else if (evt.type === 'inspect_request' && evt.toolName) {
+                  roundInspectCalls++;
+                  const inspectId = evt.id || `${aMsgId}_inspect_${iteration}_${roundInspectCalls}`;
+                  const snapshot = buildInspectChartStateResult(
+                    liveChartRef.current,
+                    liveBarsRef.current,
+                    liveOverlaysRef.current,
+                    evt.payload as { scope?: string; filterName?: string }
+                  );
+                  const ledgerEntry = createActionLedgerEntry({
+                    requestId,
+                    conversationId: targetConvId,
+                    actionId: inspectId,
+                    modelUsed: evt.modelUsed || activeModelUsed,
+                    toolName: 'inspect_chart_state',
+                    chart: liveChartRef.current,
+                    rawPayload: evt.payload || {},
+                    statusOverride: 'applied',
+                    actualResult: snapshot,
+                  });
+                  liveLedger.push(ledgerEntry);
+                  roundToolResults.push({
+                    callId: inspectId,
+                    name: 'inspect_chart_state',
+                    status: 'inspected',
+                    ok: true,
+                    summary: `Inspected ${liveChartRef.current.symbol} (${liveChartRef.current.tf}): ${liveChartRef.current.indicators.length} indicator(s), ${liveChartRef.current.drawings.length} drawing(s).`,
+                    result: snapshot,
+                  });
+                  updateAssistantMsg((m) => ({
+                    ...m,
+                    actionLedger: [...liveLedger],
+                    processNotes: [
+                      ...(m.processNotes || []),
+                      `Inspected live ${liveChartRef.current.symbol} (${liveChartRef.current.tf}) chart state`,
+                    ],
+                  }));
+                } else if (evt.type === 'action' && evt.payload && evt.toolName) {
+                  roundActionCalls++;
+                  const actId = evt.id || `${aMsgId}_tool_${iteration}_${executedActionIds.size}`;
+                  const fp = actionFingerprint(evt.payload);
+                  if (!executedActionIds.has(actId) && !executedFingerprints.has(fp)) {
+                    executedActionIds.add(actId);
+                    executedFingerprints.add(fp);
+
+                    if (autoApply) {
+                      const batch = runActionBatchVerified([{ id: actId, raw: evt.payload }], {
+                        autoApplyMode: true,
+                        silent: false,
+                      });
+                      if (batch) {
+                        for (const res of batch.results) {
+                          liveActionResults.push(res);
+                          const liveIndSnapshot = liveChartRef.current.indicators.map((i) => ({
+                            uid: i.uid,
+                            id: i.id,
+                            period: i.period,
+                            visible: i.visible,
+                            scriptName: i.scriptName,
+                          }));
+                          const ledgerEntry = createActionLedgerEntry({
+                            requestId,
+                            conversationId: targetConvId,
+                            actionId: res.id,
+                            modelUsed: evt.modelUsed || activeModelUsed,
+                            toolName: evt.toolName,
+                            chart: liveChartRef.current,
+                            rawPayload: evt.payload,
+                            result: res,
+                            actualResult: {
+                              message: res.message,
+                              activeIndicators: liveIndSnapshot,
+                              drawingCount: liveChartRef.current.drawings.length,
+                            },
+                          });
+                          liveLedger.push(ledgerEntry);
+                          workingMemory = recordExecutionInMemory(workingMemory, {
+                            actionId: res.id,
+                            fingerprint: fp,
+                            toolName: evt.toolName,
+                            status: ledgerEntry.status,
+                            summary: res.message,
+                            rawAction: evt.payload,
+                            updatedRefs: batch.updatedRefs,
+                            chartAfter: liveChartRef.current,
+                          });
+                          roundToolResults.push({
+                            callId: actId,
+                            name: evt.toolName,
+                            status:
+                              res.status === 'applied'
+                                ? 'applied'
+                                : res.status === 'partially_applied'
+                                  ? 'partially_applied'
+                                  : res.status === 'awaiting_approval'
+                                    ? 'awaiting_approval'
+                                    : res.status === 'awaiting_clarification'
+                                      ? 'awaiting_clarification'
+                                      : 'failed',
+                            ok: res.status === 'applied',
+                            summary: res.message,
+                            result: {
+                              symbol: liveChartRef.current.symbol,
+                              timeframe: liveChartRef.current.tf,
+                              activeIndicators: liveIndSnapshot,
+                              drawingCount: liveChartRef.current.drawings.length,
+                            },
+                          });
+
+                          if (
+                            res.status === 'awaiting_clarification' &&
+                            (evt.payload.tool === 'trend' ||
+                              evt.payload.tool === 'ray' ||
+                              evt.payload.tool === 'ext_trend')
+                          ) {
+                            livePendingClarification = {
+                              id: `${actId}_clarify`,
+                              conversationId: targetConvId,
+                              originalInstruction: q,
+                              question: res.message,
+                              operation: 'add_drawing',
+                              candidates: [
+                                { name: 'Connect latest swing lows (rising support)', id: 'swing_lows' },
+                                { name: 'Connect latest swing highs (falling resistance)', id: 'swing_highs' },
+                              ],
+                              createdAtMs: Date.now(),
+                              chartContext: {
+                                symbol: liveChartRef.current.symbol,
+                                timeframe: liveChartRef.current.tf,
+                              },
+                            };
+                            pendingClarificationRef.current = livePendingClarification;
+                            workingMemory = {
+                              ...workingMemory,
+                              pendingClarification: livePendingClarification,
+                            };
+                          }
                         }
+                        const anyApplied = liveActionResults.some((r) => r.status === 'applied');
+                        updateAssistantMsg((m) => ({
+                          ...m,
+                          chartUpdated: m.chartUpdated || anyApplied,
+                          actionResults: [...liveActionResults, ...streamActionErrors],
+                          actionLedger: [...liveLedger],
+                          pendingClarification: livePendingClarification ?? m.pendingClarification,
+                        }));
                       }
-                      const anyApplied = liveActionResults.some((r) => r.status === 'applied');
+                    } else {
+                      const pendingRes: AiActionResultRecord = {
+                        id: actId,
+                        label: String(evt.payload.label || evt.toolName),
+                        status: 'awaiting_approval',
+                        message: 'Auto-Apply is OFF. Click Confirm to execute on the chart.',
+                        rawAction: evt.payload,
+                      };
+                      liveActionResults.push(pendingRes);
+                      const ledgerEntry = createActionLedgerEntry({
+                        requestId,
+                        conversationId: targetConvId,
+                        actionId: actId,
+                        modelUsed: evt.modelUsed || activeModelUsed,
+                        toolName: evt.toolName,
+                        chart: liveChartRef.current,
+                        rawPayload: evt.payload,
+                        result: pendingRes,
+                      });
+                      liveLedger.push(ledgerEntry);
+                      roundToolResults.push({
+                        callId: actId,
+                        name: evt.toolName,
+                        status: 'awaiting_approval',
+                        ok: false,
+                        summary: pendingRes.message,
+                        result: { requiresUserConfirmation: true },
+                      });
                       updateAssistantMsg((m) => ({
                         ...m,
-                        chartUpdated: m.chartUpdated || anyApplied,
                         actionResults: [...liveActionResults, ...streamActionErrors],
                         actionLedger: [...liveLedger],
-                        pendingClarification: livePendingClarification ?? m.pendingClarification,
                       }));
                     }
-                  } else {
-                    const pendingRes: AiActionResultRecord = {
-                      id: actId,
-                      label: String(evt.payload.label || evt.toolName),
-                      status: 'awaiting_approval',
-                      message: 'Auto-Apply is OFF. Click Confirm to execute on the chart.',
-                      rawAction: evt.payload,
-                    };
-                    liveActionResults.push(pendingRes);
-                    appendLedgerEntry(actId, evt.toolName, 'awaiting_approval', evt.payload, pendingRes.message);
-                    updateAssistantMsg((m) => ({
-                      ...m,
-                      actionResults: [...liveActionResults, ...streamActionErrors],
-                      actionLedger: [...liveLedger],
-                    }));
                   }
-                }
-              } else if (evt.type === 'clarification_request' && evt.payload) {
-                const clarId = evt.id || `${aMsgId}_clarify`;
-                const clarObj = buildClarificationFromPayload(clarId, evt.payload);
-                livePendingClarification = clarObj;
-                pendingClarificationRef.current = clarObj;
-                updateAssistantMsg((m) => ({
-                  ...m,
-                  text: m.text.trim().length > 0 ? m.text : clarObj.question,
-                  pendingClarification: clarObj,
-                }));
-              } else if (evt.type === 'action_error') {
-                streamActionErrors.push({
-                  id: evt.id || `${aMsgId}_err_${streamActionErrors.length}`,
-                  label: evt.toolName || 'Action error',
-                  status: 'failed',
-                  message: evt.error || 'Malformed tool action payload.',
-                });
-              } else if (evt.type === 'alert_proposal' && evt.payload) {
-                serverAlertProposal = evt.payload;
-              } else if (evt.type === 'delta' && evt.text) {
-                updateAssistantMsg((m) => ({
-                  ...m,
-                  text: m.text + evt.text,
-                  toolUsed: null,
-                }));
-              } else if (evt.type === 'error') {
-                const anyApplied = liveActionResults.some((r) => r.status === 'applied');
-                updateAssistantMsg((m) => ({
-                  ...m,
-                  text: m.text
-                    ? `${m.text}\n\n**Error:** ${evt.message || 'Stream interrupted.'}`
-                    : evt.message || 'AI request failed.',
-                  streaming: false,
-                  toolUsed: null,
-                  workedMs: Math.max(0, Date.now() - startedAtMs),
-                  status: 'error',
-                  chartUpdated: m.chartUpdated || anyApplied,
-                  actionResults: [...liveActionResults, ...streamActionErrors],
-                  actionLedger: [...liveLedger],
-                }));
-              } else if (evt.type === 'done') {
-                let completedText = '';
-                const finishedWorkedMs = Math.max(0, Date.now() - startedAtMs);
-
-                updateAssistantMsg((m) => {
-                  completedText = m.text;
-                  let nextAction = m.proposedAction;
-                  if (serverAlertProposal && !nextAction) {
-                    const priceNum =
-                      typeof serverAlertProposal.price === 'number' && Number.isFinite(serverAlertProposal.price)
-                        ? serverAlertProposal.price
-                        : lb
-                          ? Number(lb.c.toFixed(dec))
-                          : 0;
-                    const condText =
-                      typeof serverAlertProposal.condition === 'string' && serverAlertProposal.condition.trim()
-                        ? serverAlertProposal.condition.trim()
-                        : `Alert at ${priceNum}`;
-                    const draftFromTool = buildAlertDraftProposalFromPrompt({
-                      text: `create alert ${condText} ${typeof serverAlertProposal.symbol === 'string' ? serverAlertProposal.symbol : chart.symbol}`,
-                      defaultSymbol:
-                        typeof serverAlertProposal.symbol === 'string' && serverAlertProposal.symbol.trim()
-                          ? serverAlertProposal.symbol.trim().toUpperCase()
-                          : chart.symbol,
-                      defaultMarket: adapter.getEffectiveMarket(chart.marketType),
-                      defaultTimeframe: chart.tf,
-                      lastPrice: priceNum || lb?.c || null,
-                      knownSymbols: INSTRUMENTS.map((i) => i.symbol),
-                    });
-                    nextAction = {
-                      type: 'alert',
-                      title: draftFromTool?.title || `Create Alert · ${chart.symbol}`,
-                      status: 'Pending Approval',
-                      price: priceNum,
-                      rationale:
-                        typeof serverAlertProposal.message === 'string' && serverAlertProposal.message.trim()
-                          ? serverAlertProposal.message.trim()
-                          : draftFromTool?.rationale || condText,
-                      guard: 'Confirmation-gated notification rule only (no auto-trading)',
-                      alertDraft: draftFromTool?.alert,
-                      unsupportedClauses: draftFromTool?.unsupportedClauses,
-                      validationErrors: draftFromTool?.validation.errors,
-                    };
-                  } else if (m.text.includes('```mevo-alert')) {
-                    const parsed = buildAlertDraftProposalFromPrompt({
-                      text: m.text,
-                      defaultSymbol: chart.symbol,
-                      defaultMarket: adapter.getEffectiveMarket(chart.marketType),
-                      defaultTimeframe: chart.tf,
-                      lastPrice: lb?.c ?? null,
-                      knownSymbols: INSTRUMENTS.map((i) => i.symbol),
-                    });
-                    if (parsed) {
-                      nextAction = {
-                        type: 'alert',
-                        title: parsed.title,
-                        status: 'Pending Approval',
-                        price: lb ? Number(lb.c.toFixed(dec)) : 0,
-                        rationale: parsed.rationale,
-                        guard: 'Confirmation-gated notification rule only (no auto-trading)',
-                        alertDraft: parsed.alert,
-                        unsupportedClauses: parsed.unsupportedClauses,
-                        validationErrors: parsed.validation.errors,
-                      };
-                    }
-                  }
-                  return {
+                } else if (evt.type === 'clarification_request' && evt.payload) {
+                  const clarId = evt.id || `${aMsgId}_clarify`;
+                  const clarObj = buildClarificationFromPayload(clarId, evt.payload);
+                  livePendingClarification = clarObj;
+                  pendingClarificationRef.current = clarObj;
+                  workingMemory = {
+                    ...workingMemory,
+                    pendingClarification: clarObj,
+                  };
+                  updateAssistantMsg((m) => ({
                     ...m,
+                    text: m.text.trim().length > 0 ? m.text : clarObj.question,
+                    pendingClarification: clarObj,
+                  }));
+                } else if (evt.type === 'action_error') {
+                  const errMsg = evt.error || 'Malformed tool action payload.';
+                  streamActionErrors.push({
+                    id: evt.id || `${aMsgId}_err_${streamActionErrors.length}`,
+                    label: evt.toolName || 'Action error',
+                    status: 'failed',
+                    message: errMsg,
+                  });
+                  roundToolResults.push({
+                    callId: evt.id || `${aMsgId}_err_${streamActionErrors.length}`,
+                    name: evt.toolName || 'unknown_tool',
+                    status: 'failed',
+                    ok: false,
+                    summary: errMsg,
+                    result: { error: errMsg },
+                  });
+                } else if (evt.type === 'alert_proposal' && evt.payload) {
+                  serverAlertProposal = evt.payload;
+                } else if (evt.type === 'delta' && evt.text) {
+                  roundText += evt.text;
+                  accumulatedAssistantText += evt.text;
+                  updateAssistantMsg((m) => ({
+                    ...m,
+                    text: m.text + evt.text,
+                    toolUsed: null,
+                  }));
+                } else if (evt.type === 'turn_steps' && Array.isArray(evt.steps)) {
+                  roundStepsFromServer = evt.steps;
+                } else if (evt.type === 'error') {
+                  roundHadError = true;
+                  const anyApplied = liveActionResults.some((r) => r.status === 'applied');
+                  updateAssistantMsg((m) => ({
+                    ...m,
+                    text: m.text
+                      ? `${m.text}\n\n**Error:** ${evt.message || 'Stream interrupted.'}`
+                      : evt.message || 'AI request failed.',
                     streaming: false,
                     toolUsed: null,
-                    workedMs: finishedWorkedMs,
-                    proposedAction: nextAction,
-                  };
-                });
-
-                // Only process markdown ```mevo-action fallback blocks that were NOT already executed in real time
-                const fallbackItems: ActionExecutionItem[] = [];
-                if (completedText.includes('```mevo-action')) {
-                  const blocks = extractMevoActionsFromText(completedText);
-                  blocks.forEach((blk, blkSeq) => {
-                    blk.errors.forEach((errMsg, errIdx) => {
-                      streamActionErrors.push({
-                        id: `${aMsgId}_blkerr_${blkSeq}_${errIdx}`,
-                        label: 'Invalid action block',
-                        status: 'failed',
-                        message: errMsg,
-                      });
-                    });
-                    blk.actions.forEach((act, actIdx) => {
-                      const fp = actionFingerprint(act as unknown as Record<string, unknown>);
-                      if (executedFingerprints.has(fp)) return;
-                      executedFingerprints.add(fp);
-                      fallbackItems.push({
-                        id: `${aMsgId}_act_${blkSeq}_${act.type}_${actIdx}`,
-                        action: act,
-                      });
-                    });
-                  });
-                }
-
-                if (fallbackItems.length > 0 && autoApply) {
-                  const batch = runActionBatchVerified(fallbackItems, {
-                    autoApplyMode: true,
-                    silent: false,
-                  });
-                  if (batch) {
-                    for (const r of batch.results) {
-                      liveActionResults.push(r);
-                      appendLedgerEntry(r.id, 'fallback_block', r.status, r.rawAction, r.message);
-                    }
-                  }
-                } else if (fallbackItems.length > 0 && !autoApply) {
-                  for (const it of fallbackItems) {
-                    liveActionResults.push({
-                      id: it.id,
-                      label: it.action ? summarizeActionLabel(it.action) : 'Action',
-                      status: 'awaiting_approval',
-                      message: 'Auto-Apply is OFF. Click Confirm to execute on the chart.',
-                      rawAction: (it.action || it.raw) as Record<string, unknown>,
-                    });
-                  }
-                }
-
-                const combinedResults = [...liveActionResults, ...streamActionErrors];
-                const anyApplied = combinedResults.some((r) => r.status === 'applied');
-                const isActionRequest =
-                  streamIntent === 'chart_action' ||
-                  streamIntent === 'modify_indicator' ||
-                  streamIntent === 'draw_object';
-
-                if (combinedResults.length > 0 || livePendingClarification) {
-                  const noteLines = combinedResults.map(
-                    (r) => `[${r.status.toUpperCase()}] ${r.label}: ${r.message}`
-                  );
-                  updateAssistantMsg((m) => ({
-                    ...m,
-                    text:
-                      m.text.trim().length > 0
-                        ? m.text
-                        : livePendingClarification
-                          ? livePendingClarification.question
-                          : combinedResults.map((r) => r.message).join(' '),
-                    chartUpdated: anyApplied,
-                    actionResults: combinedResults,
+                    workedMs: Math.max(0, Date.now() - startedAtMs),
+                    status: 'error',
+                    chartUpdated: m.chartUpdated || anyApplied,
+                    actionResults: [...liveActionResults, ...streamActionErrors],
                     actionLedger: [...liveLedger],
-                    pendingClarification: livePendingClarification ?? m.pendingClarification,
-                    processNotes: [
-                      ...(m.processNotes || []),
-                      ...(toolMode ? [`Mode: ${toolMode}`] : []),
-                      ...noteLines,
-                    ],
                   }));
-                } else if (isActionRequest && !serverAlertProposal) {
-                  updateAssistantMsg((m) => ({
-                    ...m,
-                    chartUpdated: false,
-                    actionResults: [
-                      {
-                        id: `${aMsgId}_noact`,
-                        label: 'No chart action executed',
-                        status: 'awaiting_clarification',
-                        message:
-                          'The model replied without issuing a chart action. Rephrase with the exact indicator, drawing, or timeframe if you want it applied.',
-                      },
-                    ],
-                    processNotes: [
-                      ...(m.processNotes || []),
-                      'No executable chart action payload was returned; chart was not modified.',
-                    ],
-                  }));
+                } else if (evt.type === 'done') {
+                  roundDone = true;
                 }
+              } catch {
+                // ignore malformed SSE chunk
               }
-            } catch {
-              // ignore malformed SSE chunk
             }
           }
         }
+
+        if (roundHadError || controller.signal.aborted) break;
+
+        // Check if markdown fallback blocks exist when stream ended without native continuation
+        if (roundDone && roundText.includes('```mevo-action')) {
+          const blocks = extractMevoActionsFromText(roundText);
+          const fallbackItems: ActionExecutionItem[] = [];
+          blocks.forEach((blk, blkSeq) => {
+            blk.errors.forEach((errMsg, errIdx) => {
+              streamActionErrors.push({
+                id: `${aMsgId}_blkerr_${blkSeq}_${errIdx}`,
+                label: 'Invalid action block',
+                status: 'failed',
+                message: errMsg,
+              });
+            });
+            blk.actions.forEach((act, actIdx) => {
+              const fp = actionFingerprint(act as unknown as Record<string, unknown>);
+              if (executedFingerprints.has(fp)) return;
+              executedFingerprints.add(fp);
+              fallbackItems.push({
+                id: `${aMsgId}_act_${blkSeq}_${act.type}_${actIdx}`,
+                action: act,
+              });
+            });
+          });
+
+          if (fallbackItems.length > 0 && autoApply) {
+            const batch = runActionBatchVerified(fallbackItems, {
+              autoApplyMode: true,
+              silent: false,
+            });
+            if (batch) {
+              for (const r of batch.results) {
+                liveActionResults.push(r);
+                const le = createActionLedgerEntry({
+                  requestId,
+                  conversationId: targetConvId,
+                  actionId: r.id,
+                  modelUsed: activeModelUsed,
+                  toolName: 'fallback_block',
+                  chart: liveChartRef.current,
+                  rawPayload: r.rawAction,
+                  result: r,
+                });
+                liveLedger.push(le);
+                workingMemory = recordExecutionInMemory(workingMemory, {
+                  actionId: r.id,
+                  fingerprint: r.rawAction ? actionFingerprint(r.rawAction as Record<string, unknown>) : r.id,
+                  toolName: 'fallback_block',
+                  status: le.status,
+                  summary: r.message,
+                  rawAction: r.rawAction as Record<string, unknown> | undefined,
+                  updatedRefs: batch.updatedRefs,
+                  chartAfter: liveChartRef.current,
+                });
+              }
+            }
+          } else if (fallbackItems.length > 0 && !autoApply) {
+            for (const it of fallbackItems) {
+              liveActionResults.push({
+                id: it.id,
+                label: it.action ? summarizeActionLabel(it.action) : 'Action',
+                status: 'awaiting_approval',
+                message: 'Auto-Apply is OFF. Click Confirm to execute on the chart.',
+                rawAction: (it.action || it.raw) as Record<string, unknown>,
+              });
+            }
+          }
+        }
+
+        // Append steps and verified function_result steps for iterative Gemini tool-result loop
+        const needsToolContinuation =
+          iteration + 1 < MAX_TOOL_ITERATIONS &&
+          !livePendingClarification &&
+          roundToolResults.length > 0 &&
+          !roundToolResults.some((r) => r.status === 'awaiting_approval') &&
+          (roundInspectCalls > 0 ||
+            roundText.trim().length === 0 ||
+            roundToolResults.some((r) => r.status === 'failed'));
+
+        if (needsToolContinuation) {
+          cumulativePriorSteps = [
+            ...cumulativePriorSteps,
+            ...roundStepsFromServer,
+            ...roundToolResults.map((tr) => ({
+              type: 'function_result',
+              call_id: tr.callId,
+              name: tr.name,
+              result: JSON.stringify({
+                status: tr.status,
+                ok: tr.ok,
+                summary: tr.summary,
+                data: tr.result,
+              }),
+            })),
+          ];
+          pendingToolResultsForNextTurn = roundToolResults;
+          updateAssistantMsg((m) => ({
+            ...m,
+            toolUsed: roundActionCalls > 0 ? 'tool_result_sync' : 'inspect_chart_state',
+            processNotes: [
+              ...(m.processNotes || []),
+              `Returned ${roundToolResults.length} verified tool result(s) to Gemini for next reasoning step.`,
+            ],
+          }));
+          continue;
+        }
+
+        break;
       }
 
-      updateAssistantMsg((m) => ({
-        ...m,
-        streaming: false,
-        toolUsed: null,
-        workedMs: m.workedMs ?? Math.max(0, Date.now() - startedAtMs),
-      }));
+      if (!controller.signal.aborted) {
+        const finishedWorkedMs = Math.max(0, Date.now() - startedAtMs);
+        const combinedResults = [...liveActionResults, ...streamActionErrors];
+        const anyApplied = combinedResults.some((r) => r.status === 'applied');
+        const isActionRequest =
+          streamIntent === 'chart_action' ||
+          streamIntent === 'modify_indicator' ||
+          streamIntent === 'draw_object';
+
+        const noteLines = combinedResults.map(
+          (r) => `[${r.status.toUpperCase()}] ${r.label}: ${r.message}`
+        );
+
+        updateAssistantMsg((m) => {
+          let nextAction = m.proposedAction;
+          if (serverAlertProposal && !nextAction) {
+            const priceNum =
+              typeof serverAlertProposal.price === 'number' && Number.isFinite(serverAlertProposal.price)
+                ? serverAlertProposal.price
+                : lb
+                  ? Number(lb.c.toFixed(dec))
+                  : 0;
+            const condText =
+              typeof serverAlertProposal.condition === 'string' && serverAlertProposal.condition.trim()
+                ? serverAlertProposal.condition.trim()
+                : `Alert at ${priceNum}`;
+            const draftFromTool = buildAlertDraftProposalFromPrompt({
+              text: `create alert ${condText} ${typeof serverAlertProposal.symbol === 'string' ? serverAlertProposal.symbol : chart.symbol}`,
+              defaultSymbol:
+                typeof serverAlertProposal.symbol === 'string' && serverAlertProposal.symbol.trim()
+                  ? serverAlertProposal.symbol.trim().toUpperCase()
+                  : chart.symbol,
+              defaultMarket: adapter.getEffectiveMarket(chart.marketType),
+              defaultTimeframe: chart.tf,
+              lastPrice: priceNum || lb?.c || null,
+              knownSymbols: INSTRUMENTS.map((i) => i.symbol),
+            });
+            nextAction = {
+              type: 'alert',
+              title: draftFromTool?.title || `Create Alert · ${chart.symbol}`,
+              status: 'Pending Approval',
+              price: priceNum,
+              rationale:
+                typeof serverAlertProposal.message === 'string' && serverAlertProposal.message.trim()
+                  ? serverAlertProposal.message.trim()
+                  : draftFromTool?.rationale || condText,
+              guard: 'Confirmation-gated notification rule only (no auto-trading)',
+              alertDraft: draftFromTool?.alert,
+              unsupportedClauses: draftFromTool?.unsupportedClauses,
+              validationErrors: draftFromTool?.validation.errors,
+            };
+          } else if (m.text.includes('```mevo-alert')) {
+            const parsed = buildAlertDraftProposalFromPrompt({
+              text: m.text,
+              defaultSymbol: chart.symbol,
+              defaultMarket: adapter.getEffectiveMarket(chart.marketType),
+              defaultTimeframe: chart.tf,
+              lastPrice: lb?.c ?? null,
+              knownSymbols: INSTRUMENTS.map((i) => i.symbol),
+            });
+            if (parsed) {
+              nextAction = {
+                type: 'alert',
+                title: parsed.title,
+                status: 'Pending Approval',
+                price: lb ? Number(lb.c.toFixed(dec)) : 0,
+                rationale: parsed.rationale,
+                guard: 'Confirmation-gated notification rule only (no auto-trading)',
+                alertDraft: parsed.alert,
+                unsupportedClauses: parsed.unsupportedClauses,
+                validationErrors: parsed.validation.errors,
+              };
+            }
+          }
+
+          const finalFallbackResults =
+            combinedResults.length === 0 &&
+            !livePendingClarification &&
+            isActionRequest &&
+            !serverAlertProposal &&
+            accumulatedAssistantText.trim().length > 0
+              ? [
+                  {
+                    id: `${aMsgId}_noact`,
+                    label: 'No chart action executed',
+                    status: 'awaiting_clarification' as const,
+                    message:
+                      'The model replied without issuing a chart action. Rephrase with the exact indicator, drawing, or timeframe if you want it applied.',
+                  },
+                ]
+              : combinedResults;
+
+          return {
+            ...m,
+            streaming: false,
+            toolUsed: null,
+            workedMs: finishedWorkedMs,
+            proposedAction: nextAction,
+            modelUsed: activeModelUsed,
+            failoverInfo: failoverNotice,
+            evaluationRecord: {
+              requestId,
+              conversationId: targetConvId,
+              modelUsed: activeModelUsed,
+              failoverOccurred: Boolean(failoverNotice),
+              toolCallCount: liveLedger.length,
+              appliedCount: combinedResults.filter((r) => r.status === 'applied').length,
+              failedCount: combinedResults.filter((r) => r.status === 'failed').length,
+              latencyMs: finishedWorkedMs,
+            },
+            text:
+              m.text.trim().length > 0
+                ? m.text
+                : livePendingClarification
+                  ? livePendingClarification.question
+                  : combinedResults.map((r) => r.message).join(' '),
+            chartUpdated: m.chartUpdated || anyApplied,
+            actionResults: finalFallbackResults.length > 0 ? finalFallbackResults : m.actionResults,
+            actionLedger: liveLedger.length > 0 ? [...liveLedger] : m.actionLedger,
+            pendingClarification: livePendingClarification ?? m.pendingClarification,
+            processNotes: [
+              ...(m.processNotes || []),
+              ...(toolMode ? [`Mode: ${toolMode}`] : []),
+              ...noteLines,
+            ],
+          };
+        });
+      }
+
+      persistConversationMemory(targetConvId, () => workingMemory);
     } catch (err) {
       const errWorkedMs = Math.max(0, Date.now() - startedAtMs);
       const anyApplied = liveActionResults.some((r) => r.status === 'applied');
@@ -1850,6 +2219,7 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
           actionLedger: liveLedger.length > 0 ? [...liveLedger] : m.actionLedger,
         }));
       }
+      persistConversationMemory(targetConvId, () => workingMemory);
     } finally {
       setStreaming(false);
       abortControllerRef.current = null;
@@ -1868,13 +2238,17 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
 
   const createNewConversation = () => {
     const ts = new Date().toISOString().slice(11, 16);
+    const id = `conv_${Date.now()}`;
     const cv: AiConversation = {
-      id: 'conv_' + Date.now(),
+      id,
       title: `${chart.symbol} (${chart.tf})`,
       symbol: chart.symbol,
       updatedAt: ts,
       messages: [],
+      memory: createEmptyConversationMemory(id, { symbol: chart.symbol, tf: chart.tf }),
     };
+    pendingClarificationRef.current = null;
+    recentRefsRef.current = {};
     setConversations((prev) => [cv, ...prev]);
     setActiveConvId(cv.id);
     setHistoryOpen(false);
@@ -2103,6 +2477,7 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
       rec.onresult = (e) => {
         const transcript = e.results?.[0]?.[0]?.transcript || '';
         if (transcript) {
+          voiceUsedForInputRef.current = true;
           setInputVal((prev) => (prev ? `${prev} ${transcript}` : transcript));
           requestAnimationFrame(() => {
             const el = textareaRef.current;
@@ -2337,6 +2712,8 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
                                 {m.streaming
                                   ? `Working…${liveElapsedSec ? ` ${liveElapsedSec}s` : ''}`
                                   : `Worked for ${liveElapsedSec ?? 1}s`}
+                                {m.modelUsed ? ` · ${m.modelUsed}` : ''}
+                                {m.failoverInfo ? ' · failover' : ''}
                                 {chartWasUpdated ? ' · chart updated' : ''}
                                 {m.status === 'interrupted' ? ' · stopped' : ''}
                                 {m.status === 'error' ? ' · error' : ''}
@@ -2451,8 +2828,15 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
                                 type="button"
                                 className="mai-pill"
                                 onClick={() => {
-                                  if (!streaming) {
-                                    pendingClarificationRef.current = m.pendingClarification ?? null;
+                                  if (!streaming && activeConv) {
+                                    const clar = m.pendingClarification ?? null;
+                                    pendingClarificationRef.current = clar;
+                                    if (clar) {
+                                      persistConversationMemory(activeConv.id, (prev) => ({
+                                        ...prev,
+                                        pendingClarification: clar,
+                                      }));
+                                    }
                                     void sendPrompt(cand.name);
                                   }
                                 }}
