@@ -1090,6 +1090,32 @@ export interface KnowledgeRetrievalRef {
   relevanceScore?: number;
 }
 
+/** Batch 3: Grounded RAG Citation & Evidence Summary attached to AI responses */
+export interface AiKnowledgeCitation {
+  entryId: string;
+  title: string;
+  domain: string;
+  score: number;
+  sourceIds: string[];
+  sourceNames: string[];
+  relatedIndicatorIds?: string[];
+  mevoNote?: string;
+}
+
+export interface AiKnowledgeContextSummary {
+  primarySpecialist: string;
+  secondarySpecialists: string[];
+  evidenceLevel:
+    | 'Strongly supported'
+    | 'Partially supported'
+    | 'Interpretative'
+    | 'Unsupported or unavailable';
+  evidenceBasis: string;
+  prioritizedDomains: string[];
+  citations: AiKnowledgeCitation[];
+  cacheHit?: boolean;
+}
+
 /** Batch 3 Prep Contract: Structured AI Evaluation & Fine-Tuning Telemetry Record */
 export interface AiEvaluationRecord {
   requestId: string;
@@ -1179,6 +1205,7 @@ export interface AiMessage {
     toModel: string;
     reason: string;
   } | null;
+  knowledgeContext?: AiKnowledgeContextSummary | null;
   evaluationRecord?: AiEvaluationRecord;
   isContext?: boolean;
   label?: string;

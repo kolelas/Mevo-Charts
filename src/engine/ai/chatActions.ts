@@ -62,7 +62,8 @@ export type ChatModuleTarget =
   | 'fundamentals'
   | 'intelligence'
   | 'replay'
-  | 'indicators';
+  | 'indicators'
+  | 'knowledge_centre';
 
 export type AnchorPriceSelector =
   | number
@@ -276,6 +277,7 @@ const VALID_MODULES = new Set<ChatModuleTarget>([
   'intelligence',
   'replay',
   'indicators',
+  'knowledge_centre',
 ]);
 const VALID_LINE_STYLES = new Set<DrawingLineStyle>(['solid', 'dashed', 'dotted']);
 const HEX_COLOR_RE = /^#[0-9a-f]{3,8}$/i;

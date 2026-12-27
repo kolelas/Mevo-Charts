@@ -103,6 +103,7 @@ interface MevoAiDrawerProps {
   journalContextSummary?: string;
   intelligenceContextSummary?: string;
   onOpenIntelligence?: () => void;
+  onOpenKnowledgeCentre?: (entryId?: string | null) => void;
 }
 
 function isExplicitAlertPrompt(q: string): boolean {
@@ -510,6 +511,7 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
   journalContextSummary,
   intelligenceContextSummary,
   onOpenIntelligence,
+  onOpenKnowledgeCentre,
 }) => {
   void minimized;
   void onRestore;
@@ -1528,6 +1530,7 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
           updateAssistantMsg((m) => ({
             ...m,
             modelUsed: meta.routedModelId || m.modelUsed,
+            knowledgeContext: meta.knowledgeContext || m.knowledgeContext,
           }));
         },
         onModelFailover: (info, note) => {
@@ -1721,6 +1724,7 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
           modelUsed: turnResult.activeModelUsed,
           failoverInfo: turnResult.failoverInfo,
           evaluationRecord: turnResult.evaluationRecord,
+          knowledgeContext: turnResult.knowledgeContext ?? m.knowledgeContext,
           text:
             m.text.trim().length > 0
               ? m.text
@@ -2128,6 +2132,18 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
                           <span>Intelligence Hub</span>
                         </button>
                       )}
+                      {onOpenKnowledgeCentre && (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            onOpenKnowledgeCentre(null);
+                            setMoreMenuOpen(false);
+                          }}
+                        >
+                          <span>Knowledge Centre</span>
+                        </button>
+                      )}
                       <button
                         type="button"
                         role="menuitem"
@@ -2393,6 +2409,86 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
                             ))}
                           </div>
                         )}
+                        {m.role === 'assistant' &&
+                          !m.streaming &&
+                          m.knowledgeContext &&
+                          m.knowledgeContext.citations.length > 0 && (
+                            <div
+                              style={{
+                                marginTop: 8,
+                                paddingTop: 6,
+                                borderTop: '1px solid rgba(255,255,255,0.06)',
+                                display: 'flex',
+                                flexWrap: 'wrap',
+                                alignItems: 'center',
+                                gap: 5,
+                              }}
+                            >
+                              {m.knowledgeContext.evidenceLevel && (
+                                <span
+                                  style={{
+                                    fontSize: 10,
+                                    padding: '2px 6px',
+                                    borderRadius: 4,
+                                    background: 'rgba(59, 130, 246, 0.14)',
+                                    color: '#93C5FD',
+                                    fontWeight: 600,
+                                  }}
+                                  title="Qualitative evidence support assessment"
+                                >
+                                  {m.knowledgeContext.evidenceLevel}
+                                </span>
+                              )}
+                              {m.knowledgeContext.primarySpecialist && (
+                                <span
+                                  style={{
+                                    fontSize: 10,
+                                    color: 'var(--text-secondary)',
+                                    padding: '2px 4px',
+                                  }}
+                                >
+                                  {m.knowledgeContext.primarySpecialist}
+                                </span>
+                              )}
+                              {m.knowledgeContext.citations.slice(0, 3).map((cite) => (
+                                <button
+                                  key={`${m.id}_cite_${cite.entryId}`}
+                                  type="button"
+                                  className="mai-pill"
+                                  style={{ fontSize: 10, padding: '2px 7px' }}
+                                  title={`${cite.title} (${cite.sourceNames.join(', ')})`}
+                                  onClick={() => {
+                                    if (onOpenKnowledgeCentre) {
+                                      onOpenKnowledgeCentre(cite.entryId);
+                                    } else {
+                                      onOpenModule?.('knowledge_centre');
+                                    }
+                                  }}
+                                >
+                                  {cite.title}
+                                </button>
+                              ))}
+                              {onOpenKnowledgeCentre && (
+                                <button
+                                  type="button"
+                                  style={{
+                                    fontSize: 10,
+                                    color: 'var(--text-secondary)',
+                                    background: 'transparent',
+                                    border: 'none',
+                                    padding: '2px 4px',
+                                    cursor: 'pointer',
+                                    textDecoration: 'underline',
+                                  }}
+                                  onClick={() =>
+                                    onOpenKnowledgeCentre(m.knowledgeContext?.citations[0]?.entryId ?? null)
+                                  }
+                                >
+                                  Knowledge Centre
+                                </button>
+                              )}
+                            </div>
+                          )}
                         {m.isContext && (
                           <div style={{ display: 'flex', gap: 4, marginTop: 6 }}>
                             <button

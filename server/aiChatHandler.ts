@@ -44,6 +44,7 @@ import {
   type CallResultPairingReport,
   type InteractionStepPayload,
 } from '../src/engine/ai/callResultPairing.ts';
+import { buildKnowledgeRagPacket } from '../src/engine/knowledge/index.ts';
 
 export { validateCallResultPairing, formatPairingErrorSummary };
 export type { CallResultPairingReport, InteractionStepPayload };
@@ -136,6 +137,28 @@ function isToolsUnsupportedError(err: unknown): boolean {
     (status === 400 || msg.includes('400') || msg.includes('invalid argument')) &&
     (msg.includes('tool') || msg.includes('function') || msg.includes('declaration'))
   );
+}
+
+function extractActiveIndicatorsForRag(
+  chartContext: string,
+  conversationMemory?: Record<string, unknown> | null
+): string[] {
+  const found = new Set<string>();
+  const activeMatch = chartContext.match(/ActiveIndicators=\[([^\]]*)\]/i);
+  if (activeMatch?.[1]) {
+    for (const item of activeMatch[1].split(',')) {
+      const idPart = item.trim().split(/[\[\s]/)[0]?.toLowerCase();
+      if (idPart && idPart !== 'none') found.add(idPart);
+    }
+  }
+  const refs = conversationMemory?.chartRefs;
+  if (refs && typeof refs === 'object' && !Array.isArray(refs)) {
+    const lastId = (refs as Record<string, unknown>).lastIndicatorId;
+    if (typeof lastId === 'string' && lastId.trim()) {
+      found.add(lastId.trim().toLowerCase());
+    }
+  }
+  return [...found];
 }
 
 function parseFunctionCallArgs(call: PendingFunctionCall):
@@ -646,11 +669,67 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
         ? '\nCLARIFICATION MANDATE: The user instruction has ambiguity. You are strictly in clarification mode. Do NOT attempt to add, remove, or modify indicators or drawings. Call inspect_chart_state to check active objects, then call ask_clarification with candidate options so the user can choose.'
         : '';
 
+      const activeIndicatorIdsForRag = extractActiveIndicatorsForRag(chartContext, conversationMemory);
+      const quantReportObj =
+        quantReport && typeof quantReport === 'object' && !Array.isArray(quantReport)
+          ? (quantReport as Record<string, unknown>)
+          : null;
+      const dataQualityObj =
+        quantReportObj?.dataQuality && typeof quantReportObj.dataQuality === 'object'
+          ? (quantReportObj.dataQuality as Record<string, unknown>)
+          : null;
+      const provStr = String(dataQualityObj?.volumeProvenance ?? '').toLowerCase();
+      const orderFlowAvailable =
+        provStr.length > 0
+          ? !provStr.includes('unavailable') &&
+            !provStr.includes('synthetic') &&
+            !provStr.includes('tick')
+          : undefined;
+
+      const ragPacket = buildKnowledgeRagPacket(prompt, {
+        maxResults: isActionRequest ? 3 : 4,
+        maxContextChars: isActionRequest ? 1500 : 2800,
+        activeIndicatorIds: activeIndicatorIdsForRag,
+        hasChartState: Boolean(chartContext.trim()) || Boolean(quantReportObj),
+        orderFlowAvailable,
+      });
+
+      const shouldInjectRagContext =
+        ragPacket.hits.length > 0 &&
+        (!isClarificationTurn ||
+          isReadOnlyQuestion ||
+          baseIntent === 'draw_object' ||
+          baseIntent === 'analyze' ||
+          baseIntent === 'explain');
+
+      const knowledgeContextMeta =
+        ragPacket.citations.length > 0 || isReadOnlyQuestion
+          ? {
+              primarySpecialist: ragPacket.specialistPlan.primaryRole.title,
+              secondarySpecialists: ragPacket.specialistPlan.secondaryRoles.map((r) => r.title),
+              evidenceLevel: ragPacket.evidenceAssessment.level,
+              evidenceBasis: ragPacket.evidenceAssessment.basisSummary,
+              prioritizedDomains: ragPacket.specialistPlan.prioritizedDomains,
+              citations: ragPacket.citations.slice(0, 4).map((c) => ({
+                entryId: c.entryId,
+                title: c.title,
+                domain: c.domain,
+                score: c.score,
+                sourceIds: c.sourceIds,
+                sourceNames: c.sourceNames,
+                ...(c.relatedIndicatorIds ? { relatedIndicatorIds: c.relatedIndicatorIds } : {}),
+                ...(c.mevoNote ? { mevoNote: c.mevoNote } : {}),
+              })),
+              cacheHit: ragPacket.cacheHit,
+            }
+          : undefined;
+
       const systemInstruction = isActionRequest
         ? [
             CONCISE_ACTION_SYSTEM_PROMPT,
             memorySummaryBlock ? `\nConversation Memory:\n${memorySummaryBlock}` : '',
             chartContext ? `\nActive Chart State & Telemetry:\n${chartContext}` : '',
+            shouldInjectRagContext ? `\n${ragPacket.promptContextBlock}` : '',
             semanticHint,
             clarificationMandate,
             alreadyAppliedNotice,
@@ -663,6 +742,7 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
             QUANT_SPECIALIST_SYSTEM_PROMPT.trim(),
             memorySummaryBlock ? `\nConversation Memory:\n${memorySummaryBlock}` : '',
             chartContext ? `\nObserved Chart Telemetry:\n${chartContext}` : '',
+            shouldInjectRagContext ? `\n${ragPacket.promptContextBlock}` : '',
             semanticHint,
             clarificationMandate,
             continuationInstruction,
@@ -873,6 +953,7 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
           deduplicatedResultsCount: reconciledContinuation.deduplicatedCount,
           toolMode,
           isContinuationTurn,
+          ...(knowledgeContextMeta ? { knowledgeContext: knowledgeContextMeta } : {}),
           timings: stageTimings,
         });
 
@@ -957,7 +1038,11 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
             return;
           }
 
-          if (isReadOnlyQuestion && call.name !== 'inspect_chart_state') {
+          if (
+            isReadOnlyQuestion &&
+            call.name !== 'inspect_chart_state' &&
+            call.name !== 'query_knowledge_centre'
+          ) {
             rejectedToolCallsCount++;
             sendEvent({
               type: 'action_error',
@@ -1008,6 +1093,17 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
           if (mapped.kind === 'inspect') {
             sendEvent({
               type: 'inspect_request',
+              id: call.id,
+              toolName: call.name,
+              payload: mapped.payload,
+              modelUsed: activeModel.id,
+            });
+            return;
+          }
+
+          if (mapped.kind === 'knowledge') {
+            sendEvent({
+              type: 'knowledge_request',
               id: call.id,
               toolName: call.name,
               payload: mapped.payload,

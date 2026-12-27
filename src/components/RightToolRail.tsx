@@ -5,6 +5,7 @@ import {
   CalendarDays,
   Code2,
   Crosshair,
+  GraduationCap,
   Landmark,
   Layers,
   PanelBottom,
@@ -22,6 +23,7 @@ interface RightToolRailProps {
   scriptStudioOpen: boolean;
   journalOpen: boolean;
   intelligenceOpen: boolean;
+  knowledgeOpen?: boolean;
   fundamentalsOpen: boolean;
   unreadNotificationsCount?: number;
   dockingStates?: Record<string, DockLocation>;
@@ -33,6 +35,7 @@ interface RightToolRailProps {
   onOpenCalendar: () => void;
   onOpenJournal: () => void;
   onOpenIntelligence: () => void;
+  onOpenKnowledge?: () => void;
   onOpenFundamentals: () => void;
   onOpenNotifications?: () => void;
   onOpenSettings?: () => void;
@@ -46,6 +49,7 @@ export const RightToolRail: React.FC<RightToolRailProps> = ({
   scriptStudioOpen,
   journalOpen,
   intelligenceOpen,
+  knowledgeOpen = false,
   fundamentalsOpen,
   unreadNotificationsCount = 0,
   dockingStates = {},
@@ -57,6 +61,7 @@ export const RightToolRail: React.FC<RightToolRailProps> = ({
   onOpenCalendar,
   onOpenJournal,
   onOpenIntelligence,
+  onOpenKnowledge,
   onOpenFundamentals,
   onOpenNotifications,
   onOpenSettings,
@@ -160,6 +165,18 @@ export const RightToolRail: React.FC<RightToolRailProps> = ({
       >
         <Layers size={14} />
       </button>
+
+      {onOpenKnowledge && (
+        <button
+          type="button"
+          className={`rail-btn ${knowledgeOpen ? 'active' : ''}`}
+          onClick={onOpenKnowledge}
+          title="Knowledge Centre"
+          aria-label="Knowledge Centre"
+        >
+          <GraduationCap size={14} />
+        </button>
+      )}
 
       <button
         type="button"

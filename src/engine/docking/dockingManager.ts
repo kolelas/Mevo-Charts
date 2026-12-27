@@ -10,6 +10,7 @@ export type DockableModuleId =
   | 'fundamentals'
   | 'journal'
   | 'intelligence'
+  | 'knowledge'
   | 'replay';
 
 export interface DockingStateMap {
@@ -31,6 +32,7 @@ export const DOCKABLE_MODULE_META: Record<
   fundamentals: { label: 'Fundamental Terminal', defaultWidth: 980, defaultHeight: 700 },
   journal: { label: 'Trading Journal', defaultWidth: 1040, defaultHeight: 720 },
   intelligence: { label: 'Intelligence Hub', defaultWidth: 1080, defaultHeight: 740 },
+  knowledge: { label: 'Knowledge Centre', defaultWidth: 1120, defaultHeight: 780 },
   replay: { label: 'Replay Sessions', defaultWidth: 880, defaultHeight: 600 },
 };
 
@@ -56,6 +58,7 @@ export function loadDockingStates(): DockingStateMap {
     fundamentals: 'docked',
     journal: 'docked',
     intelligence: 'docked',
+    knowledge: 'docked',
     replay: 'docked',
   };
 }

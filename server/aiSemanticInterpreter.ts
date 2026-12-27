@@ -85,10 +85,10 @@ export function isAdvisoryOrEducationalPrompt(prompt: string): boolean {
   const ql = prompt.trim().toLowerCase();
   if (!ql) return false;
   const hasAdvisoryPattern =
-    /^(why|would|should|could\s+you\s+(explain|recommend|suggest|advise)|can\s+you\s+(explain|recommend|suggest|advise)|what\s+(is|are|does|would)|how\s+(does|to\s+read)|explain|define|describe|tell\s+me\s+about|is\s+.+\s+(useful|worth|good))\b/i.test(
+    /^(why|would|should|could\s+you\s+(explain|recommend|suggest|advise|compare)|can\s+you\s+(explain|recommend|suggest|advise|compare)|what(?:['’]?s|\s+is|\s+are|\s+does|\s+would|\s+do)|how\s+(does|do|to\s+read)|explain|define|describe|compare|tell\s+me\s+about|is\s+.+\s+(useful|worth|good|different))\b/i.test(
       ql
     ) ||
-    /\b(useful here|good here|help on this|would you recommend|what would you recommend|what should i add|would .* be useful|looking weaker|looking stronger)\b/i.test(
+    /\b(useful here|good here|help on this|would you recommend|what would you recommend|what should i add|would .* be useful|looking weaker|looking stronger|difference between|different reading|what do you see)\b/i.test(
       ql
     );
   const hasImperativeMutation =
@@ -212,7 +212,7 @@ export function enforcePromptSafetyOnInterpretation(
   let current = consistency.resolved;
 
   if (isAdvisoryOrEducationalPrompt(prompt)) {
-    const needsAnalysis = /\b(here|this chart|current|market|price|4h|1h|15m|trend|setup|looking)\b/i.test(
+    const needsAnalysis = /\b(here|this chart|current|market|price|4h|1h|15m|trend|setup|looking|structure|price action)\b/i.test(
       prompt.toLowerCase()
     );
     if (
@@ -372,13 +372,13 @@ export function interpretUserPromptDeterministic(ctx: InterpretHeuristicContext)
     };
   }
 
-  // Pure discussion / advisory / educational questions ("Why is RSI useful?", "What would you recommend adding to this chart?", "Why is this setup looking weaker?")
+  // Pure discussion / advisory / comparative / educational questions
   const asksAdvisoryOrWhy =
-    (/^(why|would|should|could|what\s+(is|are|does|would)|how\s+(does|to\s+read))\b/i.test(ql) ||
-      /\b(useful here|good here|help on this|would you recommend|what would you recommend|what should i add|looking weaker|looking stronger)\b/i.test(ql)) &&
-    !/\b(add|put|throw\s+on|attach|remove|drop|delete|draw|plot|mark|change|switch|set|hide|show|make)\b/i.test(ql);
+    (/^(why|would|should|could|what(?:['’]?s|\s+is|\s+are|\s+does|\s+would|\s+do)|how\s+(?:does|do|to\s+read)|explain|compare|define|describe)\b/i.test(ql) ||
+      /\b(useful here|good here|help on this|would you recommend|what would you recommend|what should i add|would .* be useful|looking weaker|looking stronger|difference between|different reading|what do you see)\b/i.test(ql)) &&
+    !/\b(add|put|throw\s+on|attach|apply|remove|drop|delete|draw|plot|mark|change|switch|set|hide|show|make)\b/i.test(ql);
   if (asksAdvisoryOrWhy) {
-    const needsAnalysis = /\b(here|this chart|current|market|price|4h|1h|15m|trend|setup|looking)\b/i.test(ql);
+    const needsAnalysis = /\b(here|this chart|current|market|price|4h|1h|15m|trend|setup|looking|structure|price action)\b/i.test(ql);
     return {
       primaryIntent: needsAnalysis ? 'analyze' : 'explain',
       requiresChartMutation: false,
@@ -387,8 +387,8 @@ export function interpretUserPromptDeterministic(ctx: InterpretHeuristicContext)
       ambiguousReferences: [],
       targetObjects: [],
       requestedOperations: [],
-      confidence: 0.84,
-      reasoningSummary: 'Advisory or educational question without chart mutation request.',
+      confidence: 0.86,
+      reasoningSummary: 'Advisory, comparative, or educational question without chart mutation request.',
     };
   }
 

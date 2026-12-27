@@ -1117,7 +1117,7 @@ describe('MEVO AI Batch 2.1 — End-to-End Client/Server Iterative Execution & N
       assert.equal(qMetas[0]?.toolMode, 'readonly_tools');
       assert.equal(qMetas[0]?.usedStructuredInterpreter, true);
       assert.equal(qMetas.every((m) => m.toolMode === 'readonly_tools'), true);
-      assert.deepEqual(seenToolSets[0].toolNames, ['inspect_chart_state'], 'Read-only question must only expose inspect_chart_state');
+      assert.deepEqual(seenToolSets[0].toolNames, ['inspect_chart_state', 'query_knowledge_centre'], 'Read-only question must only expose read-only inspection and knowledge tools');
       assert.equal(harness.getChart().indicators.length, 1, 'Read-only question must NEVER mutate chart indicators');
       assert.ok(qRes.combinedResults.some((r) => r.status === 'failed' && /blocked on read-only/i.test(r.message)));
 
@@ -1307,11 +1307,11 @@ describe('MEVO AI Batch 2.2 — Function-Call Protocol Integrity, Error Recovery
       assert.equal(capturedStreamCalls.length, 2);
       assert.deepEqual(
         capturedStreamCalls[0].tools?.map((t) => t.name),
-        ['inspect_chart_state']
+        ['inspect_chart_state', 'query_knowledge_centre']
       );
       assert.deepEqual(
         capturedStreamCalls[1].tools?.map((t) => t.name),
-        ['inspect_chart_state']
+        ['inspect_chart_state', 'query_knowledge_centre']
       );
       assert.equal(metas.every((m) => m.toolMode === 'readonly_tools'), true);
       assert.equal(metas[0]?.interpreterSource, 'gemini_structured');

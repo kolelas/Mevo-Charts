@@ -44,7 +44,7 @@ const VALID_OVERLAY_ENUM = [
 
 const VALID_MODULE_ENUM = [
   'script_studio', 'quant_lab', 'scanner', 'journal', 'calendar',
-  'fundamentals', 'intelligence', 'replay', 'indicators',
+  'fundamentals', 'intelligence', 'replay', 'indicators', 'knowledge_centre',
 ] as const;
 
 const ANCHOR_SCHEMA = {
@@ -88,6 +88,40 @@ export const MEVO_CHART_TOOLS: GeminiFunctionDeclaration[] = [
           description: 'Optional indicator name/id or drawing tool filter.',
         },
       },
+    },
+  },
+  {
+    type: 'function',
+    name: 'query_knowledge_centre',
+    description:
+      'Read-only tool that searches MEVO Charts Knowledge Centre (9 technical/quant/market-structure/order-flow/strategy domains and verified MEVO indicator/drawing formulas) for definitions, formulas, parameter nuances, and authoritative citations.',
+    parameters: {
+      type: 'object',
+      properties: {
+        query: {
+          type: 'string',
+          description: 'Technical question, indicator name, formula, or structure concept to look up.',
+        },
+        domains: {
+          type: 'array',
+          items: {
+            type: 'string',
+            enum: [
+              'technical_analysis',
+              'indicators',
+              'market_structure',
+              'price_action',
+              'drawings',
+              'volume_order_flow',
+              'quantitative_research',
+              'multi_timeframe',
+              'strategy_research',
+            ],
+          },
+          description: 'Optional domain filter.',
+        },
+      },
+      required: ['query'],
     },
   },
   {
@@ -437,7 +471,7 @@ export const MEVO_CHART_TOOLS: GeminiFunctionDeclaration[] = [
 ];
 
 export const MEVO_READONLY_TOOLS: GeminiFunctionDeclaration[] = MEVO_CHART_TOOLS.filter(
-  (t) => t.name === 'inspect_chart_state'
+  (t) => t.name === 'inspect_chart_state' || t.name === 'query_knowledge_centre'
 );
 
 export const MEVO_CLARIFICATION_TOOLS: GeminiFunctionDeclaration[] = MEVO_CHART_TOOLS.filter(
@@ -463,12 +497,16 @@ export function mapToolCallToActionPayload(
   args: Record<string, unknown>
 ):
   | { kind: 'inspect'; payload: Record<string, unknown> }
+  | { kind: 'knowledge'; payload: Record<string, unknown> }
   | { kind: 'action'; payload: Record<string, unknown> }
   | { kind: 'alert'; payload: Record<string, unknown> }
   | { kind: 'clarification'; payload: Record<string, unknown> }
   | { kind: 'error'; error: string } {
   if (name === 'inspect_chart_state') {
     return { kind: 'inspect', payload: { ...args, type: 'inspect_chart_state' } };
+  }
+  if (name === 'query_knowledge_centre') {
+    return { kind: 'knowledge', payload: { ...args, type: 'query_knowledge_centre' } };
   }
   if (name === 'create_alert') {
     return { kind: 'alert', payload: args };
@@ -512,13 +550,14 @@ export function classifyUserIntent(prompt: string, hasAttachment = false): AiReq
     return 'create_alert';
   }
 
-  // Conversational educational / advisory / opinion questions that do NOT request a chart change
+  // Conversational educational / advisory / comparative questions that do NOT request a chart change
   if (
-    (/^(what\s+(is|are|does|would)|explain|define|how\s+does|tell\s+me\s+about|describe|why\s+(is|does|are)|would\b|should\s+i|could\s+you\s+(explain|recommend|suggest)|can\s+you\s+(explain|recommend|suggest)|is\s+.+\s+(useful|worth|good))\b/i.test(ql) ||
-      /\b(why is|why does|would you recommend|what would you recommend|what should i add|would .* be useful|good for this|useful here|looking weaker|looking stronger)\b/i.test(ql)) &&
-    !/\b(and\s+(add|put|remove|drop|draw|show|hide|change|switch|mark|set)|please\s+(add|put|remove|draw|change|switch))\b/i.test(ql)
+    (/^(what(?:['’]?s|\s+is|\s+are|\s+does|\s+would)|explain|define|how\s+(?:does|do|to\s+read)|tell\s+me\s+about|describe|compare|why\s+(?:is|does|are|did|do)|would\b|should\s+i|could\s+you\s+(explain|recommend|suggest|compare)|can\s+you\s+(explain|recommend|suggest|compare)|is\s+.+\s+(useful|worth|good|different))\b/i.test(ql) ||
+      /\b(why is|why does|difference between|different reading|what do you see|what is happening|would you recommend|what would you recommend|what should i add|would .* be useful|good for this|useful here|looking weaker|looking stronger)\b/i.test(ql)) &&
+    !/\b(and\s+(add|put|remove|drop|draw|show|hide|change|switch|mark|set)|please\s+(add|put|remove|draw|change|switch))\b/i.test(ql) &&
+    !/^(draw|add|put|remove|delete|drop|change|switch|set|hide|show|open)\b/i.test(ql)
   ) {
-    return /\b(here|this chart|current|regime|setup|trend|looking)\b/i.test(ql) ? 'analyze' : 'explain';
+    return /\b(here|this chart|current|regime|setup|trend|looking|price action|structure)\b/i.test(ql) ? 'analyze' : 'explain';
   }
 
   // Explicit or conversational drawing commands
@@ -576,7 +615,7 @@ export function classifyUserIntent(prompt: string, hasAttachment = false): AiReq
   }
 
   // Explicit module navigation
-  if (/\b(open|launch|go to|navigate to|show me the)\b.*\b(scanner|quant lab|script studio|journal|calendar|fundamentals|intelligence|replay sessions|indicator library)\b/i.test(ql)) {
+  if (/\b(open|launch|go to|navigate to|show me the)\b.*\b(scanner|quant lab|script studio|journal|calendar|fundamentals|intelligence|replay sessions|indicator library|knowledge\s*cent(?:re|er))\b/i.test(ql)) {
     return 'open_module';
   }
 

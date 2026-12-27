@@ -100,6 +100,9 @@ const ReplaySessionsModal = lazy(() =>
 const IntelligenceHubModal = lazy(() =>
   import('./components/intelligence/IntelligenceHubModal').then((m) => ({ default: m.IntelligenceHubModal }))
 );
+const KnowledgeCentreModal = lazy(() =>
+  import('./components/knowledge/KnowledgeCentreModal').then((m) => ({ default: m.KnowledgeCentreModal }))
+);
 const ReplayControlBar = lazy(() =>
   import('./components/replay/ReplayControlBar').then((m) => ({ default: m.ReplayControlBar }))
 );
@@ -134,6 +137,7 @@ import {
   Crosshair,
   FolderKanban,
   GitCompare,
+  GraduationCap,
   HelpCircle,
   History,
   Layers,
@@ -475,6 +479,8 @@ export default function App() {
   const [journalNotesList, setJournalNotesList] = useState<JournalStandaloneNote[]>(() => loadJournalNotes());
   const [sessionAnnotations, setSessionAnnotations] = useState<ReplayAnnotation[]>([]);
   const [intelligenceOpen, setIntelligenceOpen] = useState(false);
+  const [knowledgeOpen, setKnowledgeOpen] = useState(false);
+  const [knowledgeFocusEntryId, setKnowledgeFocusEntryId] = useState<string | null>(null);
   const [evidenceBoot] = useState(() => loadEvidenceRecords());
   const [evidenceRecords, setEvidenceRecords] = useState<EvidenceRecord[]>(() => evidenceBoot.records);
   const [evidenceNotice, setEvidenceNotice] = useState<{
@@ -3253,6 +3259,7 @@ export default function App() {
     isFundamentalModalOpen ||
     journalOpen ||
     intelligenceOpen ||
+    knowledgeOpen ||
     chartConfigOpen ||
     alertOpen ||
     notifCentreOpen ||
@@ -3400,6 +3407,20 @@ export default function App() {
       accent: '#8B5CF6',
       onLaunch: () => setIntelligenceOpen(true),
       onExit: () => setIntelligenceOpen(false),
+    },
+    {
+      id: 'knowledge-centre',
+      label: 'Knowledge Centre',
+      shortDesc: 'TA, Quant & RAG',
+      category: 'ai',
+      icon: <GraduationCap size={15} />,
+      isOpen: knowledgeOpen,
+      accent: '#3B82F6',
+      onLaunch: () => {
+        setKnowledgeFocusEntryId(null);
+        setKnowledgeOpen(true);
+      },
+      onExit: () => setKnowledgeOpen(false),
     },
     {
       id: 'notifications',
@@ -3628,6 +3649,7 @@ export default function App() {
     if (symbolModalOpen) return setSymbolModalOpen(false);
     if (compareOpen) return setCompareOpen(false);
     if (replaySessionsOpen) return setReplaySessionsOpen(false);
+    if (knowledgeOpen) return setKnowledgeOpen(false);
     if (intelligenceOpen) return setIntelligenceOpen(false);
     if (journalOpen) return setJournalOpen(false);
     if (isFundamentalModalOpen) return setIsFundamentalModalOpen(false);
@@ -4675,8 +4697,16 @@ export default function App() {
                 else if (mod === 'calendar') setCalendarFloatOpen(true);
                 else if (mod === 'fundamentals') setIsFundamentalModalOpen(true);
                 else if (mod === 'intelligence') setIntelligenceOpen(true);
+                else if (mod === 'knowledge_centre') {
+                  setKnowledgeFocusEntryId(null);
+                  setKnowledgeOpen(true);
+                }
                 else if (mod === 'replay') setReplaySessionsOpen(true);
                 else if (mod === 'indicators') setIndOpen(true);
+              }}
+              onOpenKnowledgeCentre={(entryId) => {
+                setKnowledgeFocusEntryId(entryId ?? null);
+                setKnowledgeOpen(true);
               }}
             />
           </LazyModuleBoundary>
@@ -4690,6 +4720,7 @@ export default function App() {
           scriptStudioOpen={scriptStudioOpen}
           journalOpen={journalOpen}
           intelligenceOpen={intelligenceOpen}
+          knowledgeOpen={knowledgeOpen}
           fundamentalsOpen={isFundamentalModalOpen}
           unreadNotificationsCount={alertSnap.unreadCount}
           dockingStates={dockingStates}
@@ -4716,6 +4747,10 @@ export default function App() {
           }}
           onOpenJournal={() => setJournalOpen(true)}
           onOpenIntelligence={() => setIntelligenceOpen(true)}
+          onOpenKnowledge={() => {
+            setKnowledgeFocusEntryId(null);
+            setKnowledgeOpen(true);
+          }}
           onOpenFundamentals={() => setIsFundamentalModalOpen(true)}
           onOpenNotifications={() => setNotifCentreOpen((v) => !v)}
           onOpenSettings={() => {
@@ -5607,6 +5642,59 @@ export default function App() {
                 setAiMinimized(false);
               }}
               onToast={showToast}
+            />
+          </DockableModuleOverlay>
+        </LazyModuleBoundary>
+      </OpenedOnceGate>
+
+      <OpenedOnceGate open={knowledgeOpen}>
+        <LazyModuleBoundary label="Knowledge Centre" onDismiss={() => setKnowledgeOpen(false)}>
+          <DockableModuleOverlay
+            id="knowledge"
+            title="Knowledge Centre"
+            open={knowledgeOpen}
+            location={dockingStates.knowledge || 'docked'}
+            defaultWidth={DOCKABLE_MODULE_META.knowledge.defaultWidth}
+            defaultHeight={DOCKABLE_MODULE_META.knowledge.defaultHeight}
+            onLocationChange={(loc) => setModuleDockLocation('knowledge', loc)}
+            onClose={() => setKnowledgeOpen(false)}
+            onToast={showToast}
+          >
+            <KnowledgeCentreModal
+              open={knowledgeOpen}
+              initialEntryId={knowledgeFocusEntryId}
+              activeIndicators={activeChart.indicators.filter((i) => i.visible).map((i) => i.id)}
+              headerDockActions={
+                <ModuleDockIcons
+                  title="Knowledge Centre"
+                  location={dockingStates.knowledge || 'docked'}
+                  onLocationChange={(loc) => setModuleDockLocation('knowledge', loc)}
+                  onToast={showToast}
+                />
+              }
+              onClose={() => setKnowledgeOpen(false)}
+              onApplyIndicator={(indId, period) => {
+                const m = IND_CATALOG.find((x) => x.id === indId);
+                if (!m) return;
+                const uid = 'i_' + Date.now() + Math.random().toString(36).slice(2, 5);
+                const baseInd = resolveNewIndicatorConfig(m, loadIndicatorDefaults(), uid);
+                const newInd = {
+                  ...baseInd,
+                  ...(period !== undefined ? { period } : {}),
+                };
+                setCharts((prev) =>
+                  prev.map((c, i) =>
+                    i === safeFocusedIdx ? { ...c, indicators: [...c.indicators, newInd] } : c
+                  )
+                );
+                showToast(`Added ${m.name} to ${activeChart.symbol}`);
+              }}
+              onAskAi={(prompt) => {
+                setExternalAiPrompt(prompt);
+                setAiOpen(true);
+                setAiMinimized(false);
+                setKnowledgeOpen(false);
+              }}
             />
           </DockableModuleOverlay>
         </LazyModuleBoundary>

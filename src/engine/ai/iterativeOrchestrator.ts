@@ -15,6 +15,7 @@ import type {
   ActionLedgerEntry,
   AiActionResultRecord,
   AiEvaluationRecord,
+  AiKnowledgeContextSummary,
   AiMessage,
   Bar,
   ChartConfig,
@@ -24,6 +25,7 @@ import type {
   ToolResultStepPayload,
 } from '../../types/mevo';
 import { IND_CATALOG } from '../indicators';
+import { buildKnowledgeRagPacket } from '../knowledge/index';
 import type {
   ActionExecutionItem,
   ExecutedActionBatchResult,
@@ -287,6 +289,7 @@ export interface RunIterativeAiTurnParams {
     interpreterFallbackReason?: string;
     interpreterConsistencyAdjusted?: boolean;
     clarificationOnlyTools?: boolean;
+    knowledgeContext?: AiKnowledgeContextSummary;
   }) => void;
   onModelFailover?: (info: NonNullable<AiMessage['failoverInfo']>, note: string) => void;
   onDeltaText?: (chunkText: string, isNewRoundBoundary: boolean) => void;
@@ -327,6 +330,7 @@ export interface RunIterativeAiTurnResult {
   interpreterConsistencyAdjusted?: boolean;
   toolMode: string;
   failoverInfo: AiMessage['failoverInfo'];
+  knowledgeContext?: AiKnowledgeContextSummary;
   serverAlertProposal: Record<string, unknown> | null;
   combinedResults: AiActionResultRecord[];
   liveLedger: ActionLedgerEntry[];
@@ -361,6 +365,7 @@ export async function runIterativeAiTurn(
   let toolMode = '';
   let activeModelUsed = params.requestedModel;
   let failoverNotice: AiMessage['failoverInfo'] = null;
+  let knowledgeContextMeta: AiKnowledgeContextSummary | undefined;
   let serverAlertProposal: Record<string, unknown> | null = null;
   let committedHistorySteps: Array<Record<string, unknown>> = [];
   let pendingToolResultsForNextTurn: ToolResultStepPayload[] | undefined;
@@ -568,6 +573,7 @@ export async function runIterativeAiTurn(
           readOnlyBlocked?: boolean;
           clarificationBlocked?: boolean;
           clarificationOnlyTools?: boolean;
+          knowledgeContext?: AiKnowledgeContextSummary;
           recorded?: boolean;
           errorKind?: string;
         };
@@ -589,6 +595,9 @@ export async function runIterativeAiTurn(
             toolMode = evt.toolMode;
             roundToolMode = evt.toolMode;
           }
+          if (evt.knowledgeContext) {
+            knowledgeContextMeta = evt.knowledgeContext;
+          }
           // Buffer text during native/clarification tool-capable rounds so premature success claims are
           // never streamed before tool calls execute and verify. Ordinary conversational
           // / read-only turns stream immediately for responsiveness.
@@ -605,6 +614,7 @@ export async function runIterativeAiTurn(
             interpreterFallbackReason: evt.interpreterFallbackReason,
             interpreterConsistencyAdjusted: evt.interpreterConsistencyAdjusted,
             clarificationOnlyTools: evt.clarificationOnlyTools,
+            knowledgeContext: evt.knowledgeContext,
           });
         } else if (evt.type === 'model_failover') {
           const fromModel = evt.fromModel || activeModelUsed;
@@ -652,6 +662,72 @@ export async function runIterativeAiTurn(
           params.onProgressUpdate?.({
             actionLedger: [...liveLedger],
             processNote: `Inspected live ${liveChart.symbol} (${liveChart.tf}) chart state`,
+          });
+        } else if (evt.type === 'knowledge_request' && evt.toolName) {
+          roundInspectCalls++;
+          const knowId = evt.id || `${params.aMsgId}_know_${iteration}_${roundInspectCalls}`;
+          const liveChart = params.getChart();
+          const knowQuery =
+            typeof evt.payload?.query === 'string' && evt.payload.query.trim()
+              ? evt.payload.query.trim()
+              : params.prompt;
+          const domains = Array.isArray(evt.payload?.domains)
+            ? (evt.payload.domains.filter((d): d is string => typeof d === 'string') as import('../knowledge/types').KnowledgeDomainId[])
+            : undefined;
+          const packet = buildKnowledgeRagPacket(knowQuery, {
+            domainFilter: domains,
+            activeIndicatorIds: liveChart.indicators.map((i) => i.id),
+            hasChartState: true,
+            maxResults: 4,
+          });
+          knowledgeContextMeta = {
+            primarySpecialist: packet.specialistPlan.primaryRole.title,
+            secondarySpecialists: packet.specialistPlan.secondaryRoles.map((r) => r.title),
+            evidenceLevel: packet.evidenceAssessment.level,
+            evidenceBasis: packet.evidenceAssessment.basisSummary,
+            prioritizedDomains: packet.specialistPlan.prioritizedDomains,
+            citations: packet.citations,
+            cacheHit: packet.cacheHit,
+          };
+          const ledgerEntry = createActionLedgerEntry({
+            requestId: params.requestId,
+            conversationId: params.conversationId,
+            actionId: knowId,
+            modelUsed: evt.modelUsed || activeModelUsed,
+            toolName: 'query_knowledge_centre',
+            chart: liveChart,
+            rawPayload: evt.payload || {},
+            statusOverride: 'applied',
+            actualResult: {
+              citations: packet.citations.map((c) => c.title),
+              evidenceLevel: packet.evidenceAssessment.level,
+            },
+          });
+          liveLedger.push(ledgerEntry);
+          pushRoundToolResultOnce({
+            callId: knowId,
+            name: 'query_knowledge_centre',
+            status: 'inspected',
+            ok: true,
+            summary: `Retrieved ${packet.hits.length} Knowledge Centre entries (${packet.specialistPlan.primaryRole.title}).`,
+            result: {
+              specialist: packet.specialistPlan.primaryRole.title,
+              evidenceLevel: packet.evidenceAssessment.level,
+              entries: packet.hits.map((h) => ({
+                id: h.entry.id,
+                title: h.entry.title,
+                domain: h.entry.domain,
+                summary: h.entry.summary,
+                formula: h.entry.formula,
+                mevoImplementationNotes: h.entry.mevoImplementationNotes,
+                competingConventions: h.entry.competingConventions,
+                sources: h.sourceTitles,
+              })),
+            },
+          });
+          params.onProgressUpdate?.({
+            actionLedger: [...liveLedger],
+            processNote: `Consulted Knowledge Centre (${packet.hits.length} entries)`,
           });
         } else if (evt.type === 'action' && evt.payload && evt.toolName) {
           roundActionCalls++;
@@ -1098,6 +1174,7 @@ export async function runIterativeAiTurn(
     interpreterConsistencyAdjusted,
     toolMode,
     failoverInfo: failoverNotice,
+    knowledgeContext: knowledgeContextMeta,
     serverAlertProposal,
     combinedResults,
     liveLedger,
