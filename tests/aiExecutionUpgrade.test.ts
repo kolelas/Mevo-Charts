@@ -290,9 +290,9 @@ describe('MEVO AI Intelligence & Real Chart Action Execution Upgrade', () => {
     assert.equal(isActionIntent('create_alert'), true);
 
     const models: ConnectedAiModel[] = [
-      { id: 'gemini-4-hydrogen', label: 'H', shortLabel: 'H', provider: 'Google', tier: 'reasoning', badge: 'R', description: '', thinkingLevel: 'high', connected: true },
-      { id: 'gemini-helium', label: 'He', shortLabel: 'He', provider: 'Google', tier: 'balanced', badge: 'F', description: '', thinkingLevel: 'low', connected: true },
-      { id: 'gemini-3.8-flash', label: 'Flash', shortLabel: 'G3.8', provider: 'Google', tier: 'fast', badge: 'FLASH', description: '', thinkingLevel: 'low', connected: true },
+      { id: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen', shortLabel: 'Gemini 4H', provider: 'Google Gemini', tier: 'reasoning', badge: 'REASONING', description: '', thinkingLevel: 'high', connected: true },
+      { id: 'gemini-helium', label: 'Gemini 4 Flash (Helium)', shortLabel: 'Gemini Helium', provider: 'Google Gemini', tier: 'balanced', badge: 'FAST', description: '', thinkingLevel: 'low', connected: true },
+      { id: 'gemini-flash-latest', label: 'Gemini Flash Latest', shortLabel: 'Flash Latest', provider: 'Google Gemini', tier: 'fast', badge: 'FLASH', description: '', thinkingLevel: 'low', connected: true },
     ];
     const routingAction = selectOptimumModel('Add a 20-period Bollinger Bands indicator', models, false, 0);
     assert.ok(routingAction);
@@ -306,6 +306,10 @@ describe('MEVO AI Intelligence & Real Chart Action Execution Upgrade', () => {
     );
     assert.ok(routingDeep);
     assert.equal(routingDeep.model.id, 'gemini-4-hydrogen');
+
+    const routingShort = selectOptimumModel('What is VWAP?', models, false, 0);
+    assert.ok(routingShort);
+    assert.equal(routingShort.model.id, 'gemini-flash-latest');
   });
 
   it('resolves aliases for all 24 built-in indicators', () => {
@@ -965,10 +969,10 @@ describe('Conversational Disambiguation, Custom Scripts, Trendline Intelligence 
   it('Test E & G: server streams ask_clarification events cleanly and triggers stage-level TTFT timeouts instead of 120s hangs', async () => {
     const connectedModels: ConnectedAiModel[] = [
       {
-        id: 'gemini-3.8-flash',
-        label: 'Gemini 3.8 Flash',
-        shortLabel: 'Gemini 3.8',
-        provider: 'Google Gemini API',
+        id: 'gemini-flash-latest',
+        label: 'Gemini Flash Latest',
+        shortLabel: 'Flash Latest',
+        provider: 'Google Gemini',
         tier: 'fast',
         badge: 'FLASH',
         description: 'Fast',
@@ -1089,11 +1093,11 @@ describe('Conversational Disambiguation, Custom Scripts, Trendline Intelligence 
   });
 });
 
-describe('MEVO AI Batch 2: Iterative Tool Results, Memory Persistence, NLU & Gemini 3.8 Flash Failover', () => {
+describe('MEVO AI Batch 2: Iterative Tool Results, Memory Persistence, NLU & Gemini Flash Latest Failover', () => {
   it('Batch 2 Test A & B: iterative multi-turn tool-result feedback loop executes inspect -> mutate -> returns verified results -> continues to dependent explanation', async () => {
     const models: ConnectedAiModel[] = [
-      { id: 'gemini-helium', label: 'Gemini Helium', shortLabel: 'Helium', provider: 'Google', tier: 'balanced', badge: 'FAST', description: '', thinkingLevel: 'low', connected: true },
-      { id: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash', shortLabel: 'Gemini 3.8', provider: 'Google', tier: 'fast', badge: 'FLASH', description: '', thinkingLevel: 'low', connected: true },
+      { id: 'gemini-helium', label: 'Gemini 4 Flash (Helium)', shortLabel: 'Gemini Helium', provider: 'Google Gemini', tier: 'balanced', badge: 'FAST', description: '', thinkingLevel: 'low', connected: true },
+      { id: 'gemini-flash-latest', label: 'Gemini Flash Latest', shortLabel: 'Flash Latest', provider: 'Google Gemini', tier: 'fast', badge: 'FLASH', description: '', thinkingLevel: 'low', connected: true },
     ];
 
     const capturedInputs: Array<Array<Record<string, unknown>>> = [];
@@ -1443,7 +1447,7 @@ describe('MEVO AI Batch 2: Iterative Tool Results, Memory Persistence, NLU & Gem
           }),
         },
       },
-      model: 'gemini-3.8-flash',
+      model: 'gemini-flash-latest',
       prompt: 'Would RSI help here?',
       chartContext: 'BTCUSDT 4h',
       history: [],
@@ -1452,12 +1456,18 @@ describe('MEVO AI Batch 2: Iterative Tool Results, Memory Persistence, NLU & Gem
     assert.equal(structured.primaryIntent, 'analyze');
   });
 
-  it('Batch 2 Test I & J: uses Gemini 3.8 Flash, blocks Flash Lite, and fails over cleanly preserving completed actions', async () => {
+  it('Batch 2 Test I & J: uses Gemini Flash Latest, blocks Flash Lite and 3.8 Flash, and fails over cleanly preserving completed actions', async () => {
+    assert.deepEqual(
+      SUPPORTED_GEMINI_MODELS.map((m) => m.id),
+      ['gemini-4-hydrogen', 'gemini-helium', 'gemini-flash-latest']
+    );
     assert.equal(BLOCKED_OR_DEPRECATED.has('gemini-3.5-flash-lite'), true);
-    assert.equal(SUPPORTED_GEMINI_MODELS.some((m) => m.id === 'gemini-3.8-flash'), true);
+    assert.equal(BLOCKED_OR_DEPRECATED.has('gemini-3.8-flash'), true);
+    assert.equal(SUPPORTED_GEMINI_MODELS.some((m) => m.id === 'gemini-flash-latest'), true);
     assert.equal(SUPPORTED_GEMINI_MODELS.some((m) => m.id === 'gemini-3.5-flash-lite'), false);
+    assert.equal(SUPPORTED_GEMINI_MODELS.some((m) => m.id === 'gemini-3.8-flash'), false);
 
-    // Probe filtering
+    // Probe filtering: excludes blocked/deprecated/paid models while returning supported free-tier models
     const probe = await probeSupportedGeminiModels({
       models: {
         list: async () => ({
@@ -1465,13 +1475,15 @@ describe('MEVO AI Batch 2: Iterative Tool Results, Memory Persistence, NLU & Gem
             yield { name: 'models/gemini-4-hydrogen' };
             yield { name: 'models/gemini-3.5-flash-lite' };
             yield { name: 'models/gemini-3.8-flash' };
+            yield { name: 'models/gemini-4-carbon' };
+            yield { name: 'models/gemini-flash-latest' };
           },
         }),
       },
     });
     assert.deepEqual(
       probe.models.map((m) => m.id),
-      ['gemini-4-hydrogen', 'gemini-3.8-flash']
+      ['gemini-4-hydrogen', 'gemini-flash-latest']
     );
 
     const breaker = new ModelCircuitBreaker({ failureThreshold: 1, cooldownMs: 30_000 });
@@ -1480,15 +1492,15 @@ describe('MEVO AI Batch 2: Iterative Tool Results, Memory Persistence, NLU & Gem
     assert.equal(quotaErr.failoverEligible, true);
 
     const available: ConnectedAiModel[] = [
-      { id: 'gemini-4-hydrogen', label: 'H', shortLabel: 'H', provider: 'Google', tier: 'reasoning', badge: 'R', description: '', thinkingLevel: 'high', connected: true },
-      { id: 'gemini-helium', label: 'He', shortLabel: 'He', provider: 'Google', tier: 'balanced', badge: 'FAST', description: '', thinkingLevel: 'low', connected: true },
-      { id: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash', shortLabel: 'Gemini 3.8', provider: 'Google', tier: 'fast', badge: 'FLASH', description: '', thinkingLevel: 'low', connected: true },
+      { id: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen', shortLabel: 'Gemini 4H', provider: 'Google Gemini', tier: 'reasoning', badge: 'REASONING', description: '', thinkingLevel: 'high', connected: true },
+      { id: 'gemini-helium', label: 'Gemini 4 Flash (Helium)', shortLabel: 'Gemini Helium', provider: 'Google Gemini', tier: 'balanced', badge: 'FAST', description: '', thinkingLevel: 'low', connected: true },
+      { id: 'gemini-flash-latest', label: 'Gemini Flash Latest', shortLabel: 'Flash Latest', provider: 'Google Gemini', tier: 'fast', badge: 'FLASH', description: '', thinkingLevel: 'low', connected: true },
     ];
     breaker.recordFailure('gemini-helium', 'quota_exhausted');
     const failoverPick = selectFailoverModel('gemini-helium', quotaErr, available, breaker);
-    assert.equal(failoverPick?.model.id, 'gemini-3.8-flash');
+    assert.equal(failoverPick?.model.id, 'gemini-flash-latest');
 
-    // Live handler failover: primary model fails with 429 quota -> automatic failover to gemini-3.8-flash WITHOUT repeating completed actions
+    // Live handler failover: primary model fails with 429 quota -> automatic failover to gemini-flash-latest WITHOUT repeating completed actions
     const calls: string[] = [];
     const failoverHandler = createAiChatHandler({
       concurrencyGuard: new ConcurrencyGuard(2, 1),
@@ -1517,7 +1529,7 @@ describe('MEVO AI Batch 2: Iterative Tool Results, Memory Persistence, NLU & Gem
                     step: { id: 'act_new_rsi', type: 'function_call', name: 'add_indicator', arguments: { indicatorId: 'rsi' } },
                   };
                   yield { event_type: 'step.stop', index: 1 };
-                  yield { event_type: 'step.delta', delta: { type: 'text', text: 'Applied RSI via Gemini 3.8 Flash.' } };
+                  yield { event_type: 'step.delta', delta: { type: 'text', text: 'Applied RSI via Gemini Flash Latest.' } };
                 },
               };
             },
@@ -1540,12 +1552,64 @@ describe('MEVO AI Batch 2: Iterative Tool Results, Memory Persistence, NLU & Gem
     );
 
     const fEvts = parseSseEvents(fRes.body);
-    assert.deepEqual(calls, ['gemini-helium', 'gemini-3.8-flash']);
-    assert.ok(fEvts.some((e) => e.type === 'model_failover' && e.toModel === 'gemini-3.8-flash'));
+    assert.deepEqual(calls, ['gemini-helium', 'gemini-flash-latest']);
+    assert.ok(fEvts.some((e) => e.type === 'model_failover' && e.toModel === 'gemini-flash-latest'));
     const emittedActions = fEvts.filter((e) => e.type === 'action');
     // Completed action ID 'act_already_done' MUST NOT be re-emitted/re-executed!
     assert.equal(emittedActions.length, 1);
     assert.equal(emittedActions[0].id, 'act_new_rsi');
+
+    // Full free-tier quota exhaustion stops requests cleanly with 429 and preserves state (never calls paid/unapproved models)
+    const exhaustedBreaker = new ModelCircuitBreaker({ failureThreshold: 1, cooldownMs: 60_000 });
+    exhaustedBreaker.recordFailure('gemini-4-hydrogen', 'quota_exhausted');
+    exhaustedBreaker.recordFailure('gemini-helium', 'quota_exhausted');
+    exhaustedBreaker.recordFailure('gemini-flash-latest', 'quota_exhausted');
+    assert.equal(selectOptimumModel('Add RSI', available, false, 0, exhaustedBreaker), null);
+
+    let paidCalls = 0;
+    const exhaustedHandler = createAiChatHandler({
+      concurrencyGuard: new ConcurrencyGuard(2, 1),
+      discoverConnectedModels: async () => ({ models: available, error: null }),
+      formatErrorMessage: (err) => ({ status: 500, message: err instanceof Error ? err.message : 'err' }),
+      circuitBreaker: exhaustedBreaker,
+      createGeminiClient: () =>
+        ({
+          interactions: {
+            create: async () => {
+              paidCalls++;
+              throw new Error('Should never invoke model when free-tier quota is exhausted');
+            },
+          },
+        }) as never,
+    });
+    const qRes = makeMockRes();
+    await exhaustedHandler(
+      {
+        ip: '127.0.0.2',
+        body: {
+          prompt: 'Add RSI',
+          requestedModel: 'auto',
+          conversationId: 'conv_quota_stop',
+          completedActionIds: ['act_prev_1'],
+          history: [],
+        },
+      } as never,
+      qRes as never
+    );
+    assert.equal(paidCalls, 0);
+    assert.equal(qRes.statusCode, 429);
+    const qBody = JSON.parse(qRes.body) as {
+      category?: string;
+      quotaExhausted?: boolean;
+      preservedConversationId?: string;
+      preservedCompletedActionIds?: string[];
+      error?: string;
+    };
+    assert.equal(qBody.category, 'quota_exhausted');
+    assert.equal(qBody.quotaExhausted, true);
+    assert.equal(qBody.preservedConversationId, 'conv_quota_stop');
+    assert.deepEqual(qBody.preservedCompletedActionIds, ['act_prev_1']);
+    assert.match(qBody.error || '', /free-tier quota has been reached/i);
   });
 
   it('Batch 2 Test K & L: preserves partial successes on failure and records complete structured ActionLedgerEntry objects', () => {
@@ -1580,7 +1644,7 @@ describe('MEVO AI Batch 2: Iterative Tool Results, Memory Persistence, NLU & Gem
         requestId: 'req_audit_1',
         conversationId: 'conv_audit_1',
         actionId: r.id,
-        modelUsed: 'gemini-3.8-flash',
+        modelUsed: 'gemini-flash-latest',
         toolName: idx === 0 ? 'add_indicator' : idx === 1 ? 'remove_indicator' : 'clear_drawings',
         chart: harness.getChart(),
         rawPayload: r.rawAction,
@@ -1593,7 +1657,7 @@ describe('MEVO AI Batch 2: Iterative Tool Results, Memory Persistence, NLU & Gem
     assert.equal(ledgerEntries[0].validationResult, 'valid');
     assert.equal(ledgerEntries[0].requestId, 'req_audit_1');
     assert.equal(ledgerEntries[0].conversationId, 'conv_audit_1');
-    assert.equal(ledgerEntries[0].modelUsed, 'gemini-3.8-flash');
+    assert.equal(ledgerEntries[0].modelUsed, 'gemini-flash-latest');
     assert.equal(ledgerEntries[0].targetChart?.symbol, 'BTCUSDT');
 
     assert.equal(ledgerEntries[1].status, 'failed');

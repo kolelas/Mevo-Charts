@@ -608,7 +608,7 @@ export async function runIterativeAiTurn(
           });
         } else if (evt.type === 'model_failover') {
           const fromModel = evt.fromModel || activeModelUsed;
-          const toModel = evt.toModel || 'gemini-3.8-flash';
+          const toModel = evt.toModel || 'gemini-flash-latest';
           activeModelUsed = toModel;
           failoverNotice = {
             fromModel,

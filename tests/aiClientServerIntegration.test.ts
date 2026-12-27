@@ -357,7 +357,7 @@ describe('MEVO AI Batch 2.1 — End-to-End Client/Server Iterative Execution & N
       const mem = makeHarnessMemory(harness.getChart());
       const res = await runIterativeAiTurn({
         prompt: 'Put the RSI on here.',
-        requestedModel: 'gemini-3.8-flash',
+        requestedModel: 'gemini-flash-latest',
         history: [],
         conversationId: 'conv_e2e',
         requestId: 'req_1',
@@ -497,7 +497,7 @@ describe('MEVO AI Batch 2.1 — End-to-End Client/Server Iterative Execution & N
       const mem = makeHarnessMemory(harness.getChart());
       const res = await runIterativeAiTurn({
         prompt: 'Keep the chart clean, remove MACD and set up a 200 moving average then tune it.',
-        requestedModel: 'gemini-3.8-flash',
+        requestedModel: 'gemini-flash-latest',
         history: [],
         conversationId: 'conv_e2e',
         requestId: 'req_2',
@@ -585,7 +585,7 @@ describe('MEVO AI Batch 2.1 — End-to-End Client/Server Iterative Execution & N
       const mem = makeHarnessMemory(harness.getChart());
       const res = await runIterativeAiTurn({
         prompt: 'Change EMA to 50.',
-        requestedModel: 'gemini-3.8-flash',
+        requestedModel: 'gemini-flash-latest',
         history: [],
         conversationId: 'conv_e2e',
         requestId: 'req_5',
@@ -695,7 +695,7 @@ describe('MEVO AI Batch 2.1 — End-to-End Client/Server Iterative Execution & N
       const mem = makeHarnessMemory(harness.getChart());
       await runIterativeAiTurn({
         prompt: 'Add RSI and draw a line connecting those two lows.',
-        requestedModel: 'gemini-3.8-flash',
+        requestedModel: 'gemini-flash-latest',
         history: [],
         conversationId: 'conv_e2e',
         requestId: 'req_6',
@@ -757,7 +757,7 @@ describe('MEVO AI Batch 2.1 — End-to-End Client/Server Iterative Execution & N
       const mem = makeHarnessMemory(harness.getChart());
       const res = await runIterativeAiTurn({
         prompt: 'Add RSI',
-        requestedModel: 'gemini-3.8-flash',
+        requestedModel: 'gemini-flash-latest',
         history: [],
         conversationId: 'conv_e2e',
         requestId: 'req_9a',
@@ -828,7 +828,7 @@ describe('MEVO AI Batch 2.1 — End-to-End Client/Server Iterative Execution & N
       const mem = makeHarnessMemory(harness.getChart());
       const res = await runIterativeAiTurn({
         prompt: 'Remove the other one.',
-        requestedModel: 'gemini-3.8-flash',
+        requestedModel: 'gemini-flash-latest',
         history: [],
         conversationId: 'conv_e2e',
         requestId: 'req_9b',
@@ -887,7 +887,7 @@ describe('MEVO AI Batch 2.1 — End-to-End Client/Server Iterative Execution & N
       const mem = makeHarnessMemory(harness.getChart());
       const res = await runIterativeAiTurn({
         prompt: 'Add RSI, EMA, MACD and BB.',
-        requestedModel: 'gemini-3.8-flash',
+        requestedModel: 'gemini-flash-latest',
         history: [],
         conversationId: 'conv_e2e',
         requestId: 'req_10',
@@ -1091,7 +1091,7 @@ describe('MEVO AI Batch 2.1 — End-to-End Client/Server Iterative Execution & N
       const memQ1 = makeHarnessMemory(harness.getChart());
       const qRes = await runIterativeAiTurn({
         prompt: 'What would you recommend adding to this chart?',
-        requestedModel: 'gemini-3.8-flash',
+        requestedModel: 'gemini-flash-latest',
         history: [],
         conversationId: 'conv_q1',
         requestId: 'req_14a',
@@ -1112,7 +1112,7 @@ describe('MEVO AI Batch 2.1 — End-to-End Client/Server Iterative Execution & N
       });
 
       assert.ok(structuredCalls.length >= 1, 'Structured Gemini interpreter MUST run inside createAiChatHandler');
-      assert.equal(structuredCalls[0].model, 'gemini-3.8-flash');
+      assert.equal(structuredCalls[0].model, 'gemini-flash-latest');
       assert.equal(structuredCalls[0].hasSchema, true);
       assert.equal(qMetas[0]?.toolMode, 'readonly_tools');
       assert.equal(qMetas[0]?.usedStructuredInterpreter, true);
@@ -1124,7 +1124,7 @@ describe('MEVO AI Batch 2.1 — End-to-End Client/Server Iterative Execution & N
       // B) Second read-only diagnostic question ("Why is this setup looking weaker?")
       const q2Res = await runIterativeAiTurn({
         prompt: 'Why is this setup looking weaker?',
-        requestedModel: 'gemini-3.8-flash',
+        requestedModel: 'gemini-flash-latest',
         history: [],
         conversationId: 'conv_q2',
         requestId: 'req_14b',
@@ -1146,7 +1146,7 @@ describe('MEVO AI Batch 2.1 — End-to-End Client/Server Iterative Execution & N
       // C) Natural conversational command ("Let's add the 200 moving average as well.")
       const nluCmd = await runIterativeAiTurn({
         prompt: "Let's add the 200 moving average as well.",
-        requestedModel: 'gemini-3.8-flash',
+        requestedModel: 'gemini-flash-latest',
         history: [],
         conversationId: 'conv_cmd',
         requestId: 'req_13a',
@@ -1174,7 +1174,7 @@ describe('MEVO AI Batch 2.1 — End-to-End Client/Server Iterative Execution & N
       requestId: 'req_led',
       conversationId: 'conv_cmd',
       actionId: 'act_led_1',
-      modelUsed: 'gemini-3.8-flash',
+      modelUsed: 'gemini-flash-latest',
       toolName: 'add_indicator',
       chart: harness.getChart(),
       rawPayload: { type: 'add_indicator', indicatorId: 'sma', period: 200 },
@@ -1285,7 +1285,7 @@ describe('MEVO AI Batch 2.2 — Function-Call Protocol Integrity, Error Recovery
       }> = [];
       const res = await runIterativeAiTurn({
         prompt: 'What would you recommend adding to this chart?',
-        requestedModel: 'gemini-3.8-flash',
+        requestedModel: 'gemini-flash-latest',
         history: [],
         conversationId: 'conv_b22_ro',
         requestId: 'req_b22_ro',
@@ -1425,7 +1425,7 @@ describe('MEVO AI Batch 2.2 — Function-Call Protocol Integrity, Error Recovery
     await withLiveServer(handler, async (_url, bridgedFetch) => {
       const res = await runIterativeAiTurn({
         prompt: 'Add RSI to the chart',
-        requestedModel: 'gemini-3.8-flash',
+        requestedModel: 'gemini-flash-latest',
         history: [],
         conversationId: 'conv_b22_bad',
         requestId: 'req_b22_bad',
@@ -1603,12 +1603,12 @@ describe('MEVO AI Batch 2.2 — Function-Call Protocol Integrity, Error Recovery
     const mockFetch: typeof fetch = async () => {
       fetchCalls++;
       const sse = [
-        `data: ${JSON.stringify({ type: 'meta', intent: 'chart_action', toolMode: 'native_tools', routedModelId: 'gemini-3.8-flash' })}`,
+        `data: ${JSON.stringify({ type: 'meta', intent: 'chart_action', toolMode: 'native_tools', routedModelId: 'gemini-flash-latest' })}`,
         `data: ${JSON.stringify({ type: 'action', id: 'ok_act_1', toolName: 'add_indicator', payload: { type: 'add_indicator', indicatorId: 'rsi', period: 14 } })}`,
         `data: ${JSON.stringify({ type: 'action_error', id: 'missing_fc_err', toolName: 'add_indicator', error: 'Broken call without recorded step' })}`,
         // Intentionally omit `missing_fc_err` from turn_steps to simulate a missing function_call record
         `data: ${JSON.stringify({ type: 'turn_steps', steps: [{ type: 'function_call', id: 'ok_act_1', name: 'add_indicator', arguments: { indicatorId: 'rsi', period: 14 } }] })}`,
-        `data: ${JSON.stringify({ type: 'done', modelUsed: 'gemini-3.8-flash' })}`,
+        `data: ${JSON.stringify({ type: 'done', modelUsed: 'gemini-flash-latest' })}`,
         '',
       ].join('\n\n');
       return new Response(sse, {
@@ -1619,7 +1619,7 @@ describe('MEVO AI Batch 2.2 — Function-Call Protocol Integrity, Error Recovery
 
     const res = await runIterativeAiTurn({
       prompt: 'Add RSI and EMA',
-      requestedModel: 'gemini-3.8-flash',
+      requestedModel: 'gemini-flash-latest',
       history: [],
       conversationId: 'conv_b22_missing_fc',
       requestId: 'req_b22_missing_fc',
@@ -1699,7 +1699,7 @@ describe('MEVO AI Batch 2.2 — Function-Call Protocol Integrity, Error Recovery
     await withLiveServer(handler, async (_url, bridgedFetch) => {
       const res = await runIterativeAiTurn({
         prompt: 'Add RSI 14',
-        requestedModel: 'gemini-3.8-flash',
+        requestedModel: 'gemini-flash-latest',
         history: [],
         conversationId: 'conv_b22_fp',
         requestId: 'req_b22_fp',
@@ -1814,7 +1814,7 @@ describe('MEVO AI Batch 2.2 — Function-Call Protocol Integrity, Error Recovery
           },
         },
       },
-      model: 'gemini-3.8-flash',
+      model: 'gemini-flash-latest',
       prompt: 'Would RSI be useful here?',
       chartContext: 'BTCUSDT 1h',
       history: [],
@@ -1841,7 +1841,7 @@ describe('MEVO AI Batch 2.2 — Function-Call Protocol Integrity, Error Recovery
           }),
         },
       },
-      model: 'gemini-3.8-flash',
+      model: 'gemini-flash-latest',
       prompt: "Let's add RSI as well.",
       chartContext: 'BTCUSDT 1h',
       history: [],
@@ -1897,7 +1897,7 @@ describe('MEVO AI Batch 2.2 — Function-Call Protocol Integrity, Error Recovery
     await withLiveServer(handler, async (_url, bridgedFetch) => {
       const res = await runIterativeAiTurn({
         prompt: 'Update EMA to 50',
-        requestedModel: 'gemini-3.8-flash',
+        requestedModel: 'gemini-flash-latest',
         history: [],
         conversationId: 'conv_b22_claim',
         requestId: 'req_b22_claim',
@@ -1950,7 +1950,7 @@ describe('MEVO AI Batch 2.2 — Function-Call Protocol Integrity, Error Recovery
     await withLiveServer(handler, async (_url, bridgedFetch) => {
       const res = await runIterativeAiTurn({
         prompt: 'Why is RSI useful?',
-        requestedModel: 'gemini-3.8-flash',
+        requestedModel: 'gemini-flash-latest',
         history: [],
         conversationId: 'conv_b22_conv',
         requestId: 'req_b22_conv',
@@ -2026,7 +2026,7 @@ describe('MEVO AI Batch 2.3 — Enforced Clarification, Ambiguity Resolution & F
       await withLiveServer(handler, async (_url, bridgedFetch) => {
         const res = await runIterativeAiTurn({
           prompt: 'Remove the indicator', // Ambiguous reference -> shouldClarify = true
-          requestedModel: 'gemini-3.8-flash',
+          requestedModel: 'gemini-flash-latest',
           history: [],
           conversationId: 'conv_b23_clarify',
           requestId: 'req_b23_clarify',
@@ -2100,7 +2100,7 @@ describe('MEVO AI Batch 2.3 — Enforced Clarification, Ambiguity Resolution & F
       await withLiveServer(handler, async (_url, bridgedFetch) => {
         await runIterativeAiTurn({
           prompt: 'The other one', // Ambiguous reference without pending clarification
-          requestedModel: 'gemini-3.8-flash',
+          requestedModel: 'gemini-flash-latest',
           history: [],
           conversationId: 'conv_b23_nochg',
           requestId: 'req_b23_nochg',
@@ -2396,7 +2396,7 @@ describe('MEVO AI Batch 2.3 — Enforced Clarification, Ambiguity Resolution & F
       await withLiveServer(handler, async (_url, bridgedFetch) => {
         const res = await runIterativeAiTurn({
           prompt: 'Change the EMA period to 100',
-          requestedModel: 'gemini-3.8-flash',
+          requestedModel: 'gemini-flash-latest',
           history: [],
           conversationId: 'conv_b23_nomut',
           requestId: 'req_b23_nomut',

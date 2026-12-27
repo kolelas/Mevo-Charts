@@ -429,10 +429,13 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
           deterministic: deterministicSafety.interpretation,
         })
       ) {
+        const availableForInterpret = verifiedModels.filter(
+          (m) => !circuitBreaker.isQuotaBlocked(m.id)
+        );
         const fastInterpretModel =
-          verifiedModels.find((m) => m.id === 'gemini-3.8-flash') ||
-          verifiedModels.find((m) => m.id === 'gemini-helium') ||
-          verifiedModels[0];
+          availableForInterpret.find((m) => m.id === 'gemini-flash-latest') ||
+          availableForInterpret.find((m) => m.id === 'gemini-helium') ||
+          availableForInterpret[0];
         if (fastInterpretModel) {
           const interpretController = new AbortController();
           const onOuterAbort = () => interpretController.abort();
@@ -543,6 +546,20 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
           circuitBreaker
         );
         if (!routed) {
+          const allQuotaExhausted =
+            verifiedModels.length > 0 &&
+            verifiedModels.every((m) => circuitBreaker.isQuotaBlocked(m.id));
+          if (allQuotaExhausted) {
+            res.status(429).json({
+              error:
+                'Gemini free-tier quota has been reached across available models. Requests are paused without using any paid fallback; your conversation and unfinished tasks are preserved so you can resume later.',
+              category: 'quota_exhausted',
+              quotaExhausted: true,
+              preservedConversationId: conversationId,
+              preservedCompletedActionIds: completedActionIds ?? [],
+            });
+            return;
+          }
           res.status(503).json({ error: 'No verified AI model available for automatic routing.' });
           return;
         }
@@ -556,8 +573,36 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
           });
           return;
         }
-        chosen = exact;
-        routeReason = `Manually selected ${exact.label}`;
+        if (circuitBreaker.isQuotaBlocked(exact.id)) {
+          const fallback = selectFailoverModel(
+            exact.id,
+            {
+              category: 'quota_exhausted',
+              retryable: false,
+              failoverEligible: true,
+              statusHint: 429,
+              summary: 'Quota exhausted on the selected Gemini model.',
+            },
+            verifiedModels,
+            circuitBreaker
+          );
+          if (!fallback) {
+            res.status(429).json({
+              error:
+                'Gemini free-tier quota has been reached across available models. Requests are paused without using any paid fallback; your conversation and unfinished tasks are preserved so you can resume later.',
+              category: 'quota_exhausted',
+              quotaExhausted: true,
+              preservedConversationId: conversationId,
+              preservedCompletedActionIds: completedActionIds ?? [],
+            });
+            return;
+          }
+          chosen = fallback.model;
+          routeReason = fallback.reason;
+        } else {
+          chosen = exact;
+          routeReason = `Manually selected ${exact.label}`;
+        }
       }
 
       if (controller.signal.aborted) {
@@ -1203,9 +1248,27 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
       const classified = classifyGeminiError(err);
       const formatted = deps.formatErrorMessage(err);
       const outStatus = formatted.status !== 500 ? formatted.status : classified.statusHint;
-      const outMsg = formatted.message || classified.summary;
+      const quotaSuffix =
+        classified.category === 'quota_exhausted'
+          ? ' Free-tier quota exhausted; no paid fallback was used and your conversation state is preserved so you can resume later.'
+          : '';
+      const rawOutMsg = formatted.message || classified.summary;
+      const outMsg =
+        quotaSuffix && !/conversation state is preserved|paid fallback/i.test(rawOutMsg)
+          ? `${rawOutMsg}${quotaSuffix}`
+          : rawOutMsg;
       if (!res.headersSent) {
-        res.status(outStatus).json({ error: outMsg, category: classified.category });
+        res.status(outStatus).json({
+          error: outMsg,
+          category: classified.category,
+          ...(classified.category === 'quota_exhausted'
+            ? {
+                quotaExhausted: true,
+                preservedConversationId: conversationId,
+                preservedCompletedActionIds: completedActionIds ?? [],
+              }
+            : {}),
+        });
       } else if (!res.writableEnded) {
         res.write(
           `data: ${JSON.stringify({
@@ -1214,6 +1277,13 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
             category: classified.category,
             stage,
             message: outMsg,
+            ...(classified.category === 'quota_exhausted'
+              ? {
+                  quotaExhausted: true,
+                  preservedConversationId: conversationId,
+                  preservedCompletedActionIds: completedActionIds ?? [],
+                }
+              : {}),
           })}\n\n`
         );
         res.end();

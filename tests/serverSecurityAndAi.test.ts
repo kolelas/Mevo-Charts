@@ -404,9 +404,9 @@ describe('Follow-Up Priority 4: Gemini upstream SSE request cancellation & abort
 
   function makeConnectedDiscovery(models = [
     {
-      id: 'gemini-3.8-flash',
-      label: 'Gemini 3.8 Flash',
-      shortLabel: 'Gemini 3.8',
+      id: 'gemini-flash-latest',
+      label: 'Gemini Flash Latest',
+      shortLabel: 'Flash Latest',
       provider: 'Google Gemini',
       tier: 'fast' as const,
       badge: 'FLASH',
@@ -772,9 +772,9 @@ describe('Outstanding Defect Priority 2: Real @google/genai SDK HTTP/SSE cancell
     return async () => ({
       models: [
         {
-          id: 'gemini-3.8-flash',
-          label: 'Gemini 3.8 Flash',
-          shortLabel: 'Gemini 3.8',
+          id: 'gemini-flash-latest',
+          label: 'Gemini Flash Latest',
+          shortLabel: 'Flash Latest',
           provider: 'Google Gemini',
           tier: 'fast' as const,
           badge: 'FLASH',
@@ -960,7 +960,7 @@ describe('Outstanding Defect Priority 2: Real @google/genai SDK HTTP/SSE cancell
       const ctrl = new AbortController();
       const stream = await realAi.interactions.create(
         {
-          model: 'gemini-3.8-flash',
+          model: 'gemini-flash-latest',
           input: [{ type: 'user_input', content: [{ type: 'text', text: 'Abort me' }] }],
           stream: true,
           store: false,
@@ -1252,8 +1252,9 @@ describe('Final Mandate Priority 4: Real @google/genai SDK model discovery cance
               models: [
                 { name: 'models/gemini-4-hydrogen' },
                 { name: 'models/gemini-helium' },
-                { name: 'models/gemini-3.8-flash' },
+                { name: 'models/gemini-flash-latest' },
                 { name: 'models/gemini-3.5-flash-lite' },
+                { name: 'models/gemini-3.8-flash' },
               ],
             })
           );
@@ -1430,7 +1431,7 @@ describe('Final Mandate Priority 4: Real @google/genai SDK model discovery cance
       assert.equal(res2.error, null);
       assert.deepEqual(
         res2.models.map((m) => m.id),
-        ['gemini-4-hydrogen', 'gemini-helium', 'gemini-3.8-flash']
+        ['gemini-4-hydrogen', 'gemini-helium', 'gemini-flash-latest']
       );
       assert.equal(upstream.getDiscoveryRequests(), 2);
       assert.equal(cache.getSnapshot()?.models.length, 3);
@@ -1459,7 +1460,7 @@ describe('Final Mandate Priority 4: Real @google/genai SDK model discovery cance
       assert.equal(result.aborted, undefined);
       assert.deepEqual(
         result.models.map((m) => m.id),
-        ['gemini-4-hydrogen', 'gemini-helium', 'gemini-3.8-flash']
+        ['gemini-4-hydrogen', 'gemini-helium', 'gemini-flash-latest']
       );
       assert.equal(upstream.getDiscoveryRequests(), 1);
     } finally {

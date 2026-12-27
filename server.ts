@@ -51,7 +51,7 @@ function formatErrorMessage(err: unknown): { status: number; message: string } {
   if (classified.category === 'quota_exhausted' || classified.category === 'rate_limit') {
     return {
       status: 429,
-      message: `${classified.summary} Automatic failover to Gemini 3.8 Flash applies when available.`,
+      message: `${classified.summary} Automatic failover applies only across available free-tier Gemini models; otherwise requests pause cleanly with your conversation state preserved.`,
     };
   }
   return {

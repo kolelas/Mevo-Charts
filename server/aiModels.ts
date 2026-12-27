@@ -34,16 +34,20 @@ export const SUPPORTED_GEMINI_MODELS: Array<Omit<ConnectedAiModel, 'connected'>>
     thinkingLevel: 'low',
   },
   {
-    id: 'gemini-3.8-flash',
-    label: 'Gemini 3.8 Flash',
-    shortLabel: 'Gemini 3.8',
+    id: 'gemini-flash-latest',
+    label: 'Gemini Flash Latest',
+    shortLabel: 'Flash Latest',
     provider: 'Google Gemini',
     tier: 'fast',
     badge: 'FLASH',
-    description: 'Fast conversational NLU, tool-result synthesis, & resilient quota failover',
+    description: 'Fast lightweight lookups, telemetry checks, & resilient free-tier quota failover',
     thinkingLevel: 'low',
   },
 ];
+
+export const APPROVED_FREE_TIER_MODEL_IDS = new Set(
+  SUPPORTED_GEMINI_MODELS.map((m) => m.id)
+);
 
 export const BLOCKED_OR_DEPRECATED = new Set([
   'gemini-1.5-flash',
@@ -53,6 +57,7 @@ export const BLOCKED_OR_DEPRECATED = new Set([
   'gemini-2.0-pro',
   'gemini-2.0-flash-thinking',
   'gemini-3.5-flash-lite',
+  'gemini-3.8-flash',
   'gemini-4-neon',
   'gemini-4-carbon',
   'gemini-4-argon',
@@ -147,7 +152,12 @@ export async function probeSupportedGeminiModels(
       };
     }
 
-    const verified = SUPPORTED_GEMINI_MODELS.filter((def) => discoveredIds.has(def.id)).map((def) => ({
+    const verified = SUPPORTED_GEMINI_MODELS.filter(
+      (def) =>
+        APPROVED_FREE_TIER_MODEL_IDS.has(def.id) &&
+        !BLOCKED_OR_DEPRECATED.has(def.id) &&
+        discoveredIds.has(def.id)
+    ).map((def) => ({
       ...def,
       connected: true,
     }));
@@ -375,6 +385,11 @@ export class ModelCircuitBreaker {
     return entry.openUntilMs > this.nowFn();
   }
 
+  isQuotaBlocked(modelId: string): boolean {
+    if (!this.isOpen(modelId)) return false;
+    return this.entries.get(modelId)?.lastCategory === 'quota_exhausted';
+  }
+
   recordFailure(modelId: string, category: GeminiErrorCategory): void {
     const now = this.nowFn();
     const prev = this.entries.get(modelId);
@@ -413,24 +428,35 @@ export function selectOptimumModel(
   historyCount: number,
   circuitBreaker?: ModelCircuitBreaker
 ): { model: ConnectedAiModel; reason: string } | null {
-  const allAvailable = connectedModels.filter((m) => m.connected && !BLOCKED_OR_DEPRECATED.has(m.id));
+  const allAvailable = connectedModels.filter(
+    (m) =>
+      m.connected &&
+      APPROVED_FREE_TIER_MODEL_IDS.has(m.id) &&
+      !BLOCKED_OR_DEPRECATED.has(m.id)
+  );
   if (!allAvailable.length) return null;
 
-  const healthy = circuitBreaker
-    ? allAvailable.filter((m) => !circuitBreaker.isOpen(m.id))
+  // Never send requests to models whose free-tier quota is already known exhausted.
+  const nonQuotaExhausted = circuitBreaker
+    ? allAvailable.filter((m) => !circuitBreaker.isQuotaBlocked(m.id))
     : allAvailable;
-  const pool = healthy.length > 0 ? healthy : allAvailable;
+  if (!nonQuotaExhausted.length) return null;
+
+  const healthy = circuitBreaker
+    ? nonQuotaExhausted.filter((m) => !circuitBreaker.isOpen(m.id))
+    : nonQuotaExhausted;
+  const pool = healthy.length > 0 ? healthy : nonQuotaExhausted;
 
   const ql = prompt.toLowerCase();
   const byId = (id: string) => pool.find((m) => m.id === id);
   const intent = classifyUserIntent(prompt, hasAttachment);
 
-  // Route direct chart operations to fast balanced model with Gemini 3.8 Flash fallback.
+  // Ordinary chart commands -> Gemini 4 Flash (Helium) with Gemini Flash Latest fallback.
   if (!hasAttachment && isActionIntent(intent)) {
-    const preferred = byId('gemini-helium') || byId('gemini-3.8-flash') || pool[0];
+    const preferred = byId('gemini-helium') || byId('gemini-flash-latest') || pool[0];
     return {
       model: preferred,
-      reason: 'Chart command routed to fast tool-calling model',
+      reason: 'Chart command routed to Gemini 4 Flash (Helium)',
     };
   }
 
@@ -448,28 +474,32 @@ export function selectOptimumModel(
     prompt.length <= 36 &&
     !/\b(backtest|strategy|structure|scan|analyze|ema|rsi|atr|alert|volume|footprint)\b/i.test(ql);
 
+  // Deep quantitative reasoning, complex strategy questions, and substantial research -> Gemini 4 Hydrogen.
   if (needsDeepQuant) {
-    const preferred = byId('gemini-4-hydrogen') || byId('gemini-helium') || byId('gemini-3.8-flash') || pool[0];
+    const preferred =
+      byId('gemini-4-hydrogen') || byId('gemini-helium') || byId('gemini-flash-latest') || pool[0];
     return {
       model: preferred,
       reason: hasAttachment
-        ? 'Attached dataset/context routed to deep quantitative reasoning'
-        : 'Strategy, structure, or multi-factor analysis routed for deep reasoning',
+        ? 'Attached dataset/context routed to Gemini 4 Hydrogen reasoning'
+        : 'Strategy, structure, or multi-factor analysis routed to Gemini 4 Hydrogen',
     };
   }
 
+  // Short, lightweight questions -> Gemini Flash Latest.
   if (isUltraShortLookup) {
-    const preferred = byId('gemini-3.8-flash') || byId('gemini-helium') || pool[0];
+    const preferred = byId('gemini-flash-latest') || byId('gemini-helium') || pool[0];
     return {
       model: preferred,
-      reason: 'Short lookup routed to Gemini 3.8 Flash low-latency model',
+      reason: 'Short lookup routed to Gemini Flash Latest',
     };
   }
 
-  const preferred = byId('gemini-helium') || byId('gemini-3.8-flash') || pool[0];
+  // Ordinary chart analysis -> Gemini 4 Flash (Helium).
+  const preferred = byId('gemini-helium') || byId('gemini-flash-latest') || pool[0];
   return {
     model: preferred,
-    reason: 'Live desk scan & indicator check routed to fast balanced model',
+    reason: 'Live desk scan & indicator check routed to Gemini 4 Flash (Helium)',
   };
 }
 
@@ -484,18 +514,19 @@ export function selectFailoverModel(
   const candidates = connectedModels.filter(
     (m) =>
       m.connected &&
+      APPROVED_FREE_TIER_MODEL_IDS.has(m.id) &&
       !BLOCKED_OR_DEPRECATED.has(m.id) &&
       m.id !== failedModelId &&
-      (!circuitBreaker || !circuitBreaker.isOpen(m.id))
+      (!circuitBreaker || (!circuitBreaker.isOpen(m.id) && !circuitBreaker.isQuotaBlocked(m.id)))
   );
   if (!candidates.length) return null;
 
-  // Prefer verified Gemini 3.8 Flash fallback cleanly before other connected models
-  const flashFallback = candidates.find((m) => m.id === 'gemini-3.8-flash');
-  if (flashFallback) {
+  // Prefer verified Gemini Flash Latest fallback cleanly before other connected free-tier models
+  const flashLatestFallback = candidates.find((m) => m.id === 'gemini-flash-latest');
+  if (flashLatestFallback) {
     return {
-      model: flashFallback,
-      reason: `Automatic failover to Gemini 3.8 Flash (${classified.category})`,
+      model: flashLatestFallback,
+      reason: `Automatic failover to Gemini Flash Latest (${classified.category})`,
     };
   }
 
