@@ -96,18 +96,72 @@ function getIndicatorMeta(indicatorId: string) {
 
 function findMatchingIndicator(
   chart: ChartConfig,
-  opts: { uid?: string; indicatorId?: string },
+  opts: { uid?: string; indicatorId?: string; name?: string; period?: number },
   recentRefs: AiConversationRefs
 ): IndicatorConfig | null {
   if (opts.uid) {
     const byUid = chart.indicators.find((i) => i.uid === opts.uid);
     if (byUid) return byUid;
   }
-  if (opts.indicatorId) {
-    const matches = chart.indicators.filter((i) => i.id === opts.indicatorId);
-    if (matches.length > 0) return matches[matches.length - 1];
+
+  const targetName = (opts.name || opts.indicatorId || '').trim().toLowerCase();
+
+  // 1. If period is specified along with indicator ID / name, match both
+  if (opts.period !== undefined && targetName) {
+    const periodMatch = chart.indicators.find(
+      (i) =>
+        (i.id.toLowerCase() === targetName ||
+          (i.scriptName && i.scriptName.toLowerCase() === targetName) ||
+          (i.kind && i.kind.toLowerCase() === targetName)) &&
+        i.period === opts.period
+    );
+    if (periodMatch) return periodMatch;
   }
-  if (!opts.uid && !opts.indicatorId) {
+
+  if (opts.indicatorId) {
+    const canonical = opts.indicatorId.trim().toLowerCase();
+    // 2. Exact match by id
+    const idMatches = chart.indicators.filter((i) => i.id.toLowerCase() === canonical);
+    if (idMatches.length > 0) {
+      if (opts.period !== undefined) {
+        const pMatch = idMatches.find((i) => i.period === opts.period);
+        if (pMatch) return pMatch;
+      }
+      return idMatches[idMatches.length - 1];
+    }
+
+    // 3. Match custom script by scriptName (exact or substring)
+    const scriptMatch = chart.indicators.find(
+      (i) =>
+        i.scriptName &&
+        (i.scriptName.toLowerCase() === canonical ||
+          i.scriptName.toLowerCase().includes(canonical) ||
+          canonical.includes(i.scriptName.toLowerCase()))
+    );
+    if (scriptMatch) return scriptMatch;
+
+    // 4. Match by kind or custom name property
+    const kindMatch = chart.indicators.find(
+      (i) =>
+        (i.kind && i.kind.toLowerCase() === canonical) ||
+        ((i as unknown as { name?: string }).name &&
+          (i as unknown as { name: string }).name.toLowerCase().includes(canonical))
+    );
+    if (kindMatch) return kindMatch;
+  }
+
+  if (opts.name) {
+    const n = opts.name.trim().toLowerCase();
+    const named = chart.indicators.find(
+      (i) =>
+        (i.scriptName && i.scriptName.toLowerCase().includes(n)) ||
+        i.id.toLowerCase().includes(n) ||
+        (i.kind && i.kind.toLowerCase().includes(n))
+    );
+    if (named) return named;
+  }
+
+  if (!opts.uid && !opts.indicatorId && !opts.name) {
     if (recentRefs.lastIndicatorUid) {
       const refUid = chart.indicators.find((i) => i.uid === recentRefs.lastIndicatorUid);
       if (refUid) return refUid;
@@ -495,6 +549,7 @@ export function executeValidatedActionBatch(
             break;
           }
           const beforeCount = chart.indicators.length;
+          const displayName = target.scriptName || getIndicatorMeta(target.id)?.name || target.id.toUpperCase();
           adapters.removeIndicator(target.uid);
           const after = ctx.getChart();
           const stillThere = after?.indicators.some((i) => i.uid === target.uid);
@@ -507,7 +562,7 @@ export function executeValidatedActionBatch(
               id: item.id,
               label,
               status: 'applied',
-              message: `Removed ${target.id.toUpperCase()}.`,
+              message: `Removed ${displayName}.`,
               rawAction: action as unknown as Record<string, unknown>,
             });
           } else {
@@ -515,7 +570,7 @@ export function executeValidatedActionBatch(
               id: item.id,
               label,
               status: 'failed',
-              message: `Tried to remove ${target.id.toUpperCase()}, but it is still on the chart.`,
+              message: `Tried to remove ${displayName}, but it is still on the chart.`,
               rawAction: action as unknown as Record<string, unknown>,
             });
           }

@@ -69,6 +69,9 @@ export interface AiChatHandlerDeps {
   formatErrorMessage: (err: unknown) => { status: number; message: string };
   slotWaitMs?: number;
   requestTimeoutMs?: number;
+  discoveryTimeoutMs?: number;
+  firstTokenTimeoutMs?: number;
+  actionTimeoutMs?: number;
 }
 
 interface PendingFunctionCall {
@@ -132,24 +135,43 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
 
     const controller = new AbortController();
     let timedOut = false;
+    let timeoutStage: 'queue' | 'discovery' | 'setup' | 'first_token' | 'tool_call' | 'streaming' | 'complete' | null = null;
+    let stage: 'queue' | 'discovery' | 'setup' | 'first_token' | 'tool_call' | 'streaming' | 'complete' = 'queue';
+    const stageTimings: Partial<Record<string, number>> = {};
+    const overallStartMs = Date.now();
+    let stageStartMs = Date.now();
+
+    const setStage = (next: typeof stage) => {
+      stageTimings[stage] = Date.now() - stageStartMs;
+      stage = next;
+      stageStartMs = Date.now();
+    };
+
     let clientDisconnected = false;
     let timeoutHandle: ReturnType<typeof setTimeout> | null = null;
+    let firstTokenTimer: ReturnType<typeof setTimeout> | null = null;
     let unbindDisconnect: (() => void) | null = bindClientDisconnect(res, controller, () => {
       clientDisconnected = true;
     });
     let releaseSlot: (() => void) | null = null;
 
-    if (requestTimeoutMs > 0) {
-      timeoutHandle = setTimeout(() => {
-        if (!clientDisconnected && !controller.signal.aborted) {
-          timedOut = true;
-          controller.abort();
+    const armOverallTimeout = (timeoutMs: number) => {
+      if (timeoutHandle) clearTimeout(timeoutHandle);
+      if (timeoutMs > 0) {
+        timeoutHandle = setTimeout(() => {
+          if (!clientDisconnected && !controller.signal.aborted) {
+            timedOut = true;
+            timeoutStage = stage;
+            controller.abort();
+          }
+        }, timeoutMs);
+        if (typeof timeoutHandle.unref === 'function') {
+          timeoutHandle.unref();
         }
-      }, requestTimeoutMs);
-      if (typeof timeoutHandle.unref === 'function') {
-        timeoutHandle.unref();
       }
-    }
+    };
+
+    armOverallTimeout(requestTimeoutMs);
 
     try {
       releaseSlot = await deps.concurrencyGuard.acquire(getClientIdentifier(req), {
@@ -159,7 +181,11 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
 
       if (!releaseSlot) {
         if (timedOut && !clientDisconnected && !res.writableEnded) {
-          res.status(504).json({ error: 'AI request timed out while waiting for an available slot.' });
+          res.status(504).json({
+            error: 'AI request timed out while waiting for an available slot.',
+            stage: 'queue',
+            elapsedMs: Date.now() - overallStartMs,
+          });
           return;
         }
         if (controller.signal.aborted || res.writableEnded) {
@@ -171,9 +197,15 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
         return;
       }
 
+      setStage('discovery');
+
       if (controller.signal.aborted) {
         if (timedOut && !clientDisconnected && !res.writableEnded) {
-          res.status(504).json({ error: 'AI request timed out before generation started.' });
+          res.status(504).json({
+            error: 'AI request timed out before generation started.',
+            stage: 'discovery',
+            elapsedMs: Date.now() - overallStartMs,
+          });
         }
         return;
       }
@@ -189,7 +221,11 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
       const discovery = await deps.discoverConnectedModels(false, controller.signal);
       if (controller.signal.aborted || discovery.aborted) {
         if (timedOut && !clientDisconnected && !res.writableEnded) {
-          res.status(504).json({ error: 'AI request timed out during model discovery.' });
+          res.status(504).json({
+            error: 'AI request timed out during model discovery.',
+            stage: 'discovery',
+            elapsedMs: Date.now() - overallStartMs,
+          });
         }
         return;
       }
@@ -203,9 +239,16 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
         return;
       }
 
+      setStage('setup');
       const hasAttachment = attachmentText.trim().length > 0;
       const intent = classifyUserIntent(prompt, hasAttachment);
       const isActionRequest = isActionIntent(intent);
+
+      // Tighten timeout for responsive interactive chart commands
+      if (isActionRequest) {
+        const actionTimeout = Math.min(requestTimeoutMs, deps.actionTimeoutMs ?? 30_000);
+        armOverallTimeout(actionTimeout);
+      }
 
       let chosen: ConnectedAiModel;
       let routeReason: string;
@@ -232,7 +275,11 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
 
       if (controller.signal.aborted) {
         if (timedOut && !clientDisconnected && !res.writableEnded) {
-          res.status(504).json({ error: 'AI request timed out before generation started.' });
+          res.status(504).json({
+            error: 'AI request timed out before generation started.',
+            stage: 'setup',
+            elapsedMs: Date.now() - overallStartMs,
+          });
         }
         return;
       }
@@ -307,6 +354,21 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
         ? 'native_tools'
         : 'structured_fallback';
 
+      setStage('first_token');
+      const ttftLimit = deps.firstTokenTimeoutMs ?? 15_000;
+      if (ttftLimit > 0) {
+        firstTokenTimer = setTimeout(() => {
+          if (!clientDisconnected && !controller.signal.aborted) {
+            timedOut = true;
+            timeoutStage = 'first_token';
+            controller.abort();
+          }
+        }, ttftLimit);
+        if (typeof firstTokenTimer.unref === 'function') {
+          firstTokenTimer.unref();
+        }
+      }
+
       const interactionsClient = (ai as unknown as GeminiInteractionsClientLike).interactions;
       let stream: AsyncIterable<InteractionsStreamEventLike>;
       try {
@@ -355,6 +417,7 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
         routeReason,
         intent,
         toolMode,
+        timings: stageTimings,
       });
 
       const pendingCalls = new Map<number, PendingFunctionCall>();
@@ -397,6 +460,16 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
           return;
         }
 
+        if (mapped.kind === 'clarification') {
+          sendEvent({
+            type: 'clarification_request',
+            id: call.id,
+            toolName: call.name,
+            payload: mapped.payload,
+          });
+          return;
+        }
+
         sendEvent({
           type: 'action',
           id: call.id,
@@ -407,6 +480,12 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
 
       for await (const event of stream) {
         if (controller.signal.aborted) break;
+
+        if (firstTokenTimer) {
+          clearTimeout(firstTokenTimer);
+          firstTokenTimer = null;
+          setStage(event.step?.type === 'function_call' ? 'tool_call' : 'streaming');
+        }
 
         if (event.event_type === 'step.start' && event.step?.type === 'function_call') {
           const stepIdx = typeof event.index === 'number' ? event.index : fallbackCallSeq++;
@@ -458,8 +537,16 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
       }
       pendingCalls.clear();
 
+      setStage('complete');
+
       if (timedOut && !res.writableEnded) {
-        sendEvent({ type: 'error', status: 504, message: 'AI generation request timed out.' });
+        sendEvent({
+          type: 'error',
+          status: 504,
+          stage: timeoutStage || stage,
+          elapsedMs: Date.now() - overallStartMs,
+          message: `AI generation request timed out during stage "${timeoutStage || stage}".`,
+        });
         res.end();
       } else if (!controller.signal.aborted && !res.writableEnded) {
         sendEvent({ type: 'done' });
@@ -467,11 +554,23 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
       }
     } catch (err) {
       if (timedOut && !clientDisconnected && !res.writableEnded) {
-        const timeoutMsg = `AI generation request timed out after ${requestTimeoutMs}ms.`;
+        const timeoutMsg = `AI generation request timed out during stage "${timeoutStage || stage}" after ${Date.now() - overallStartMs}ms.`;
         if (!res.headersSent) {
-          res.status(504).json({ error: timeoutMsg });
+          res.status(504).json({
+            error: timeoutMsg,
+            stage: timeoutStage || stage,
+            elapsedMs: Date.now() - overallStartMs,
+          });
         } else {
-          res.write(`data: ${JSON.stringify({ type: 'error', status: 504, message: timeoutMsg })}\n\n`);
+          res.write(
+            `data: ${JSON.stringify({
+              type: 'error',
+              status: 504,
+              stage: timeoutStage || stage,
+              elapsedMs: Date.now() - overallStartMs,
+              message: timeoutMsg,
+            })}\n\n`
+          );
           res.end();
         }
         return;
@@ -493,6 +592,10 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
         res.end();
       }
     } finally {
+      if (firstTokenTimer) {
+        clearTimeout(firstTokenTimer);
+        firstTokenTimer = null;
+      }
       if (timeoutHandle) {
         clearTimeout(timeoutHandle);
         timeoutHandle = null;

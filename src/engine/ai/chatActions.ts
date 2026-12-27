@@ -559,14 +559,23 @@ export function validateMevoChatAction(raw: unknown): {
       }
       const id = normalizeIndicatorId(obj.indicatorId ?? obj.id ?? obj.indicator);
       const uid = typeof obj.uid === 'string' && obj.uid.trim() ? obj.uid.trim() : undefined;
-      if (!id && !uid) {
-        return { ok: false, error: 'remove_indicator requires a valid indicatorId, "all", or uid.' };
+      const customName =
+        typeof obj.name === 'string' && obj.name.trim()
+          ? obj.name.trim()
+          : typeof obj.indicatorId === 'string' && obj.indicatorId.trim()
+            ? obj.indicatorId.trim()
+            : typeof obj.id === 'string' && obj.id.trim()
+              ? obj.id.trim()
+              : undefined;
+
+      if (!id && !uid && !customName) {
+        return { ok: false, error: 'remove_indicator requires a valid indicatorId, "all", uid, or script name.' };
       }
       return {
         ok: true,
         action: {
           type: 'remove_indicator',
-          indicatorId: id || String(obj.indicatorId ?? ''),
+          indicatorId: id || customName || '',
           uid,
           label,
         },
@@ -618,7 +627,9 @@ export function validateMevoChatAction(raw: unknown): {
       const anchor2 = parseAnchorSpec(obj.anchor2 ?? obj.end ?? obj.p2) || undefined;
       const anchor3 = parseAnchorSpec(obj.anchor3 ?? obj.p3) || undefined;
 
-      if (!anchor1 && !swingPair && !levelMode) {
+      const noAnchorsProvided = !anchor1 && !anchor2 && !swingPair && !levelMode;
+      const autoSwingAllowed = noAnchorsProvided && (tool === 'trend' || tool === 'ray' || tool === 'ext_trend');
+      if (!anchor1 && !swingPair && !levelMode && !autoSwingAllowed) {
         return {
           ok: false,
           error: `Drawing "${tool}" is missing a valid anchor1, swingPair, or levelMode.`,
@@ -628,6 +639,7 @@ export function validateMevoChatAction(raw: unknown): {
         meta.anchors >= 2 &&
         !anchor2 &&
         !swingPair &&
+        !autoSwingAllowed &&
         tool !== 'long_pos' &&
         tool !== 'short_pos'
       ) {
@@ -1182,7 +1194,12 @@ function buildDrawingObject(
 
 export type StrictDrawingResolution =
   | { ok: true; drawing: DrawingObject }
-  | { ok: false; status: 'awaiting_clarification' | 'failed'; reason: string };
+  | {
+      ok: false;
+      status: 'awaiting_clarification' | 'failed';
+      reason: string;
+      candidates?: { name: string; id?: string; uid?: string }[];
+    };
 
 /**
  * Strict drawing anchor resolver that refuses to fabricate prices (0),
@@ -1366,6 +1383,105 @@ export function resolveDrawingFromActionStrict(
   }
 
   if (!action.anchor1) {
+    if (action.tool === 'trend' || action.tool === 'ray' || action.tool === 'ext_trend') {
+      const lows = swings.filter((s) => s.kind === 'LOW');
+      const highs = swings.filter((s) => s.kind === 'HIGH');
+      if (lows.length >= 2 && highs.length >= 2) {
+        const pL1 = lows[lows.length - 2];
+        const pL2 = lows[lows.length - 1];
+        const pH1 = highs[highs.length - 2];
+        const pH2 = highs[highs.length - 1];
+        const ascendingLows = pL2.price > pL1.price;
+        const descendingHighs = pH2.price < pH1.price;
+
+        if (ascendingLows && !descendingHighs) {
+          return {
+            ok: true,
+            drawing: buildDrawingObject(
+              action,
+              bars,
+              { i: pL1.index, p: pL1.price, t: pL1.t },
+              { i: pL2.index, p: pL2.price, t: pL2.t },
+              nextId
+            ),
+          };
+        }
+        if (descendingHighs && !ascendingLows) {
+          return {
+            ok: true,
+            drawing: buildDrawingObject(
+              action,
+              bars,
+              { i: pH1.index, p: pH1.price, t: pH1.t },
+              { i: pH2.index, p: pH2.price, t: pH2.t },
+              nextId
+            ),
+          };
+        }
+        const lookbackBars = Math.min(30, bars.length - 1);
+        const netUp = bars[lastIdx].c > bars[Math.max(0, lastIdx - lookbackBars)].c;
+        if (ascendingLows && netUp) {
+          return {
+            ok: true,
+            drawing: buildDrawingObject(
+              action,
+              bars,
+              { i: pL1.index, p: pL1.price, t: pL1.t },
+              { i: pL2.index, p: pL2.price, t: pL2.t },
+              nextId
+            ),
+          };
+        }
+        if (descendingHighs && !netUp) {
+          return {
+            ok: true,
+            drawing: buildDrawingObject(
+              action,
+              bars,
+              { i: pH1.index, p: pH1.price, t: pH1.t },
+              { i: pH2.index, p: pH2.price, t: pH2.t },
+              nextId
+            ),
+          };
+        }
+        return {
+          ok: false,
+          status: 'awaiting_clarification',
+          reason: 'Should I connect the latest swing lows (rising support) or the latest swing highs (falling resistance)?',
+          candidates: [
+            { name: 'Connect latest swing lows (support)', id: 'swing_lows' },
+            { name: 'Connect latest swing highs (resistance)', id: 'swing_highs' },
+          ],
+        };
+      } else if (lows.length >= 2) {
+        const p1 = lows[lows.length - 2];
+        const p2 = lows[lows.length - 1];
+        return {
+          ok: true,
+          drawing: buildDrawingObject(
+            action,
+            bars,
+            { i: p1.index, p: p1.price, t: p1.t },
+            { i: p2.index, p: p2.price, t: p2.t },
+            nextId
+          ),
+        };
+      } else if (highs.length >= 2) {
+        const p1 = highs[highs.length - 2];
+        const p2 = highs[highs.length - 1];
+        return {
+          ok: true,
+          drawing: buildDrawingObject(
+            action,
+            bars,
+            { i: p1.index, p: p1.price, t: p1.t },
+            { i: p2.index, p: p2.price, t: p2.t },
+            nextId
+          ),
+        };
+      }
+    }
+
     return {
       ok: false,
       status: 'awaiting_clarification',
@@ -1611,4 +1727,68 @@ export function buildStructureTelemetryForAi(
     `Recent Swing Highs (price@barOffset): ${highStr}`,
     `Recent Swing Lows (price@barOffset): ${lowStr}`,
   ].join('\n');
+}
+
+/**
+ * Resolves an ambiguous follow-up user reply ("the latter", "the second one",
+ * "the other one", "first", "2", "RSI", "10am Open Key Levels", "swing lows")
+ * against an array of structured clarification candidates.
+ */
+export function resolveClarificationSelection<T extends { name: string; id?: string; uid?: string }>(
+  userReply: string,
+  candidates: T[]
+): T | null {
+  if (!candidates || candidates.length === 0) return null;
+  const reply = userReply.trim().toLowerCase();
+
+  // 1. Exact full match on name, id, or uid first
+  for (const c of candidates) {
+    const cName = c.name.toLowerCase();
+    const cId = c.id?.toLowerCase();
+    const cUid = c.uid?.toLowerCase();
+    if (reply === cName || (cId && reply === cId) || (cUid && reply === cUid)) return c;
+  }
+
+  // 2. Ordinal / positional references BEFORE substring matches (prevents "1" matching "10am Open Key Levels"):
+  if (
+    /^(the\s+)?(former|first(\s+one)?|number\s+(one|1)|#1|1|option\s+1)$/i.test(reply) ||
+    /\b(the\s+former|the\s+first\s+one|the\s+first)\b/i.test(reply)
+  ) {
+    return candidates[0] ?? null;
+  }
+
+  if (
+    /^(the\s+)?(later|latter|second(\s+one)?|other(\s+one)?|number\s+(two|2)|#2|2|option\s+2)$/i.test(reply) ||
+    /\b(the\s+later|the\s+latter|the\s+second\s+one|the\s+second|the\s+other\s+one)\b/i.test(reply)
+  ) {
+    return candidates[1] ?? (candidates.length > 1 ? candidates[candidates.length - 1] : candidates[0]);
+  }
+
+  if (/^(the\s+)?(last(\s+one)?)$/i.test(reply)) {
+    return candidates[candidates.length - 1] ?? null;
+  }
+
+  // 3. Swing lows / highs keywords for trendline clarification
+  if (/swing\s+low|support|lows/i.test(reply)) {
+    const match = candidates.find((c) => /low/i.test(c.name));
+    if (match) return match;
+  }
+  if (/swing\s+high|resistance|highs/i.test(reply)) {
+    const match = candidates.find((c) => /high/i.test(c.name));
+    if (match) return match;
+  }
+
+  // 4. Meaningful non-numeric substring match (>= 2 chars)
+  if (reply.length >= 2) {
+    for (const c of candidates) {
+      const cName = c.name.toLowerCase();
+      const cId = c.id?.toLowerCase();
+      const cUid = c.uid?.toLowerCase();
+      if (reply.includes(cName) || cName.includes(reply)) return c;
+      if (cId && (reply.includes(cId) || cId.includes(reply))) return c;
+      if (cUid && (reply.includes(cUid) || cUid.includes(reply))) return c;
+    }
+  }
+
+  return null;
 }

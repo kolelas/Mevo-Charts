@@ -18,6 +18,8 @@ import {
   detectRecentSwings,
   isDestructiveAction,
   normalizeIndicatorId,
+  resolveClarificationSelection,
+  resolveDrawingFromActionStrict,
   validateMevoChatAction,
 } from '../src/engine/ai/chatActions';
 import { IND_CATALOG } from '../src/engine/indicators';
@@ -604,8 +606,8 @@ describe('MEVO AI Intelligence & Real Chart Action Execution Upgrade', () => {
   });
 
   it('streams native Gemini function_call tool events and handles malformed JSON and tools fallback retry', async () => {
-    // Verify MEVO_CHART_TOOLS declares all 12 tools cleanly
-    assert.equal(MEVO_CHART_TOOLS.length, 12);
+    // Verify MEVO_CHART_TOOLS declares all 13 tools cleanly
+    assert.equal(MEVO_CHART_TOOLS.length, 13);
 
     // 1) Native streaming step.start -> arguments_delta -> step.stop emits structured SSE `action` + `alert_proposal`
     let capturedParams: Record<string, unknown> | null = null;
@@ -769,3 +771,297 @@ describe('MEVO AI Intelligence & Real Chart Action Execution Upgrade', () => {
     assert.ok(fbEvents.some((e) => e.type === 'delta' && String(e.text).includes('mevo-action')));
   });
 });
+
+describe('Conversational Disambiguation, Custom Scripts, Trendline Intelligence & Timeout Stages', () => {
+  it('Test A: resolves "add a trendline on the chart" without explicit anchors against real swings', () => {
+    const upBars = makeSyntheticBars(140);
+    const harness = makeChartHarness();
+    const res = executeValidatedActionBatch(
+      [
+        {
+          id: 'tr_auto_1',
+          raw: {
+            type: 'add_drawing',
+            tool: 'trend',
+          },
+        },
+      ],
+      {
+        getChart: harness.getChart,
+        getBars: () => upBars,
+        getOverlays: harness.getOverlays,
+      },
+      harness.adapters
+    );
+
+    assert.equal(res.results[0].status, 'applied');
+    assert.equal(harness.getChart().drawings.length, 1);
+    const drw = harness.getChart().drawings[0];
+    assert.equal(drw.tool, 'trend');
+    assert.ok(drw.p1 > 80_000 && drw.p2 > 80_000);
+    assert.ok(drw.i2 > drw.i1);
+  });
+
+  it('Test A2: flat or unclear swings ask clarification instead of fabricating coordinates', () => {
+    const flat = makeFlatBars(30);
+    const res = resolveDrawingFromActionStrict({ type: 'add_drawing', tool: 'trend' }, flat);
+    assert.equal(res.ok, false);
+    if (!res.ok) {
+      assert.equal(res.status, 'awaiting_clarification');
+    }
+  });
+
+  it('Test B & C: resolves ordinal & direct follow-up references ("the later", "the former", "the second one", "the other one", "number one", "number two")', () => {
+    const candidates = [
+      { uid: 'ind_rsi_1', id: 'rsi', name: 'RSI', period: 14 },
+      { uid: 'ind_custom_2', id: 'script_10am', name: '10am Open Key Levels', kind: 'mevo-script' },
+    ];
+
+    assert.equal(resolveClarificationSelection('the later', candidates)?.uid, 'ind_custom_2');
+    assert.equal(resolveClarificationSelection('the latter', candidates)?.uid, 'ind_custom_2');
+    assert.equal(resolveClarificationSelection('the second one', candidates)?.uid, 'ind_custom_2');
+    assert.equal(resolveClarificationSelection('the other one', candidates)?.uid, 'ind_custom_2');
+    assert.equal(resolveClarificationSelection('number two', candidates)?.uid, 'ind_custom_2');
+    assert.equal(resolveClarificationSelection('the last one', candidates)?.uid, 'ind_custom_2');
+    assert.equal(resolveClarificationSelection('2', candidates)?.uid, 'ind_custom_2');
+
+    assert.equal(resolveClarificationSelection('the former', candidates)?.uid, 'ind_rsi_1');
+    assert.equal(resolveClarificationSelection('the first one', candidates)?.uid, 'ind_rsi_1');
+    assert.equal(resolveClarificationSelection('number one', candidates)?.uid, 'ind_rsi_1');
+    assert.equal(resolveClarificationSelection('1', candidates)?.uid, 'ind_rsi_1');
+    assert.equal(resolveClarificationSelection('RSI', candidates)?.uid, 'ind_rsi_1');
+    assert.equal(resolveClarificationSelection('10am Open Key Levels', candidates)?.uid, 'ind_custom_2');
+
+    // Server intent classifier routes clarification answers as actions rather than generic prose explain
+    assert.equal(classifyUserIntent('the later'), 'chart_action');
+    assert.equal(classifyUserIntent('The latter'), 'chart_action');
+    assert.equal(classifyUserIntent('the second one'), 'chart_action');
+    assert.equal(classifyUserIntent('the former'), 'chart_action');
+    assert.equal(classifyUserIntent('the first one'), 'chart_action');
+    assert.equal(classifyUserIntent('swing lows'), 'draw_object');
+  });
+
+  it('Test D & I & J: mixed operation (trendline removal + custom script targeting without deleting RSI or all indicators)', () => {
+    const initialIndicators: IndicatorConfig[] = [
+      { uid: 'u_rsi', id: 'rsi', period: 14, color: '#2EC4B6', width: 1.5, visible: true },
+      {
+        uid: 'u_10am',
+        id: 'mevo_custom_10am',
+        period: 14,
+        kind: 'mevo-script',
+        scriptId: 'scr_10am',
+        scriptName: '10am Open Key Levels',
+        color: '#F59E0B',
+        width: 1.5,
+        visible: true,
+      },
+    ];
+    const initialDrawings: DrawingObject[] = [
+      {
+        id: 77,
+        tool: 'trend',
+        i1: 10,
+        p1: 90000,
+        i2: 50,
+        p2: 92000,
+        t1: 1000,
+        t2: 2000,
+        color: '#2EC4B6',
+        lineWidth: 1.5,
+      },
+    ];
+
+    const harness = makeChartHarness(initialIndicators, initialDrawings);
+
+    // Step 1: Clear operation removes trendline immediately
+    const step1 = executeValidatedActionBatch(
+      [
+        {
+          id: 'step1_draw',
+          raw: { type: 'remove_drawing', tool: 'trend' },
+        },
+      ],
+      {
+        getChart: harness.getChart,
+        getBars: () => makeSyntheticBars(80),
+        getOverlays: harness.getOverlays,
+      },
+      harness.adapters
+    );
+    assert.equal(step1.appliedCount, 1);
+    assert.equal(harness.getChart().drawings.length, 0);
+    assert.equal(harness.getChart().indicators.length, 2);
+
+    // Step 2: Follow-up resolves to custom script "10am Open Key Levels" and removes ONLY it
+    const step2 = executeValidatedActionBatch(
+      [
+        {
+          id: 'step2_script',
+          raw: { type: 'remove_indicator', indicatorId: '10am Open Key Levels' },
+        },
+      ],
+      {
+        getChart: harness.getChart,
+        getBars: () => makeSyntheticBars(80),
+        getOverlays: harness.getOverlays,
+      },
+      harness.adapters
+    );
+    assert.equal(step2.appliedCount, 1);
+    assert.match(step2.results[0].message, /Removed 10am Open Key Levels/i);
+    assert.equal(harness.getChart().indicators.length, 1);
+    assert.equal(harness.getChart().indicators[0].id, 'rsi');
+  });
+
+  it('Test K: distinguishes built-in multi-instance indicators by period and uid without deleting all', () => {
+    const initialIndicators: IndicatorConfig[] = [
+      { uid: 'u_ema20', id: 'ema', period: 20, color: '#2EC4B6', width: 1.5, visible: true },
+      { uid: 'u_ema200', id: 'ema', period: 200, color: '#F59E0B', width: 1.5, visible: true },
+    ];
+    const harness = makeChartHarness(initialIndicators);
+    const res = executeValidatedActionBatch(
+      [
+        {
+          id: 'rem_ema200',
+          raw: { type: 'remove_indicator', indicatorId: 'ema', uid: 'u_ema200' },
+        },
+      ],
+      {
+        getChart: harness.getChart,
+        getBars: () => makeSyntheticBars(50),
+        getOverlays: harness.getOverlays,
+      },
+      harness.adapters
+    );
+    assert.equal(res.appliedCount, 1);
+    assert.equal(harness.getChart().indicators.length, 1);
+    assert.equal(harness.getChart().indicators[0].uid, 'u_ema20');
+  });
+
+  it('Test E & G: server streams ask_clarification events cleanly and triggers stage-level TTFT timeouts instead of 120s hangs', async () => {
+    const connectedModels: ConnectedAiModel[] = [
+      {
+        id: 'gemini-3.5-flash-lite',
+        label: 'Fast Execution',
+        shortLabel: 'Flash-Lite',
+        provider: 'Google Gemini API',
+        tier: 'fast',
+        badge: 'Fast',
+        description: 'Fast',
+        connected: true,
+      },
+    ];
+
+    // 1) ask_clarification emission
+    const clarAi = {
+      interactions: {
+        create: async () => ({
+          async *[Symbol.asyncIterator]() {
+            yield {
+              event_type: 'step.start',
+              index: 0,
+              step: {
+                id: 'tc_clar_1',
+                type: 'function_call',
+                name: 'ask_clarification',
+                arguments: {
+                  question: 'Which indicator should I remove: RSI or 10am Open Key Levels?',
+                  operation: 'remove_indicator',
+                  candidates: [
+                    { id: 'rsi', name: 'RSI' },
+                    { id: 'script_10am', name: '10am Open Key Levels' },
+                  ],
+                },
+              },
+            };
+            yield { event_type: 'step.stop', index: 0 };
+          },
+        }),
+      },
+    };
+
+    const clarHandler = createAiChatHandler({
+      concurrencyGuard: new ConcurrencyGuard(2, 1),
+      discoverConnectedModels: async () => ({ models: connectedModels, error: null }),
+      formatErrorMessage: (err) => ({ status: 500, message: err instanceof Error ? err.message : 'err' }),
+      createGeminiClient: () => clarAi as never,
+    });
+
+    const clarReq = {
+      method: 'POST',
+      ip: '127.0.0.1',
+      headers: {},
+      body: { prompt: 'Remove indicator', requestedModel: 'auto', history: [] },
+    };
+    const clarRes = makeMockRes();
+    await clarHandler(clarReq as never, clarRes as never);
+
+    const clarEvents = parseSseEvents(clarRes.body);
+    const clarEvt = clarEvents.find((e) => e.type === 'clarification_request');
+    assert.ok(clarEvt);
+    assert.equal(
+      (clarEvt?.payload as { operation?: string })?.operation,
+      'remove_indicator'
+    );
+
+    // 2) Action arrives immediately BEFORE stream stalls -> TTFT / actionTimeout catches stall quickly and emits action + 504 stage diagnostic
+    const stallAfterActionAi = {
+      interactions: {
+        create: async (_params: Record<string, unknown>, opts?: { signal?: AbortSignal }) => ({
+          async *[Symbol.asyncIterator]() {
+            yield {
+              event_type: 'step.start',
+              index: 0,
+              step: {
+                id: 'tc_early_1',
+                type: 'function_call',
+                name: 'remove_drawing',
+                arguments: { tool: 'trend' },
+              },
+            };
+            yield { event_type: 'step.stop', index: 0 };
+            // Simulate hung upstream stream after action emission
+            await new Promise((_resolve, reject) => {
+              const keepAlive = setTimeout(() => reject(new Error('Fallback test timeout')), 500);
+              opts?.signal?.addEventListener('abort', () => {
+                clearTimeout(keepAlive);
+                reject(new Error('Aborted due to timeout'));
+              });
+            });
+          },
+        }),
+      },
+    };
+
+    const fastTimeoutHandler = createAiChatHandler({
+      concurrencyGuard: new ConcurrencyGuard(2, 1),
+      discoverConnectedModels: async () => ({ models: connectedModels, error: null }),
+      formatErrorMessage: (err) => ({ status: 500, message: err instanceof Error ? err.message : 'err' }),
+      createGeminiClient: () => stallAfterActionAi as never,
+      actionTimeoutMs: 60,
+      firstTokenTimeoutMs: 500,
+    });
+
+    const stallReq = {
+      method: 'POST',
+      ip: '127.0.0.1',
+      headers: {},
+      body: { prompt: 'Remove trendline', requestedModel: 'auto', history: [] },
+    };
+    const stallRes = makeMockRes();
+    await fastTimeoutHandler(stallReq as never, stallRes as never);
+
+    const stallEvents = parseSseEvents(stallRes.body);
+    // The action event was already flushed BEFORE the stream timed out!
+    const earlyAction = stallEvents.find((e) => e.type === 'action');
+    assert.ok(earlyAction);
+    assert.deepEqual(earlyAction?.payload, { type: 'remove_drawing', tool: 'trend' });
+
+    // Diagnostic timeout error was emitted promptly (status 504)
+    const errEvt = stallEvents.find((e) => e.type === 'error');
+    assert.ok(errEvt);
+    assert.equal(errEvt?.status, 504);
+    assert.ok(typeof errEvt?.stage === 'string');
+  });
+});
+

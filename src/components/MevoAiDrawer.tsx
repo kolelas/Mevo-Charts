@@ -16,6 +16,7 @@ import {
   extractMevoActionsFromText,
   type MevoChatAction,
   type ReplayCommand,
+  resolveClarificationSelection,
   summarizeActionLabel,
 } from '../engine/ai/chatActions';
 import {
@@ -31,6 +32,7 @@ import {
 } from './ai/MevoAiStudioCards';
 import { runQuantAnalysis } from '../engine/quant/agents';
 import type {
+  ActionLedgerEntry,
   AdapterMeta,
   AiActionResultRecord,
   AiAttachment,
@@ -44,6 +46,7 @@ import type {
   DrawingTool,
   IndicatorConfig,
   MarketType,
+  PendingClarification,
   RightTab,
   Timeframe,
 } from '../types/mevo';
@@ -119,7 +122,7 @@ function actionFingerprint(action: Record<string, unknown>): string {
   const type = String(action.type || '').toLowerCase();
   const key =
     type === 'add_indicator' || type === 'modify_indicator' || type === 'toggle_indicator' || type === 'remove_indicator'
-      ? `${type}:${String(action.indicatorId || action.uid || '')}:${String(action.period ?? '')}:${String(action.color ?? '')}:${String(action.width ?? '')}:${String(action.visible ?? '')}`
+      ? `${type}:${String(action.indicatorId || action.name || action.uid || '')}:${String(action.period ?? '')}:${String(action.color ?? '')}:${String(action.width ?? '')}:${String(action.visible ?? '')}`
       : type === 'set_chart'
         ? `${type}:${String(action.symbol || '')}:${String(action.timeframe || '')}:${String(action.chartType || '')}`
         : type === 'add_drawing'
@@ -594,11 +597,13 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
 
   const clearCurrentChat = () => {
     if (!activeConv) return;
+    pendingClarificationRef.current = null;
     setConversations((prev) =>
       prev.map((c) => (c.id === activeConv.id ? { ...c, messages: [] } : c))
     );
   };
 
+  const pendingClarificationRef = useRef<PendingClarification | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
   const msgEndRef = useRef<HTMLDivElement>(null);
   const bodyScrollRef = useRef<HTMLDivElement>(null);
@@ -608,6 +613,11 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
   const moreMenuRef = useRef<HTMLDivElement>(null);
 
   const activeConv = conversations.find((c) => c.id === activeConvId) || conversations[0];
+  const lastClarificationConvIdRef = useRef<string | null>(activeConvId);
+  if (lastClarificationConvIdRef.current !== activeConvId) {
+    lastClarificationConvIdRef.current = activeConvId;
+    pendingClarificationRef.current = null;
+  }
 
   const fetchConnectedModels = useCallback(async (refresh = false) => {
     setModelsLoading(true);
@@ -1068,8 +1078,11 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
     const report = runQuantAnalysis({ chart, bars, meta });
     const activeInds =
       chart.indicators
-        .filter((i) => i.visible)
-        .map((i) => `${i.id.toUpperCase()}(${i.period || 'auto'})`)
+        .map((i) =>
+          i.scriptName
+            ? `${i.scriptName}[custom,uid=${i.uid},vis=${i.visible}]`
+            : `${i.id.toUpperCase()}(${i.period || 'auto'})[uid=${i.uid},vis=${i.visible}]`
+        )
         .join(', ') || 'None';
     const structureTelemetry = buildStructureTelemetryForAi(
       bars,
@@ -1081,11 +1094,17 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
       },
       recentRefsRef.current
     );
+    const pendingCtx = pendingClarificationRef.current;
+    const pendingClarificationLine = pendingCtx
+      ? `\nPendingClarification: op=${pendingCtx.operation}, question="${pendingCtx.question}", candidates=[${pendingCtx.candidates
+          .map((c, idx) => `${idx + 1}:"${c.name}"(id=${c.id || ''},uid=${c.uid || ''})`)
+          .join(', ')}]`
+      : '';
 
     if (!bars.length) {
       return {
         report,
-        telemetry: `Symbol: ${chart.symbol} | Market: ${(chart.marketType || meta.marketType || 'spot').toUpperCase()} | Timeframe: ${chart.tf} | Chart Mode: ${chart.type} | Dock Tab: ${rightTab} | Feed Status: ${meta.status} (NO OHLCV BARS LOADED) | Active Indicators: ${activeInds}\n${structureTelemetry}`,
+        telemetry: `Symbol: ${chart.symbol} | Market: ${(chart.marketType || meta.marketType || 'spot').toUpperCase()} | Timeframe: ${chart.tf} | Chart Mode: ${chart.type} | Dock Tab: ${rightTab} | Feed Status: ${meta.status} (NO OHLCV BARS LOADED) | Active Indicators: ${activeInds}\n${structureTelemetry}${pendingClarificationLine}`,
       };
     }
 
@@ -1121,7 +1140,7 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
       `Feed: ${meta.provider} (${meta.status}) | Layers: ${meta.layersLoaded?.join(' + ') || 'none'} | Timestamp Unit: ${report.dataQuality.timestampUnit} | Bars Loaded: ${bars.length} | Missing Base Bars: ${report.dataQuality.missingBarsDetected} | Incomplete Trailing: ${report.dataQuality.incompleteTrailingBar}`,
       `Volume Provenance: ${report.dataQuality.volumeProvenance} | Last Close=${fmtPx(last.c, chart.symbol)} O=${fmtPx(last.o, chart.symbol)} H=${fmtPx(last.h, chart.symbol)} L=${fmtPx(last.l, chart.symbol)} V=${last.v.toLocaleString()} (Quote=${last.quoteAssetVolume ?? 'N/A'}, Trades=${last.numberOfTrades ?? 'N/A'})`,
       `Active Indicators: ${activeInds}`,
-      structureTelemetry,
+      structureTelemetry + pendingClarificationLine,
     ].join('\n');
 
     const bodyLines = [...specialistLines, challengesLine, ...batch9Lines].join('\n');
@@ -1131,12 +1150,139 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
     return { report, telemetry };
   };
 
+  const resolvePendingClarification = (q: string, targetConvId: string, ts: string): boolean => {
+    const pending = pendingClarificationRef.current;
+    if (!pending) return false;
+
+    if (/^(cancel|nevermind|never mind|no|neither|stop)$/i.test(q.trim())) {
+      pendingClarificationRef.current = null;
+      const uMsg: AiMessage = {
+        id: 'u_' + Date.now(),
+        role: 'user',
+        text: q,
+        timestamp: ts,
+        status: 'complete',
+      };
+      const aMsg: AiMessage = {
+        id: 'a_' + (Date.now() + 1),
+        role: 'assistant',
+        text: 'Cancelled — no changes were made to the chart.',
+        timestamp: ts,
+        status: 'complete',
+        chartUpdated: false,
+      };
+      setConversations((prev) =>
+        prev.map((c) =>
+          c.id === targetConvId ? { ...c, updatedAt: ts, messages: [...c.messages, uMsg, aMsg] } : c
+        )
+      );
+      return true;
+    }
+
+    const chosen = resolveClarificationSelection(q, pending.candidates);
+    if (!chosen) return false;
+
+    const aMsgId = 'a_' + (Date.now() + 1);
+    let actionItem: ActionExecutionItem | null = null;
+    if (pending.operation === 'remove_indicator') {
+      actionItem = {
+        id: `${aMsgId}_clarified_remove`,
+        raw: {
+          type: 'remove_indicator',
+          indicatorId: chosen.id || chosen.name,
+          name: chosen.name,
+          uid: chosen.uid,
+          label: `Remove ${chosen.name}`,
+        },
+      };
+    } else if (pending.operation === 'add_drawing') {
+      const wantsLow = chosen.id === 'swing_lows' || /low|support/i.test(chosen.name);
+      actionItem = {
+        id: `${aMsgId}_clarified_draw`,
+        raw: {
+          type: 'add_drawing',
+          tool: 'trend',
+          swingPair: wantsLow ? 'latest_two_swing_lows' : 'latest_two_swing_highs',
+          label: wantsLow ? 'Trendline (swing lows)' : 'Trendline (swing highs)',
+        },
+      };
+    } else if (pending.operation === 'modify_indicator') {
+      actionItem = {
+        id: `${aMsgId}_clarified_mod`,
+        raw: {
+          type: 'toggle_indicator',
+          indicatorId: chosen.id || chosen.name,
+          uid: chosen.uid,
+          label: `Update ${chosen.name}`,
+        },
+      };
+    }
+
+    if (!actionItem) return false;
+
+    pendingClarificationRef.current = null;
+    const startedAtMs = Date.now();
+    const batch = runActionBatchVerified([actionItem], {
+      autoApplyMode: autoApply,
+      approvedIds: new Set([actionItem.id]),
+      silent: false,
+    });
+    const results = batch?.results || [];
+    const appliedCount = batch?.appliedCount ?? 0;
+    const replyText =
+      results.map((r) => r.message).join(' ') || `Resolved selection: ${chosen.name}.`;
+    const ledger: ActionLedgerEntry[] = results.map((r) => ({
+      actionId: r.id,
+      toolName: pending.operation,
+      status: r.status === 'applied' ? 'applied' : r.status === 'awaiting_approval' ? 'awaiting_approval' : 'failed',
+      timestamp: Date.now(),
+      payload: actionItem.raw,
+      detail: r.message,
+    }));
+
+    const uMsg: AiMessage = {
+      id: 'u_' + Date.now(),
+      role: 'user',
+      text: q,
+      timestamp: ts,
+      status: 'complete',
+    };
+    const aMsg: AiMessage = {
+      id: aMsgId,
+      role: 'assistant',
+      text: replyText,
+      timestamp: ts,
+      status: 'complete',
+      chartUpdated: appliedCount > 0,
+      actionResults: results,
+      actionLedger: ledger,
+      workedMs: Math.max(0, Date.now() - startedAtMs),
+      processNotes: [`Clarification resolved: "${chosen.name}"`],
+    };
+
+    setConversations((prev) =>
+      prev.map((c) =>
+        c.id === targetConvId ? { ...c, updatedAt: ts, messages: [...c.messages, uMsg, aMsg] } : c
+      )
+    );
+    return true;
+  };
+
   const sendPrompt = async (promptText: string) => {
     const q = promptText.trim();
     if (!q || streaming || !activeConv) return;
 
     const targetConvId = activeConv.id;
     const ts = new Date().toISOString().slice(11, 16);
+
+    // Resolve active pending clarification turn immediately without re-asking the model
+    if (pendingClarificationRef.current && resolvePendingClarification(q, targetConvId, ts)) {
+      setAttachment(null);
+      setInputVal('');
+      if (textareaRef.current) textareaRef.current.style.height = '7rem';
+      return;
+    }
+
     const wantsAlertProposal = isExplicitAlertPrompt(q);
     const lb = bars[bars.length - 1];
     const dec = inferDecimalsFromSymbol(chart.symbol);
@@ -1231,6 +1377,87 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
       );
     };
 
+    // Real-time execution tracking ledger across the stream
+    const executedActionIds = new Set<string>();
+    const executedFingerprints = new Set<string>();
+    const liveActionResults: AiActionResultRecord[] = [];
+    const liveLedger: ActionLedgerEntry[] = [];
+    const streamActionErrors: AiActionResultRecord[] = [];
+    let livePendingClarification: PendingClarification | null = null;
+    let streamIntent = '';
+    let toolMode = '';
+    let serverAlertProposal: Record<string, unknown> | null = null;
+
+    const appendLedgerEntry = (
+      id: string,
+      toolName: string,
+      status: AiActionResultRecord['status'],
+      payload: unknown,
+      detail?: string
+    ) => {
+      liveLedger.push({
+        actionId: id,
+        toolName,
+        status:
+          status === 'applied'
+            ? 'applied'
+            : status === 'awaiting_approval'
+              ? 'awaiting_approval'
+              : 'failed',
+        timestamp: Date.now(),
+        payload,
+        detail,
+      });
+    };
+
+    const buildClarificationFromPayload = (
+      id: string,
+      payload: Record<string, unknown>
+    ): PendingClarification => {
+      const opRaw = String(payload.operation || 'general');
+      const operation: PendingClarification['operation'] =
+        opRaw === 'remove_indicator' || opRaw === 'add_drawing' || opRaw === 'modify_indicator'
+          ? opRaw
+          : 'general';
+      let candidates: PendingClarification['candidates'] = Array.isArray(payload.candidates)
+        ? (payload.candidates as Array<Record<string, unknown>>)
+            .filter((c) => c && typeof c.name === 'string')
+            .map((c) => ({
+              uid: typeof c.uid === 'string' ? c.uid : undefined,
+              id: typeof c.id === 'string' ? c.id : undefined,
+              name: String(c.name),
+              description: typeof c.description === 'string' ? c.description : undefined,
+            }))
+        : [];
+
+      if (candidates.length === 0 && operation === 'remove_indicator') {
+        candidates = liveChartRef.current.indicators.map((ind) => ({
+          uid: ind.uid,
+          id: ind.id,
+          name: ind.scriptName || IND_CATALOG.find((x) => x.id === ind.id)?.name || ind.id.toUpperCase(),
+          kind: ind.kind,
+          period: ind.period,
+        }));
+      } else if (candidates.length === 0 && operation === 'add_drawing') {
+        candidates = [
+          { name: 'Connect latest swing lows (rising support)', id: 'swing_lows' },
+          { name: 'Connect latest swing highs (falling resistance)', id: 'swing_highs' },
+        ];
+      }
+
+      return {
+        id,
+        originalInstruction: q,
+        question:
+          typeof payload.question === 'string' && payload.question.trim()
+            ? payload.question.trim()
+            : 'Which option would you like me to apply?',
+        operation,
+        candidates,
+        chartContext: { symbol: chart.symbol, timeframe: chart.tf },
+      };
+    };
+
     try {
       const { report, telemetry } = buildQuantPayload();
       const response = await fetch('/api/ai/chat', {
@@ -1271,11 +1498,6 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
       const reader = response.body.getReader();
       const decoder = new TextDecoder();
       let buffer = '';
-      let streamIntent = '';
-      let toolMode = '';
-      const nativeActions: Array<{ id: string; toolName: string; payload: Record<string, unknown> }> = [];
-      const streamActionErrors: AiActionResultRecord[] = [];
-      let serverAlertProposal: Record<string, unknown> | null = null;
 
       while (true) {
         const { done, value } = await reader.read();
@@ -1306,11 +1528,75 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
                 if (evt.intent) streamIntent = evt.intent;
                 if (evt.toolMode) toolMode = evt.toolMode;
               } else if (evt.type === 'action' && evt.payload && evt.toolName) {
-                nativeActions.push({
-                  id: evt.id || `${aMsgId}_tool_${nativeActions.length}`,
-                  toolName: evt.toolName,
-                  payload: evt.payload,
-                });
+                const actId = evt.id || `${aMsgId}_tool_${executedActionIds.size}`;
+                const fp = actionFingerprint(evt.payload);
+                if (!executedActionIds.has(actId) && !executedFingerprints.has(fp)) {
+                  executedActionIds.add(actId);
+                  executedFingerprints.add(fp);
+
+                  if (autoApply) {
+                    const batch = runActionBatchVerified([{ id: actId, raw: evt.payload }], {
+                      autoApplyMode: true,
+                      silent: false,
+                    });
+                    if (batch) {
+                      for (const res of batch.results) {
+                        liveActionResults.push(res);
+                        appendLedgerEntry(res.id, evt.toolName, res.status, evt.payload, res.message);
+                        if (
+                          res.status === 'awaiting_clarification' &&
+                          (evt.payload.tool === 'trend' || evt.payload.tool === 'ray' || evt.payload.tool === 'ext_trend')
+                        ) {
+                          livePendingClarification = {
+                            id: `${actId}_clarify`,
+                            originalInstruction: q,
+                            question: res.message,
+                            operation: 'add_drawing',
+                            candidates: [
+                              { name: 'Connect latest swing lows (rising support)', id: 'swing_lows' },
+                              { name: 'Connect latest swing highs (falling resistance)', id: 'swing_highs' },
+                            ],
+                            chartContext: { symbol: chart.symbol, timeframe: chart.tf },
+                          };
+                          pendingClarificationRef.current = livePendingClarification;
+                        }
+                      }
+                      const anyApplied = liveActionResults.some((r) => r.status === 'applied');
+                      updateAssistantMsg((m) => ({
+                        ...m,
+                        chartUpdated: m.chartUpdated || anyApplied,
+                        actionResults: [...liveActionResults, ...streamActionErrors],
+                        actionLedger: [...liveLedger],
+                        pendingClarification: livePendingClarification ?? m.pendingClarification,
+                      }));
+                    }
+                  } else {
+                    const pendingRes: AiActionResultRecord = {
+                      id: actId,
+                      label: String(evt.payload.label || evt.toolName),
+                      status: 'awaiting_approval',
+                      message: 'Auto-Apply is OFF. Click Confirm to execute on the chart.',
+                      rawAction: evt.payload,
+                    };
+                    liveActionResults.push(pendingRes);
+                    appendLedgerEntry(actId, evt.toolName, 'awaiting_approval', evt.payload, pendingRes.message);
+                    updateAssistantMsg((m) => ({
+                      ...m,
+                      actionResults: [...liveActionResults, ...streamActionErrors],
+                      actionLedger: [...liveLedger],
+                    }));
+                  }
+                }
+              } else if (evt.type === 'clarification_request' && evt.payload) {
+                const clarId = evt.id || `${aMsgId}_clarify`;
+                const clarObj = buildClarificationFromPayload(clarId, evt.payload);
+                livePendingClarification = clarObj;
+                pendingClarificationRef.current = clarObj;
+                updateAssistantMsg((m) => ({
+                  ...m,
+                  text: m.text.trim().length > 0 ? m.text : clarObj.question,
+                  pendingClarification: clarObj,
+                }));
               } else if (evt.type === 'action_error') {
                 streamActionErrors.push({
                   id: evt.id || `${aMsgId}_err_${streamActionErrors.length}`,
@@ -1327,6 +1613,7 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
                   toolUsed: null,
                 }));
               } else if (evt.type === 'error') {
+                const anyApplied = liveActionResults.some((r) => r.status === 'applied');
                 updateAssistantMsg((m) => ({
                   ...m,
                   text: m.text
@@ -1336,12 +1623,14 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
                   toolUsed: null,
                   workedMs: Math.max(0, Date.now() - startedAtMs),
                   status: 'error',
+                  chartUpdated: m.chartUpdated || anyApplied,
+                  actionResults: [...liveActionResults, ...streamActionErrors],
+                  actionLedger: [...liveLedger],
                 }));
               } else if (evt.type === 'done') {
                 let completedText = '';
                 const finishedWorkedMs = Math.max(0, Date.now() - startedAtMs);
 
-                // First snapshot final text & any alert proposal
                 updateAssistantMsg((m) => {
                   completedText = m.text;
                   let nextAction = m.proposedAction;
@@ -1413,15 +1702,8 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
                   };
                 });
 
-                // Gather & deduplicate actions from native tool calls + fallback mevo-action blocks
-                const seenFingerprints = new Set<string>();
-                const batchItems: ActionExecutionItem[] = [];
-                for (const na of nativeActions) {
-                  const fp = actionFingerprint(na.payload);
-                  if (seenFingerprints.has(fp)) continue;
-                  seenFingerprints.add(fp);
-                  batchItems.push({ id: na.id, raw: na.payload });
-                }
+                // Only process markdown ```mevo-action fallback blocks that were NOT already executed in real time
+                const fallbackItems: ActionExecutionItem[] = [];
                 if (completedText.includes('```mevo-action')) {
                   const blocks = extractMevoActionsFromText(completedText);
                   blocks.forEach((blk, blkSeq) => {
@@ -1435,9 +1717,9 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
                     });
                     blk.actions.forEach((act, actIdx) => {
                       const fp = actionFingerprint(act as unknown as Record<string, unknown>);
-                      if (seenFingerprints.has(fp)) return;
-                      seenFingerprints.add(fp);
-                      batchItems.push({
+                      if (executedFingerprints.has(fp)) return;
+                      executedFingerprints.add(fp);
+                      fallbackItems.push({
                         id: `${aMsgId}_act_${blkSeq}_${act.type}_${actIdx}`,
                         action: act,
                       });
@@ -1445,19 +1727,37 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
                   });
                 }
 
-                // Execute actions synchronously with post-execution state verification
+                if (fallbackItems.length > 0 && autoApply) {
+                  const batch = runActionBatchVerified(fallbackItems, {
+                    autoApplyMode: true,
+                    silent: false,
+                  });
+                  if (batch) {
+                    for (const r of batch.results) {
+                      liveActionResults.push(r);
+                      appendLedgerEntry(r.id, 'fallback_block', r.status, r.rawAction, r.message);
+                    }
+                  }
+                } else if (fallbackItems.length > 0 && !autoApply) {
+                  for (const it of fallbackItems) {
+                    liveActionResults.push({
+                      id: it.id,
+                      label: it.action ? summarizeActionLabel(it.action) : 'Action',
+                      status: 'awaiting_approval',
+                      message: 'Auto-Apply is OFF. Click Confirm to execute on the chart.',
+                      rawAction: (it.action || it.raw) as Record<string, unknown>,
+                    });
+                  }
+                }
+
+                const combinedResults = [...liveActionResults, ...streamActionErrors];
+                const anyApplied = combinedResults.some((r) => r.status === 'applied');
                 const isActionRequest =
                   streamIntent === 'chart_action' ||
                   streamIntent === 'modify_indicator' ||
                   streamIntent === 'draw_object';
 
-                if (batchItems.length > 0 && autoApply) {
-                  const batch = runActionBatchVerified(batchItems, {
-                    autoApplyMode: true,
-                    silent: false,
-                  });
-                  const combinedResults = [...(batch?.results || []), ...streamActionErrors];
-                  const appliedCount = batch?.appliedCount ?? 0;
+                if (combinedResults.length > 0 || livePendingClarification) {
                   const noteLines = combinedResults.map(
                     (r) => `[${r.status.toUpperCase()}] ${r.label}: ${r.message}`
                   );
@@ -1466,45 +1766,20 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
                     text:
                       m.text.trim().length > 0
                         ? m.text
-                        : combinedResults.map((r) => r.message).join(' '),
-                    chartUpdated: appliedCount > 0,
+                        : livePendingClarification
+                          ? livePendingClarification.question
+                          : combinedResults.map((r) => r.message).join(' '),
+                    chartUpdated: anyApplied,
                     actionResults: combinedResults,
+                    actionLedger: [...liveLedger],
+                    pendingClarification: livePendingClarification ?? m.pendingClarification,
                     processNotes: [
                       ...(m.processNotes || []),
                       ...(toolMode ? [`Mode: ${toolMode}`] : []),
                       ...noteLines,
                     ],
                   }));
-                } else if (batchItems.length > 0 && !autoApply) {
-                  // Auto-apply is OFF: surface honest awaiting_approval state without executing
-                  const pendingResults: AiActionResultRecord[] = batchItems.map((it) => ({
-                    id: it.id,
-                    label: it.action ? summarizeActionLabel(it.action) : String((it.raw as { type?: string })?.type || 'Action'),
-                    status: 'awaiting_approval',
-                    message: 'Auto-Apply is OFF. Click Confirm to execute on the chart.',
-                    rawAction: (it.action || it.raw) as Record<string, unknown>,
-                  }));
-                  updateAssistantMsg((m) => ({
-                    ...m,
-                    text:
-                      m.text.trim().length > 0
-                        ? m.text
-                        : 'Ready to execute the requested chart action(s) after your confirmation.',
-                    chartUpdated: false,
-                    actionResults: [...pendingResults, ...streamActionErrors],
-                  }));
-                } else if (streamActionErrors.length > 0) {
-                  updateAssistantMsg((m) => ({
-                    ...m,
-                    chartUpdated: false,
-                    actionResults: streamActionErrors,
-                    processNotes: [
-                      ...(m.processNotes || []),
-                      ...streamActionErrors.map((e) => `[FAILED] ${e.message}`),
-                    ],
-                  }));
                 } else if (isActionRequest && !serverAlertProposal) {
-                  // Model returned prose with zero executable action payloads — NEVER pretend it succeeded
                   updateAssistantMsg((m) => ({
                     ...m,
                     chartUpdated: false,
@@ -1539,6 +1814,7 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
       }));
     } catch (err) {
       const errWorkedMs = Math.max(0, Date.now() - startedAtMs);
+      const anyApplied = liveActionResults.some((r) => r.status === 'applied');
       if ((err as Error)?.name === 'AbortError') {
         updateAssistantMsg((m) => ({
           ...m,
@@ -1546,18 +1822,32 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
           toolUsed: null,
           workedMs: errWorkedMs,
           status: 'interrupted',
+          chartUpdated: m.chartUpdated || anyApplied,
+          actionResults:
+            liveActionResults.length > 0 || streamActionErrors.length > 0
+              ? [...liveActionResults, ...streamActionErrors]
+              : m.actionResults,
+          actionLedger: liveLedger.length > 0 ? [...liveLedger] : m.actionLedger,
         }));
       } else {
         updateAssistantMsg((m) => ({
           ...m,
           text:
-            err instanceof Error
-              ? err.message
-              : 'Network error while communicating with MEVO AI server.',
+            liveActionResults.length > 0 && anyApplied
+              ? `${m.text ? m.text + '\n\n' : ''}Applied ${liveActionResults.filter((r) => r.status === 'applied').length} action(s) before connection error: ${err instanceof Error ? err.message : 'Stream interrupted.'}`
+              : err instanceof Error
+                ? err.message
+                : 'Network error while communicating with MEVO AI server.',
           streaming: false,
           toolUsed: null,
           workedMs: errWorkedMs,
           status: 'error',
+          chartUpdated: m.chartUpdated || anyApplied,
+          actionResults:
+            liveActionResults.length > 0 || streamActionErrors.length > 0
+              ? [...liveActionResults, ...streamActionErrors]
+              : m.actionResults,
+          actionLedger: liveLedger.length > 0 ? [...liveLedger] : m.actionLedger,
         }));
       }
     } finally {
@@ -2151,6 +2441,25 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
                                 );
                               })}
                             </div>
+                          </div>
+                        )}
+                        {m.pendingClarification && m.pendingClarification.candidates.length > 0 && (
+                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 8 }}>
+                            {m.pendingClarification.candidates.map((cand, idx) => (
+                              <button
+                                key={`${m.id}_cand_${cand.uid || cand.id || idx}`}
+                                type="button"
+                                className="mai-pill"
+                                onClick={() => {
+                                  if (!streaming) {
+                                    pendingClarificationRef.current = m.pendingClarification ?? null;
+                                    void sendPrompt(cand.name);
+                                  }
+                                }}
+                              >
+                                {idx + 1}. {cand.name}
+                              </button>
+                            ))}
                           </div>
                         )}
                         {m.isContext && (

@@ -170,13 +170,17 @@ export const MEVO_CHART_TOOLS: GeminiFunctionDeclaration[] = [
     type: 'function',
     name: 'remove_indicator',
     description:
-      'Remove a specified indicator from the active chart, or pass indicatorId="all" ONLY when the user explicitly requests removing all indicators (requires user confirmation).',
+      'Remove a specified indicator from the active chart, or pass indicatorId="all" ONLY when the user explicitly requests removing all indicators (requires user confirmation). For custom scripts, indicatorId or name can be the custom script title (e.g. "10am Open Key Levels") or pass uid.',
     parameters: {
       type: 'object',
       properties: {
         indicatorId: {
           type: 'string',
-          description: 'Built-in indicator ID (e.g. macd, rsi) or "all".',
+          description: 'Built-in indicator ID (e.g. macd, rsi), custom script name (e.g. "10am Open Key Levels"), or "all".',
+        },
+        name: {
+          type: 'string',
+          description: 'Name of the indicator or custom script to remove.',
         },
         uid: {
           type: 'string',
@@ -369,6 +373,41 @@ export const MEVO_CHART_TOOLS: GeminiFunctionDeclaration[] = [
       required: ['module'],
     },
   },
+  {
+    type: 'function',
+    name: 'ask_clarification',
+    description:
+      'Ask the user a concise clarifying question when an instruction is ambiguous (e.g. multiple indicators or drawings match, or direction is unspecified) with structured options for the user to select.',
+    parameters: {
+      type: 'object',
+      properties: {
+        question: {
+          type: 'string',
+          description: 'Short clarifying question (e.g. "Which indicator should I remove: RSI or 10am Open Key Levels?").',
+        },
+        operation: {
+          type: 'string',
+          enum: ['remove_indicator', 'add_drawing', 'modify_indicator', 'general'],
+          description: 'The target chart operation.',
+        },
+        candidates: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              uid: { type: 'string' },
+              id: { type: 'string' },
+              name: { type: 'string' },
+              description: { type: 'string' },
+            },
+            required: ['name'],
+          },
+          description: 'Candidate options the user can choose from (e.g. ["RSI", "10am Open Key Levels"]).',
+        },
+      },
+      required: ['question'],
+    },
+  },
 ];
 
 const SUPPORTED_TOOL_NAMES = new Set(MEVO_CHART_TOOLS.map((t) => t.name));
@@ -384,9 +423,16 @@ export function isSupportedMevoToolName(name: string): boolean {
 export function mapToolCallToActionPayload(
   name: string,
   args: Record<string, unknown>
-): { kind: 'action'; payload: Record<string, unknown> } | { kind: 'alert'; payload: Record<string, unknown> } | { kind: 'error'; error: string } {
+):
+  | { kind: 'action'; payload: Record<string, unknown> }
+  | { kind: 'alert'; payload: Record<string, unknown> }
+  | { kind: 'clarification'; payload: Record<string, unknown> }
+  | { kind: 'error'; error: string } {
   if (name === 'create_alert') {
     return { kind: 'alert', payload: args };
+  }
+  if (name === 'ask_clarification') {
+    return { kind: 'clarification', payload: args };
   }
   if (!SUPPORTED_TOOL_NAMES.has(name)) {
     return { kind: 'error', error: `Unsupported tool "${name}".` };
@@ -462,6 +508,21 @@ export function classifyUserIntent(prompt: string, hasAttachment = false): AiReq
     return 'chart_action';
   }
 
+  // Ordinal and follow-up clarification responses ("the latter", "the later", "the former", "the first one", "the second one", "the other one", "the last one", "number one", "number two", "that one", "swing lows", "swing highs")
+  if (
+    /^(the\s+)?(later|latter|former|first(\s+one)?|second(\s+one)?|other(\s+one)?|last(\s+one)?|that\s+one|number\s+(one|two|1|2)|#1|#2|1|2)$/i.test(ql) ||
+    /^(swing\s+(lows|highs)|connect\s+swing\s+(lows|highs)|lows|highs)$/i.test(ql) ||
+    /\b(the\s+)?(later|latter|former|first\s+one|second\s+one|other\s+one|last\s+one)\b/i.test(ql)
+  ) {
+    if (/highs|lows/i.test(ql)) return 'draw_object';
+    return 'chart_action';
+  }
+
+  // Direct single-word indicator or script targets ("rsi", "macd", "10am open key levels")
+  if (/^(rsi|macd|ema|sma|bb|vwap|10am(\s+open\s+key\s+levels)?)$/i.test(ql)) {
+    return 'chart_action';
+  }
+
   // Explicit replay controls
   if (/\b(start|stop|play|pause|resume|step)\b.*\b(replay|playback|bar)\b/i.test(ql)) {
     return 'chart_action';
@@ -497,11 +558,26 @@ CORE RULE — ACT, DON'T JUST TALK:
 - Execute ALL requested actions in one turn (e.g., "Remove MACD, add RSI and draw a support line" -> call remove_indicator, add_indicator, AND add_drawing).
 - NEVER answer a simple chart command with a lecture, essay, or word-limit complaint.
 - NEVER create an alert unless the user explicitly asks for an alert/notification.
-- For swing trendlines or Fibonacci retracements, set \`swingPair\` ("latest_two_swing_lows", "latest_two_swing_highs", or "latest_swing_range") or pass actual observed \`barOffset\` + \`price\` values from the Chart State telemetry. NEVER invent prices.
+
+TRENDLINE INTELLIGENCE:
+- When the user asks to "add a trendline" or "draw a trendline":
+  - If they did not specify exact coordinates, check the chart telemetry for confirmed swing points.
+  - If ascending swing lows (higher lows), connect the latest two swing lows (swingPair: 'latest_two_swing_lows').
+  - If descending swing highs (lower highs), connect the latest two swing highs (swingPair: 'latest_two_swing_highs').
+  - If ambiguous or direction is unclear, invoke ask_clarification with:
+    question: "Should I connect the latest swing lows (rising support) or the latest swing highs (falling resistance)?"
+    operation: "add_drawing"
+    candidates: [{ name: "Swing Lows (Rising Support)" }, { name: "Swing Highs (Falling Resistance)" }]
+  - NEVER fabricate coordinates (like 0, 0) or prices!
+
+CLARIFICATION & DISAMBIGUATION:
+- If an instruction specifies removing or modifying an indicator but multiple match, or target is ambiguous (e.g. "remove indicator" when both RSI and 10am Open Key Levels exist), invoke ask_clarification with structured candidate options.
+- If the user provides a follow-up answer (e.g. "the later", "the second one", "the former", "the first one", "RSI"), immediately execute the resolved action!
+- When removing an indicator, custom scripts (e.g. "10am Open Key Levels") can be removed by passing their script name into indicatorId or name. NEVER delete all indicators when a single indicator is requested.
+
 - For support/resistance horizontal lines, set \`levelMode\` ("nearest_support", "nearest_resistance", "recent_high", or "recent_low") or use an actual observed price from telemetry.
 - Resolve references like "that indicator", "its period", or "the last line" using \`ActiveIndicators\`, \`ExistingDrawings\`, and \`LastReferenced\` in the telemetry.
 - If the user asks to remove ALL indicators or clear ALL drawings, call the tool — the UI automatically gates it with confirmation.
-- If a required drawing anchor or ambiguous target cannot be established from the loaded chart data, do NOT fabricate coordinates; ask ONE concise clarifying question.
 - After calling tools, write ONLY a brief factual note of what you requested — do NOT claim the chart already changed until the app verifies the post-execution state.
 - If a user asks to explain an indicator ("What does RSI measure?") without requesting a chart change, answer concisely without calling any chart-mutating tool.
 `.trim();

@@ -982,6 +982,37 @@ export interface AiActionResultRecord {
   destructive?: boolean;
 }
 
+export interface PendingClarificationCandidate {
+  uid?: string;
+  id?: string;
+  name: string;
+  kind?: string;
+  type?: string;
+  period?: number;
+  description?: string;
+}
+
+export interface PendingClarification {
+  id: string;
+  originalInstruction: string;
+  question: string;
+  operation: 'remove_indicator' | 'add_drawing' | 'modify_indicator' | 'general';
+  candidates: PendingClarificationCandidate[];
+  chartContext?: {
+    symbol?: string;
+    timeframe?: string;
+  };
+}
+
+export interface ActionLedgerEntry {
+  actionId: string;
+  toolName: string;
+  status: 'applied' | 'failed' | 'rejected' | 'awaiting_approval';
+  timestamp: number;
+  payload: unknown;
+  detail?: string;
+}
+
 export interface AiMessage {
   id: string;
   role: 'user' | 'assistant';
@@ -995,6 +1026,8 @@ export interface AiMessage {
   chartUpdated?: boolean;
   processNotes?: string[];
   actionResults?: AiActionResultRecord[];
+  pendingClarification?: PendingClarification | null;
+  actionLedger?: ActionLedgerEntry[];
   isContext?: boolean;
   label?: string;
   summaryText?: string;
