@@ -1,4 +1,5 @@
 export * from './datasetRegistry.ts';
+export * from './historicalStore.ts';
 export * from './binanceIngestion.ts';
 export * from './candlePatterns.ts';
 export * from './chartPatterns.ts';

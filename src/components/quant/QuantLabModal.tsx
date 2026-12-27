@@ -20,6 +20,7 @@ import {
   AlertTriangle,
   BarChart3,
   BookOpen,
+  Database,
   Download,
   GitCompare,
   History,
@@ -97,6 +98,7 @@ import {
   MonteCarloFanChart,
   MonthlyMatrix,
 } from './MiniCharts';
+import { HistoricalResearchPanel } from './HistoricalResearchPanel';
 import { StrategyBuilderPanel } from './StrategyBuilderPanel';
 
 type LabTab =
@@ -108,6 +110,7 @@ type LabTab =
   | 'montecarlo'
   | 'portfolio'
   | 'compare'
+  | 'research'
   | 'history';
 
 export interface QuantLabModalProps {
@@ -130,6 +133,7 @@ const TABS: Array<{ id: LabTab; label: string; icon: React.ComponentType<{ class
   { id: 'montecarlo', label: 'Monte Carlo', icon: Shuffle },
   { id: 'portfolio', label: 'Portfolio', icon: Layers },
   { id: 'compare', label: 'Compare', icon: GitCompare },
+  { id: 'research', label: 'Historical Research', icon: Database },
   { id: 'history', label: 'Run History', icon: History },
 ];
 
@@ -2908,6 +2912,14 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
                 </div>
               )}
             </div>
+          )}
+          {tab === 'research' && (
+            <HistoricalResearchPanel
+              activeChart={activeChart}
+              activeBars={activeBars}
+              onAskAi={onAskAi}
+              onToast={onToast}
+            />
           )}
         </div>
       </div>

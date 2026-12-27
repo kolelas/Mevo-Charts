@@ -126,6 +126,137 @@ export const MEVO_CHART_TOOLS: GeminiFunctionDeclaration[] = [
   },
   {
     type: 'function',
+    name: 'query_historical_datasets',
+    description:
+      'Read-only tool that lists locally persisted historical datasets (OHLCV klines and aggTrades), provenance, coverage, quality flags, missing bars, checksums, and incomplete import jobs.',
+    parameters: {
+      type: 'object',
+      properties: {
+        symbol: { type: 'string', description: 'Optional symbol filter (e.g. BTCUSDT).' },
+        marketType: { type: 'string', enum: ['spot', 'usdm', 'coinm'] },
+        timeframe: { type: 'string', enum: [...VALID_TIMEFRAME_ENUM] },
+        excludeSynthetic: { type: 'boolean', description: 'Exclude synthetic fixtures.' },
+      },
+    },
+  },
+  {
+    type: 'function',
+    name: 'detect_candle_patterns',
+    description:
+      'Read-only causal candlestick pattern scanner on active chart bars or a persisted dataset (no lookahead).',
+    parameters: {
+      type: 'object',
+      properties: {
+        datasetId: { type: 'string', description: 'Optional persisted dataset ID.' },
+        patternKey: { type: 'string', description: 'Optional pattern key filter (e.g. engulfing, doji, hammer).' },
+        maxResults: { type: 'number', description: 'Max recent detections to return (1-25).' },
+      },
+    },
+  },
+  {
+    type: 'function',
+    name: 'detect_chart_patterns',
+    description:
+      'Read-only causal chart formation detector (head & shoulders, double tops/bottoms, triangles, wedges, flags, channels, ranges) with invalidation levels.',
+    parameters: {
+      type: 'object',
+      properties: {
+        datasetId: { type: 'string', description: 'Optional persisted dataset ID.' },
+        patternType: { type: 'string', description: 'Optional chart pattern filter.' },
+        maxResults: { type: 'number', description: 'Max formations to return (1-20).' },
+      },
+    },
+  },
+  {
+    type: 'function',
+    name: 'inspect_market_structure',
+    description:
+      'Read-only market structure analyzer returning BOS/CHoCH/MSS, liquidity pools, sweeps, flipped blocks, supply/demand zones, and premium/discount map under a chosen convention.',
+    parameters: {
+      type: 'object',
+      properties: {
+        datasetId: { type: 'string', description: 'Optional persisted dataset ID.' },
+        convention: {
+          type: 'string',
+          enum: ['smc_close_break', 'ict_wick_or_close', 'dow_swing_break'],
+          description: 'Structure definition convention.',
+        },
+      },
+    },
+  },
+  {
+    type: 'function',
+    name: 'inspect_market_regime',
+    description:
+      'Read-only multi-method causal market regime classifier across 12 directional, volatility, momentum, and transition regimes.',
+    parameters: {
+      type: 'object',
+      properties: {
+        datasetId: { type: 'string', description: 'Optional persisted dataset ID.' },
+      },
+    },
+  },
+  {
+    type: 'function',
+    name: 'search_historical_analogues',
+    description:
+      'Read-only unbiased historical analogue matcher returning matching past setups, aggregate forward outcome distributions (including failures), and regime concentration.',
+    parameters: {
+      type: 'object',
+      properties: {
+        datasetId: { type: 'string', description: 'Optional persisted dataset ID.' },
+        candlePatternKey: { type: 'string' },
+        chartPatternType: { type: 'string' },
+        regime: { type: 'string' },
+        closeAboveBbUpper: { type: 'boolean' },
+        closeBelowBbLower: { type: 'boolean' },
+        rsiFalling: { type: 'boolean' },
+        rsiRising: { type: 'boolean' },
+        rsiMin: { type: 'number' },
+        rsiMax: { type: 'number' },
+        volumeRising: { type: 'boolean' },
+        structureEventType: { type: 'string', enum: ['BOS', 'CHoCH', 'MSS', 'FALSE_BREAKOUT'] },
+        expectedDirection: { type: 'string', enum: ['BULLISH', 'BEARISH', 'NEUTRAL'] },
+        maxResults: { type: 'number' },
+      },
+    },
+  },
+  {
+    type: 'function',
+    name: 'evaluate_signal_history',
+    description:
+      'Read-only statistical signal evaluation using exact two-sided Student t-test p-values, purged chronological splits, regime baselines, and honest evidence ratings (no fabricated probabilities).',
+    parameters: {
+      type: 'object',
+      properties: {
+        datasetId: { type: 'string', description: 'Optional persisted dataset ID.' },
+        patternKey: { type: 'string', description: 'Optional candle pattern key to evaluate.' },
+        direction: { type: 'string', enum: ['BULLISH', 'BEARISH'] },
+        horizonBars: { type: 'number', enum: [1, 3, 5, 10, 20] },
+      },
+    },
+  },
+  {
+    type: 'function',
+    name: 'build_strategy_research',
+    description:
+      'Read-only offline strategy research builder supporting 20 MEVO strategy families. Compiles verified MEVO Script v1.0, simulates historical backtest vs Buy & Hold, runs walk-forward and Monte Carlo when sample allows. Does NOT execute live orders or MQL5.',
+    parameters: {
+      type: 'object',
+      properties: {
+        prompt: { type: 'string', description: 'Natural language strategy description.' },
+        datasetId: { type: 'string', description: 'Optional persisted dataset ID.' },
+        structuredSpec: {
+          type: 'object',
+          description: 'Optional validated strategy spec object with family, directionMode, periods, stopLossType/Value, takeProfitType/Value.',
+        },
+        startingCapital: { type: 'number' },
+      },
+      required: ['prompt'],
+    },
+  },
+  {
+    type: 'function',
     name: 'add_indicator',
     description:
       'Add a built-in technical indicator to the active chart. Use canonical indicatorId (e.g. rsi, ema, sma, bb, macd, stoch, vwap, atr, dc, kc, supertrend, ichimoku, pivots, structure, cci, adx, obv, mfi, cvd, bardelta, wma, hma, kama, avwap).',
@@ -470,8 +601,26 @@ export const MEVO_CHART_TOOLS: GeminiFunctionDeclaration[] = [
   },
 ];
 
+export const READONLY_RESEARCH_TOOL_NAMES = new Set<string>([
+  'query_historical_datasets',
+  'detect_candle_patterns',
+  'detect_chart_patterns',
+  'inspect_market_structure',
+  'inspect_market_regime',
+  'search_historical_analogues',
+  'evaluate_signal_history',
+  'build_strategy_research',
+]);
+
+export function isReadOnlyResearchTool(name: string): boolean {
+  return READONLY_RESEARCH_TOOL_NAMES.has(name);
+}
+
 export const MEVO_READONLY_TOOLS: GeminiFunctionDeclaration[] = MEVO_CHART_TOOLS.filter(
-  (t) => t.name === 'inspect_chart_state' || t.name === 'query_knowledge_centre'
+  (t) =>
+    t.name === 'inspect_chart_state' ||
+    t.name === 'query_knowledge_centre' ||
+    READONLY_RESEARCH_TOOL_NAMES.has(t.name)
 );
 
 export const MEVO_CLARIFICATION_TOOLS: GeminiFunctionDeclaration[] = MEVO_CHART_TOOLS.filter(
@@ -498,6 +647,7 @@ export function mapToolCallToActionPayload(
 ):
   | { kind: 'inspect'; payload: Record<string, unknown> }
   | { kind: 'knowledge'; payload: Record<string, unknown> }
+  | { kind: 'research'; payload: Record<string, unknown> }
   | { kind: 'action'; payload: Record<string, unknown> }
   | { kind: 'alert'; payload: Record<string, unknown> }
   | { kind: 'clarification'; payload: Record<string, unknown> }
@@ -507,6 +657,9 @@ export function mapToolCallToActionPayload(
   }
   if (name === 'query_knowledge_centre') {
     return { kind: 'knowledge', payload: { ...args, type: 'query_knowledge_centre' } };
+  }
+  if (READONLY_RESEARCH_TOOL_NAMES.has(name)) {
+    return { kind: 'research', payload: { ...args, type: name } };
   }
   if (name === 'create_alert') {
     return { kind: 'alert', payload: args };

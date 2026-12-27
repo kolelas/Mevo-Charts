@@ -12,9 +12,116 @@ function erfApprox(x: number): number {
   return sign * y;
 }
 
+export function normalCdf(z: number): number {
+  return 0.5 * (1 + erfApprox(z / Math.SQRT2));
+}
+
+const LANCZOS_COEFFS = [
+  676.5203681218851,
+  -1259.1392167224028,
+  771.32342877765313,
+  -176.61502916214059,
+  12.507343278686905,
+  -0.13857109526572012,
+  9.9843695780195716e-6,
+  1.5056327351493116e-7,
+];
+
+/**
+ * Natural logarithm of the Gamma function via Lanczos approximation (g=7, n=9).
+ */
+export function logGamma(x: number): number {
+  if (!Number.isFinite(x) || x <= 0) return Number.NaN;
+  if (x < 0.5) {
+    return Math.log(Math.PI / Math.sin(Math.PI * x)) - logGamma(1 - x);
+  }
+  const xm1 = x - 1;
+  let sum = 0.99999999999980993;
+  for (let i = 0; i < LANCZOS_COEFFS.length; i++) {
+    sum += LANCZOS_COEFFS[i] / (xm1 + i + 1);
+  }
+  const t = xm1 + LANCZOS_COEFFS.length - 0.5;
+  return 0.5 * Math.log(2 * Math.PI) + (xm1 + 0.5) * Math.log(t) - t + Math.log(sum);
+}
+
+function betaContinuedFraction(a: number, b: number, x: number): number {
+  const MAX_ITERS = 200;
+  const EPS = 3e-12;
+  const FPMIN = 1e-30;
+  const qab = a + b;
+  const qap = a + 1;
+  const qam = a - 1;
+  let c = 1;
+  let d = 1 - (qab * x) / qap;
+  if (Math.abs(d) < FPMIN) d = FPMIN;
+  d = 1 / d;
+  let h = d;
+
+  for (let m = 1; m <= MAX_ITERS; m++) {
+    const m2 = 2 * m;
+    let aa = (m * (b - m) * x) / ((qam + m2) * (a + m2));
+    d = 1 + aa * d;
+    if (Math.abs(d) < FPMIN) d = FPMIN;
+    c = 1 + aa / c;
+    if (Math.abs(c) < FPMIN) c = FPMIN;
+    d = 1 / d;
+    h *= d * c;
+
+    aa = (-(a + m) * (qab + m) * x) / ((a + m2) * (qap + m2));
+    d = 1 + aa * d;
+    if (Math.abs(d) < FPMIN) d = FPMIN;
+    c = 1 + aa / c;
+    if (Math.abs(c) < FPMIN) c = FPMIN;
+    d = 1 / d;
+    const del = d * c;
+    h *= del;
+    if (Math.abs(del - 1) < EPS) break;
+  }
+  return h;
+}
+
+/**
+ * Regularized incomplete beta function I_x(a, b) via modified Lentz continued fraction.
+ */
+export function regularizedIncompleteBeta(x: number, a: number, b: number): number {
+  if (!Number.isFinite(x) || !Number.isFinite(a) || !Number.isFinite(b) || a <= 0 || b <= 0) {
+    return Number.NaN;
+  }
+  if (x <= 0) return 0;
+  if (x >= 1) return 1;
+
+  const bt = Math.exp(
+    logGamma(a + b) - logGamma(a) - logGamma(b) + a * Math.log(x) + b * Math.log(1 - x)
+  );
+  if (x < (a + 1) / (a + b + 2)) {
+    return (bt * betaContinuedFraction(a, b, x)) / a;
+  }
+  return 1 - (bt * betaContinuedFraction(b, a, 1 - x)) / b;
+}
+
+/**
+ * Exact Student's t cumulative distribution function F(t; df) for df > 0.
+ */
+export function studentTCdf(t: number, df: number): number {
+  if (!Number.isFinite(t) || !Number.isFinite(df) || df <= 0) return Number.NaN;
+  if (t === 0) return 0.5;
+  const x = df / (df + t * t);
+  const ib = regularizedIncompleteBeta(x, df / 2, 0.5);
+  return t > 0 ? 1 - 0.5 * ib : 0.5 * ib;
+}
+
+/**
+ * Two-sided Student's t-distribution p-value: P(|T_df| >= |t|).
+ */
+export function twoSidedStudentTPValue(t: number, df: number): number {
+  if (!Number.isFinite(t) || !Number.isFinite(df) || df <= 0) return Number.NaN;
+  const x = df / (df + t * t);
+  return Math.max(0, Math.min(1, regularizedIncompleteBeta(x, df / 2, 0.5)));
+}
+
 function twoSidedNormalPValue(z: number): number {
   const absZ = Math.abs(z);
-  const cdf = 0.5 * (1 + erfApprox(absZ / Math.SQRT2));
+  const cdf = normalCdf(absZ);
   return Math.max(0, Math.min(1, 2 * (1 - cdf)));
 }
 
@@ -172,7 +279,9 @@ export function calcGaussianKernelSmooth(values: number[], bandwidth = 3.0): num
 }
 
 /**
- * Algorithmic chart pattern recognition over kernel-smoothed local extrema (NBER w7613 style).
+ * Algorithmic chart pattern recognition over symmetric Gaussian kernel-smoothed local extrema (NBER w7613 style).
+ * IMPORTANT: Symmetric Gaussian smoothing uses future closes inside its window; results are explicitly tagged
+ * `isRetrospectiveNonCausal: true` and must NOT be used as live causal entry signals.
  */
 export function detectKernelPatterns(bars: Bar[], bandwidth = 2.6) {
   const patterns: Array<{
@@ -182,7 +291,12 @@ export function detectKernelPatterns(bars: Bar[], bandwidth = 2.6) {
     direction: 'BULLISH' | 'BEARISH' | 'NEUTRAL';
     neckline: number | null;
     evidence: string;
+    isRetrospectiveNonCausal: true;
+    leakageWarning: string;
   }> = [];
+
+  const RETROSPECTIVE_WARNING =
+    'Symmetric Gaussian kernel smoothing uses future bars inside its window; suitable for retrospective visual research only, NOT causal real-time detection.';
 
   if (bars.length < 25) return patterns;
   const sliceStart = Math.max(0, bars.length - 160);
@@ -218,6 +332,8 @@ export function detectKernelPatterns(bars: Bar[], bandwidth = 2.6) {
           direction: 'BULLISH',
           neckline: e1.val,
           evidence: `Kernel troughs #${sliceStart + e0.idx} (${e0.val.toFixed(2)}) & #${sliceStart + e2.idx} (${e2.val.toFixed(2)}) within ${(diff * 100).toFixed(2)}%; neckline=${e1.val.toFixed(2)}`,
+          isRetrospectiveNonCausal: true,
+          leakageWarning: RETROSPECTIVE_WARNING,
         });
       }
     }
@@ -233,6 +349,8 @@ export function detectKernelPatterns(bars: Bar[], bandwidth = 2.6) {
           direction: 'BEARISH',
           neckline: e1.val,
           evidence: `Kernel peaks #${sliceStart + e0.idx} (${e0.val.toFixed(2)}) & #${sliceStart + e2.idx} (${e2.val.toFixed(2)}) within ${(diff * 100).toFixed(2)}%; neckline=${e1.val.toFixed(2)}`,
+          isRetrospectiveNonCausal: true,
+          leakageWarning: RETROSPECTIVE_WARNING,
         });
       }
     }
@@ -255,6 +373,8 @@ export function detectKernelPatterns(bars: Bar[], bandwidth = 2.6) {
             direction: 'BEARISH',
             neckline: (b.val + d.val) / 2,
             evidence: `Kernel LS=${a.val.toFixed(2)}, Head=${c.val.toFixed(2)}, RS=${e.val.toFixed(2)}, avg neckline=${((b.val + d.val) / 2).toFixed(2)}`,
+            isRetrospectiveNonCausal: true,
+            leakageWarning: RETROSPECTIVE_WARNING,
           });
         } else if (a.val > c.val && c.val > e.val && b.val < d.val) {
           patterns.push({
@@ -264,6 +384,8 @@ export function detectKernelPatterns(bars: Bar[], bandwidth = 2.6) {
             direction: 'NEUTRAL',
             neckline: (e.val + d.val) / 2,
             evidence: `Converging kernel highs (${a.val.toFixed(2)}>${c.val.toFixed(2)}>${e.val.toFixed(2)}) & higher lows (${b.val.toFixed(2)}<${d.val.toFixed(2)})`,
+            isRetrospectiveNonCausal: true,
+            leakageWarning: RETROSPECTIVE_WARNING,
           });
         }
       }
@@ -278,6 +400,8 @@ export function detectKernelPatterns(bars: Bar[], bandwidth = 2.6) {
             direction: 'BULLISH',
             neckline: (b.val + d.val) / 2,
             evidence: `Kernel LS=${a.val.toFixed(2)}, Head=${c.val.toFixed(2)}, RS=${e.val.toFixed(2)}, avg neckline=${((b.val + d.val) / 2).toFixed(2)}`,
+            isRetrospectiveNonCausal: true,
+            leakageWarning: RETROSPECTIVE_WARNING,
           });
         }
       }

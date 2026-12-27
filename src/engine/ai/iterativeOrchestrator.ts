@@ -45,6 +45,7 @@ import {
   validateCallResultPairing,
   type CallResultPairingReport,
 } from './callResultPairing';
+import { executeResearchToolCall } from './researchToolExecutor';
 
 /**
  * Detects premature completion claims stating that a chart operation has already
@@ -539,6 +540,7 @@ export async function runIterativeAiTurn(
     let roundStepsFromServer: Array<Record<string, unknown>> = [];
     const roundToolResults: ToolResultStepPayload[] = [];
     const roundSeenResultIds = new Set<string>();
+    const pendingResearchTasks: Array<Promise<void>> = [];
 
     const pushRoundToolResultOnce = (tr: ToolResultStepPayload) => {
       if (!tr.callId || roundSeenResultIds.has(tr.callId)) return;
@@ -729,6 +731,49 @@ export async function runIterativeAiTurn(
             actionLedger: [...liveLedger],
             processNote: `Consulted Knowledge Centre (${packet.hits.length} entries)`,
           });
+        } else if (evt.type === 'research_request' && evt.toolName) {
+          roundInspectCalls++;
+          const resId = evt.id || `${params.aMsgId}_research_${iteration}_${roundInspectCalls}`;
+          const toolName = evt.toolName;
+          const rawPayload = evt.payload || {};
+          const modelUsed = evt.modelUsed || activeModelUsed;
+          const liveChart = params.getChart();
+          const liveBars = params.getBars();
+
+          pendingResearchTasks.push(
+            (async () => {
+              const out = await executeResearchToolCall({
+                toolName,
+                args: rawPayload,
+                chart: liveChart,
+                bars: liveBars,
+              });
+              const ledgerEntry = createActionLedgerEntry({
+                requestId: params.requestId,
+                conversationId: params.conversationId,
+                actionId: resId,
+                modelUsed,
+                toolName,
+                chart: liveChart,
+                rawPayload,
+                statusOverride: out.ok ? 'applied' : 'failed',
+                actualResult: { summary: out.summary },
+              });
+              liveLedger.push(ledgerEntry);
+              pushRoundToolResultOnce({
+                callId: resId,
+                name: toolName,
+                status: out.ok ? 'inspected' : 'failed',
+                ok: out.ok,
+                summary: out.summary,
+                result: out.data,
+              });
+              params.onProgressUpdate?.({
+                actionLedger: [...liveLedger],
+                processNote: out.summary,
+              });
+            })()
+          );
         } else if (evt.type === 'action' && evt.payload && evt.toolName) {
           roundActionCalls++;
           const actId = evt.id || `${params.aMsgId}_tool_${iteration}_${executedActionIds.size}`;
@@ -981,6 +1026,10 @@ export async function runIterativeAiTurn(
           }
         }
       }
+    }
+
+    if (pendingResearchTasks.length > 0) {
+      await Promise.all(pendingResearchTasks);
     }
 
     if (roundHadError || params.signal.aborted) break;

@@ -633,10 +633,12 @@ describe('MEVO AI Intelligence & Real Chart Action Execution Upgrade', () => {
   });
 
   it('streams native Gemini function_call tool events and handles malformed JSON and tools fallback retry', async () => {
-    // Verify MEVO_CHART_TOOLS declares all 15 tools cleanly (12 chart ops + ask_clarification + inspect_chart_state + query_knowledge_centre)
-    assert.equal(MEVO_CHART_TOOLS.length, 15);
+    // Verify MEVO_CHART_TOOLS declares all 23 tools cleanly (12 chart ops + ask_clarification + inspect_chart_state + query_knowledge_centre + 8 read-only research tools)
+    assert.equal(MEVO_CHART_TOOLS.length, 23);
     assert.ok(MEVO_CHART_TOOLS.some((t) => t.name === 'inspect_chart_state'));
     assert.ok(MEVO_CHART_TOOLS.some((t) => t.name === 'query_knowledge_centre'));
+    assert.ok(MEVO_CHART_TOOLS.some((t) => t.name === 'search_historical_analogues'));
+    assert.ok(MEVO_CHART_TOOLS.some((t) => t.name === 'build_strategy_research'));
 
     // 1) Native streaming step.start -> arguments_delta -> step.stop emits structured SSE `action` + `alert_proposal`
     let capturedParams: Record<string, unknown> | null = null;

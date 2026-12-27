@@ -182,7 +182,7 @@ export const STRATEGY_RESEARCH_ENTRIES: KnowledgeEntry[] = [
     commonMisinterpretations: ['Assuming every wick above resistance constitutes a sustainable breakout rather than a liquidity sweep.'],
     limitations: ['Choppy ranges trigger frequent stop-runs above/below horizontal highs and lows.'],
     relatedEntryIds: ['ind-donchian-channels', 'ind-bb-kc-squeeze', 'struct-liquidity-sweep-inducement'],
-    sourceIds: ['src_mevo_quant_strategy', 'src_murphy_ta', 'src_lopez_prado_afml'],
+    sourceIds: ['src_mevo_quant_strategy', 'src_cmt_bok', 'src_lopez_prado_afml'],
     lastUpdated: '2026-12-27',
   },
   {
@@ -201,7 +201,7 @@ export const STRATEGY_RESEARCH_ENTRIES: KnowledgeEntry[] = [
     commonMisinterpretations: ['Chasing parabolic final climax bars after multi-ATR extension without checking momentum deceleration.'],
     limitations: ['Sudden macro reversals turn late continuation entries into immediate bull/bear traps.'],
     relatedEntryIds: ['pa-continuation-breakout-retest', 'ind-macd-crossover', 'strat-walk-forward-oos'],
-    sourceIds: ['src_murphy_ta', 'src_bulkowski_patterns', 'src_mevo_quant_strategy'],
+    sourceIds: ['src_cmt_bok', 'src_investopedia_ta', 'src_mevo_quant_strategy'],
     lastUpdated: '2026-12-27',
   },
   {
@@ -220,7 +220,7 @@ export const STRATEGY_RESEARCH_ENTRIES: KnowledgeEntry[] = [
     commonMisinterpretations: ['Optimizing regime thresholds on full historical data rather than strict walk-forward OOS windows.'],
     limitations: ['Transition periods (`trend_to_range`, `range_to_trend`) always exhibit detection lag by 3–10 bars.'],
     relatedEntryIds: ['strat-walk-forward-oos', 'strat-overfitting-p-hacking', 'vol-tpo-initial-balance'],
-    sourceIds: ['src_mevo_quant_strategy', 'src_lopez_prado_afml', 'src_dalton_markets_profile'],
+    sourceIds: ['src_mevo_quant_strategy', 'src_lopez_prado_afml', 'src_cme_education'],
     lastUpdated: '2026-12-27',
   },
 ];

@@ -405,36 +405,63 @@ export function createBinanceRouter(options: BinanceRouterOptions = {}): Router 
     }
   });
 
-  // 4. Bulk Historical ZIP/CSV Archive Proxy (data.binance.vision)
+  // 4. Bulk Historical ZIP/CSV Archive Proxy (data.binance.vision — klines & aggTrades)
   router.get('/archive', async (req: Request, res: Response) => {
     const market = parseMarket(req.query.market);
     const cadence = String(req.query.cadence || '').toLowerCase() as ArchiveCadence;
     const symbol = String(req.query.symbol || '').toUpperCase();
-    const interval = String(req.query.interval || '');
+    const rawDatasetType = String(req.query.datasetType || 'klines');
+    const datasetType: 'klines' | 'aggTrades' | null =
+      rawDatasetType === 'klines' || rawDatasetType === 'aggTrades' ? rawDatasetType : null;
+    const interval = datasetType === 'aggTrades' ? '' : String(req.query.interval || '');
     const period = String(req.query.period || '');
 
     const validPeriod = isValidArchivePeriod(cadence, period);
 
-    if (!market || !SYMBOL_RE.test(symbol) || !VALID_INTERVALS.has(interval) || !validPeriod) {
+    if (
+      !market ||
+      !datasetType ||
+      !SYMBOL_RE.test(symbol) ||
+      !validPeriod ||
+      (datasetType === 'klines' && !VALID_INTERVALS.has(interval))
+    ) {
       res.status(400).json({ error: 'Invalid Binance archive request parameters' });
       return;
     }
-    if (market !== 'spot' && interval === '1s') {
+    if (datasetType === 'klines' && market !== 'spot' && interval === '1s') {
       res.status(400).json({ error: '1s archives are only supported on Binance Spot' });
       return;
     }
 
-    const cacheKey = `arch:${market}:${cadence}:${symbol}:${interval}:${period}`;
+    const cacheKey = `arch:${datasetType}:${market}:${cadence}:${symbol}:${interval || 'raw'}:${period}`;
     const hit = archiveCsvCache.get(cacheKey);
     if (hit) {
-      res.json({ market, symbol, interval, period, ...hit, cached: true });
+      res.json({
+        datasetType,
+        market,
+        cadence,
+        symbol,
+        ...(datasetType === 'klines' ? { interval } : {}),
+        period,
+        ...hit,
+        licensingStatus: 'binance_vision_non_commercial_only',
+        licensingNotes: BINANCE_VISION_LICENSING_POLICY.permittedScope,
+        cached: true,
+      });
       return;
     }
 
     const release = acquireSlot(req, res, archiveConcurrency, 'archive');
     if (!release) return;
 
-    const zipUrl = buildBinanceVisionArchiveUrl({ market, cadence, symbol, interval, period });
+    const zipUrl = buildBinanceVisionArchiveUrl({
+      market,
+      cadence,
+      symbol,
+      interval,
+      period,
+      datasetType,
+    });
     const ctrl = new AbortController();
     const unbind = bindClientDisconnect(res, ctrl);
 
@@ -490,9 +517,11 @@ export function createBinanceRouter(options: BinanceRouterOptions = {}): Router 
       const csvText = csvEntry.content.toString('utf8');
       archiveCsvCache.set(cacheKey, { csvText, checksumVerified, checksumSha256 });
       res.json({
+        datasetType,
         market,
+        cadence,
         symbol,
-        interval,
+        ...(datasetType === 'klines' ? { interval } : {}),
         period,
         csvText,
         checksumVerified,

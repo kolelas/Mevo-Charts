@@ -81,6 +81,29 @@ export function assignChronologicalSplit(
 }
 
 /**
+ * Chronological train / validation / out-of-sample split with explicit purge/embargo gaps
+ * so forward outcome windows `(barIndex, barIndex + forwardHorizon]` NEVER overlap across partitions.
+ */
+export function assignChronologicalSplitWithPurge(
+  barIndex: number,
+  totalClosedBars: number,
+  forwardHorizon: number,
+  ratios = { inSample: 0.6, validation: 0.2 },
+  embargoBars = 0
+): 'IN_SAMPLE' | 'VALIDATION' | 'OUT_OF_SAMPLE' | 'PURGED' {
+  const isEnd = Math.floor(totalClosedBars * ratios.inSample);
+  const valEnd = Math.floor(totalClosedBars * (ratios.inSample + ratios.validation));
+  const purge = Math.max(0, Math.floor(forwardHorizon));
+  const embargo = Math.max(0, Math.floor(embargoBars));
+
+  if (barIndex < isEnd - purge) return 'IN_SAMPLE';
+  if (barIndex < isEnd + embargo) return 'PURGED';
+  if (barIndex < valEnd - purge) return 'VALIDATION';
+  if (barIndex < valEnd + embargo) return 'PURGED';
+  return 'OUT_OF_SAMPLE';
+}
+
+/**
  * Strictly causal forward-outcome researcher. Features and detection index `<= detectionIndex`
  * remain strictly disjoint from target outcome windows `(detectionIndex, detectionIndex + h]`.
  */

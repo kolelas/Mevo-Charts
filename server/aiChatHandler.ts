@@ -27,6 +27,7 @@ import {
   MEVO_READONLY_TOOLS,
   classifyUserIntent,
   isActionIntent,
+  isReadOnlyResearchTool,
   mapToolCallToActionPayload,
   type GeminiFunctionDeclaration,
 } from './aiTools.ts';
@@ -805,17 +806,15 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
         }
       };
 
-      const useTools = baseIntent !== 'script_or_strategy';
-      const activeToolsList = !useTools
-        ? undefined
-        : isReadOnlyQuestion
-          ? MEVO_READONLY_TOOLS
-          : isClarificationTurn
-            ? MEVO_CLARIFICATION_TOOLS
-            : MEVO_CHART_TOOLS;
-      let toolMode: 'native_tools' | 'readonly_tools' | 'clarification_tools' | 'structured_fallback' = !useTools
-        ? 'structured_fallback'
-        : isReadOnlyQuestion
+      const isStrategyResearchTurn = baseIntent === 'script_or_strategy';
+      const useTools = true;
+      const activeToolsList = isReadOnlyQuestion || isStrategyResearchTurn
+        ? MEVO_READONLY_TOOLS
+        : isClarificationTurn
+          ? MEVO_CLARIFICATION_TOOLS
+          : MEVO_CHART_TOOLS;
+      let toolMode: 'native_tools' | 'readonly_tools' | 'clarification_tools' | 'structured_fallback' =
+        isReadOnlyQuestion || isStrategyResearchTurn
           ? 'readonly_tools'
           : isClarificationTurn
             ? 'clarification_tools'
@@ -1039,9 +1038,10 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
           }
 
           if (
-            isReadOnlyQuestion &&
+            (isReadOnlyQuestion || isStrategyResearchTurn) &&
             call.name !== 'inspect_chart_state' &&
-            call.name !== 'query_knowledge_centre'
+            call.name !== 'query_knowledge_centre' &&
+            !isReadOnlyResearchTool(call.name)
           ) {
             rejectedToolCallsCount++;
             sendEvent({
@@ -1104,6 +1104,17 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
           if (mapped.kind === 'knowledge') {
             sendEvent({
               type: 'knowledge_request',
+              id: call.id,
+              toolName: call.name,
+              payload: mapped.payload,
+              modelUsed: activeModel.id,
+            });
+            return;
+          }
+
+          if (mapped.kind === 'research') {
+            sendEvent({
+              type: 'research_request',
               id: call.id,
               toolName: call.name,
               payload: mapped.payload,

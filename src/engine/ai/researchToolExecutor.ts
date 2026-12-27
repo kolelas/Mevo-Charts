@@ -1,0 +1,497 @@
+/**
+ * MEVO CHARTS AI — Read-Only Research Tool Executor
+ *
+ * Executes deterministic, strictly read-only historical research, pattern recognition,
+ * market structure, regime, analogue matching, signal evaluation, and offline strategy
+ * builder tools on behalf of MEVO AI's iterative tool-calling loop.
+ * Never mutates active chart indicators, drawings, overlays, settings, or live accounts.
+ */
+
+import type { Bar, ChartConfig, MarketType, Timeframe } from '../../types/mevo.ts';
+import { detectCandlePatterns } from '../research/candlePatterns.ts';
+import { detectChartPatterns } from '../research/chartPatterns.ts';
+import {
+  searchDatasetAnalogues,
+  searchHistoricalAnalogues,
+  type HistoricalSearchCriteria,
+} from '../research/historicalMatcher.ts';
+import {
+  type HistoricalDataStore,
+  sharedHistoricalDataStore,
+} from '../research/historicalStore.ts';
+import {
+  classifyMarketRegimes,
+  type DetailedMarketRegime,
+} from '../research/marketRegime.ts';
+import {
+  analyzeMarketStructureIntelligence,
+  type StructureConventionPreset,
+} from '../research/marketStructureIntel.ts';
+import type { ForwardHorizon } from '../research/outcomeResearch.ts';
+import { evaluateCausalSignalPerformance } from '../research/signalEvaluation.ts';
+import { buildAndEvaluateNaturalLanguageStrategy } from '../research/strategyBuilder.ts';
+
+export interface ResearchToolExecutionResult {
+  toolName: string;
+  ok: boolean;
+  summary: string;
+  data: Record<string, unknown>;
+}
+
+const VALID_CONVENTIONS = new Set<StructureConventionPreset>([
+  'smc_close_break',
+  'ict_wick_or_close',
+  'dow_swing_break',
+]);
+
+const VALID_HORIZONS = new Set<number>([1, 3, 5, 10, 20]);
+
+function sanitizeHorizon(v: unknown, fallback: ForwardHorizon = 5): ForwardHorizon {
+  const n = Number(v);
+  if (VALID_HORIZONS.has(n)) return n as ForwardHorizon;
+  return fallback;
+}
+
+function sanitizeMaxResults(v: unknown, fallback = 8, cap = 20): number {
+  const n = Number(v);
+  if (!Number.isFinite(n) || n <= 0) return fallback;
+  return Math.min(cap, Math.max(1, Math.round(n)));
+}
+
+async function resolveBarsSource(
+  args: Record<string, unknown>,
+  activeChart: ChartConfig,
+  activeBars: Bar[],
+  store: HistoricalDataStore
+): Promise<{
+  bars: Bar[];
+  symbol: string;
+  timeframe: Timeframe;
+  marketType: MarketType;
+  sourceLabel: string;
+  datasetId?: string;
+}> {
+  const datasetId = typeof args.datasetId === 'string' && args.datasetId.trim() ? args.datasetId.trim() : undefined;
+  if (datasetId) {
+    const ds = await store.getDataset(datasetId);
+    if (ds && ds.datasetKind === 'klines') {
+      const bars = await store.loadBars(ds.id, { maxBars: 5000 });
+      if (bars.length > 0) {
+        return {
+          bars,
+          symbol: ds.symbol,
+          timeframe: ds.timeframe,
+          marketType: ds.marketType,
+          sourceLabel: `persisted:${ds.id} (${ds.provenanceClass})`,
+          datasetId: ds.id,
+        };
+      }
+    }
+  }
+  const activeMarket = (activeChart.marketType || 'spot') as MarketType;
+  return {
+    bars: activeBars,
+    symbol: activeChart.symbol,
+    timeframe: activeChart.tf,
+    marketType: activeMarket,
+    sourceLabel: `active_chart:${activeChart.symbol}:${activeChart.tf}`,
+  };
+}
+
+/**
+ * Executes a single read-only research tool call cleanly against active chart bars
+ * and/or the durable `HistoricalDataStore`.
+ */
+export async function executeResearchToolCall(params: {
+  toolName: string;
+  args: Record<string, unknown>;
+  chart: ChartConfig;
+  bars: Bar[];
+  store?: HistoricalDataStore;
+}): Promise<ResearchToolExecutionResult> {
+  const { toolName, args, chart, bars } = params;
+  const store = params.store ?? sharedHistoricalDataStore;
+
+  try {
+    if (toolName === 'query_historical_datasets') {
+      const symbol = typeof args.symbol === 'string' && args.symbol.trim() ? args.symbol.trim().toUpperCase() : undefined;
+      const marketType =
+        args.marketType === 'spot' || args.marketType === 'usdm' || args.marketType === 'coinm'
+          ? args.marketType
+          : undefined;
+      const timeframe = typeof args.timeframe === 'string' && args.timeframe.trim() ? (args.timeframe.trim() as Timeframe) : undefined;
+      const excludeSynthetic = Boolean(args.excludeSynthetic);
+
+      const datasets = await store.listDatasets({
+        symbol,
+        marketType,
+        timeframe,
+        excludeSynthetic,
+      });
+      const storage = await store.getStorageEstimate();
+      const jobs = await store.listImportJobs();
+
+      return {
+        toolName,
+        ok: true,
+        summary: `Found ${datasets.length} persisted historical dataset(s) and ${jobs.length} import job(s).`,
+        data: {
+          datasetCount: datasets.length,
+          datasets: datasets.slice(0, 25).map((d) => ({
+            id: d.id,
+            datasetKind: d.datasetKind,
+            symbol: d.symbol,
+            marketType: d.marketType,
+            timeframe: d.timeframe,
+            recordCount: d.recordCount,
+            startIso: d.startTimestampMs ? new Date(d.startTimestampMs).toISOString() : null,
+            endIso: d.endTimestampMs ? new Date(d.endTimestampMs).toISOString() : null,
+            provenanceClass: d.provenanceClass,
+            dataQualityStatus: d.dataQualityStatus,
+            missingCandleCount: d.missingCandleCount,
+            checksumSha256: d.checksumSha256 ?? null,
+          })),
+          storageBackend: storage.backend,
+          incompleteJobs: jobs
+            .filter((j) => j.status === 'running' || j.status === 'paused' || j.status === 'cancelled' || j.status === 'failed')
+            .slice(0, 10)
+            .map((j) => ({
+              id: j.id,
+              symbol: j.symbol,
+              marketType: j.marketType,
+              datasetType: j.datasetType,
+              status: j.status,
+              completedPeriods: j.completedPeriods.length,
+              totalPeriods: j.periods.length,
+            })),
+        },
+      };
+    }
+
+    if (toolName === 'detect_candle_patterns') {
+      const src = await resolveBarsSource(args, chart, bars, store);
+      const patternFilter = typeof args.patternKey === 'string' && args.patternKey.trim() ? args.patternKey.trim().toLowerCase() : null;
+      const limit = sanitizeMaxResults(args.maxResults, 10, 25);
+      const report = detectCandlePatterns(src.bars, { includeDevelopingTrailingBar: true });
+      const filtered = patternFilter
+        ? report.detections.filter((d) => d.patternKey.toLowerCase().includes(patternFilter))
+        : report.latestPatterns;
+
+      return {
+        toolName,
+        ok: true,
+        summary: `Scanned ${report.closedBarCount} closed bars on ${src.symbol} (${src.timeframe}); found ${report.detections.length} causal candle pattern(s).`,
+        data: {
+          source: src.sourceLabel,
+          symbol: src.symbol,
+          timeframe: src.timeframe,
+          barCount: report.barCount,
+          closedBarCount: report.closedBarCount,
+          noLookaheadGuaranteed: report.noLookaheadGuaranteed,
+          countsByPattern: report.countsByPattern,
+          patterns: filtered.slice(-limit).map((p) => ({
+            patternKey: p.patternKey,
+            name: p.name,
+            bias: p.bias,
+            status: p.status,
+            endIndex: p.endIndex,
+            isoUtc: new Date(p.tEnd).toISOString(),
+            priorContext: p.priorContext,
+            evidence: p.evidence,
+            caveats: p.contextualCaveats,
+          })),
+        },
+      };
+    }
+
+    if (toolName === 'detect_chart_patterns') {
+      const src = await resolveBarsSource(args, chart, bars, store);
+      const typeFilter = typeof args.patternType === 'string' && args.patternType.trim() ? args.patternType.trim().toLowerCase() : null;
+      const limit = sanitizeMaxResults(args.maxResults, 8, 20);
+      const report = detectChartPatterns(src.bars, { includeDeveloping: true });
+      const filtered = typeFilter
+        ? report.detections.filter((d) => d.patternType.toLowerCase().includes(typeFilter))
+        : report.activeOrRecent;
+
+      return {
+        toolName,
+        ok: true,
+        summary: `Scanned ${report.closedBarCount} closed bars on ${src.symbol} (${src.timeframe}); detected ${report.detections.length} causal chart formation(s).`,
+        data: {
+          source: src.sourceLabel,
+          symbol: src.symbol,
+          timeframe: src.timeframe,
+          closedBarCount: report.closedBarCount,
+          noLookaheadGuaranteed: report.noLookaheadGuaranteed,
+          countsByType: report.countsByType,
+          patterns: filtered.slice(-limit).map((d) => ({
+            patternType: d.patternType,
+            displayName: d.displayName,
+            category: d.category,
+            direction: d.direction,
+            status: d.status,
+            tStartIso: new Date(d.tStart).toISOString(),
+            tEndIso: new Date(d.tEnd).toISOString(),
+            keyLevels: d.keyLevels,
+            invalidationLevel: d.invalidationLevel,
+            invalidationRule: d.invalidationRule,
+            evidence: d.evidence,
+            caveats: d.caveats,
+          })),
+        },
+      };
+    }
+
+    if (toolName === 'inspect_market_structure') {
+      const src = await resolveBarsSource(args, chart, bars, store);
+      const rawConv = typeof args.convention === 'string' ? args.convention.trim() : 'smc_close_break';
+      const convention: StructureConventionPreset = VALID_CONVENTIONS.has(rawConv as StructureConventionPreset)
+        ? (rawConv as StructureConventionPreset)
+        : 'smc_close_break';
+
+      const report = analyzeMarketStructureIntelligence(src.bars, { convention });
+      return {
+        toolName,
+        ok: true,
+        summary: `Market structure (${convention}) on ${src.symbol} (${src.timeframe}): bias=${report.bias}, regime=${report.regime}, ${report.events.length} structural event(s).`,
+        data: {
+          source: src.sourceLabel,
+          symbol: src.symbol,
+          timeframe: src.timeframe,
+          conventionUsed: report.conventionUsed,
+          conventionDescription: report.conventionDescription,
+          bias: report.bias,
+          regime: report.regime,
+          premiumDiscount: report.premiumDiscount,
+          recentEvents: report.structureTimeline.slice(-10).map((e) => ({
+            barIndex: e.barIndex,
+            isoUtc: new Date(e.t).toISOString(),
+            event: e.event,
+            classification: e.classification,
+            direction: e.direction,
+            level: e.level,
+          })),
+          equalHighs: report.equalHighs.slice(-6),
+          equalLows: report.equalLows.slice(-6),
+          buySideLiquidity: report.buySideLiquidity.slice(-6),
+          sellSideLiquidity: report.sellSideLiquidity.slice(-6),
+          breakerBlocksCount: report.breakerBlocks.length,
+          mitigationBlocksCount: report.mitigationBlocks.length,
+          supplyZonesCount: report.supplyZones.length,
+          demandZonesCount: report.demandZones.length,
+          inducementLevelsCount: report.inducementLevels.length,
+          unconfirmedPivotsCount: report.unconfirmedCandidatePivots.length,
+        },
+      };
+    }
+
+    if (toolName === 'inspect_market_regime') {
+      const src = await resolveBarsSource(args, chart, bars, store);
+      const report = classifyMarketRegimes(src.bars);
+      return {
+        toolName,
+        ok: true,
+        summary: `Current regime on ${src.symbol} (${src.timeframe}): ${report.currentRegime} (${report.barCount} closed bars analyzed).`,
+        data: {
+          source: src.sourceLabel,
+          symbol: src.symbol,
+          timeframe: src.timeframe,
+          barCount: report.barCount,
+          currentRegime: report.currentRegime,
+          currentSecondaryFlags: report.currentSecondaryFlags,
+          currentExplanation: report.currentExplanation,
+          countsByRegime: report.countsByRegime,
+          recentTransitions: report.transitions.slice(-8).map((t) => ({
+            barIndex: t.barIndex,
+            isoUtc: new Date(t.t).toISOString(),
+            fromRegime: t.fromRegime,
+            toRegime: t.toRegime,
+          })),
+          breakdown: report.breakdown,
+          noLookaheadGuaranteed: report.noLookaheadGuaranteed,
+        },
+      };
+    }
+
+    if (toolName === 'search_historical_analogues') {
+      const criteria: HistoricalSearchCriteria = {
+        ...(typeof args.candlePatternKey === 'string' && args.candlePatternKey.trim()
+          ? { candlePatternKey: args.candlePatternKey.trim() }
+          : {}),
+        ...(typeof args.chartPatternType === 'string' && args.chartPatternType.trim()
+          ? { chartPatternType: args.chartPatternType.trim() }
+          : {}),
+        ...(typeof args.regime === 'string' && args.regime.trim()
+          ? { regime: args.regime.trim() as DetailedMarketRegime }
+          : {}),
+        ...(typeof args.closeAboveBbUpper === 'boolean' ? { closeAboveBbUpper: args.closeAboveBbUpper } : {}),
+        ...(typeof args.closeBelowBbLower === 'boolean' ? { closeBelowBbLower: args.closeBelowBbLower } : {}),
+        ...(typeof args.rsiFalling === 'boolean' ? { rsiFalling: args.rsiFalling } : {}),
+        ...(typeof args.rsiRising === 'boolean' ? { rsiRising: args.rsiRising } : {}),
+        ...(typeof args.rsiMin === 'number' && Number.isFinite(args.rsiMin) ? { rsiMin: args.rsiMin } : {}),
+        ...(typeof args.rsiMax === 'number' && Number.isFinite(args.rsiMax) ? { rsiMax: args.rsiMax } : {}),
+        ...(typeof args.volumeRising === 'boolean' ? { volumeRising: args.volumeRising } : {}),
+        ...(args.structureEventType === 'BOS' ||
+        args.structureEventType === 'CHoCH' ||
+        args.structureEventType === 'MSS' ||
+        args.structureEventType === 'FALSE_BREAKOUT'
+          ? { structureEventType: args.structureEventType }
+          : {}),
+        ...(args.expectedDirection === 'BULLISH' ||
+        args.expectedDirection === 'BEARISH' ||
+        args.expectedDirection === 'NEUTRAL'
+          ? { expectedDirection: args.expectedDirection }
+          : {}),
+        maxResults: sanitizeMaxResults(args.maxResults, 8, 15),
+      };
+
+      const datasetId = typeof args.datasetId === 'string' && args.datasetId.trim() ? args.datasetId.trim() : undefined;
+      let report = datasetId
+        ? await searchDatasetAnalogues(criteria, { datasetId, store })
+        : null;
+
+      if (!report) {
+        report = searchHistoricalAnalogues(bars, criteria, {
+          instrument: chart.symbol,
+          timeframe: chart.tf,
+          marketType: (chart.marketType || 'spot') as MarketType,
+          dataProvenance: 'active_chart_loaded_bars',
+        });
+      }
+
+      return {
+        toolName,
+        ok: true,
+        summary: `Scanned ${report.totalClosedBarsScanned} closed bars; found ${report.totalMatchesFound} historical analogue(s).`,
+        data: {
+          instrument: report.instrument ?? chart.symbol,
+          timeframe: report.timeframe ?? chart.tf,
+          datasetId: report.datasetId ?? null,
+          dataProvenance: report.dataProvenance ?? 'active_chart_loaded_bars',
+          similarityMethodology: report.similarityMethodology,
+          totalClosedBarsScanned: report.totalClosedBarsScanned,
+          totalMatchesFound: report.totalMatchesFound,
+          dominantRegime: report.dominantRegime,
+          regimeConcentrationPct: report.regimeConcentrationPct,
+          aggregateOutcomes: report.aggregateOutcomes,
+          examples: report.returnedExamples.slice(0, 6).map((ex) => ({
+            isoUtc: ex.isoUtc,
+            close: ex.close,
+            similarityScore: ex.similarityScore,
+            regime: ex.regime,
+            rsi14: ex.rsi14,
+            candlePatterns: ex.candlePatterns,
+            structureEvents: ex.structureEvents,
+            forwardReturn5: ex.outcome?.horizons?.[5]?.forwardReturnPct ?? null,
+          })),
+          unbiasedSamplingNote: report.unbiasedSamplingNote,
+          statisticalCaveats: report.statisticalCaveats,
+        },
+      };
+    }
+
+    if (toolName === 'evaluate_signal_history') {
+      const src = await resolveBarsSource(args, chart, bars, store);
+      const patternKey = typeof args.patternKey === 'string' && args.patternKey.trim() ? args.patternKey.trim().toLowerCase() : null;
+      const horizonBars = sanitizeHorizon(args.horizonBars, 5);
+      const direction: 'BULLISH' | 'BEARISH' = args.direction === 'BEARISH' ? 'BEARISH' : 'BULLISH';
+
+      const scan = detectCandlePatterns(src.bars, { includeDevelopingTrailingBar: false });
+      const matching = scan.detections.filter((d) => {
+        if (patternKey) return d.patternKey.toLowerCase().includes(patternKey);
+        return d.bias === direction;
+      });
+      const triggers = matching.map((m) => ({ barIndex: m.endIndex }));
+      const label = patternKey ? `candle:${patternKey}` : `causal_${direction.toLowerCase()}_candle_signals`;
+
+      const report = evaluateCausalSignalPerformance({
+        signalName: label,
+        bars: src.bars,
+        triggers,
+        direction,
+        horizonBars,
+      });
+
+      return {
+        toolName,
+        ok: true,
+        summary: `Evaluated ${report.positiveSignals} trigger(s) for "${label}" (h=${horizonBars}): ${report.qualitativeEvidence}, Student's t p=${report.twoSidedPValue ?? 'N/A'}.`,
+        data: {
+          source: src.sourceLabel,
+          ...report,
+        },
+      };
+    }
+
+    if (toolName === 'build_strategy_research') {
+      const promptText =
+        typeof args.prompt === 'string' && args.prompt.trim()
+          ? args.prompt.trim()
+          : '';
+      const src = await resolveBarsSource(args, chart, bars, store);
+      const bundle = buildAndEvaluateNaturalLanguageStrategy({
+        promptText,
+        structuredSpec: args.structuredSpec,
+        bars: src.bars,
+        symbol: src.symbol,
+        timeframe: src.timeframe,
+        marketType: src.marketType,
+        startingCapital:
+          typeof args.startingCapital === 'number' && Number.isFinite(args.startingCapital)
+            ? args.startingCapital
+            : 10_000,
+      });
+
+      const scriptErrors = bundle.mevoScriptCompiled?.diagnostics.filter((d) => d.severity === 'error') ?? [];
+      return {
+        toolName,
+        ok: true,
+        summary: bundle.intent.needsClarification
+          ? `Clarification needed before simulating strategy (${bundle.intent.missingElements.join(', ')}).`
+          : `Built "${bundle.intent.family}" offline study: scriptErrors=${scriptErrors.length}, trades=${bundle.backtestReport?.totalTrades ?? 0}, netReturn=${bundle.backtestReport ? `${bundle.backtestReport.netReturnPct.toFixed(2)}%` : 'N/A'}.`,
+        data: {
+          source: src.sourceLabel,
+          intent: bundle.intent,
+          mevoScriptCompileErrors: scriptErrors,
+          mevoScriptSource: bundle.mevoScriptSource,
+          backtestSummary: bundle.backtestReport
+            ? {
+                netReturnPct: bundle.backtestReport.netReturnPct,
+                maxDrawdownPct: bundle.backtestReport.maxDrawdownPct,
+                winRatePct: bundle.backtestReport.winRatePct,
+                profitFactor: bundle.backtestReport.profitFactor,
+                sharpeRatio: bundle.backtestReport.sharpeRatio,
+                totalTrades: bundle.backtestReport.totalTrades,
+              }
+            : null,
+          buyAndHoldBaseline: bundle.buyAndHoldBaseline,
+          walkForwardFolds: bundle.walkForwardReport?.folds.length ?? 0,
+          monteCarloSummary: bundle.monteCarloReport
+            ? {
+                iterationsCompleted: bundle.monteCarloReport.iterationsCompleted,
+                riskOfRuinPct: bundle.monteCarloReport.riskOfRuinPct,
+                probabilityPositivePct: bundle.monteCarloReport.probabilityPositivePct,
+              }
+            : null,
+          limitations: bundle.limitations,
+          honestScopeDisclosure: bundle.honestScopeDisclosure,
+        },
+      };
+    }
+
+    return {
+      toolName,
+      ok: false,
+      summary: `Unknown research tool "${toolName}".`,
+      data: { error: `Unsupported read-only research tool "${toolName}".` },
+    };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    return {
+      toolName,
+      ok: false,
+      summary: `Research tool "${toolName}" failed: ${msg}`,
+      data: { error: msg },
+    };
+  }
+}
