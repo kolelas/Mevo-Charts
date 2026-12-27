@@ -86,6 +86,15 @@ export function applyCorporateActionsAdjustment(
  * from Alpha Vantage ONLY when process.env.ALPHA_VANTAGE_API_KEY is configured server-side.
  * Never claims free unrestricted real-time global equities coverage.
  */
+function sanitizeEquityProviderMessage(raw: string, apiKey: string): string {
+  let out = raw;
+  if (apiKey) {
+    out = out.split(apiKey).join('[REDACTED]');
+  }
+  out = out.replace(/apikey=[^&\s]+/gi, 'apikey=[REDACTED]');
+  return out.slice(0, 180);
+}
+
 export async function fetchAlphaVantageEquityBars(params: {
   instrument: CanonicalInstrument;
   timeframe: BackendTimeframe;
@@ -117,8 +126,8 @@ export async function fetchAlphaVantageEquityBars(params: {
 
   const apiKey = (process.env.ALPHA_VANTAGE_API_KEY || '').trim();
   let fn = 'TIME_SERIES_DAILY';
-  if (params.timeframe === '1w') fn = 'TIME_SERIES_WEEKLY_ADJUSTED';
-  else if (params.timeframe === '1mo') fn = 'TIME_SERIES_MONTHLY_ADJUSTED';
+  if (params.timeframe === '1w') fn = 'TIME_SERIES_WEEKLY';
+  else if (params.timeframe === '1mo') fn = 'TIME_SERIES_MONTHLY';
   else if (params.timeframe !== '1d') {
     return {
       bars: [],
@@ -131,19 +140,31 @@ export async function fetchAlphaVantageEquityBars(params: {
   const query = new URLSearchParams({
     function: fn,
     symbol: avSymbol,
-    outputsize: 'compact',
     apikey: apiKey,
   });
+  if (fn === 'TIME_SERIES_DAILY') {
+    query.set('outputsize', 'compact');
+  }
 
   const url = assertAllowedOutboundUrl(
     'alpha-vantage-equities',
     `https://www.alphavantage.co/query?${query.toString()}`
   );
   const fetchFn = params.fetchImpl || fetch;
-  const res = await fetchFn(url.toString(), {
-    signal: AbortSignal.timeout(params.timeoutMs ?? 12_000),
-    headers: { Accept: 'application/json' },
-  });
+  let res: Response;
+  try {
+    res = await fetchFn(url.toString(), {
+      signal: AbortSignal.timeout(params.timeoutMs ?? 12_000),
+      headers: { Accept: 'application/json' },
+    });
+  } catch (err) {
+    return {
+      bars: [],
+      corporateActions: [],
+      freshnessLabel: 'unavailable',
+      unavailableReason: sanitizeEquityProviderMessage(err instanceof Error ? err.message : 'Network error', apiKey),
+    };
+  }
   if (!res.ok) {
     return {
       bars: [],
@@ -163,7 +184,10 @@ export async function fetchAlphaVantageEquityBars(params: {
       bars: [],
       corporateActions: [],
       freshnessLabel: 'unavailable',
-      unavailableReason: String(payload.Note || payload.Information || payload['Error Message']).slice(0, 140),
+      unavailableReason: sanitizeEquityProviderMessage(
+        String(payload.Note || payload.Information || payload['Error Message']),
+        apiKey
+      ),
     };
   }
 
@@ -369,4 +393,65 @@ export function generateDemoSampleBars(
     price = c;
   }
   return bars;
+}
+
+/**
+ * Resamples strictly single-provider daily bars into weekly (ISO Monday UTC) or monthly
+ * (1st of month UTC) candles without mixing providers or inventing volume/bid/ask data.
+ * Marks every resulting bar with `isDerived: true`.
+ */
+export function resampleDailyBarsToHigherTimeframe(
+  dailyBars: NormalizedBar[],
+  targetTimeframe: '1w' | '1mo'
+): NormalizedBar[] {
+  if (!dailyBars.length) return [];
+  const sorted = [...dailyBars].sort((a, b) => a.t - b.t);
+  const buckets = new Map<number, NormalizedBar[]>();
+
+  for (const bar of sorted) {
+    const d = new Date(bar.t);
+    let bucketStart: number;
+    if (targetTimeframe === '1w') {
+      const dow = d.getUTCDay(); // 0=Sun..6=Sat
+      const diffToMonday = dow === 0 ? -6 : 1 - dow;
+      bucketStart = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + diffToMonday);
+    } else {
+      bucketStart = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1);
+    }
+    const existing = buckets.get(bucketStart);
+    if (existing) existing.push(bar);
+    else buckets.set(bucketStart, [bar]);
+  }
+
+  const out: NormalizedBar[] = [];
+  const keys = Array.from(buckets.keys()).sort((a, b) => a - b);
+  for (const ts of keys) {
+    const group = buckets.get(ts)!;
+    const first = group[0];
+    const last = group[group.length - 1];
+    let high = -Infinity;
+    let low = Infinity;
+    let vol = 0;
+    for (const g of group) {
+      if (g.h > high) high = g.h;
+      if (g.l < low) low = g.l;
+      vol += g.v;
+    }
+    out.push({
+      t: ts,
+      o: first.o,
+      h: Math.max(high, first.o, last.c),
+      l: Math.min(low, first.o, last.c),
+      c: last.c,
+      v: first.volumeUnit === 'none' ? 0 : vol,
+      rawClose: last.rawClose ?? last.c,
+      adjustedClose: last.adjustedClose,
+      volumeUnit: first.volumeUnit,
+      priceKind: first.priceKind,
+      isClosed: true,
+      isDerived: true,
+      providerId: first.providerId,
+    });
+  }
+  return out;
 }

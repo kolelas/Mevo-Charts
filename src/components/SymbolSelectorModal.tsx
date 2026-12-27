@@ -85,24 +85,30 @@ function classifySymbol(item: SymbolMetadata): { primaryType: string; cats: Symb
 
   if (item.marketType === 'forex') {
     cats.push('Forex');
-    const badge = item.isReferenceRateOnly ? 'DAILY REF' : formatFreshnessBadge(item.freshnessLabel).toUpperCase();
+    const badge = item.isReferenceRateOnly && (item.storedBarCount ?? 0) > 0
+      ? 'DAILY REF'
+      : formatFreshnessBadge(item.freshnessLabel).toUpperCase();
     return { primaryType: `FOREX · ${badge}`, cats };
   }
   if (item.marketType === 'equity') {
     cats.push('Stocks');
-    return { primaryType: `STOCK · ${item.currency || formatFreshnessBadge(item.freshnessLabel).toUpperCase()}`, cats };
+    const badge = (item.storedBarCount ?? 0) > 0 ? formatFreshnessBadge(item.freshnessLabel).toUpperCase() : 'DEMO PREVIEW';
+    return { primaryType: `STOCK · ${item.currency ? `${item.currency} · ` : ''}${badge}`, cats };
   }
   if (item.marketType === 'etf') {
     cats.push('ETFs');
-    return { primaryType: `ETF · ${item.currency || ''}`.trim(), cats };
+    const badge = (item.storedBarCount ?? 0) > 0 ? formatFreshnessBadge(item.freshnessLabel).toUpperCase() : 'DEMO PREVIEW';
+    return { primaryType: `ETF · ${item.currency ? `${item.currency} · ` : ''}${badge}`, cats };
   }
   if (item.marketType === 'index') {
     cats.push('Indices');
-    return { primaryType: `INDEX · ${item.currency || ''}`.trim(), cats };
+    const badge = (item.storedBarCount ?? 0) > 0 ? formatFreshnessBadge(item.freshnessLabel).toUpperCase() : 'DEMO PREVIEW';
+    return { primaryType: `INDEX · ${badge}`, cats };
   }
   if (item.marketType === 'commodity') {
     cats.push('Commodities');
-    return { primaryType: `COMMODITY · ${item.currency || ''}`.trim(), cats };
+    const badge = (item.storedBarCount ?? 0) > 0 ? formatFreshnessBadge(item.freshnessLabel).toUpperCase() : 'DEMO PREVIEW';
+    return { primaryType: `COMMODITY · ${badge}`, cats };
   }
 
   if (item.marketType === 'synthetic') {
@@ -531,7 +537,24 @@ export const SymbolSelectorModal: React.FC<SymbolSelectorModalProps> = ({
                   </div>
                   <div className="sym-detail-kv">
                     <span>Data Status</span>
-                    <span className="mono bull">
+                    <span
+                      className={`mono ${
+                        isMultiAssetMarketType(highlightedItem.marketType) &&
+                        (highlightedItem.freshnessLabel === 'demo' ||
+                          highlightedItem.freshnessLabel === 'unavailable' ||
+                          (highlightedItem.storedBarCount ?? 0) === 0)
+                          ? ''
+                          : 'bull'
+                      }`}
+                      style={
+                        isMultiAssetMarketType(highlightedItem.marketType) &&
+                        (highlightedItem.freshnessLabel === 'demo' ||
+                          highlightedItem.freshnessLabel === 'unavailable' ||
+                          (highlightedItem.storedBarCount ?? 0) === 0)
+                          ? { color: '#F59E0B' }
+                          : undefined
+                      }
+                    >
                       {isMultiAssetMarketType(highlightedItem.marketType)
                         ? formatFreshnessBadge(highlightedItem.freshnessLabel)
                         : highlightedItem.status}

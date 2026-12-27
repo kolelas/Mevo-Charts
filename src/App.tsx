@@ -152,7 +152,6 @@ import {
   Sigma,
   SlidersHorizontal,
   Sparkles,
-  Upload,
 } from 'lucide-react';
 import { MobileModulesSheet, type MobileModuleItem } from './components/MobileModulesSheet';
 import { MevoAiFloatingButton } from './components/MevoAiFloatingButton';
@@ -713,7 +712,6 @@ export default function App() {
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const toastTimerRef = useRef<number | null>(null);
   const insertBtnRef = useRef<HTMLButtonElement>(null);
-  const mobileCsvInputRef = useRef<HTMLInputElement>(null);
   const canvasRegistryRef = useRef<Map<string, ChartLayerCanvases | HTMLCanvasElement>>(new Map());
 
   const showToast = useCallback((msg: string) => {
@@ -2878,33 +2876,6 @@ export default function App() {
     [adapter, charts, feedMode, showToast]
   );
 
-  const handleImportFile = (file: File) => {
-    const reader = new FileReader();
-    reader.onload = (ev) => {
-      try {
-        const text = String(ev.target?.result || '').trim();
-        const mktHint =
-          activeMarket === 'usdm' || activeMarket === 'coinm' ? activeMarket : 'spot';
-        const imported = adapter.importCsvOrJson(text, activeChart.symbol, mktHint);
-        const unit = imported.some((b) => b.timestampUnit === 'us') ? 'µs→ms' : 'ms';
-        setCharts((prev) =>
-          prev.map((c, i) => (i === safeFocusedIdx ? { ...c, marketType: 'csv', offset: 0 } : c))
-        );
-        setDataRevision((r) => r + 1);
-        showToast(
-          `Imported ${imported.length} OHLCV bars into ${activeChart.symbol} (${unit} timestamps)`
-        );
-      } catch (err) {
-        showToast(
-          err instanceof Error
-            ? `Import failed: ${err.message}`
-            : 'Import failed: expected Binance 12-col CSV or OHLCV CSV/JSON'
-        );
-      }
-    };
-    reader.readAsText(file);
-  };
-
   const handleFeedModeChange = (nextMode: FeedMode) => {
     if (nextMode === 'disconnected' || nextMode === 'synthetic') {
       adapter.stopAllStreams();
@@ -3560,15 +3531,6 @@ export default function App() {
       onLaunch: handleSaveWorkspace,
     },
     {
-      id: 'import-csv',
-      label: 'Import CSV',
-      shortDesc: 'OHLCV / archive',
-      category: 'workspace',
-      icon: <Upload size={15} />,
-      isOpen: false,
-      onLaunch: () => mobileCsvInputRef.current?.click(),
-    },
-    {
       id: 'theme',
       label: uiTheme === 'legacy' ? 'Switch to Modern' : 'Switch to Legacy',
       shortDesc: `Current: ${uiTheme}`,
@@ -3755,7 +3717,6 @@ export default function App() {
             return { ...prev, active: false, playing: false };
           });
         }}
-        onImportFile={handleImportFile}
         onSaveWorkspace={handleSaveWorkspace}
         onOpenWorkspaces={() => setWsManagerOpen(true)}
         onOpenSettings={() => {
@@ -3814,18 +3775,6 @@ export default function App() {
         onToggleMaximize={() =>
           setMaximizedChartId((cur) => (cur === activeChart.id ? null : activeChart.id))
         }
-      />
-
-      <input
-        ref={mobileCsvInputRef}
-        type="file"
-        accept=".csv,.json"
-        style={{ display: 'none' }}
-        onChange={(e) => {
-          const f = e.target.files?.[0];
-          if (f) handleImportFile(f);
-          e.target.value = '';
-        }}
       />
 
       <div className="mevo-workspace">

@@ -1,7 +1,6 @@
 import type { BackendTimeframe, CanonicalInstrument } from './types.ts';
 
 const FX_DAILY_TFS: BackendTimeframe[] = ['1d', '1w', '1mo'];
-const FX_FULL_TFS: BackendTimeframe[] = ['1m', '5m', '15m', '30m', '1h', '4h', '1d', '1w', '1mo'];
 const EQ_TFS: BackendTimeframe[] = ['1d', '1w', '1mo'];
 const CRYPTO_TFS: BackendTimeframe[] = ['1m', '5m', '15m', '30m', '1h', '4h', '1d', '1w', '1mo'];
 
@@ -92,7 +91,7 @@ function makeEquity(params: {
     volumeUnit: isIndex || isCmdty ? 'none' : 'shares',
     priceKind: isIndex ? 'index_level' : isCmdty ? 'mid' : 'trade',
     supportsAdjustments: assetClass === 'equity' || assetClass === 'etf',
-    supportedTimeframes: isCmdty ? FX_FULL_TFS : EQ_TFS,
+    supportedTimeframes: EQ_TFS,
     primaryProviderId: isCmdty ? 'alpha-vantage-fx' : 'alpha-vantage-equities',
     fallbackProviderIds: [],
     providerSymbols: {

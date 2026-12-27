@@ -548,9 +548,20 @@ async function startServer() {
   }
 
   const port = Number(process.env.PORT) || 3000;
-  app.listen(port, '0.0.0.0', () => {
+  const httpServer = app.listen(port, '0.0.0.0', () => {
     console.log(`MEVO server listening on http://0.0.0.0:${port}`);
   });
+
+  const handleShutdown = (signal: string) => {
+    marketDataSubsystem.ingestion.stopScheduler();
+    httpServer.close(() => {
+      console.log(`MEVO server closed on ${signal}`);
+      process.exit(0);
+    });
+    setTimeout(() => process.exit(0), 5000).unref();
+  };
+  process.once('SIGTERM', () => handleShutdown('SIGTERM'));
+  process.once('SIGINT', () => handleShutdown('SIGINT'));
 }
 
 startServer().catch((err) => {

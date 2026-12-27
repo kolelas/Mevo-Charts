@@ -27,6 +27,10 @@ export interface ProviderLicensingRecord {
   displayPermitted: boolean;
   /** Whether data may be commercially redistributed to paying multi-tenant users */
   commercialRedistributionPermitted: boolean;
+  /** Whether historical snapshots may be retained in shared persistent backend storage */
+  historicalRetentionPermitted: boolean;
+  /** Whether upstream provider terms have been explicitly reviewed and verified */
+  termsVerified: boolean;
   redistributionPolicy: RedistributionPolicy;
   requiresAttribution: boolean;
   attributionText: string | null;
@@ -52,6 +56,8 @@ export const INTERNAL_PROVIDER_REGISTRY: Record<InternalProviderId, ProviderLice
     ingestionPermitted: true,
     displayPermitted: true,
     commercialRedistributionPermitted: false,
+    historicalRetentionPermitted: false,
+    termsVerified: true,
     redistributionPolicy: 'requires_commercial_license',
     requiresAttribution: true,
     attributionText: 'Market data sourced from Binance public APIs.',
@@ -72,6 +78,8 @@ export const INTERNAL_PROVIDER_REGISTRY: Record<InternalProviderId, ProviderLice
     ingestionPermitted: true,
     displayPermitted: true,
     commercialRedistributionPermitted: false,
+    historicalRetentionPermitted: false,
+    termsVerified: true,
     redistributionPolicy: 'requires_commercial_license',
     requiresAttribution: true,
     attributionText: 'Derivatives market data sourced from Binance USD-M public APIs.',
@@ -92,6 +100,8 @@ export const INTERNAL_PROVIDER_REGISTRY: Record<InternalProviderId, ProviderLice
     ingestionPermitted: true,
     displayPermitted: true,
     commercialRedistributionPermitted: false,
+    historicalRetentionPermitted: false,
+    termsVerified: true,
     redistributionPolicy: 'requires_commercial_license',
     requiresAttribution: true,
     attributionText: 'Derivatives market data sourced from Binance COIN-M public APIs.',
@@ -113,6 +123,8 @@ export const INTERNAL_PROVIDER_REGISTRY: Record<InternalProviderId, ProviderLice
     ingestionPermitted: true,
     displayPermitted: true,
     commercialRedistributionPermitted: true,
+    historicalRetentionPermitted: true,
+    termsVerified: true,
     redistributionPolicy: 'public_with_attribution',
     requiresAttribution: true,
     attributionText: 'Daily FX reference rates: European Central Bank (ECB).',
@@ -134,6 +146,8 @@ export const INTERNAL_PROVIDER_REGISTRY: Record<InternalProviderId, ProviderLice
     ingestionPermitted: true,
     displayPermitted: true,
     commercialRedistributionPermitted: true,
+    historicalRetentionPermitted: true,
+    termsVerified: true,
     redistributionPolicy: 'public_with_attribution',
     requiresAttribution: true,
     attributionText: 'Daily FX indicative reference rates: Bank of Canada Valet API.',
@@ -152,10 +166,12 @@ export const INTERNAL_PROVIDER_REGISTRY: Record<InternalProviderId, ProviderLice
     availability: 'requires_api_key',
     envApiKeyName: 'ALPHA_VANTAGE_API_KEY',
     runtimeStatusNote:
-      'Endpoint reachable (HTTP 200 demo). Live usage requires server-side ALPHA_VANTAGE_API_KEY. Free tier is capped at 25 req/day.',
+      'Verified with configured server-side ALPHA_VANTAGE_API_KEY (free tier, 25 req/day). FX_DAILY (100 bars) and FX_WEEKLY (999 bars, back to 2007) succeed as end_of_day. FX_INTRADAY is premium-only; XAUUSD fails via FX_DAILY. Customer delivery remains blocked pending terms verification.',
     ingestionPermitted: false,
     displayPermitted: true,
     commercialRedistributionPermitted: false,
+    historicalRetentionPermitted: false,
+    termsVerified: false,
     redistributionPolicy: 'requires_commercial_license',
     requiresAttribution: true,
     attributionText: 'FX data provided via Alpha Vantage.',
@@ -174,10 +190,12 @@ export const INTERNAL_PROVIDER_REGISTRY: Record<InternalProviderId, ProviderLice
     availability: 'requires_api_key',
     envApiKeyName: 'ALPHA_VANTAGE_API_KEY',
     runtimeStatusNote:
-      'Endpoint reachable (HTTP 200 demo for IBM). Requires server-side ALPHA_VANTAGE_API_KEY; free tier is 25 req/day and NOT unrestricted real-time global equities.',
+      'Verified with configured server-side ALPHA_VANTAGE_API_KEY (free tier, 25 req/day). TIME_SERIES_DAILY (100 bars) and TIME_SERIES_WEEKLY (1,416 bars, back to 1999) succeed as end_of_day for US (AAPL, SPY), LSE (BHP.LON), TSX (RY.TRT), and Euronext (MC.PAR). JSE (NPN.JO) and HKEX (0700.HKG) returned Invalid API call. Customer delivery remains blocked pending terms verification.',
     ingestionPermitted: false,
     displayPermitted: true,
     commercialRedistributionPermitted: false,
+    historicalRetentionPermitted: false,
+    termsVerified: false,
     redistributionPolicy: 'requires_commercial_license',
     requiresAttribution: true,
     attributionText: 'Equities & ETF market data provided via Alpha Vantage.',
@@ -199,6 +217,8 @@ export const INTERNAL_PROVIDER_REGISTRY: Record<InternalProviderId, ProviderLice
     ingestionPermitted: false,
     displayPermitted: false,
     commercialRedistributionPermitted: false,
+    historicalRetentionPermitted: false,
+    termsVerified: false,
     redistributionPolicy: 'requires_commercial_license',
     requiresAttribution: true,
     attributionText: 'Historical FX data: Dukascopy Bank SA.',
@@ -219,6 +239,8 @@ export const INTERNAL_PROVIDER_REGISTRY: Record<InternalProviderId, ProviderLice
     ingestionPermitted: false,
     displayPermitted: true,
     commercialRedistributionPermitted: true,
+    historicalRetentionPermitted: false,
+    termsVerified: true,
     redistributionPolicy: 'synthetic_internal',
     requiresAttribution: false,
     attributionText: null,
@@ -352,6 +374,29 @@ export const EXCHANGE_METADATA_REGISTRY: Record<string, ExchangeLicenseMetadata>
   },
 };
 
+export type DeploymentMode = 'development' | 'commercial';
+
+export function getDeploymentMode(): DeploymentMode {
+  const raw = (process.env.MEVO_DEPLOYMENT_MODE || 'development').trim().toLowerCase();
+  return raw === 'commercial' || raw === 'production_commercial' ? 'commercial' : 'development';
+}
+
+export interface ProviderPermissionEvaluation {
+  providerId: InternalProviderId;
+  deploymentMode: DeploymentMode;
+  apiKeyConfigured: boolean;
+  termsVerified: boolean;
+  ingestionPermitted: boolean;
+  displayPermitted: boolean;
+  historicalRetentionPermitted: boolean;
+  commercialRedistributionPermitted: boolean;
+  requiresAttribution: boolean;
+  attributionText: string | null;
+  allowedForIngestion: boolean;
+  allowedForDisplay: boolean;
+  blockedReasons: string[];
+}
+
 export function isProviderKeyConfigured(providerId: InternalProviderId): boolean {
   const rec = INTERNAL_PROVIDER_REGISTRY[providerId];
   if (!rec) return false;
@@ -360,21 +405,105 @@ export function isProviderKeyConfigured(providerId: InternalProviderId): boolean
   return typeof val === 'string' && val.trim().length > 0 && val.trim().toLowerCase() !== 'demo';
 }
 
-export function isIngestionPermitted(providerId: InternalProviderId): boolean {
-  const rec = INTERNAL_PROVIDER_REGISTRY[providerId];
-  if (!rec) return false;
-  if (rec.envApiKeyName) {
-    return isProviderKeyConfigured(providerId) && rec.availability !== 'prepared_restricted';
+/**
+ * Evaluates all independent provider permissions without letting an API key
+ * override explicit registry restrictions (`ingestionPermitted: false`,
+ * `displayPermitted: false`, `termsVerified: false`, or commercial rights).
+ */
+export function evaluateProviderPermissions(
+  providerId: InternalProviderId,
+  deploymentMode: DeploymentMode = getDeploymentMode(),
+  recordOverride?: ProviderLicensingRecord
+): ProviderPermissionEvaluation {
+  const rec = recordOverride ?? INTERNAL_PROVIDER_REGISTRY[providerId];
+  if (!rec) {
+    return {
+      providerId,
+      deploymentMode,
+      apiKeyConfigured: false,
+      termsVerified: false,
+      ingestionPermitted: false,
+      displayPermitted: false,
+      historicalRetentionPermitted: false,
+      commercialRedistributionPermitted: false,
+      requiresAttribution: false,
+      attributionText: null,
+      allowedForIngestion: false,
+      allowedForDisplay: false,
+      blockedReasons: ['unknown_provider'],
+    };
   }
-  return rec.ingestionPermitted;
+
+  const keyConfigured = rec.envApiKeyName ? isProviderKeyConfigured(providerId) : true;
+  const blockedReasons: string[] = [];
+
+  if (!keyConfigured) blockedReasons.push('missing_api_key');
+  if (!rec.termsVerified) blockedReasons.push('terms_unverified');
+  if (!rec.ingestionPermitted) blockedReasons.push('ingestion_disabled_by_registry');
+  if (!rec.displayPermitted) blockedReasons.push('display_disabled_by_registry');
+  if (deploymentMode === 'commercial' && !rec.commercialRedistributionPermitted) {
+    blockedReasons.push('commercial_redistribution_not_permitted');
+  }
+  if (rec.availability === 'prepared_restricted') {
+    blockedReasons.push('provider_prepared_restricted');
+  }
+
+  const allowedForIngestion =
+    rec.ingestionPermitted &&
+    rec.termsVerified &&
+    keyConfigured &&
+    rec.availability !== 'prepared_restricted' &&
+    rec.availability !== 'demo_only' &&
+    (deploymentMode !== 'commercial' || rec.commercialRedistributionPermitted);
+
+  const allowedForDisplay =
+    rec.displayPermitted &&
+    rec.termsVerified &&
+    (deploymentMode !== 'commercial' || rec.commercialRedistributionPermitted);
+
+  return {
+    providerId,
+    deploymentMode,
+    apiKeyConfigured: keyConfigured,
+    termsVerified: rec.termsVerified,
+    ingestionPermitted: rec.ingestionPermitted,
+    displayPermitted: rec.displayPermitted,
+    historicalRetentionPermitted: rec.historicalRetentionPermitted,
+    commercialRedistributionPermitted: rec.commercialRedistributionPermitted,
+    requiresAttribution: rec.requiresAttribution,
+    attributionText: rec.requiresAttribution ? rec.attributionText : null,
+    allowedForIngestion,
+    allowedForDisplay,
+    blockedReasons,
+  };
 }
 
-export function canDisplayToCustomers(providerId: InternalProviderId): boolean {
-  return Boolean(INTERNAL_PROVIDER_REGISTRY[providerId]?.displayPermitted);
+/**
+ * Strict ingestion gate: an API key NEVER overrides `ingestionPermitted: false`,
+ * `termsVerified: false`, or `availability: 'prepared_restricted'`.
+ */
+export function isIngestionPermitted(
+  providerId: InternalProviderId,
+  deploymentMode: DeploymentMode = getDeploymentMode()
+): boolean {
+  return evaluateProviderPermissions(providerId, deploymentMode).allowedForIngestion;
+}
+
+export function canDisplayToCustomers(
+  providerId: InternalProviderId,
+  deploymentMode: DeploymentMode = getDeploymentMode()
+): boolean {
+  return evaluateProviderPermissions(providerId, deploymentMode).allowedForDisplay;
+}
+
+export function canRetainHistory(providerId: InternalProviderId): boolean {
+  const rec = INTERNAL_PROVIDER_REGISTRY[providerId];
+  return Boolean(rec?.historicalRetentionPermitted && rec.termsVerified);
 }
 
 export function canRedistributeCommercially(providerId: InternalProviderId): boolean {
-  return Boolean(INTERNAL_PROVIDER_REGISTRY[providerId]?.commercialRedistributionPermitted);
+  const rec = INTERNAL_PROVIDER_REGISTRY[providerId];
+  return Boolean(rec?.commercialRedistributionPermitted && rec.termsVerified);
 }
 
 export function getProviderAttribution(providerId: InternalProviderId): string | null {

@@ -1,4 +1,7 @@
-import { INTERNAL_PROVIDER_REGISTRY, isIngestionPermitted } from './providerRegistry.ts';
+import {
+  INTERNAL_PROVIDER_REGISTRY,
+  isIngestionPermitted,
+} from './providerRegistry.ts';
 import {
   buildBocPairBars,
   buildEcbPairBars,
@@ -42,26 +45,57 @@ export interface IngestionCycleSummary {
   ecbPairsUpdated: number;
   bocPairsUpdated: number;
   equitiesUpdated: number;
+  rotatedEquityIds: string[];
+  skippedBackoffCount: number;
+  rateLimited: boolean;
   reports: IngestionQualityReport[];
   errors: string[];
+}
+
+export interface IngestionServiceOptions {
+  /** Optional override used strictly in automated tests to exercise provider rotation without altering registry policy */
+  allowedProvidersOverride?: Partial<Record<InternalProviderId, boolean>>;
+  nowFn?: () => number;
 }
 
 export class MarketDataIngestionService {
   private readonly store: SharedMarketDataStore;
   private readonly fetchImpl: typeof fetch;
+  private readonly allowedProvidersOverride?: Partial<Record<InternalProviderId, boolean>>;
+  private readonly nowFn: () => number;
   private readonly rateBuckets = new Map<InternalProviderId, RateLimitBucket>();
-  private readonly providerHealth = new Map<InternalProviderId, { lastRunAtMs: number | null; lastSuccessAtMs: number | null; lastError: string | null }>();
+  private readonly providerHealth = new Map<
+    InternalProviderId,
+    { lastRunAtMs: number | null; lastSuccessAtMs: number | null; lastError: string | null }
+  >();
   private timer: NodeJS.Timeout | null = null;
+  private bootTimer: NodeJS.Timeout | null = null;
   private running = false;
   private lastCycle: IngestionCycleSummary | null = null;
 
-  constructor(store: SharedMarketDataStore, fetchImpl: typeof fetch = fetch) {
+  constructor(
+    store: SharedMarketDataStore,
+    fetchImpl: typeof fetch = fetch,
+    options?: IngestionServiceOptions
+  ) {
     this.store = store;
     this.fetchImpl = fetchImpl;
+    this.allowedProvidersOverride = options?.allowedProvidersOverride;
+    this.nowFn = options?.nowFn ?? Date.now;
+  }
+
+  private isAllowed(providerId: InternalProviderId): boolean {
+    if (
+      this.allowedProvidersOverride &&
+      typeof this.allowedProvidersOverride[providerId] === 'boolean'
+    ) {
+      return Boolean(this.allowedProvidersOverride[providerId]);
+    }
+    return isIngestionPermitted(providerId);
   }
 
   private getBucket(providerId: InternalProviderId): RateLimitBucket {
-    const now = Date.now();
+    const now = this.nowFn();
     const today = new Date(now).toISOString().slice(0, 10);
     let bucket = this.rateBuckets.get(providerId);
     if (!bucket) {
@@ -81,7 +115,7 @@ export class MarketDataIngestionService {
 
   canSpendRequest(providerId: InternalProviderId): boolean {
     const reg = INTERNAL_PROVIDER_REGISTRY[providerId];
-    if (!reg || !isIngestionPermitted(providerId)) return false;
+    if (!reg || !this.isAllowed(providerId)) return false;
     const bucket = this.getBucket(providerId);
     if (reg.maxRequestsPerMinute > 0 && bucket.minuteCount >= reg.maxRequestsPerMinute) {
       return false;
@@ -99,7 +133,7 @@ export class MarketDataIngestionService {
   }
 
   private updateHealth(providerId: InternalProviderId, ok: boolean, error: string | null): void {
-    const now = Date.now();
+    const now = this.nowFn();
     const prev = this.providerHealth.get(providerId) || {
       lastRunAtMs: null,
       lastSuccessAtMs: null,
@@ -118,13 +152,16 @@ export class MarketDataIngestionService {
     providerId: InternalProviderId,
     report: IngestionQualityReport | null,
     error: string | null,
-    nextIntervalMs: number
+    nextIntervalMs: number,
+    assetClass?: CanonicalInstrument['assetClass']
   ): Promise<void> {
     const key = `${canonicalId}|${timeframe}|${providerId}`;
     const prev = this.store.getCheckpoint(canonicalId, timeframe, providerId);
-    const now = Date.now();
+    const now = this.nowFn();
     const failures = error ? (prev?.consecutiveFailures || 0) + 1 : 0;
-    const backoffMs = error ? Math.min(nextIntervalMs * 2 ** Math.min(failures, 4), 24 * 60 * 60_000) : nextIntervalMs;
+    const backoffMs = error
+      ? Math.min(nextIntervalMs * 2 ** Math.min(failures, 4), 24 * 60 * 60_000)
+      : nextIntervalMs;
 
     const cp: IngestionCheckpoint = {
       key,
@@ -140,23 +177,70 @@ export class MarketDataIngestionService {
       consecutiveFailures: failures,
       lastError: error,
       status: report ? 'ok' : failures >= 3 ? 'unavailable' : 'degraded',
+      assetClass: assetClass ?? prev?.assetClass,
     };
     await this.store.saveCheckpoint(cp);
   }
 
   /**
-   * Runs one bounded, rate-limit-aware ingestion cycle across reachable public FX sources
-   * (ECB EXR & Bank of Canada Valet) and optional keyed Alpha Vantage sources.
+   * Selects the next batch of equity/ETF candidates using fair rotating least-recently-attempted
+   * ordering with persistent checkpoints, due-time backoff awareness, and priority tie-breaking.
+   * Prevents starving symbols beyond the first few items in the catalogue.
    */
-  async runCycle(opts: { lastNObservations?: number; maxEquitySymbolsPerCycle?: number } = {}): Promise<IngestionCycleSummary> {
+  selectRotatingEquityCandidates(
+    maxCount: number,
+    nowMs: number = this.nowFn()
+  ): { selected: CanonicalInstrument[]; skippedBackoffCount: number } {
+    if (maxCount <= 0) return { selected: [], skippedBackoffCount: 0 };
+
+    const all = [
+      ...this.store.listInstruments({ assetClass: 'equity' }),
+      ...this.store.listInstruments({ assetClass: 'etf' }),
+    ].filter((i) => i.primaryProviderId === 'alpha-vantage-equities');
+
+    const due: Array<{ inst: CanonicalInstrument; lastAttempt: number }> = [];
+    let skippedBackoffCount = 0;
+
+    for (const inst of all) {
+      const cp = this.store.getCheckpoint(inst.canonicalId, '1d', 'alpha-vantage-equities');
+      if (cp && cp.consecutiveFailures > 0 && cp.nextScheduledAtMs && cp.nextScheduledAtMs > nowMs) {
+        skippedBackoffCount++;
+        continue;
+      }
+      due.push({ inst, lastAttempt: cp?.lastAttemptAtMs ?? 0 });
+    }
+
+    due.sort(
+      (a, b) =>
+        a.lastAttempt - b.lastAttempt ||
+        a.inst.ingestionPriority - b.inst.ingestionPriority ||
+        a.inst.canonicalId.localeCompare(b.inst.canonicalId)
+    );
+
+    return {
+      selected: due.slice(0, maxCount).map((d) => d.inst),
+      skippedBackoffCount,
+    };
+  }
+
+  /**
+   * Runs one bounded, rate-limit-aware ingestion cycle across permitted public FX sources
+   * (ECB EXR & Bank of Canada Valet) and optional permitted equities sources.
+   */
+  async runCycle(
+    opts: { lastNObservations?: number; maxEquitySymbolsPerCycle?: number; respectBackoff?: boolean } = {}
+  ): Promise<IngestionCycleSummary> {
     if (this.running) {
       return (
         this.lastCycle || {
-          startedAtMs: Date.now(),
-          finishedAtMs: Date.now(),
+          startedAtMs: this.nowFn(),
+          finishedAtMs: this.nowFn(),
           ecbPairsUpdated: 0,
           bocPairsUpdated: 0,
           equitiesUpdated: 0,
+          rotatedEquityIds: [],
+          skippedBackoffCount: 0,
+          rateLimited: false,
           reports: [],
           errors: ['Cycle already in progress'],
         }
@@ -164,12 +248,15 @@ export class MarketDataIngestionService {
     }
 
     this.running = true;
-    const startedAtMs = Date.now();
+    const startedAtMs = this.nowFn();
     const reports: IngestionQualityReport[] = [];
     const errors: string[] = [];
+    const rotatedEquityIds: string[] = [];
     let ecbPairsUpdated = 0;
     let bocPairsUpdated = 0;
     let equitiesUpdated = 0;
+    let skippedBackoffCount = 0;
+    let rateLimited = false;
     const obsCount = Math.min(Math.max(opts.lastNObservations ?? 365, 5), 1000);
     const DAILY_REFRESH_MS = 6 * 60 * 60_000;
 
@@ -197,7 +284,15 @@ export class MarketDataIngestionService {
               freshnessLabel: 'reference_rate',
             });
             reports.push(report);
-            await this.updateCheckpoint(inst.canonicalId, '1d', 'ecb-exr', report, null, DAILY_REFRESH_MS);
+            await this.updateCheckpoint(
+              inst.canonicalId,
+              '1d',
+              'ecb-exr',
+              report,
+              null,
+              DAILY_REFRESH_MS,
+              'forex'
+            );
             ecbPairsUpdated++;
           }
         } catch (err) {
@@ -229,7 +324,15 @@ export class MarketDataIngestionService {
               freshnessLabel: 'reference_rate',
             });
             reports.push(report);
-            await this.updateCheckpoint(inst.canonicalId, '1d', 'boc-valet', report, null, DAILY_REFRESH_MS);
+            await this.updateCheckpoint(
+              inst.canonicalId,
+              '1d',
+              'boc-valet',
+              report,
+              null,
+              DAILY_REFRESH_MS,
+              'forex'
+            );
             bocPairsUpdated++;
           }
         } catch (err) {
@@ -239,18 +342,18 @@ export class MarketDataIngestionService {
         }
       }
 
-      // 3. Optional keyed Alpha Vantage Equities / ETFs (strictly bounded to stay within API limits)
-      const maxEq = Math.min(Math.max(opts.maxEquitySymbolsPerCycle ?? 2, 0), 5);
-      if (maxEq > 0 && this.canSpendRequest('alpha-vantage-equities')) {
-        const eqCandidates = [
-          ...this.store.listInstruments({ assetClass: 'equity' }),
-          ...this.store.listInstruments({ assetClass: 'etf' }),
-        ]
-          .filter((i) => i.primaryProviderId === 'alpha-vantage-equities')
-          .slice(0, maxEq);
+      // 3. Rotating, rate-limit-aware Equities / ETFs queue (strictly gated by provider permissions)
+      const maxEq = Math.min(Math.max(opts.maxEquitySymbolsPerCycle ?? 2, 0), 10);
+      if (maxEq > 0 && this.isAllowed('alpha-vantage-equities')) {
+        const queue = this.selectRotatingEquityCandidates(maxEq, startedAtMs);
+        skippedBackoffCount = queue.skippedBackoffCount;
 
-        for (const inst of eqCandidates) {
-          if (!this.canSpendRequest('alpha-vantage-equities')) break;
+        for (const inst of queue.selected) {
+          if (!this.canSpendRequest('alpha-vantage-equities')) {
+            rateLimited = true;
+            break;
+          }
+          rotatedEquityIds.push(inst.canonicalId);
           try {
             this.recordRequest('alpha-vantage-equities');
             const res = await fetchAlphaVantageEquityBars({
@@ -276,7 +379,8 @@ export class MarketDataIngestionService {
                 'alpha-vantage-equities',
                 report,
                 null,
-                DAILY_REFRESH_MS
+                DAILY_REFRESH_MS,
+                inst.assetClass
               );
               this.updateHealth('alpha-vantage-equities', true, null);
               equitiesUpdated++;
@@ -288,13 +392,23 @@ export class MarketDataIngestionService {
                 'alpha-vantage-equities',
                 null,
                 res.unavailableReason,
-                DAILY_REFRESH_MS
+                DAILY_REFRESH_MS,
+                inst.assetClass
               );
             }
           } catch (err) {
             const msg = err instanceof Error ? err.message : 'Alpha Vantage equities fetch failed';
             this.updateHealth('alpha-vantage-equities', false, msg);
             errors.push(`${inst.canonicalId}: ${msg}`);
+            await this.updateCheckpoint(
+              inst.canonicalId,
+              '1d',
+              'alpha-vantage-equities',
+              null,
+              msg,
+              DAILY_REFRESH_MS,
+              inst.assetClass
+            );
           }
         }
       }
@@ -304,10 +418,13 @@ export class MarketDataIngestionService {
 
     this.lastCycle = {
       startedAtMs,
-      finishedAtMs: Date.now(),
+      finishedAtMs: this.nowFn(),
       ecbPairsUpdated,
       bocPairsUpdated,
       equitiesUpdated,
+      rotatedEquityIds,
+      skippedBackoffCount,
+      rateLimited,
       reports,
       errors,
     };
@@ -321,7 +438,10 @@ export class MarketDataIngestionService {
     instrument: CanonicalInstrument,
     timeframe: BackendTimeframe
   ): Promise<boolean> {
-    if (instrument.assetClass === 'forex' && timeframe === '1d') {
+    if (
+      instrument.assetClass === 'forex' &&
+      (timeframe === '1d' || timeframe === '1w' || timeframe === '1mo')
+    ) {
       const existing = await this.store.queryBars({
         canonicalId: instrument.canonicalId,
         timeframe: '1d',
@@ -329,6 +449,7 @@ export class MarketDataIngestionService {
         limit: 1,
       });
       if (existing.length > 0) return true;
+      if (!this.canSpendRequest(instrument.primaryProviderId)) return false;
       await this.runCycle({ lastNObservations: 365, maxEquitySymbolsPerCycle: 0 });
       return true;
     }
@@ -388,16 +509,17 @@ export class MarketDataIngestionService {
 
   /**
    * Starts non-blocking background scheduler. Uses `.unref()` so tests and graceful shutdown exit cleanly.
+   * NOTE: In-process timers only run while the Node.js process is alive (not guaranteed on ephemeral scale-to-zero hosts).
    */
   startScheduler(intervalMs = 6 * 60 * 60_000): void {
-    if (this.timer) return;
-    // Initial non-blocking backfill shortly after boot
-    const bootTimer = setTimeout(() => {
+    if (this.timer || this.bootTimer) return;
+    this.bootTimer = setTimeout(() => {
+      this.bootTimer = null;
       void this.runCycle({ lastNObservations: 365, maxEquitySymbolsPerCycle: 1 }).catch(() => {
         // Logged internally; never crash host process
       });
     }, 1500);
-    bootTimer.unref();
+    this.bootTimer.unref();
 
     this.timer = setInterval(() => {
       void this.runCycle({ lastNObservations: 30, maxEquitySymbolsPerCycle: 1 }).catch(() => {
@@ -408,10 +530,25 @@ export class MarketDataIngestionService {
   }
 
   stopScheduler(): void {
+    if (this.bootTimer) {
+      clearTimeout(this.bootTimer);
+      this.bootTimer = null;
+    }
     if (this.timer) {
       clearInterval(this.timer);
       this.timer = null;
     }
+  }
+
+  getSchedulerStatus(): { active: boolean; running: boolean; persistenceNote: string } {
+    return {
+      active: Boolean(this.timer || this.bootTimer),
+      running: this.running,
+      persistenceNote:
+        this.store.getBackendKind() === 'filesystem_chunked'
+          ? 'In-process scheduler with local filesystem storage; durability across ephemeral container restarts requires mounted persistent volume or external DB.'
+          : 'In-memory store (non-persistent).',
+    };
   }
 
   getProviderHealth(): ProviderHealthSnapshot[] {
@@ -423,7 +560,7 @@ export class MarketDataIngestionService {
         providerId,
         displayNameInternal: reg.displayNameInternal,
         availability: reg.availability,
-        ingestionPermitted: isIngestionPermitted(providerId),
+        ingestionPermitted: this.isAllowed(providerId),
         commercialRedistributionPermitted: reg.commercialRedistributionPermitted,
         lastRunAtMs: h?.lastRunAtMs ?? null,
         lastSuccessAtMs: h?.lastSuccessAtMs ?? null,

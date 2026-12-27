@@ -213,7 +213,8 @@ export function createModelDiscoveryCache(options: ModelDiscoveryCacheOptions): 
       const client = options.createClient();
       const result = await probeSupportedGeminiModels(client, maxInspect, signal);
 
-      if (!result.aborted && !signal?.aborted) {
+      // Only cache real upstream probe results (never poison cache when aborted or when key is missing).
+      if (client && !result.aborted && !signal?.aborted) {
         cached = { ts: nowFn(), models: result.models, error: result.error };
       }
 

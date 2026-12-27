@@ -34,6 +34,12 @@ export interface SharedMarketDataBackend {
     partitionKey: string
   ): Promise<StoredSeriesChunk | null>;
   saveChunk(chunk: StoredSeriesChunk): Promise<void>;
+  deleteChunk?(
+    canonicalId: string,
+    timeframe: BackendTimeframe,
+    providerId: InternalProviderId,
+    partitionKey: string
+  ): Promise<void>;
   getStorageStats(): Promise<{ backendKind: string; totalBytes: number; chunkFiles: number; rootPath: string | null }>;
 }
 
@@ -104,9 +110,18 @@ export function normalizeAndDeduplicateBars(bars: NormalizedBar[]): {
 function atomicWriteJson(filePath: string, data: unknown): void {
   const dir = path.dirname(filePath);
   fs.mkdirSync(dir, { recursive: true });
-  const tmpPath = `${filePath}.tmp.${process.pid}.${Date.now()}`;
-  fs.writeFileSync(tmpPath, JSON.stringify(data), 'utf8');
-  fs.renameSync(tmpPath, filePath);
+  const tmpPath = `${filePath}.tmp.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 8)}`;
+  try {
+    fs.writeFileSync(tmpPath, JSON.stringify(data), 'utf8');
+    fs.renameSync(tmpPath, filePath);
+  } catch (err) {
+    try {
+      if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+    } catch {
+      // ignore cleanup error
+    }
+    throw err;
+  }
 }
 
 function safeReadJson<T>(filePath: string): T | null {
@@ -114,7 +129,16 @@ function safeReadJson<T>(filePath: string): T | null {
     if (!fs.existsSync(filePath)) return null;
     const raw = fs.readFileSync(filePath, 'utf8');
     return JSON.parse(raw) as T;
-  } catch {
+  } catch (err) {
+    try {
+      if (fs.existsSync(filePath)) {
+        const corruptBackup = `${filePath}.corrupt.${Date.now()}`;
+        fs.renameSync(filePath, corruptBackup);
+        console.warn(`[marketDataStore] Quarantined corrupt JSON file to ${corruptBackup}:`, err instanceof Error ? err.message : err);
+      }
+    } catch {
+      // best effort quarantine
+    }
     return null;
   }
 }
@@ -199,6 +223,22 @@ export class FileSystemMarketDataBackend implements SharedMarketDataBackend {
       throw new Error('Blocked path traversal in chunk write');
     }
     atomicWriteJson(filePath, chunk);
+  }
+
+  async deleteChunk(
+    canonicalId: string,
+    timeframe: BackendTimeframe,
+    providerId: InternalProviderId,
+    partitionKey: string
+  ): Promise<void> {
+    const dir = this.seriesDir(canonicalId, timeframe, providerId);
+    const filePath = path.join(dir, `${safeSegment(partitionKey)}.json`);
+    if (!filePath.startsWith(this.rootDir + path.sep)) {
+      throw new Error('Blocked path traversal in chunk delete');
+    }
+    if (fs.existsSync(filePath)) {
+      fs.unlinkSync(filePath);
+    }
   }
 
   async getStorageStats(): Promise<{
@@ -306,6 +346,15 @@ export class InMemoryMarketDataBackend implements SharedMarketDataBackend {
     this.chunks.set(this.keyOf(chunk.canonicalId, chunk.timeframe, chunk.providerId, chunk.partitionKey), chunk);
   }
 
+  async deleteChunk(
+    canonicalId: string,
+    timeframe: BackendTimeframe,
+    providerId: InternalProviderId,
+    partitionKey: string
+  ): Promise<void> {
+    this.chunks.delete(this.keyOf(canonicalId, timeframe, providerId, partitionKey));
+  }
+
   async getStorageStats(): Promise<{
     backendKind: string;
     totalBytes: number;
@@ -330,11 +379,25 @@ export class SharedMarketDataStore {
   private catalogMap = new Map<string, CanonicalInstrument>();
   private checkpointMap = new Map<string, IngestionCheckpoint>();
   private readonly chunkCache = new Map<string, StoredSeriesChunk>();
+  private readonly writeLocks = new Map<string, Promise<unknown>>();
   private readonly maxCachedChunks = 128;
   private initialized = false;
 
   constructor(backend?: SharedMarketDataBackend) {
     this.backend = backend || new FileSystemMarketDataBackend();
+  }
+
+  /** Serializes concurrent mutations sharing the same logical lock key. */
+  private withWriteLock<T>(lockKey: string, task: () => Promise<T>): Promise<T> {
+    const previous = this.writeLocks.get(lockKey) ?? Promise.resolve();
+    const next = previous.catch(() => undefined).then(task);
+    const tracked = next.finally(() => {
+      if (this.writeLocks.get(lockKey) === tracked) {
+        this.writeLocks.delete(lockKey);
+      }
+    });
+    this.writeLocks.set(lockKey, tracked);
+    return next;
   }
 
   getBackendKind(): string {
@@ -465,11 +528,24 @@ export class SharedMarketDataStore {
   }
 
   async upsertInstrument(instrument: CanonicalInstrument): Promise<void> {
-    this.catalogMap.set(instrument.canonicalId, { ...instrument });
-    await this.backend.saveCatalog(Array.from(this.catalogMap.values()));
+    return this.withWriteLock('__catalog__', async () => {
+      this.catalogMap.set(instrument.canonicalId, { ...instrument });
+      await this.backend.saveCatalog(Array.from(this.catalogMap.values()));
+    });
   }
 
   async upsertBars(params: {
+    canonicalId: string;
+    timeframe: BackendTimeframe;
+    providerId: InternalProviderId;
+    bars: NormalizedBar[];
+    freshnessLabel?: CanonicalInstrument['freshnessLabel'];
+  }): Promise<IngestionQualityReport> {
+    const seriesLockKey = `series:${params.canonicalId}|${params.timeframe}|${params.providerId}`;
+    return this.withWriteLock(seriesLockKey, async () => this.upsertBarsUnlocked(params));
+  }
+
+  private async upsertBarsUnlocked(params: {
     canonicalId: string;
     timeframe: BackendTimeframe;
     providerId: InternalProviderId;
@@ -540,16 +616,19 @@ export class SharedMarketDataStore {
     const latestMs = allBars.length ? allBars[allBars.length - 1].t : null;
 
     if (inst && allBars.length > 0) {
-      this.catalogMap.set(params.canonicalId, {
-        ...inst,
-        storedBarCount: allBars.length,
-        earliestBarTimestampMs: earliestMs,
-        latestBarTimestampMs: latestMs,
-        lastDataTimestampMs: latestMs,
-        lastUpdatedAtMs: now,
-        freshnessLabel: params.freshnessLabel || inst.freshnessLabel,
+      await this.withWriteLock('__catalog__', async () => {
+        const latestInst = this.catalogMap.get(params.canonicalId) || inst;
+        this.catalogMap.set(params.canonicalId, {
+          ...latestInst,
+          storedBarCount: allBars.length,
+          earliestBarTimestampMs: earliestMs,
+          latestBarTimestampMs: latestMs,
+          lastDataTimestampMs: latestMs,
+          lastUpdatedAtMs: now,
+          freshnessLabel: params.freshnessLabel || latestInst.freshnessLabel,
+        });
+        await this.backend.saveCatalog(Array.from(this.catalogMap.values()));
       });
-      await this.backend.saveCatalog(Array.from(this.catalogMap.values()));
     }
 
     return {
@@ -645,8 +724,31 @@ export class SharedMarketDataStore {
   }
 
   async saveCheckpoint(checkpoint: IngestionCheckpoint): Promise<void> {
-    this.checkpointMap.set(checkpoint.key, { ...checkpoint });
-    await this.backend.saveCheckpoints(Array.from(this.checkpointMap.values()));
+    return this.withWriteLock('__checkpoints__', async () => {
+      this.checkpointMap.set(checkpoint.key, { ...checkpoint });
+      await this.backend.saveCheckpoints(Array.from(this.checkpointMap.values()));
+    });
+  }
+
+  /** Safely prunes older series chunks beyond `keepLatestChunks` without affecting newer bars. */
+  async pruneOldChunks(
+    canonicalId: string,
+    timeframe: BackendTimeframe,
+    providerId: InternalProviderId,
+    keepLatestChunks: number
+  ): Promise<number> {
+    if (!this.backend.deleteChunk || keepLatestChunks < 1) return 0;
+    const lockKey = `series:${canonicalId}|${timeframe}|${providerId}`;
+    return this.withWriteLock(lockKey, async () => {
+      const keys = await this.backend.listChunkKeys(canonicalId, timeframe, providerId);
+      if (keys.length <= keepLatestChunks) return 0;
+      const toRemove = keys.slice(0, keys.length - keepLatestChunks);
+      for (const pk of toRemove) {
+        await this.backend.deleteChunk!(canonicalId, timeframe, providerId, pk);
+        this.chunkCache.delete(this.cacheKey(canonicalId, timeframe, providerId, pk));
+      }
+      return toRemove.length;
+    });
   }
 
   async getStorageStats() {

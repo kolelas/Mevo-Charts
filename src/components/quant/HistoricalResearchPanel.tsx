@@ -278,6 +278,21 @@ export const HistoricalResearchPanel: React.FC<HistoricalResearchPanelProps> = (
           </div>
         </div>
 
+        {/* Synthetic/Demo Evidence Guard Banner */}
+        {((selectedSource === 'active_chart' &&
+          (activeChart.marketType === 'synthetic' ||
+            (activeBars.length > 0 &&
+              activeBars.every(
+                (b) => b.sourceLayer === 'synthetic' || b.volumeClass === 'SYNTHETIC_DEMO'
+              )))) ||
+          selectedMeta?.sourceTier === 'demo_sample') && (
+          <div className="mb-3 rounded border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-200">
+            <strong>Demo / Sample Data Active:</strong> Simulated preview candles are shown for
+            interface exploration only and must not be treated as verified historical or live
+            market evidence.
+          </div>
+        )}
+
         {/* Active Research Source Picker */}
         <div className="mb-3 flex flex-wrap items-center gap-2 rounded border border-[#1E293B] bg-[#0F172A]/60 px-2.5 py-2">
           <span className="text-[11px] text-slate-400">Research Instrument:</span>

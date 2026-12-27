@@ -63,6 +63,10 @@ export interface MultiAssetBarsResponse {
   isReferenceRateOnly: boolean;
   sourceLabel: string;
   note: string | null;
+  isDemoData?: boolean;
+  evidenceEligible?: boolean;
+  isDerivedTimeframe?: boolean;
+  derivedFrom?: string | null;
   lastUpdatedAtMs: number | null;
   earliestTimestampMs: number | null;
   latestTimestampMs: number | null;
@@ -158,9 +162,9 @@ export function formatFreshnessBadge(label?: string): string {
     case 'reference_rate':
       return 'Daily Ref';
     case 'demo':
-      return 'Demo';
+      return 'Demo / Sample';
     default:
-      return 'Unavailable';
+      return 'Demo Preview';
   }
 }
 

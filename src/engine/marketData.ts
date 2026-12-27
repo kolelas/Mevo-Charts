@@ -670,7 +670,7 @@ export class MarketDataAdapter {
             timeframe: tf,
             limit: 1000,
             adjusted: true,
-            allowDemo: false,
+            allowDemo: true,
           });
           this.multiAssetMetaMap.set(key, meta);
           const updated: SeriesStoreEntry = {

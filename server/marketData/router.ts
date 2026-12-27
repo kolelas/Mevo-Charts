@@ -1,7 +1,11 @@
 import express, { type Request, type Response } from 'express';
 import { buildInitialInstrumentCatalog } from './catalog.ts';
-import { EXCHANGE_METADATA_REGISTRY } from './providerRegistry.ts';
-import { applyCorporateActionsAdjustment, generateDemoSampleBars } from './providers/equitiesProviders.ts';
+import { getDeploymentMode, EXCHANGE_METADATA_REGISTRY } from './providerRegistry.ts';
+import {
+  applyCorporateActionsAdjustment,
+  generateDemoSampleBars,
+  resampleDailyBarsToHigherTimeframe,
+} from './providers/equitiesProviders.ts';
 import { MarketDataIngestionService } from './scheduler.ts';
 import { evaluateSessionStatus } from './sessions.ts';
 import { selectDataSource } from './sourceSelector.ts';
@@ -154,11 +158,13 @@ export function createMarketDataSubsystem(options?: {
     }
 
     const refreshed = store.getInstrument(instrument.canonicalId) || instrument;
+    const deploymentMode = getDeploymentMode();
     const decision = await selectDataSource({
       instrument: refreshed,
       timeframe,
       store,
       allowDemo,
+      deploymentMode,
     });
 
     const session = evaluateSessionStatus(refreshed.exchange, Date.now(), refreshed.assetClass);
@@ -168,14 +174,26 @@ export function createMarketDataSubsystem(options?: {
       decision.sourceTier === 'mevo_market_data' &&
       decision.selectedProviderId &&
       !decision.selectedProviderId.startsWith('binance-')
-        ? await store.queryBars({
-            canonicalId: refreshed.canonicalId,
-            timeframe,
-            providerId: decision.selectedProviderId,
-            fromTs: Number.isFinite(fromTs) ? fromTs : undefined,
-            toTs: Number.isFinite(toTs) ? toTs : undefined,
-            limit,
-          })
+        ? decision.derivedFrom === '1d' && (timeframe === '1w' || timeframe === '1mo')
+          ? resampleDailyBarsToHigherTimeframe(
+              await store.queryBars({
+                canonicalId: refreshed.canonicalId,
+                timeframe: '1d',
+                providerId: decision.selectedProviderId,
+                fromTs: Number.isFinite(fromTs) ? fromTs : undefined,
+                toTs: Number.isFinite(toTs) ? toTs : undefined,
+                limit: 5000,
+              }),
+              timeframe
+            ).slice(-limit)
+          : await store.queryBars({
+              canonicalId: refreshed.canonicalId,
+              timeframe,
+              providerId: decision.selectedProviderId,
+              fromTs: Number.isFinite(fromTs) ? fromTs : undefined,
+              toTs: Number.isFinite(toTs) ? toTs : undefined,
+              limit,
+            })
         : [];
 
     if (decision.sourceTier === 'demo_sample') {
@@ -204,6 +222,10 @@ export function createMarketDataSubsystem(options?: {
       ...(b.isDerived ? { isDerived: true } : {}),
     }));
 
+    const isDemoData = decision.sourceTier === 'demo_sample';
+    const evidenceEligible =
+      !isDemoData && decision.sourceTier !== 'unavailable' && customerBars.length > 0;
+
     const payload: CustomerBarsResponseDTO = {
       canonicalId: refreshed.canonicalId,
       symbol: refreshed.symbol,
@@ -220,13 +242,15 @@ export function createMarketDataSubsystem(options?: {
       isReferenceRateOnly: Boolean(refreshed.isReferenceRateOnly),
       sourceLabel: decision.customerLabel,
       note: decision.customerNote,
-      lastUpdatedAtMs:
-        decision.sourceTier === 'demo_sample'
-          ? Date.now()
-          : refreshed.lastUpdatedAtMs,
+      isDemoData,
+      evidenceEligible,
+      ...(decision.derivedFrom
+        ? { isDerivedTimeframe: true, derivedFrom: decision.derivedFrom }
+        : { isDerivedTimeframe: false, derivedFrom: null }),
+      lastUpdatedAtMs: isDemoData ? Date.now() : refreshed.lastUpdatedAtMs,
       earliestTimestampMs: customerBars.length ? customerBars[0].t : null,
       latestTimestampMs: customerBars.length ? customerBars[customerBars.length - 1].t : null,
-      totalAvailableBars: refreshed.storedBarCount,
+      totalAvailableBars: isDemoData ? customerBars.length : refreshed.storedBarCount,
       bars: customerBars,
       corporateActions: corpActions.map((a) => ({
         type: a.type,
@@ -303,7 +327,89 @@ export function createMarketDataSubsystem(options?: {
       providers: ingestion.getProviderHealth(),
       exchanges: EXCHANGE_METADATA_REGISTRY,
       checkpointCount: store.listCheckpoints().length,
+      scheduler: ingestion.getSchedulerStatus(),
       lastCycle: ingestion.getLastCycleSummary(),
+    });
+  });
+
+  /**
+   * GET /api/market-data/internal/verify-alpha-vantage?kind=fx|equity&symbol=XNAS:AAPL&tf=1d
+   * Strictly internal/admin diagnostic probe (403 in production without MEVO_INTERNAL_ADMIN_KEY).
+   * Never exposes ALPHA_VANTAGE_API_KEY, never stores unpermitted bars, and never bypasses customer delivery permissions.
+   */
+  router.get('/internal/verify-alpha-vantage', async (req: Request, res: Response) => {
+    const adminKey = process.env.MEVO_INTERNAL_ADMIN_KEY;
+    if (process.env.NODE_ENV === 'production') {
+      if (!adminKey || req.header('x-mevo-internal-key') !== adminKey) {
+        res.status(403).json({ error: 'Forbidden' });
+        return;
+      }
+    }
+    const rawKey = (process.env.ALPHA_VANTAGE_API_KEY || '').trim();
+    const keyConfigured = rawKey.length > 0 && rawKey.toLowerCase() !== 'demo';
+    const instrumentId = typeof req.query.instrumentId === 'string' ? req.query.instrumentId.trim().slice(0, 48) : '';
+    const timeframe = parseTimeframe(req.query.timeframe || '1d');
+
+    if (!keyConfigured) {
+      res.json({
+        configured: false,
+        ok: false,
+        reason: 'ALPHA_VANTAGE_API_KEY is not configured in the server environment.',
+      });
+      return;
+    }
+
+    const inst = instrumentId ? store.getInstrument(instrumentId) : undefined;
+    if (!inst) {
+      res.status(400).json({ error: 'Valid instrumentId query parameter is required.' });
+      return;
+    }
+
+    const { evaluateProviderPermissions } = await import('./providerRegistry.ts');
+    if (inst.assetClass === 'forex' || inst.assetClass === 'commodity') {
+      const { fetchAlphaVantageFxBars } = await import('./providers/forexProviders.ts');
+      const result = await fetchAlphaVantageFxBars({
+        baseAsset: inst.baseAsset,
+        quoteAsset: inst.quoteAsset,
+        timeframe,
+      });
+      res.json({
+        configured: true,
+        canonicalId: inst.canonicalId,
+        assetClass: inst.assetClass,
+        timeframe,
+        ok: result.bars.length > 0,
+        barCount: result.bars.length,
+        earliestDate: result.bars.length ? new Date(result.bars[0].t).toISOString().slice(0, 10) : null,
+        latestDate: result.bars.length ? new Date(result.bars[result.bars.length - 1].t).toISOString().slice(0, 10) : null,
+        latestClose: result.bars.length ? result.bars[result.bars.length - 1].c : null,
+        freshnessLabel: result.freshnessLabel,
+        priceKind: result.priceKind,
+        unavailableReason: result.unavailableReason ?? null,
+        customerDeliveryBlockedByRegistry: !evaluateProviderPermissions('alpha-vantage-fx').allowedForDisplay,
+      });
+      return;
+    }
+
+    const { fetchAlphaVantageEquityBars } = await import('./providers/equitiesProviders.ts');
+    const result = await fetchAlphaVantageEquityBars({
+      instrument: inst,
+      timeframe,
+    });
+    res.json({
+      configured: true,
+      canonicalId: inst.canonicalId,
+      assetClass: inst.assetClass,
+      exchange: inst.exchange,
+      timeframe,
+      ok: result.bars.length > 0,
+      barCount: result.bars.length,
+      earliestDate: result.bars.length ? new Date(result.bars[0].t).toISOString().slice(0, 10) : null,
+      latestDate: result.bars.length ? new Date(result.bars[result.bars.length - 1].t).toISOString().slice(0, 10) : null,
+      latestClose: result.bars.length ? result.bars[result.bars.length - 1].c : null,
+      freshnessLabel: result.freshnessLabel,
+      unavailableReason: result.unavailableReason ?? null,
+      customerDeliveryBlockedByRegistry: !evaluateProviderPermissions('alpha-vantage-equities').allowedForDisplay,
     });
   });
 

@@ -80,7 +80,6 @@ interface TopBarProps {
   onToggleFootprint?: () => void;
   onOpenChartConfig?: () => void;
   onToggleMaximize?: () => void;
-  onImportFile: (file: File) => void;
   onSaveWorkspace: () => void;
   onOpenWorkspaces?: () => void;
   onOpenSettings?: () => void;
@@ -163,7 +162,6 @@ export const TopBar: React.FC<TopBarProps> = ({
   onToggleFootprint,
   onOpenChartConfig,
   onToggleMaximize,
-  onImportFile,
   onSaveWorkspace,
   onOpenWorkspaces,
   onOpenSettings,
@@ -182,7 +180,6 @@ export const TopBar: React.FC<TopBarProps> = ({
   onToggleMobileChartOnTop,
   onExitActiveModule,
 }) => {
-  const fileRef = useRef<HTMLInputElement>(null);
   const tfMenuRef = useRef<HTMLDivElement>(null);
   const tfBtnRef = useRef<HTMLButtonElement>(null);
   const styleMenuRef = useRef<HTMLDivElement>(null);
@@ -564,17 +561,6 @@ export const TopBar: React.FC<TopBarProps> = ({
           </span>
         )}
 
-        <input
-          ref={fileRef}
-          type="file"
-          accept=".csv,.json"
-          style={{ display: 'none' }}
-          onChange={(e) => {
-            const f = e.target.files?.[0];
-            if (f) onImportFile(f);
-            e.target.value = '';
-          }}
-        />
       </div>
 
       <div className="tb-group tb-group-right">
@@ -740,16 +726,6 @@ export const TopBar: React.FC<TopBarProps> = ({
                   <span>Workspaces Manager…</span>
                 </button>
               )}
-              <button
-                type="button"
-                className="tb-dd-item"
-                onClick={() => {
-                  setMoreOpen(false);
-                  fileRef.current?.click();
-                }}
-              >
-                <span>Import CSV / JSON Archive…</span>
-              </button>
               {onOpenDriveExport && (
                 <button
                   type="button"

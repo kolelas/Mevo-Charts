@@ -71,6 +71,8 @@ async function resolveBarsSource(
   marketType: MarketType;
   sourceLabel: string;
   datasetId?: string;
+  isSyntheticData: boolean;
+  evidenceEligible: boolean;
 }> {
   const datasetId = typeof args.datasetId === 'string' && args.datasetId.trim() ? args.datasetId.trim() : undefined;
   if (datasetId) {
@@ -78,6 +80,9 @@ async function resolveBarsSource(
     if (ds && ds.datasetKind === 'klines') {
       const bars = await store.loadBars(ds.id, { maxBars: 5000 });
       if (bars.length > 0) {
+        const isSynthetic =
+          ds.provenanceClass === 'synthetic_fixture' ||
+          bars.some((b) => b.sourceLayer === 'synthetic' || b.volumeClass === 'SYNTHETIC_DEMO');
         return {
           bars,
           symbol: ds.symbol,
@@ -85,6 +90,8 @@ async function resolveBarsSource(
           marketType: ds.marketType,
           sourceLabel: `persisted:${ds.id} (${ds.provenanceClass})`,
           datasetId: ds.id,
+          isSyntheticData: isSynthetic,
+          evidenceEligible: !isSynthetic,
         };
       }
     }
@@ -105,6 +112,10 @@ async function resolveBarsSource(
         allowDemo: false,
       });
       if (multiBars.length > 0) {
+        const isSynthetic =
+          Boolean(meta.isDemoData) ||
+          meta.sourceTier === 'demo_sample' ||
+          multiBars.some((b) => b.sourceLayer === 'synthetic' || b.volumeClass === 'SYNTHETIC_DEMO');
         const mappedMarket: MarketType = meta.assetClass === 'crypto' ? 'spot' : meta.assetClass;
         return {
           bars: multiBars,
@@ -112,6 +123,8 @@ async function resolveBarsSource(
           timeframe: (meta.timeframe as Timeframe) || '1d',
           marketType: mappedMarket,
           sourceLabel: `mevo_market_data:${meta.canonicalId} (${meta.freshnessLabel}, ${meta.currency}${meta.isReferenceRateOnly ? ', daily reference rate' : ''})`,
+          isSyntheticData: isSynthetic,
+          evidenceEligible: !isSynthetic,
         };
       }
     } catch {
@@ -120,12 +133,20 @@ async function resolveBarsSource(
   }
 
   const activeMarket = (activeChart.marketType || 'spot') as MarketType;
+  const activeIsSynthetic =
+    activeMarket === 'synthetic' ||
+    (activeBars.length > 0 &&
+      activeBars.every((b) => b.sourceLayer === 'synthetic' || b.volumeClass === 'SYNTHETIC_DEMO'));
   return {
     bars: activeBars,
     symbol: activeChart.symbol,
     timeframe: activeChart.tf,
     marketType: activeMarket,
-    sourceLabel: `active_chart:${activeChart.symbol}:${activeChart.tf}`,
+    sourceLabel: activeIsSynthetic
+      ? `DEMO_SAMPLE_ONLY:${activeChart.symbol}:${activeChart.tf}`
+      : `active_chart:${activeChart.symbol}:${activeChart.tf}`,
+    isSyntheticData: activeIsSynthetic,
+    evidenceEligible: !activeIsSynthetic && activeBars.length > 0,
   };
 }
 
@@ -217,12 +238,16 @@ export async function executeResearchToolCall(params: {
         ? report.detections.filter((d) => d.patternKey.toLowerCase().includes(patternFilter))
         : report.latestPatterns;
 
+      const isDemo = src.isSyntheticData;
       return {
         toolName,
         ok: true,
-        summary: `Scanned ${report.closedBarCount} closed bars on ${src.symbol} (${src.timeframe}); found ${report.detections.length} causal candle pattern(s).`,
+        summary: `${isDemo ? '[DEMO/SAMPLE DATA — NOT REAL MARKET EVIDENCE] ' : ''}Scanned ${report.closedBarCount} closed bars on ${src.symbol} (${src.timeframe}); found ${report.detections.length} causal candle pattern(s).`,
         data: {
           source: src.sourceLabel,
+          isSyntheticData: isDemo,
+          evidenceEligible: src.evidenceEligible,
+          ...(isDemo ? { evidenceWarning: 'Synthetic sample preview data cannot be used as real-market evidence.' } : {}),
           symbol: src.symbol,
           timeframe: src.timeframe,
           barCount: report.barCount,
@@ -253,12 +278,16 @@ export async function executeResearchToolCall(params: {
         ? report.detections.filter((d) => d.patternType.toLowerCase().includes(typeFilter))
         : report.activeOrRecent;
 
+      const isDemo = src.isSyntheticData;
       return {
         toolName,
         ok: true,
-        summary: `Scanned ${report.closedBarCount} closed bars on ${src.symbol} (${src.timeframe}); detected ${report.detections.length} causal chart formation(s).`,
+        summary: `${isDemo ? '[DEMO/SAMPLE DATA — NOT REAL MARKET EVIDENCE] ' : ''}Scanned ${report.closedBarCount} closed bars on ${src.symbol} (${src.timeframe}); detected ${report.detections.length} causal chart formation(s).`,
         data: {
           source: src.sourceLabel,
+          isSyntheticData: isDemo,
+          evidenceEligible: src.evidenceEligible,
+          ...(isDemo ? { evidenceWarning: 'Synthetic sample preview data cannot be used as real-market evidence.' } : {}),
           symbol: src.symbol,
           timeframe: src.timeframe,
           closedBarCount: report.closedBarCount,
@@ -290,12 +319,16 @@ export async function executeResearchToolCall(params: {
         : 'smc_close_break';
 
       const report = analyzeMarketStructureIntelligence(src.bars, { convention });
+      const isDemo = src.isSyntheticData;
       return {
         toolName,
         ok: true,
-        summary: `Market structure (${convention}) on ${src.symbol} (${src.timeframe}): bias=${report.bias}, regime=${report.regime}, ${report.events.length} structural event(s).`,
+        summary: `${isDemo ? '[DEMO/SAMPLE DATA — NOT REAL MARKET EVIDENCE] ' : ''}Market structure (${convention}) on ${src.symbol} (${src.timeframe}): bias=${report.bias}, regime=${report.regime}, ${report.events.length} structural event(s).`,
         data: {
           source: src.sourceLabel,
+          isSyntheticData: isDemo,
+          evidenceEligible: src.evidenceEligible,
+          ...(isDemo ? { evidenceWarning: 'Synthetic sample preview data cannot be used as real-market evidence.' } : {}),
           symbol: src.symbol,
           timeframe: src.timeframe,
           conventionUsed: report.conventionUsed,
@@ -328,12 +361,16 @@ export async function executeResearchToolCall(params: {
     if (toolName === 'inspect_market_regime') {
       const src = await resolveBarsSource(args, chart, bars, store);
       const report = classifyMarketRegimes(src.bars);
+      const isDemo = src.isSyntheticData;
       return {
         toolName,
         ok: true,
-        summary: `Current regime on ${src.symbol} (${src.timeframe}): ${report.currentRegime} (${report.barCount} closed bars analyzed).`,
+        summary: `${isDemo ? '[DEMO/SAMPLE DATA — NOT REAL MARKET EVIDENCE] ' : ''}Current regime on ${src.symbol} (${src.timeframe}): ${report.currentRegime} (${report.barCount} closed bars analyzed).`,
         data: {
           source: src.sourceLabel,
+          isSyntheticData: isDemo,
+          evidenceEligible: src.evidenceEligible,
+          ...(isDemo ? { evidenceWarning: 'Synthetic sample preview data cannot be used as real-market evidence.' } : {}),
           symbol: src.symbol,
           timeframe: src.timeframe,
           barCount: report.barCount,
@@ -452,12 +489,20 @@ export async function executeResearchToolCall(params: {
         horizonBars,
       });
 
+      const isDemo = src.isSyntheticData;
       return {
         toolName,
         ok: true,
-        summary: `Evaluated ${report.positiveSignals} trigger(s) for "${label}" (h=${horizonBars}): ${report.qualitativeEvidence}, Student's t p=${report.twoSidedPValue ?? 'N/A'}.`,
+        summary: isDemo
+          ? `Refused to evaluate "${label}" as verified market evidence because active bars are Demo / Sample Data.`
+          : `Evaluated ${report.positiveSignals} trigger(s) for "${label}" (h=${horizonBars}): ${report.qualitativeEvidence}, Student's t p=${report.twoSidedPValue ?? 'N/A'}.`,
         data: {
           source: src.sourceLabel,
+          isSyntheticData: isDemo,
+          evidenceEligible: src.evidenceEligible,
+          ...(isDemo
+            ? { evidenceWarning: 'Synthetic sample preview data cannot be used as real-market signal performance evidence.' }
+            : {}),
           ...report,
         },
       };
@@ -483,14 +528,20 @@ export async function executeResearchToolCall(params: {
       });
 
       const scriptErrors = bundle.mevoScriptCompiled?.diagnostics.filter((d) => d.severity === 'error') ?? [];
+      const isDemo = src.isSyntheticData;
       return {
         toolName,
         ok: true,
         summary: bundle.intent.needsClarification
           ? `Clarification needed before simulating strategy (${bundle.intent.missingElements.join(', ')}).`
-          : `Built "${bundle.intent.family}" offline study: scriptErrors=${scriptErrors.length}, trades=${bundle.backtestReport?.totalTrades ?? 0}, netReturn=${bundle.backtestReport ? `${bundle.backtestReport.netReturnPct.toFixed(2)}%` : 'N/A'}.`,
+          : `${isDemo ? '[DEMO/SAMPLE DATA — NOT REAL MARKET EVIDENCE] ' : ''}Built "${bundle.intent.family}" offline study: scriptErrors=${scriptErrors.length}, trades=${bundle.backtestReport?.totalTrades ?? 0}, netReturn=${bundle.backtestReport ? `${bundle.backtestReport.netReturnPct.toFixed(2)}%` : 'N/A'}.`,
         data: {
           source: src.sourceLabel,
+          isSyntheticData: isDemo,
+          evidenceEligible: src.evidenceEligible,
+          ...(isDemo
+            ? { evidenceWarning: 'Backtest executed on synthetic sample preview data; results are NOT valid market evidence.' }
+            : {}),
           intent: bundle.intent,
           mevoScriptCompileErrors: scriptErrors,
           mevoScriptSource: bundle.mevoScriptSource,

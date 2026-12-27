@@ -364,9 +364,19 @@ export async function fetchBocValetRates(
   return parseBocValetResponse(json);
 }
 
+function sanitizeProviderMessage(raw: string, apiKey: string): string {
+  let out = raw;
+  if (apiKey) {
+    out = out.split(apiKey).join('[REDACTED]');
+  }
+  out = out.replace(/apikey=[^&\s]+/gi, 'apikey=[REDACTED]');
+  return out.slice(0, 180);
+}
+
 /**
  * Optional Alpha Vantage FX adapter. Requires server-side ALPHA_VANTAGE_API_KEY.
  * Distinct from ECB/BoC central-bank reference rates: delivers actual FX OHLC bars.
+ * Never labels data Live (daily/weekly/monthly are end_of_day; intraday is delayed).
  */
 export async function fetchAlphaVantageFxBars(params: {
   baseAsset: string;
@@ -393,7 +403,15 @@ export async function fetchAlphaVantageFxBars(params: {
   let interval: string | null = null;
   if (params.timeframe === '1w') fn = 'FX_WEEKLY';
   else if (params.timeframe === '1mo') fn = 'FX_MONTHLY';
-  else if (params.timeframe === '1m' || params.timeframe === '5m' || params.timeframe === '15m' || params.timeframe === '30m' || params.timeframe === '1h') {
+  else if (params.timeframe === '4h') {
+    return {
+      providerId: 'alpha-vantage-fx',
+      bars: [],
+      freshnessLabel: 'unavailable',
+      priceKind: 'mid',
+      unavailableReason: 'Alpha Vantage FX_INTRADAY does not provide native 4h bars.',
+    };
+  } else if (params.timeframe === '1m' || params.timeframe === '5m' || params.timeframe === '15m' || params.timeframe === '30m' || params.timeframe === '1h') {
     fn = 'FX_INTRADAY';
     interval = params.timeframe === '1h' ? '60min' : params.timeframe.replace('m', 'min');
   }
@@ -402,17 +420,30 @@ export async function fetchAlphaVantageFxBars(params: {
     function: fn,
     from_symbol: from,
     to_symbol: to,
-    outputsize: params.outputSize || 'compact',
     apikey: apiKey,
   });
+  if (fn === 'FX_DAILY' || fn === 'FX_INTRADAY') {
+    query.set('outputsize', params.outputSize || 'compact');
+  }
   if (interval) query.set('interval', interval);
 
   const url = assertAllowedOutboundUrl('alpha-vantage-fx', `https://www.alphavantage.co/query?${query.toString()}`);
   const fetchFn = params.fetchImpl || fetch;
-  const res = await fetchFn(url.toString(), {
-    signal: AbortSignal.timeout(params.timeoutMs ?? 12_000),
-    headers: { Accept: 'application/json' },
-  });
+  let res: Response;
+  try {
+    res = await fetchFn(url.toString(), {
+      signal: AbortSignal.timeout(params.timeoutMs ?? 12_000),
+      headers: { Accept: 'application/json' },
+    });
+  } catch (err) {
+    return {
+      providerId: 'alpha-vantage-fx',
+      bars: [],
+      freshnessLabel: 'unavailable',
+      priceKind: 'mid',
+      unavailableReason: sanitizeProviderMessage(err instanceof Error ? err.message : 'Network error', apiKey),
+    };
+  }
   if (!res.ok) {
     return {
       providerId: 'alpha-vantage-fx',
@@ -430,7 +461,7 @@ export async function fetchAlphaVantageFxBars(params: {
       bars: [],
       freshnessLabel: 'unavailable',
       priceKind: 'mid',
-      unavailableReason: String(payload.Note || payload.Information || payload['Error Message']).slice(0, 140),
+      unavailableReason: sanitizeProviderMessage(String(payload.Note || payload.Information || payload['Error Message']), apiKey),
     };
   }
 
@@ -492,4 +523,22 @@ export async function fetchDukascopyUnavailableResult(symbol: string): Promise<P
     priceKind: 'bid_ask',
     unavailableReason: `Dukascopy historical adapter for ${symbol} is disabled pending container network reachability and commercial redistribution license verification.`,
   };
+}
+
+/**
+ * Provider-neutral interface for future licensed intraday FX feeds (bid/ask or mid).
+ * Keeps ECB/BoC daily reference rates strictly separated from live intraday OHLC providers.
+ */
+export interface IntradayFxProviderAdapter {
+  readonly providerId: InternalProviderId;
+  readonly supportedTimeframes: BackendTimeframe[];
+  readonly priceKind: 'mid' | 'bid_ask';
+  fetchIntradayBars(params: {
+    baseAsset: string;
+    quoteAsset: string;
+    timeframe: BackendTimeframe;
+    fromMs?: number;
+    toMs?: number;
+    limit?: number;
+  }): Promise<ProviderFetchResult>;
 }

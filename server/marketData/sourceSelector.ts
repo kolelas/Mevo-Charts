@@ -1,4 +1,9 @@
-import { canDisplayToCustomers, INTERNAL_PROVIDER_REGISTRY } from './providerRegistry.ts';
+import {
+  evaluateProviderPermissions,
+  getDeploymentMode,
+  INTERNAL_PROVIDER_REGISTRY,
+  type DeploymentMode,
+} from './providerRegistry.ts';
 import type { SharedMarketDataStore } from './store.ts';
 import type {
   BackendTimeframe,
@@ -20,8 +25,13 @@ export interface SourceSelectionRequest {
   timeframe: BackendTimeframe;
   store: SharedMarketDataStore;
   allowDemo?: boolean;
+  deploymentMode?: DeploymentMode;
   /** Optional user-authorized broker context (future connectivity slot; never shared across users) */
   brokerContext?: AuthorizedBrokerContext | null;
+}
+
+export interface ExtendedSourceSelectionDecision extends SourceSelectionDecision {
+  derivedFrom?: BackendTimeframe | null;
 }
 
 function customerLabelForFreshness(
@@ -47,12 +57,22 @@ function customerLabelForFreshness(
 /**
  * Deterministic source-selection priority engine:
  * 1. User's selected authorized broker feed (strictly user-scoped, never shared)
- * 2. MEVO Market Data (central shared backend store — single provider per returned series)
- * 3. Clearly labelled Demo / Sample data (ONLY when allowDemo=true)
+ * 2. MEVO Market Data (central shared backend store — single provider per returned series,
+ *    with strict permission/display/commercial enforcement and honest 1w/1mo derivation from 1d)
+ * 3. Clearly labelled Demo / Sample data (when allowDemo=true)
  * 4. Honest Unavailable state
  */
-export async function selectDataSource(req: SourceSelectionRequest): Promise<SourceSelectionDecision> {
-  const { instrument, timeframe, store, allowDemo = false, brokerContext } = req;
+export async function selectDataSource(
+  req: SourceSelectionRequest
+): Promise<ExtendedSourceSelectionDecision> {
+  const {
+    instrument,
+    timeframe,
+    store,
+    allowDemo = false,
+    deploymentMode = getDeploymentMode(),
+    brokerContext,
+  } = req;
 
   // Priority 1: Authorized connected broker (future integration slot)
   if (
@@ -71,6 +91,7 @@ export async function selectDataSource(req: SourceSelectionRequest): Promise<Sou
       customerLabel: brokerContext.label ? `Broker: ${brokerContext.label}` : 'Connected Broker Feed',
       customerNote: null,
       internalReason: `User ${brokerContext.userId} selected authorized broker ${brokerContext.brokerId}`,
+      derivedFrom: null,
     };
   }
 
@@ -86,7 +107,8 @@ export async function selectDataSource(req: SourceSelectionRequest): Promise<Sou
     seen.add(providerId);
 
     const reg = INTERNAL_PROVIDER_REGISTRY[providerId];
-    if (!reg || !canDisplayToCustomers(providerId)) continue;
+    const perms = evaluateProviderPermissions(providerId, deploymentMode);
+    if (!reg || !perms.allowedForDisplay) continue;
 
     // Crypto live streams are served via existing Binance proxy pipeline
     if (instrument.assetClass === 'crypto' && providerId.startsWith('binance-')) {
@@ -99,6 +121,7 @@ export async function selectDataSource(req: SourceSelectionRequest): Promise<Sou
         customerLabel: 'Live Market Data',
         customerNote: null,
         internalReason: `Routed to existing ${providerId} feed.`,
+        derivedFrom: null,
       };
     }
 
@@ -130,11 +153,40 @@ export async function selectDataSource(req: SourceSelectionRequest): Promise<Sou
           ? 'Daily central-bank reference rate — not live intraday bid/ask market pricing.'
           : null,
         internalReason: `Selected single-provider stored series from ${providerId}.`,
+        derivedFrom: null,
       };
+    }
+
+    // Honest derivation: if caller requested 1w/1mo and we have stored 1d bars from this SAME provider
+    if (timeframe === '1w' || timeframe === '1mo') {
+      const dailyStored = await store.queryBars({
+        canonicalId: instrument.canonicalId,
+        timeframe: '1d',
+        providerId,
+        limit: 1,
+      });
+      if (dailyStored.length > 0) {
+        const sampleBar = dailyStored[dailyStored.length - 1];
+        const isRef = sampleBar.priceKind === 'central_bank_reference';
+        const freshness = isRef ? 'reference_rate' : 'end_of_day';
+        return {
+          sourceTier: 'mevo_market_data',
+          selectedProviderId: providerId,
+          brokerId: null,
+          freshnessLabel: freshness,
+          priceKind: sampleBar.priceKind,
+          customerLabel: customerLabelForFreshness(freshness, isRef),
+          customerNote: isRef
+            ? `${timeframe.toUpperCase()} candles aggregated from daily central-bank reference rates — not live intraday bid/ask FX.`
+            : `${timeframe.toUpperCase()} candles aggregated from stored daily market data.`,
+          internalReason: `Derived ${timeframe} from single-provider 1d series (${providerId}).`,
+          derivedFrom: '1d',
+        };
+      }
     }
   }
 
-  // Priority 3: Explicitly requested Demo / Sample fallback
+  // Priority 3: Demo / Sample fallback (never labelled as real/live/EOD/reference)
   if (allowDemo) {
     return {
       sourceTier: 'demo_sample',
@@ -144,8 +196,9 @@ export async function selectDataSource(req: SourceSelectionRequest): Promise<Sou
       priceKind: 'synthetic_demo',
       customerLabel: 'Demo / Sample Data',
       customerNote:
-        'Showing simulated sample data because live or historical market data is not yet available for this instrument and timeframe.',
+        'Showing simulated sample preview data because permitted live or historical market data is not currently available for this instrument and timeframe. Not real market prices.',
       internalReason: `Fallback to demo sample for ${instrument.canonicalId} (${timeframe}).`,
+      derivedFrom: null,
     };
   }
 
@@ -158,8 +211,9 @@ export async function selectDataSource(req: SourceSelectionRequest): Promise<Sou
     priceKind: null,
     customerLabel: 'Unavailable',
     customerNote: instrument.isReferenceRateOnly
-      ? 'Daily reference-rate data is currently only available on 1d timeframe. Intraday FX requires a live feed or connected broker.'
-      : `Real ${instrument.exchangeLabel} market data is not yet available on ${timeframe}. Enable Sample Data to preview or connect a supported broker when available.`,
-    internalReason: `No stored series found for ${instrument.canonicalId} (${timeframe}) across candidates [${candidateProviders.join(', ')}].`,
+      ? 'Daily reference-rate data is available on 1d, 1w, and 1mo timeframes. Intraday FX requires a permitted live feed or connected broker.'
+      : `Real ${instrument.exchangeLabel} market data is not yet available on ${timeframe}. Preview sample data or connect a supported broker when available.`,
+    internalReason: `No permitted stored series found for ${instrument.canonicalId} (${timeframe}) across candidates [${candidateProviders.join(', ')}] in ${deploymentMode} mode.`,
+    derivedFrom: null,
   };
 }

@@ -201,6 +201,8 @@ export interface IngestionCheckpoint {
   consecutiveFailures: number;
   lastError: string | null;
   status: 'idle' | 'running' | 'ok' | 'degraded' | 'unavailable';
+  /** Optional asset class priority group used by the rotating scheduler */
+  assetClass?: MultiAssetClass;
 }
 
 export interface StoredSeriesChunk {
@@ -292,6 +294,10 @@ export interface CustomerBarsResponseDTO {
   isReferenceRateOnly: boolean;
   sourceLabel: string;
   note: string | null;
+  isDemoData: boolean;
+  evidenceEligible: boolean;
+  isDerivedTimeframe?: boolean;
+  derivedFrom?: BackendTimeframe | null;
   lastUpdatedAtMs: number | null;
   earliestTimestampMs: number | null;
   latestTimestampMs: number | null;

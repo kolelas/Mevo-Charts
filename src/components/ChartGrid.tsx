@@ -1518,6 +1518,10 @@ const ChartCell: React.FC<ChartCellProps> = React.memo(({
     liveOrderBook.depthMode !== 'synthetic-demo' &&
     liveOrderBook.depthMode !== 'unavailable';
 
+  const isDemoSeries =
+    bars.length > 0 &&
+    bars.every((b) => b.sourceLayer === 'synthetic' || b.volumeClass === 'SYNTHETIC_DEMO');
+
   const titleVisible = effectiveAppearance?.showTitle !== false;
   const statusVisible = effectiveAppearance?.showStatusLine !== false;
 
@@ -1539,6 +1543,22 @@ const ChartCell: React.FC<ChartCellProps> = React.memo(({
           )}
           {preferredResamplingLabel && isResampled && (
             <span className="na-badge" style={{ fontSize: 11, padding: '0 4px' }}>RESAMPLED</span>
+          )}
+          {isDemoSeries && (
+            <span
+              className="na-badge"
+              style={{
+                fontSize: 10,
+                padding: '0 5px',
+                color: '#F59E0B',
+                borderColor: 'rgba(245,158,11,0.55)',
+                background: 'rgba(245,158,11,0.12)',
+                fontWeight: 600,
+              }}
+              title="Simulated sample preview data — not live, delayed, or historical market prices."
+            >
+              DEMO · SAMPLE DATA
+            </span>
           )}
           {transformedLabel && (
             <span className="na-badge" style={{ fontSize: 11, padding: '0 4px', color: '#E2A856', borderColor: 'rgba(226,168,86,0.4)' }} title={transformedLabel}>
@@ -1723,6 +1743,29 @@ const ChartCell: React.FC<ChartCellProps> = React.memo(({
                   : 'cell',
           }}
         />
+        {isDemoSeries && (
+          <div
+            role="status"
+            className="pointer-events-none absolute inset-x-0 top-2 flex justify-center"
+            style={{ zIndex: 3 }}
+            aria-label="Demo sample data notice"
+          >
+            <span
+              style={{
+                fontSize: 10,
+                letterSpacing: '0.06em',
+                fontWeight: 600,
+                color: 'rgba(245, 158, 11, 0.92)',
+                background: 'rgba(11, 17, 30, 0.78)',
+                border: '1px solid rgba(245, 158, 11, 0.35)',
+                borderRadius: 4,
+                padding: '2px 8px',
+              }}
+            >
+              DEMO / SAMPLE DATA — NOT LIVE OR HISTORICAL PRICES
+            </span>
+          </div>
+        )}
         {hoveredAlertTip && !ctxMenu && (
           <div
             className="pointer-events-none absolute z-20 rounded border border-amber-500/40 bg-[#0B1221]/95 px-2.5 py-1 text-[11px] text-slate-200 shadow-lg mono"
