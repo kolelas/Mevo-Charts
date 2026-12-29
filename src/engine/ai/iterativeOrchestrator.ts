@@ -29,6 +29,7 @@ import type {
 } from '../../types/mevo';
 import {
   authorizeChartActionExecution,
+  CLARIFICATION_TTL_MS,
   extractRawFallbackActionEntries,
   type ActionAuthorizationContext,
 } from './skills/permissions';
@@ -393,6 +394,7 @@ export async function runIterativeAiTurn(
   let knowledgeContextMeta: AiKnowledgeContextSummary | undefined;
   let skillPlanMeta: AiSkillPlanSummary | undefined = params.initialMemory.activeSkillPlan;
   let actionAuthorizationMeta: AiActionAuthorizationContext | null = null;
+  let currentIterRequestId = `${params.requestId}_iter0`;
   let auditorChallengesMeta: AiAuditorChallengeSummary[] | undefined;
   let methodologyNoteMeta: string | undefined;
   let serverAlertProposal: Record<string, unknown> | null = null;
@@ -483,6 +485,7 @@ export async function runIterativeAiTurn(
     };
     const pendingParameters = Object.keys(mergedPendingParams).length > 0 ? mergedPendingParams : undefined;
 
+    const nowCreatedAtMs = Date.now();
     return {
       id,
       conversationId: params.conversationId,
@@ -494,10 +497,11 @@ export async function runIterativeAiTurn(
       operation,
       candidates,
       pendingParameters,
-      createdAtMs: Date.now(),
+      createdAtMs: nowCreatedAtMs,
+      expiresAtMs: nowCreatedAtMs + CLARIFICATION_TTL_MS,
       chartContext: { symbol: liveChart.symbol, timeframe: liveChart.tf },
-      originatingRequestId: params.requestId,
-      originatingMessageId: params.aMsgId,
+      originatingRequestId: actionAuthorizationMeta?.originatingRequestId ?? currentIterRequestId,
+      originatingMessageId: actionAuthorizationMeta?.originatingMessageId ?? params.aMsgId,
       actionAuthorization: actionAuthorizationMeta,
     };
   };
@@ -505,6 +509,7 @@ export async function runIterativeAiTurn(
   for (let iteration = 0; iteration < maxIterations; iteration++) {
     if (params.signal.aborted) break;
     iterationsExecuted = iteration + 1;
+    currentIterRequestId = `${params.requestId}_iter${iteration}`;
 
     const { report, telemetry } = params.buildQuantPayload(workingMemory);
     const response = await fetchImpl('/api/ai/chat', {
@@ -519,7 +524,8 @@ export async function runIterativeAiTurn(
         quantReport: report,
         attachmentText: params.attachmentText || '',
         conversationId: params.conversationId,
-        requestId: `${params.requestId}_iter${iteration}`,
+        requestId: currentIterRequestId,
+        assistantMessageId: params.aMsgId,
         conversationMemory: workingMemory,
         completedActionIds: Array.from(executedActionIds),
         ...(params.usedVoiceInput ? { voiceTurnContext: { inputModality: 'voice_transcript' } } : {}),

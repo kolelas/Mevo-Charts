@@ -35,6 +35,7 @@ import {
   saveConversationsToStorage,
 } from '../engine/ai/conversationMemory';
 import { runIterativeAiTurn } from '../engine/ai/iterativeOrchestrator';
+import { deriveClarificationResolutionAuthorization } from '../engine/ai/skills/permissions';
 import {
   MevoActionInlineCard,
   MevoScriptInlineCard,
@@ -1377,23 +1378,65 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
       pendingClarificationRef.current = null;
     }
 
-    // Prepare originating authorization context for the resolved clarification
-    let resolvedAuthCtx: AiActionAuthorizationContext | null = resolution.actionAuthorization ?? null;
-    if (resolution.fromPendingClarification && resolvedAuthCtx) {
-      resolvedAuthCtx = {
-        ...resolvedAuthCtx,
-        isResolvedClarification: true,
-        requiresClarification: false,
-        isClarificationTurn: false,
-      };
-    }
-
     const isPendingClarificationResolution = Boolean(resolution.fromPendingClarification);
     const startedAtMs = Date.now();
+    let resolvedAuthCtx: AiActionAuthorizationContext | null = null;
+
+    if (isPendingClarificationResolution) {
+      const grant = deriveClarificationResolutionAuthorization({
+        pendingClarification: resolution.pendingClarification,
+        action: resolution.action,
+        selectedCandidate: resolution.selectedCandidate,
+        activeConversationId: targetConvId,
+        activeChart: liveChartRef.current,
+        expectedPendingClarificationId: resolution.pendingClarification?.id,
+        expectedOriginatingRequestId: resolution.originatingRequestId,
+        expectedOriginatingMessageId: resolution.originatingMessageId,
+      });
+
+      if (!grant.ok) {
+        const deniedMsg: AiMessage = {
+          id: aMsgId,
+          role: 'assistant',
+          text: grant.reason,
+          timestamp: ts,
+          status: 'complete',
+          chartUpdated: false,
+          actionResults: [
+            {
+              id: actionItem.id,
+              label: resolution.resolvedLabel || 'Clarified action',
+              status: 'failed',
+              message: grant.reason,
+              rawAction: resolution.action,
+            },
+          ],
+          workedMs: Math.max(0, Date.now() - startedAtMs),
+          processNotes: [resolution.note, `Clarification authorization denied: ${grant.errorKind}`],
+        };
+        setConversations((prev) =>
+          prev.map((c) =>
+            c.id === targetConvId
+              ? {
+                  ...c,
+                  updatedAt: ts,
+                  messages: [...c.messages, uMsg, deniedMsg],
+                  memory: resolution.nextMemory,
+                }
+              : c
+          )
+        );
+        return true;
+      }
+
+      resolvedAuthCtx = grant.authorizationContext;
+    }
+
     // Do NOT automatically approve!
     // Destructive actions MUST require explicit user confirmation.
-    // Pending clarifications fail closed under AI authorization; deterministic local user corrections
-    // ("Actually, make it 50", "Change it back") run as trusted_app while still honoring destructive gates.
+    // Pending clarifications fail closed under the narrowly scoped single-operation AI grant;
+    // deterministic local user corrections ("Actually, make it 50", "Change it back") run
+    // as trusted_app while still honoring destructive confirmation gates.
     const batch = runActionBatchVerified([actionItem], {
       autoApplyMode: autoApply,
       approvedIds: new Set<string>(), // Clean: empty set ensures destructive operations pause for approval

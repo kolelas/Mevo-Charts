@@ -1044,6 +1044,7 @@ export interface PendingClarification {
   candidates: PendingClarificationCandidate[];
   pendingParameters?: Record<string, unknown>;
   createdAtMs?: number;
+  expiresAtMs?: number;
   chartContext?: {
     symbol?: string;
     timeframe?: string;
@@ -1192,8 +1193,16 @@ export interface AiActionAuthorizationContext {
   isClarificationTurn: boolean;
   isStrategyResearchTurn?: boolean;
   requiresClarification: boolean;
+  conversationId?: string;
+  pendingClarificationId?: string;
   originatingRequestId?: string;
   originatingMessageId?: string;
+  originatingChartSymbol?: string;
+  originatingChartTimeframe?: string;
+  originatingPermittedToolNames?: string[];
+  resolvedOperation?: string;
+  resolvedFromPendingClarificationId?: string;
+  resolvedAtMs?: number;
   isResolvedClarification?: boolean;
 }
 

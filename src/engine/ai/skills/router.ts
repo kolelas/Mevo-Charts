@@ -29,6 +29,7 @@ import type {
   SkillExecutionPlan,
   SkillExecutionStep,
   SkillId,
+  VoiceAndNlpNormalization,
 } from './types.ts';
 
 export interface SkillRoutingInput {
@@ -318,6 +319,7 @@ function resolveConflictsAndTools(params: {
   isCompoundExplainAndAction: boolean;
 }): {
   permittedToolOperations: string[];
+  deferredClarificationOperations: string[];
   suppressedOperations: string[];
   conflictDecisions: ConflictDecision[];
   conflictsResolved: string[];
@@ -465,12 +467,71 @@ function resolveConflictsAndTools(params: {
     suppressedSet.has(name)
   );
 
+  // Compute canonical operations allowed by the original validated skill plan BEFORE
+  // clarification-mode suppression (still respecting read-only, script priority, and
+  // unrequested navigation/playback suppressions).
+  let deferredClarificationOperations: string[] = [];
+  if (isClarificationMode && !isReadOnlyTurn) {
+    const deferredSuppressed = new Set<string>();
+    if (hasScriptSkill && hasIndicatorSkill && COMPOUND_SCRIPT_RE.test(normText)) {
+      const alsoWantsBuiltinMutation =
+        BUILTIN_ACTION_ALSO_REQUESTED_RE.test(normText) &&
+        !/\b(custom|mevo\s*script|mevoscript|pine\s*script|write|code)\b.*\b(ema|rsi|sma|macd|atr|bb)\b/i.test(
+          normText
+        );
+      if (!alsoWantsBuiltinMutation) {
+        for (const op of ['add_indicator', 'modify_indicator', 'toggle_indicator', 'remove_indicator']) {
+          deferredSuppressed.add(op);
+        }
+      }
+    }
+    if (
+      unionOps.has('open_module') &&
+      input.intent !== 'open_module' &&
+      !OPEN_MODULE_CUE_RE.test(normText)
+    ) {
+      deferredSuppressed.add('open_module');
+    }
+    if (unionOps.has('control_replay') && !REPLAY_CUE_RE.test(normText)) {
+      deferredSuppressed.add('control_replay');
+    }
+    const chartIntelWasDependencyOnly =
+      addedDependencyIds.includes('chart_intelligence') &&
+      !SET_CHART_CUE_RE.test(normText) &&
+      !activeIds.includes('multi_asset_market_intelligence');
+    if (chartIntelWasDependencyOnly && unionOps.has('set_chart')) {
+      deferredSuppressed.add('set_chart');
+    }
+    deferredClarificationOperations = CANONICAL_MEVO_TOOL_SPECS.map((s) => s.name).filter(
+      (name) => unionOps.has(name) && !deferredSuppressed.has(name)
+    );
+  } else if (!isReadOnlyTurn) {
+    deferredClarificationOperations = [...permittedToolOperations];
+  }
+
   return {
     permittedToolOperations,
+    deferredClarificationOperations,
     suppressedOperations,
     conflictDecisions,
     conflictsResolved: conflictDecisions.map((d) => d.description),
   };
+}
+
+export function computeNormalizationSummary(normalization: VoiceAndNlpNormalization): string | undefined {
+  const normNotes: string[] = [];
+  if (normalization.isVoiceTranscript) {
+    normNotes.push('Voice transcript normalized cleanly');
+  }
+  if (normalization.selfCorrection.detected) {
+    normNotes.push(
+      `Self-correction applied ("${normalization.selfCorrection.cuePhrase}" -> "${normalization.selfCorrection.retainedClause}")`
+    );
+  }
+  if (normalization.isCompoundExplainAndAction) {
+    normNotes.push('Compound explain+action turn coordinated');
+  }
+  return normNotes.join('; ') || undefined;
 }
 
 export interface GuidanceBlockResult {
@@ -481,6 +542,7 @@ export interface GuidanceBlockResult {
   maxChars: number;
   wasTruncated: boolean;
   excludedOptionalSkillSections: SkillId[];
+  sectionSizes: Record<string, number>;
 }
 
 export function buildCompactGuidanceBlock(params: {
@@ -493,21 +555,25 @@ export function buildCompactGuidanceBlock(params: {
   conflictsResolved: string[];
 }): GuidanceBlockResult {
   const { primarySkill, supportingSkills, auditorSkill, actionFastPath, maxChars } = params;
+  const safeMax = Math.max(0, maxChars);
 
   if (actionFastPath) {
-    const rawLines = [
-      `SKILL_PLAN [${primarySkill.name} v${primarySkill.version}]:`,
-      `- Core Rule: ${primarySkill.evidenceRequirements[0] || primarySkill.qualityValidationRules[0]}`,
-      params.normalizationSummary ? `- Context Note: ${params.normalizationSummary}` : null,
-      supportingSkills[0]
-        ? `- Support (${supportingSkills[0].name}): ${supportingSkills[0].qualityValidationRules[0]}`
-        : null,
-    ].filter((x): x is string => Boolean(x));
+    const headerLine = `SKILL_PLAN [${primarySkill.name} v${primarySkill.version}]:`;
+    const coreLine = `- Core Rule: ${primarySkill.evidenceRequirements[0] || primarySkill.qualityValidationRules[0]}`;
+    const normLine = params.normalizationSummary
+      ? `- Context Note: ${params.normalizationSummary}`
+      : null;
+    const supportLine = supportingSkills[0]
+      ? `- Support (${supportingSkills[0].name}): ${supportingSkills[0].qualityValidationRules[0]}`
+      : null;
+    const rawLines = [headerLine, coreLine, normLine, supportLine].filter(
+      (x): x is string => Boolean(x)
+    );
 
     const fullText = rawLines.join('\n');
     const requiredChars = fullText.length;
-    const wasTruncated = requiredChars > maxChars;
-    const block = wasTruncated ? fullText.slice(0, maxChars) : fullText;
+    const wasTruncated = requiredChars > safeMax;
+    const block = wasTruncated ? fullText.slice(0, safeMax) : fullText;
     const renderedChars = block.length;
     const excludedOptionalSkillSections: SkillId[] = supportingSkills
       .slice(1)
@@ -518,47 +584,62 @@ export function buildCompactGuidanceBlock(params: {
       requiredChars,
       renderedChars,
       allocatedChars: renderedChars,
-      maxChars,
+      maxChars: safeMax,
       wasTruncated,
       excludedOptionalSkillSections,
+      sectionSizes: {
+        primary: headerLine.length + 1 + coreLine.length,
+        normalization: normLine ? normLine.length : 0,
+        supporting: supportLine ? supportLine.length : 0,
+        auditor: 0,
+        conflicts: 0,
+      },
     };
   }
 
-  const sections: string[] = [
-    `ACTIVE_SKILL_PLAN (Registry v${MEVO_SKILL_REGISTRY_VERSION}):`,
-    `Primary Skill: ${primarySkill.name} (v${primarySkill.version}) — ${primarySkill.description}`,
-    `Required Structure: ${primarySkill.expectedOutputStructure.join(' | ')}`,
-    `Primary Safeguards: ${[...primarySkill.evidenceRequirements, ...primarySkill.qualityValidationRules].slice(0, 3).join(' ; ')}`,
-  ];
+  const headerLine = `ACTIVE_SKILL_PLAN (Registry v${MEVO_SKILL_REGISTRY_VERSION}):`;
+  const primaryLine = `Primary Skill: ${primarySkill.name} (v${primarySkill.version}) — ${primarySkill.description}`;
+  const structureLine = `Required Structure: ${primarySkill.expectedOutputStructure.join(' | ')}`;
+  const safeguardsLine = `Primary Safeguards: ${[...primarySkill.evidenceRequirements, ...primarySkill.qualityValidationRules].slice(0, 3).join(' ; ')}`;
+  const sections: string[] = [headerLine, primaryLine, structureLine, safeguardsLine];
 
+  let supportingLen = 0;
   if (supportingSkills.length > 0) {
-    sections.push(
-      `Supporting Skills (${supportingSkills.length}): ${supportingSkills
-        .map((s) => `${s.name} [${s.qualityValidationRules[0] || s.evidenceRequirements[0]}]`)
-        .join(' || ')}`
-    );
+    const line = `Supporting Skills (${supportingSkills.length}): ${supportingSkills
+      .map((s) => `${s.name} [${s.qualityValidationRules[0] || s.evidenceRequirements[0]}]`)
+      .join(' || ')}`;
+    supportingLen = line.length;
+    sections.push(line);
   }
 
+  let auditorLen = 0;
   if (auditorSkill) {
-    sections.push(
-      `Quality Auditor Gate (${auditorSkill.name}): ${auditorSkill.qualityValidationRules.join(' ; ')}`
-    );
+    const line = `Quality Auditor Gate (${auditorSkill.name}): ${auditorSkill.qualityValidationRules.join(' ; ')}`;
+    auditorLen = line.length;
+    sections.push(line);
   }
 
+  let normalizationLen = 0;
   if (params.normalizationSummary) {
-    sections.push(`Conversational Normalization: ${params.normalizationSummary}`);
+    const line = `Conversational Normalization: ${params.normalizationSummary}`;
+    normalizationLen = line.length;
+    sections.push(line);
   }
+
+  let conflictsLen = 0;
   if (params.conflictsResolved.length > 0) {
-    sections.push(`Conflict Resolution: ${params.conflictsResolved[0]}`);
+    const line = `Conflict Resolution: ${params.conflictsResolved[0]}`;
+    conflictsLen = line.length;
+    sections.push(line);
   }
 
   const fullBlock = sections.join('\n');
   const requiredChars = fullBlock.length;
-  const wasTruncated = requiredChars > maxChars;
+  const wasTruncated = requiredChars > safeMax;
   const block = wasTruncated
-    ? maxChars <= 3
-      ? fullBlock.slice(0, Math.max(0, maxChars))
-      : `${fullBlock.slice(0, maxChars - 3)}...`
+    ? safeMax <= 3
+      ? fullBlock.slice(0, safeMax)
+      : `${fullBlock.slice(0, safeMax - 3)}...`
     : fullBlock;
   const renderedChars = block.length;
 
@@ -567,9 +648,21 @@ export function buildCompactGuidanceBlock(params: {
     requiredChars,
     renderedChars,
     allocatedChars: renderedChars,
-    maxChars,
+    maxChars: safeMax,
     wasTruncated,
     excludedOptionalSkillSections: [],
+    sectionSizes: {
+      primary:
+        headerLine.length +
+        primaryLine.length +
+        structureLine.length +
+        safeguardsLine.length +
+        3,
+      supporting: supportingLen,
+      auditor: auditorLen,
+      normalization: normalizationLen,
+      conflicts: conflictsLen,
+    },
   };
 }
 
@@ -707,6 +800,8 @@ export function planSkillsForRequest(input: SkillRoutingInput): SkillExecutionPl
   const scoreMap = new Map(ranked.map((r) => [r.skillId, r.score]));
   let candidateSupporting = [...supportingSkills];
 
+  const normalizationSummary = computeNormalizationSummary(normalization);
+
   const evaluateCombinedPlan = (supportingList: MevoSkillDefinition[]) => {
     const seedIds: SkillId[] = [
       primarySkill.skillId,
@@ -723,6 +818,14 @@ export function planSkillsForRequest(input: SkillRoutingInput): SkillExecutionPl
     const exceedsSoftCap = totalCount > softMaxActivated;
     const exceedsHardCap = hardMaxSkills !== undefined && totalCount > hardMaxSkills;
 
+    const combinedIds = combinedRes.ordered.map((s) => s.skillId);
+    const combinedConflicts = resolveConflictsAndTools({
+      activatedSkills: combinedRes.ordered,
+      addedDependencyIds: combinedRes.addedDependencies.filter((id) => combinedIds.includes(id)),
+      normText: effectiveText,
+      input,
+      isCompoundExplainAndAction: normalization.isCompoundExplainAndAction,
+    });
     const combinedSupporting = combinedRes.ordered.filter(
       (s) => s.skillId !== primarySkill.skillId && s.skillId !== auditorSkill?.skillId
     );
@@ -732,7 +835,8 @@ export function planSkillsForRequest(input: SkillRoutingInput): SkillExecutionPl
       auditorSkill,
       actionFastPath,
       maxChars: maxSkillPromptChars,
-      conflictsResolved: [],
+      normalizationSummary,
+      conflictsResolved: combinedConflicts.conflictsResolved,
     });
     const exceedsPromptBudget = guidance.requiredChars > maxSkillPromptChars;
 
@@ -740,10 +844,11 @@ export function planSkillsForRequest(input: SkillRoutingInput): SkillExecutionPl
       break;
     }
 
-    // Prune lowest score optional supporting candidate first
-    candidateSupporting.sort(
-      (a, b) => (scoreMap.get(a.skillId) ?? 0) - (scoreMap.get(b.skillId) ?? 0)
-    );
+    // Prune lowest score optional supporting candidate first (deterministic skillId tie-break)
+    candidateSupporting.sort((a, b) => {
+      const diff = (scoreMap.get(a.skillId) ?? 0) - (scoreMap.get(b.skillId) ?? 0);
+      return diff !== 0 ? diff : a.skillId.localeCompare(b.skillId);
+    });
     const toPrune = candidateSupporting.shift()!;
     const pruneReason = exceedsHardCap
       ? `Pruned optional supporting skill "${toPrune.name}" to satisfy strict budget limit (${hardMaxSkills})`
@@ -777,36 +882,6 @@ export function planSkillsForRequest(input: SkillRoutingInput): SkillExecutionPl
     planningError = `Unsatisfiable skill capacity budget: mandatory dependency chain (${finalRes.ordered.length}) exceeds hard limit (${hardMaxSkills}).`;
   }
 
-  // Check if minimal mandatory guidance exceeds prompt budget
-  if (planStatus !== 'error') {
-    const minMandatorySupporting = mandatoryRes.ordered.filter(
-      (s) => s.skillId !== primarySkill.skillId && s.skillId !== auditorSkill?.skillId
-    );
-    const minMandatoryGuidance = buildCompactGuidanceBlock({
-      primarySkill,
-      supportingSkills: minMandatorySupporting,
-      auditorSkill,
-      actionFastPath,
-      maxChars: maxSkillPromptChars,
-      conflictsResolved: [],
-    });
-    if (minMandatoryGuidance.requiredChars > maxSkillPromptChars) {
-      planStatus = 'error';
-      unsatisfiableBudget = true;
-      planningError = `Unsatisfiable character budget: mandatory skill guidance (${minMandatoryGuidance.requiredChars} chars) exceeds configured limit (${maxSkillPromptChars} chars).`;
-    }
-  }
-
-  // Clarification status check
-  if (planStatus === 'complete') {
-    const isClarificationTurn = Boolean(
-      input.semantic?.shouldClarify && !input.semantic.requiresChartMutation
-    );
-    if (isClarificationTurn) {
-      planStatus = 'clarification_required';
-    }
-  }
-
   // NEVER slice off mandatory dependencies!
   const finalOrderedSkills = finalRes.ordered;
   const finalSkillIds = finalOrderedSkills.map((s) => s.skillId);
@@ -838,28 +913,34 @@ export function planSkillsForRequest(input: SkillRoutingInput): SkillExecutionPl
     ...new Set(finalOrderedSkills.flatMap((s) => s.requiredChartContext)),
   ];
 
-  const normNotes: string[] = [];
-  if (normalization.isVoiceTranscript) {
-    normNotes.push('Voice transcript normalized cleanly');
-  }
-  if (normalization.selfCorrection.detected) {
-    normNotes.push(
-      `Self-correction applied ("${normalization.selfCorrection.cuePhrase}" -> "${normalization.selfCorrection.retainedClause}")`
-    );
-  }
-  if (normalization.isCompoundExplainAndAction) {
-    normNotes.push('Compound explain+action turn coordinated');
-  }
-
+  // Canonical single-source guidance build used for BOTH budget validation AND Gemini prompt injection
   const finalGuidance = buildCompactGuidanceBlock({
     primarySkill,
     supportingSkills: finalSupporting,
     auditorSkill,
     actionFastPath,
     maxChars: maxSkillPromptChars,
-    normalizationSummary: normNotes.join('; ') || undefined,
+    normalizationSummary,
     conflictsResolved: conflictRes.conflictsResolved,
   });
+
+  // Strict final budget gate: a plan MUST NEVER report 'complete' if the complete final guidance
+  // (including normalization, self-correction, compound, auditor, and conflict sections) exceeds maxSkillPromptChars.
+  if (planStatus !== 'error' && finalGuidance.requiredChars > maxSkillPromptChars) {
+    planStatus = 'error';
+    unsatisfiableBudget = true;
+    planningError = `Unsatisfiable character budget: mandatory skill guidance (${finalGuidance.requiredChars} chars) exceeds configured limit (${maxSkillPromptChars} chars).`;
+  }
+
+  // Clarification status check
+  if (planStatus === 'complete') {
+    const isClarificationTurn = Boolean(
+      input.semantic?.shouldClarify && !input.semantic.requiresChartMutation
+    );
+    if (isClarificationTurn) {
+      planStatus = 'clarification_required';
+    }
+  }
 
   const promptGuidanceBlock = finalGuidance.block;
 
@@ -881,6 +962,7 @@ export function planSkillsForRequest(input: SkillRoutingInput): SkillExecutionPl
     dependencyOrder,
     resolvedKnowledgeDomains,
     permittedToolOperations: conflictRes.permittedToolOperations,
+    deferredClarificationOperations: conflictRes.deferredClarificationOperations,
     suppressedOperations: conflictRes.suppressedOperations,
     conflictDecisions: conflictRes.conflictDecisions,
     effectiveToolSet: conflictRes.permittedToolOperations,
@@ -898,6 +980,7 @@ export function planSkillsForRequest(input: SkillRoutingInput): SkillExecutionPl
           ...prunedOptionalSkills.map((p) => p.skillId),
         ])
       ),
+      sectionSizes: finalGuidance.sectionSizes,
     },
     conflictsResolved: conflictRes.conflictsResolved,
     deduplicatedSkillIds,

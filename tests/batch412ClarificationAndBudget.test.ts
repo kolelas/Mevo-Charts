@@ -15,6 +15,7 @@ import {
   authorizeChartActionExecution,
   buildCompactGuidanceBlock,
   createActionAuthorizationContext,
+  deriveClarificationResolutionAuthorization,
   getSkillById,
   planSkillsForRequest,
   resolveEffectiveSkillTools,
@@ -230,6 +231,9 @@ describe('MEVO CHARTS — Batch 4.1.2: Clarification Execution Authorization', (
       originatingRequestId: 'req_orig_01',
       originatingMessageId: 'msg_orig_01',
     });
+    origAuth.conversationId = 'conv_01';
+    origAuth.originatingChartSymbol = 'BTCUSDT';
+    origAuth.originatingChartTimeframe = '1h';
 
     const pending: PendingClarification = {
       id: 'clar_01',
@@ -259,17 +263,20 @@ describe('MEVO CHARTS — Batch 4.1.2: Clarification Execution Authorization', (
     assert.equal(resolution.originatingMessageId, 'msg_orig_01');
     assert.ok(resolution.actionAuthorization);
 
-    const resolvedAuth: ActionAuthorizationContext = {
-      ...resolution.actionAuthorization!,
-      isResolvedClarification: true,
-      requiresClarification: false,
-      isClarificationTurn: false,
-    };
+    const grant = deriveClarificationResolutionAuthorization({
+      pendingClarification: resolution.pendingClarification,
+      action: resolution.action,
+      selectedCandidate: resolution.selectedCandidate,
+      activeConversationId: 'conv_01',
+      activeChart: harness.getChart(),
+    });
+    assert.equal(grant.ok, true);
+    if (!grant.ok) return;
 
     const batch = harness.runActionBatch([{ id: 'clar_act_1', raw: resolution.action }], {
       autoApplyMode: true,
       approvedIds: new Set<string>(),
-      authorizationContext: resolvedAuth,
+      authorizationContext: grant.authorizationContext,
       enforceAuthorization: true,
       origin: 'ai_model',
     });
@@ -460,12 +467,24 @@ describe('MEVO CHARTS — Batch 4.1.2: Destructive Approval Integrity', () => {
   it('B4.1.2-07: answering a clarification does NOT approve a destructive action', () => {
     const harness = makeChartHarness();
     harness.adapters.addDrawing?.({ id: 1, tool: 'trend', p1: 90000, p2: 91000, i1: 1, i2: 5, color: '#FFF' });
-    const origAuth = makeAuthCtx({ prompt: 'Clear all drawings from my chart', toolMode: 'native_tools' });
+    const origAuth = makeAuthCtx({
+      prompt: 'Clear all drawings from my chart',
+      toolMode: 'native_tools',
+      originatingRequestId: 'req_clear_01',
+      originatingMessageId: 'msg_clear_01',
+    });
 
     const batch = harness.runActionBatch([{ id: 'clar_clear_1', raw: { type: 'clear_drawings' } }], {
       autoApplyMode: true,
       approvedIds: new Set<string>(), // Matches MevoAiDrawer fix: never pre-approve clarification result
-      authorizationContext: { ...origAuth, isResolvedClarification: true, isClarificationTurn: false, requiresClarification: false },
+      authorizationContext: {
+        ...origAuth,
+        permittedExecutionToolNames: ['clear_drawings'],
+        resolvedOperation: 'clear_drawings',
+        isResolvedClarification: true,
+        isClarificationTurn: false,
+        requiresClarification: false,
+      },
       enforceAuthorization: true,
       origin: 'ai_model',
     });
@@ -604,11 +623,8 @@ describe('MEVO CHARTS — Batch 4.1.2: Destructive Approval Integrity', () => {
 describe('MEVO CHARTS — Batch 4.1.2: Execution Path Parity', () => {
   it('B4.1.2-13: authorization decisions are identical across native, fallback, clarification, and user_confirmed modes', () => {
     const baseAuth = makeAuthCtx({ prompt: 'Add RSI 14 to the chart', toolMode: 'native_tools' });
-    const modes: ActionAuthorizationContext[] = [
-      { ...baseAuth, toolMode: 'native_tools' },
-      { ...baseAuth, toolMode: 'structured_fallback' },
-      { ...baseAuth, isResolvedClarification: true, isClarificationTurn: false, requiresClarification: false },
-    ];
+    const nativeCtx: ActionAuthorizationContext = { ...baseAuth, toolMode: 'native_tools' };
+    const fallbackCtx: ActionAuthorizationContext = { ...baseAuth, toolMode: 'structured_fallback' };
 
     const ops = [
       { type: 'add_indicator', indicatorId: 'rsi', period: 14 },
@@ -618,15 +634,30 @@ describe('MEVO CHARTS — Batch 4.1.2: Execution Path Parity', () => {
     ];
 
     for (const op of ops) {
-      const baseline = authorizeChartActionExecution(op, modes[0]);
-      for (const ctx of modes.slice(1)) {
-        const candidate = authorizeChartActionExecution(op, ctx);
-        assert.equal(candidate.allowed, baseline.allowed);
-        if (!baseline.allowed && !candidate.allowed) {
-          assert.equal(candidate.errorKind, baseline.errorKind);
-        }
+      const nativeDec = authorizeChartActionExecution(op, nativeCtx);
+      const fallbackDec = authorizeChartActionExecution(op, fallbackCtx);
+      assert.equal(fallbackDec.allowed, nativeDec.allowed);
+      if (!nativeDec.allowed && !fallbackDec.allowed) {
+        assert.equal(fallbackDec.errorKind, nativeDec.errorKind);
       }
     }
+
+    // Scoped clarification resolution grant strictly matches the single authorized canonical op
+    const clarGrantCtx: ActionAuthorizationContext = {
+      ...baseAuth,
+      toolMode: 'native_tools',
+      permittedExecutionToolNames: ['add_indicator'],
+      resolvedOperation: 'add_indicator',
+      isResolvedClarification: true,
+      isClarificationTurn: false,
+      requiresClarification: false,
+    };
+    assert.equal(
+      authorizeChartActionExecution({ type: 'add_indicator', indicatorId: 'rsi', period: 14 }, clarGrantCtx).allowed,
+      true
+    );
+    assert.equal(authorizeChartActionExecution({ type: 'clear_drawings' }, clarGrantCtx).allowed, false);
+    assert.equal(authorizeChartActionExecution({ type: 'unrecognized_op' }, clarGrantCtx).allowed, false);
   });
 
   it('B4.1.2-14: AI origin without explicit enforceAuthorization flag still enforces authorization', () => {

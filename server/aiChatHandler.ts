@@ -323,6 +323,7 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
       quantReport,
       conversationId,
       requestId,
+      assistantMessageId,
       conversationMemory,
       toolResults,
       priorInteractionSteps,
@@ -1071,6 +1072,11 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
           isReadOnlyQuestion,
           isClarificationTurn,
           isStrategyResearchTurn,
+          conversationId,
+          originatingRequestId: requestId,
+          originatingMessageId: assistantMessageId,
+          originatingChartSymbol: activeSymbol,
+          originatingChartTimeframe: activeTimeframe,
         });
 
       const runStreamConsume = async (

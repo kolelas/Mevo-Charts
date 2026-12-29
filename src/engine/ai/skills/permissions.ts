@@ -6,10 +6,17 @@
  * pre-execution enforcement so unauthorized tools are neither advertised nor executed.
  */
 
-import type { AiActionAuthorizationContext } from '../../../types/mevo.ts';
+import type {
+  AiActionAuthorizationContext,
+  ChartConfig,
+  PendingClarification,
+  PendingClarificationCandidate,
+} from '../../../types/mevo.ts';
 import type { SkillExecutionPlan } from './types.ts';
 
 export type ActionAuthorizationContext = AiActionAuthorizationContext;
+
+export const CLARIFICATION_TTL_MS = 15 * 60 * 1000;
 
 export type CanonicalToolCategory =
   | 'readonly_infra'
@@ -368,8 +375,12 @@ export function createActionAuthorizationContext(params: {
   isReadOnlyQuestion: boolean;
   isClarificationTurn: boolean;
   isStrategyResearchTurn?: boolean;
+  conversationId?: string;
   originatingRequestId?: string;
   originatingMessageId?: string;
+  originatingChartSymbol?: string;
+  originatingChartTimeframe?: string;
+  originatingPermittedToolNames?: string[];
   isResolvedClarification?: boolean;
 }): ActionAuthorizationContext {
   const {
@@ -379,8 +390,12 @@ export function createActionAuthorizationContext(params: {
     isReadOnlyQuestion,
     isClarificationTurn,
     isStrategyResearchTurn,
+    conversationId,
     originatingRequestId,
     originatingMessageId,
+    originatingChartSymbol,
+    originatingChartTimeframe,
+    originatingPermittedToolNames,
     isResolvedClarification,
   } = params;
   const planValid =
@@ -399,6 +414,16 @@ export function createActionAuthorizationContext(params: {
       ? ['inspect_chart_state', 'ask_clarification']
       : ['inspect_chart_state', 'query_knowledge_centre'];
 
+  // Preserve pre-clarification canonical operations strictly from the validated original skill plan
+  // (never granting deferred mutation permissions to invalid, read-only, or strategy-research turns).
+  const derivedOriginatingOps =
+    planValid && !isReadOnlyQuestion && !isStrategyResearchTurn
+      ? (originatingPermittedToolNames ??
+          plan.deferredClarificationOperations ??
+          plan.permittedToolOperations
+        ).filter((op) => CANONICAL_MEVO_TOOL_NAMES.has(op))
+      : [];
+
   return {
     planId: plan.planId,
     planStatus: plan.planStatus,
@@ -413,9 +438,290 @@ export function createActionAuthorizationContext(params: {
     isClarificationTurn: requiresClarification,
     isStrategyResearchTurn: Boolean(isStrategyResearchTurn),
     requiresClarification,
+    ...(conversationId ? { conversationId } : {}),
     ...(originatingRequestId ? { originatingRequestId } : {}),
     ...(originatingMessageId ? { originatingMessageId } : {}),
+    ...(originatingChartSymbol ? { originatingChartSymbol } : {}),
+    ...(originatingChartTimeframe ? { originatingChartTimeframe } : {}),
+    originatingPermittedToolNames: Array.from(new Set(derivedOriginatingOps)),
     ...(isResolvedClarification !== undefined ? { isResolvedClarification } : {}),
+  };
+}
+
+export type ClarificationResolutionGrant =
+  | {
+      ok: true;
+      canonicalOperation: string;
+      authorizationContext: ActionAuthorizationContext;
+    }
+  | {
+      ok: false;
+      errorKind:
+        | 'missing_authorization_context'
+        | 'invalid_skill_plan'
+        | 'readonly_blocked'
+        | 'context_mismatch'
+        | 'expired_clarification'
+        | 'invalid_candidate'
+        | 'operation_mismatch'
+        | 'unsupported_tool'
+        | 'skill_permission_denied';
+      reason: string;
+    };
+
+/**
+ * Derives a narrowly scoped single-operation authorization grant for resolving a
+ * pending clarification. Never expands permissions beyond the exact canonical operation
+ * requested in `pendingClarification.operation` AND permitted by the original validated
+ * skill plan (`originatingPermittedToolNames`).
+ */
+export function deriveClarificationResolutionAuthorization(params: {
+  pendingClarification: PendingClarification | null | undefined;
+  action: unknown;
+  selectedCandidate?: PendingClarificationCandidate | null;
+  activeConversationId?: string;
+  activeChart: Pick<ChartConfig, 'symbol' | 'tf' | 'indicators' | 'drawings'>;
+  expectedPendingClarificationId?: string;
+  expectedOriginatingRequestId?: string;
+  expectedOriginatingMessageId?: string;
+  nowMs?: number;
+}): ClarificationResolutionGrant {
+  const {
+    pendingClarification: pending,
+    action,
+    selectedCandidate,
+    activeConversationId,
+    activeChart,
+    expectedPendingClarificationId,
+    expectedOriginatingRequestId,
+    expectedOriginatingMessageId,
+    nowMs = Date.now(),
+  } = params;
+
+  if (!pending || typeof pending !== 'object') {
+    return {
+      ok: false,
+      errorKind: 'context_mismatch',
+      reason: 'Pending clarification context is missing.',
+    };
+  }
+
+  const origAuth = pending.actionAuthorization;
+  if (!origAuth || typeof origAuth !== 'object') {
+    return {
+      ok: false,
+      errorKind: 'missing_authorization_context',
+      reason:
+        'Pending clarification is missing its originating authorization context. Please submit your request again.',
+    };
+  }
+
+  if (!origAuth.planValid || origAuth.planStatus === 'error') {
+    return {
+      ok: false,
+      errorKind: 'invalid_skill_plan',
+      reason: origAuth.planningError
+        ? `Pending clarification rejected: ${origAuth.planningError}`
+        : 'Pending clarification rejected: originating skill execution plan is invalid.',
+    };
+  }
+
+  if (origAuth.isReadOnlyQuestion || origAuth.isStrategyResearchTurn) {
+    return {
+      ok: false,
+      errorKind: 'readonly_blocked',
+      reason:
+        'Cannot upgrade a read-only or strategy-research request into a chart mutation via clarification.',
+    };
+  }
+
+  if (expectedPendingClarificationId && pending.id !== expectedPendingClarificationId) {
+    return {
+      ok: false,
+      errorKind: 'context_mismatch',
+      reason: 'Pending clarification ID mismatch.',
+    };
+  }
+
+  // Conversation binding
+  if (
+    !activeConversationId ||
+    !pending.conversationId ||
+    pending.conversationId !== activeConversationId ||
+    (origAuth.conversationId && origAuth.conversationId !== activeConversationId)
+  ) {
+    return {
+      ok: false,
+      errorKind: 'context_mismatch',
+      reason: 'Pending clarification does not belong to the active conversation.',
+    };
+  }
+
+  // Originating request ID binding
+  const pendingReqId = pending.originatingRequestId;
+  const authReqId = origAuth.originatingRequestId;
+  if (!pendingReqId || !authReqId || pendingReqId !== authReqId) {
+    return {
+      ok: false,
+      errorKind: 'context_mismatch',
+      reason: 'Pending clarification originating request identity is missing or mismatched.',
+    };
+  }
+  if (expectedOriginatingRequestId && pendingReqId !== expectedOriginatingRequestId) {
+    return {
+      ok: false,
+      errorKind: 'context_mismatch',
+      reason: 'Pending clarification request ID does not match expected request.',
+    };
+  }
+
+  // Originating message ID binding
+  const pendingMsgId = pending.originatingMessageId;
+  const authMsgId = origAuth.originatingMessageId;
+  if (!pendingMsgId || !authMsgId || pendingMsgId !== authMsgId) {
+    return {
+      ok: false,
+      errorKind: 'context_mismatch',
+      reason: 'Pending clarification originating message identity is missing or mismatched.',
+    };
+  }
+  if (expectedOriginatingMessageId && pendingMsgId !== expectedOriginatingMessageId) {
+    return {
+      ok: false,
+      errorKind: 'context_mismatch',
+      reason: 'Pending clarification message ID does not match expected message.',
+    };
+  }
+
+  // Expiry check
+  if (typeof pending.createdAtMs !== 'number' || !Number.isFinite(pending.createdAtMs)) {
+    return {
+      ok: false,
+      errorKind: 'expired_clarification',
+      reason: 'Pending clarification is missing a valid creation timestamp.',
+    };
+  }
+  const expiresAtMs =
+    typeof pending.expiresAtMs === 'number' && Number.isFinite(pending.expiresAtMs)
+      ? pending.expiresAtMs
+      : pending.createdAtMs + CLARIFICATION_TTL_MS;
+  if (nowMs > expiresAtMs) {
+    return {
+      ok: false,
+      errorKind: 'expired_clarification',
+      reason: 'The previous clarification context has expired. Please state your request again.',
+    };
+  }
+
+  // Chart context binding (symbol + timeframe)
+  const pendingSym = pending.chartContext?.symbol;
+  const pendingTf = pending.chartContext?.timeframe;
+  if (
+    (pendingSym && pendingSym !== activeChart.symbol) ||
+    (pendingTf && pendingTf !== activeChart.tf) ||
+    (origAuth.originatingChartSymbol && origAuth.originatingChartSymbol !== activeChart.symbol) ||
+    (origAuth.originatingChartTimeframe && origAuth.originatingChartTimeframe !== activeChart.tf)
+  ) {
+    return {
+      ok: false,
+      errorKind: 'context_mismatch',
+      reason: `Active chart (${activeChart.symbol} ${activeChart.tf}) no longer matches the clarification context.`,
+    };
+  }
+
+  // Map both the pending clarification's operation AND the generated action canonically
+  const pendingMapping = mapChatActionToCanonicalTool({ type: pending.operation });
+  const actionMapping = mapChatActionToCanonicalTool(action);
+  if (!pendingMapping.canonicalTool || !actionMapping.canonicalTool) {
+    return {
+      ok: false,
+      errorKind: 'unsupported_tool',
+      reason: 'Clarified action or pending operation is not a recognized canonical MEVO tool.',
+    };
+  }
+  if (actionMapping.canonicalTool !== pendingMapping.canonicalTool) {
+    return {
+      ok: false,
+      errorKind: 'operation_mismatch',
+      reason: `Clarified action "${actionMapping.canonicalTool}" does not match the pending requested operation "${pendingMapping.canonicalTool}".`,
+    };
+  }
+
+  const canonicalOp = actionMapping.canonicalTool;
+
+  // Verify the original validated skill plan permitted this canonical operation
+  const origPermitted = Array.isArray(origAuth.originatingPermittedToolNames)
+    ? origAuth.originatingPermittedToolNames
+    : [];
+  if (!origPermitted.includes(canonicalOp)) {
+    return {
+      ok: false,
+      errorKind: 'skill_permission_denied',
+      reason: `Operation "${canonicalOp}" was not permitted by the original validated skill plan [${origAuth.activatedSkillIds.join(', ')}].`,
+    };
+  }
+
+  // Validate selected candidate against pending candidate list and live chart objects
+  if (selectedCandidate) {
+    const matchesPending = pending.candidates.some(
+      (c) =>
+        (c.uid && selectedCandidate.uid && c.uid === selectedCandidate.uid) ||
+        (c.drawingId !== undefined &&
+          selectedCandidate.drawingId !== undefined &&
+          c.drawingId === selectedCandidate.drawingId) ||
+        (c.id && selectedCandidate.id && c.id === selectedCandidate.id && c.name === selectedCandidate.name)
+    );
+    if (!matchesPending) {
+      return {
+        ok: false,
+        errorKind: 'invalid_candidate',
+        reason: 'Selected candidate does not match any valid pending clarification option.',
+      };
+    }
+
+    if (
+      (canonicalOp === 'remove_indicator' || canonicalOp === 'modify_indicator') &&
+      selectedCandidate.uid &&
+      !activeChart.indicators.some((ind) => ind.uid === selectedCandidate.uid)
+    ) {
+      return {
+        ok: false,
+        errorKind: 'invalid_candidate',
+        reason: `Selected indicator "${selectedCandidate.name}" is no longer on the active chart.`,
+      };
+    }
+    if (
+      canonicalOp === 'remove_drawing' &&
+      selectedCandidate.drawingId !== undefined &&
+      !activeChart.drawings.some((d) => d.id === selectedCandidate.drawingId)
+    ) {
+      return {
+        ok: false,
+        errorKind: 'invalid_candidate',
+        reason: `Selected drawing "${selectedCandidate.name}" is no longer on the active chart.`,
+      };
+    }
+  }
+
+  // Return a narrowly scoped single-operation grant (never re-exposing the full skill tool set)
+  return {
+    ok: true,
+    canonicalOperation: canonicalOp,
+    authorizationContext: {
+      ...origAuth,
+      toolMode: 'native_tools',
+      permittedExecutionToolNames: [canonicalOp],
+      isClarificationTurn: false,
+      requiresClarification: false,
+      isResolvedClarification: true,
+      pendingClarificationId: pending.id,
+      resolvedFromPendingClarificationId: pending.id,
+      resolvedOperation: canonicalOp,
+      resolvedAtMs: nowMs,
+      conversationId: activeConversationId,
+      originatingChartSymbol: activeChart.symbol,
+      originatingChartTimeframe: activeChart.tf,
+    },
   };
 }
 
@@ -484,10 +790,9 @@ export function authorizeChartActionExecution(
   );
 
   if (
-    !authContext.isResolvedClarification &&
-    (authContext.isClarificationTurn ||
-      authContext.requiresClarification ||
-      authContext.toolMode === 'clarification_tools')
+    authContext.isClarificationTurn ||
+    authContext.requiresClarification ||
+    authContext.toolMode === 'clarification_tools'
   ) {
     if (!permittedSet.has(canonicalTool)) {
       return {
@@ -519,6 +824,28 @@ export function authorizeChartActionExecution(
         canonicalTool,
         errorKind: 'skill_permission_denied',
         reason: `Read-only tool "${canonicalTool}" is not permitted by active skills [${authContext.activatedSkillIds.join(', ')}].`,
+      };
+    }
+    return { allowed: true, canonicalTool };
+  }
+
+  // Resolved clarification grants are strictly scoped to the single canonical operation
+  // verified from the original validated skill plan.
+  if (authContext.isResolvedClarification) {
+    const origPermitted = Array.isArray(authContext.originatingPermittedToolNames)
+      ? authContext.originatingPermittedToolNames
+      : [];
+    if (
+      !authContext.resolvedOperation ||
+      authContext.resolvedOperation !== canonicalTool ||
+      !permittedSet.has(canonicalTool) ||
+      !origPermitted.includes(canonicalTool)
+    ) {
+      return {
+        allowed: false,
+        canonicalTool,
+        errorKind: 'skill_permission_denied',
+        reason: `Action "${canonicalTool}" rejected: outside the narrowly scoped clarification-resolution grant (permitted=${authContext.resolvedOperation || 'none'}).`,
       };
     }
     return { allowed: true, canonicalTool };

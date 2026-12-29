@@ -17,8 +17,10 @@ import type {
   ChartConfig,
   ConversationMemoryRecord,
   PendingClarification,
+  PendingClarificationCandidate,
 } from '../../types/mevo';
 import { type AiConversationRefs, resolveClarificationSelection } from './chatActions';
+import { CLARIFICATION_TTL_MS } from './skills/permissions';
 
 const STORAGE_KEY = 'mevo_ai_convs';
 
@@ -334,6 +336,8 @@ export type FollowUpResolution =
       originatingRequestId?: string;
       originatingMessageId?: string;
       actionAuthorization?: AiActionAuthorizationContext | null;
+      pendingClarification?: PendingClarification;
+      selectedCandidate?: PendingClarificationCandidate;
       fromPendingClarification?: boolean;
     }
   | {
@@ -367,8 +371,14 @@ export function resolveFollowUpWithMemory(
       return { kind: 'none' };
     }
 
-    // Expiration check (15 minutes = 900_000 ms)
-    if (rawPending.createdAtMs && Date.now() - rawPending.createdAtMs > 15 * 60 * 1000) {
+    // Expiration check (honors expiresAtMs or defaults to CLARIFICATION_TTL_MS)
+    const expiresAtMs =
+      typeof rawPending.expiresAtMs === 'number' && Number.isFinite(rawPending.expiresAtMs)
+        ? rawPending.expiresAtMs
+        : typeof rawPending.createdAtMs === 'number' && Number.isFinite(rawPending.createdAtMs)
+          ? rawPending.createdAtMs + CLARIFICATION_TTL_MS
+          : null;
+    if (expiresAtMs !== null && Date.now() > expiresAtMs) {
       return {
         kind: 'stale_reference',
         message: 'The previous clarification context has expired. Please state your request again.',
@@ -535,6 +545,8 @@ export function resolveFollowUpWithMemory(
         originatingRequestId: rawPending.originatingRequestId,
         originatingMessageId: rawPending.originatingMessageId,
         actionAuthorization: rawPending.actionAuthorization ?? null,
+        pendingClarification: rawPending,
+        selectedCandidate: chosen,
         fromPendingClarification: true,
         nextMemory: {
           ...memory,

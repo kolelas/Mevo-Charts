@@ -127,6 +127,7 @@ export interface SkillExecutionPlan {
   dependencyOrder: SkillExecutionStep[];
   resolvedKnowledgeDomains: KnowledgeDomainId[];
   permittedToolOperations: string[];
+  deferredClarificationOperations?: string[];
   suppressedOperations: string[];
   conflictDecisions: ConflictDecision[];
   effectiveToolSet: string[];
@@ -139,6 +140,7 @@ export interface SkillExecutionPlan {
     renderedChars: number;
     wasTruncated: boolean;
     excludedOptionalSkillSections: SkillId[];
+    sectionSizes?: Record<string, number>;
   };
   conflictsResolved: string[];
   deduplicatedSkillIds: SkillId[];

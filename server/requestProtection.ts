@@ -293,6 +293,7 @@ export interface ValidatedAiChatInput {
   quantReport: unknown;
   conversationId?: string;
   requestId?: string;
+  assistantMessageId?: string;
   conversationMemory?: Record<string, unknown> | null;
   toolResults?: ToolResultInput[];
   priorInteractionSteps?: Array<Record<string, unknown>>;
@@ -407,6 +408,10 @@ export function validateAiChatRequest(body: unknown): AiValidationResult {
   const requestId =
     typeof obj.requestId === 'string' && obj.requestId.trim()
       ? obj.requestId.trim().slice(0, 120)
+      : undefined;
+  const assistantMessageId =
+    typeof obj.assistantMessageId === 'string' && obj.assistantMessageId.trim()
+      ? obj.assistantMessageId.trim().slice(0, 120)
       : undefined;
 
   let conversationMemory: Record<string, unknown> | null = null;
@@ -525,6 +530,7 @@ export function validateAiChatRequest(body: unknown): AiValidationResult {
       quantReport: obj.quantReport ?? null,
       conversationId,
       requestId,
+      assistantMessageId,
       conversationMemory,
       toolResults,
       priorInteractionSteps,
