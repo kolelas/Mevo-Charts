@@ -47,7 +47,6 @@ export async function verifyClarificationGrantWithServer(params: {
   selectedCandidate?: PendingClarificationCandidate | null;
   activeConversationId: string;
   activeChart: Pick<ChartConfig, 'symbol' | 'tf' | 'indicators' | 'drawings'>;
-  fetchFn?: typeof fetch;
 }): Promise<ServerClarificationVerifyOutcome> {
   const {
     pendingClarification: pending,
@@ -87,9 +86,8 @@ export async function verifyClarificationGrantWithServer(params: {
     };
   }
 
-  const fetchImpl = params.fetchFn ?? fetch;
   try {
-    const res = await fetchImpl('/api/ai/clarification/verify', {
+    const res = await fetch('/api/ai/clarification/verify', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({

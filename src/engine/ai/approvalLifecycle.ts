@@ -16,7 +16,7 @@
  *   5. Zero caller-controlled fetch injection seams.
  */
 
-import type { AiActionResultRecord, AiConversation } from '../../types/mevo';
+import type { AiActionResultRecord, AiConversation, AiMessage } from '../../types/mevo';
 
 export interface ApprovalSnapshot {
   activeConversationId: string | null;
@@ -47,11 +47,17 @@ export type ApprovalValidationFailureReason =
   | 'stale_generation';
 
 export type ApprovalBeginResult =
-  | { ok: true; token: ApprovalToken; result: AiActionResultRecord; rawAction: unknown }
+  | {
+      ok: true;
+      token: ApprovalToken;
+      message: AiMessage;
+      result: AiActionResultRecord;
+      rawAction: unknown;
+    }
   | { ok: false; reason: ApprovalValidationFailureReason; message: string };
 
 export type ApprovalValidationResult =
-  | { ok: true; result: AiActionResultRecord; rawAction: unknown }
+  | { ok: true; message: AiMessage; result: AiActionResultRecord; rawAction: unknown }
   | { ok: false; reason: ApprovalValidationFailureReason; message: string };
 
 interface ActiveApprovalEntry {
@@ -181,8 +187,17 @@ export function validateApprovalRecordFailClosed(params: {
     };
   }
 
+  if (msg.actionAuthorization?.conversationId && msg.actionAuthorization.conversationId !== convId) {
+    return {
+      ok: false,
+      reason: 'conversation_mismatch',
+      message: 'Action authorization belongs to a different conversation.',
+    };
+  }
+
   return {
     ok: true,
+    message: msg,
     result: liveResult,
     rawAction: liveResult.rawAction,
   };
@@ -281,6 +296,7 @@ export class ApprovalLifecycleController {
         signal: controller.signal,
         bindingFingerprint,
       },
+      message: validation.message,
       result: validation.result,
       rawAction: validation.rawAction,
     };
@@ -322,6 +338,24 @@ export class ApprovalLifecycleController {
     entry.controller.abort();
     this.notify();
     return true;
+  }
+
+  invalidateMessage(conversationId: string, messageId: string): number {
+    let invalidated = 0;
+    const toAbort: AbortController[] = [];
+    for (const [key, entry] of this.active.entries()) {
+      if (entry.conversationId === conversationId && entry.messageId === messageId) {
+        entry.cancelled = true;
+        this.active.delete(key);
+        toAbort.push(entry.controller);
+        invalidated++;
+      }
+    }
+    for (const ctrl of toAbort) {
+      ctrl.abort();
+    }
+    if (invalidated > 0) this.notify();
+    return invalidated;
   }
 
   invalidateConversation(conversationId: string): number {
@@ -414,11 +448,13 @@ export async function executeApprovedActionWithLifecycle(params: {
   getSnapshot: () => ApprovalSnapshot;
   beforeExecute?: (ctx: {
     token: ApprovalToken;
+    message: AiMessage;
     rawAction: unknown;
     result: AiActionResultRecord;
   }) => Promise<{ ok: true } | { ok: false; message: string }>;
   execute: (ctx: {
     token: ApprovalToken;
+    message: AiMessage;
     rawAction: unknown;
     result: AiActionResultRecord;
   }) => void;
@@ -443,6 +479,7 @@ export async function executeApprovedActionWithLifecycle(params: {
     if (params.beforeExecute) {
       const check = await params.beforeExecute({
         token,
+        message: beginRes.message,
         rawAction: beginRes.rawAction,
         result: beginRes.result,
       });
@@ -480,6 +517,7 @@ export async function executeApprovedActionWithLifecycle(params: {
 
     params.execute({
       token,
+      message: finalCheck.message,
       rawAction: finalCheck.rawAction,
       result: finalCheck.result,
     });

@@ -37,6 +37,20 @@ import {
 import { IND_CATALOG } from '../src/engine/indicators';
 import type { Bar, ChartConfig, PendingClarification } from '../src/types/mevo';
 
+async function withStubbedGlobalFetch<T>(
+  stub: typeof fetch,
+  run: () => Promise<T>
+): Promise<T> {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = stub;
+  try {
+    return await run();
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+}
+
+
 const TEST_CONNECTED_MODELS: ConnectedAiModel[] = SUPPORTED_GEMINI_MODELS.map((m) => ({
   ...m,
   connected: true,
@@ -514,12 +528,7 @@ describe('MEVO CHARTS — Batch 4.1.3 A: Actual Clarification Permission Restora
     assert.equal(grant.authorizationContext.serverProvenanceVerified, true);
 
     // Phase 2 server verification & consumption via controlled client verification flow
-    const p2Client = await verifyExecutionGrantWithServer({
-      authorizationContext: exchanged.authorizationContext,
-      action: resolution.action,
-      activeConversationId: 'conv_e2e_clar',
-      activeChart: harness.getChart(),
-      fetchFn: async () => {
+    const p2Client = await withStubbedGlobalFetch(async () => {
         const res = await verifyAndConsumeExecutionGrant({
           secret: testSecret,
           replayStore,
@@ -547,8 +556,11 @@ describe('MEVO CHARTS — Batch 4.1.3 A: Actual Clarification Permission Restora
           ),
           { status: res.ok ? 200 : res.status, headers: { 'Content-Type': 'application/json' } }
         );
-      },
-    });
+      }, () => verifyExecutionGrantWithServer({
+      authorizationContext: exchanged.authorizationContext,
+      action: resolution.action,
+      activeConversationId: 'conv_e2e_clar',
+      activeChart: harness.getChart(),    }));
     assert.equal(p2Client.ok, true);
     if (!p2Client.ok) return;
 
@@ -871,12 +883,7 @@ describe('MEVO CHARTS — Batch 4.1.3 D: Destructive Approval Separation', () =>
       ...grant.authorizationContext,
       serverExecutionGrantId: 'test_exec_id_destr_01',
     };
-    const destrP2 = await verifyExecutionGrantWithServer({
-      authorizationContext: destrAuthCtx,
-      action: destrAction,
-      activeConversationId: 'conv_b413',
-      activeChart: harness.getChart(),
-      fetchFn: async () =>
+    const destrP2 = await withStubbedGlobalFetch(async () =>
         new Response(
           JSON.stringify({
             ok: true,
@@ -889,8 +896,11 @@ describe('MEVO CHARTS — Batch 4.1.3 D: Destructive Approval Separation', () =>
             replayScope: 'single-instance-memory',
           }),
           { status: 200, headers: { 'Content-Type': 'application/json' } }
-        ),
-    });
+        ), () => verifyExecutionGrantWithServer({
+      authorizationContext: destrAuthCtx,
+      action: destrAction,
+      activeConversationId: 'conv_b413',
+      activeChart: harness.getChart(),    }));
     assert.equal(destrP2.ok, true);
     if (!destrP2.ok) return;
     const confirmedBatch = harness.runActionBatch([{ id: 'rm_clar_1', raw: destrAction }], {

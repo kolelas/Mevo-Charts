@@ -35,6 +35,20 @@ import type {
   DrawingObject,
 } from '../src/types/mevo';
 
+async function withStubbedGlobalFetch<T>(
+  stub: typeof fetch,
+  run: () => Promise<T>
+): Promise<T> {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = stub;
+  try {
+    return await run();
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+}
+
+
 const TEST_SECRET = randomBytes(32).toString('base64');
 
 function makeBars(count = 40): Bar[] {
@@ -729,13 +743,11 @@ describe('MEVO CHARTS — Batch 4.1.3.3 Parts C, D & E: Approval Lifecycle, Mint
 
     // Even if a caller mistakenly passes a valid capability on an unapproved open_module,
     // the executor MUST pause WITHOUT consuming it, leaving it usable on actual confirmation.
-    const p2 = await verifyExecutionGrantWithServer({
+    const p2 = await withStubbedGlobalFetch(fetchFn, () => verifyExecutionGrantWithServer({
       authorizationContext: p1.authorizationContext,
       action,
       activeConversationId: 'conv_4133',
-      activeChart: harness.getChart(),
-      fetchFn,
-    });
+      activeChart: harness.getChart(),    }));
     assert.equal(p2.ok, true);
     if (!p2.ok) return;
 
@@ -772,13 +784,11 @@ describe('MEVO CHARTS — Batch 4.1.3.3 Parts C, D & E: Approval Lifecycle, Mint
     assert.deepEqual(harness.getOpenedModules(), ['script_studio']);
 
     // Replaying Phase 2 on the server fails closed
-    const p2Replay = await verifyExecutionGrantWithServer({
+    const p2Replay = await withStubbedGlobalFetch(fetchFn, () => verifyExecutionGrantWithServer({
       authorizationContext: p1.authorizationContext,
       action,
       activeConversationId: 'conv_4133',
-      activeChart: harness.getChart(),
-      fetchFn,
-    });
+      activeChart: harness.getChart(),    }));
     assert.equal(p2Replay.ok, false);
     if (!p2Replay.ok) {
       assert.equal(p2Replay.errorKind, 'execution_grant_replayed');
@@ -962,20 +972,18 @@ describe('MEVO CHARTS — Batch 4.1.3.3 Parts C, D & E: Approval Lifecycle, Mint
     assert.equal(p1.ok, true);
     if (!p1.ok) return;
 
-    const p2 = await verifyExecutionGrantWithServer({
-      authorizationContext: p1.authorizationContext,
-      action,
-      activeConversationId: 'conv_4133',
-      activeChart: harness.getChart(),
-      fetchFn: bridgeP2Fetch(
+    const p2 = await withStubbedGlobalFetch(bridgeP2Fetch(
         createExecutionVerifyHandler({
           signingSecret: TEST_SECRET,
           replayStore,
           replayMode: 'single-instance-memory',
           serverProcessId: bootId,
         })
-      ),
-    });
+      ), () => verifyExecutionGrantWithServer({
+      authorizationContext: p1.authorizationContext,
+      action,
+      activeConversationId: 'conv_4133',
+      activeChart: harness.getChart(),    }));
     assert.equal(p2.ok, true);
     if (!p2.ok) return;
 

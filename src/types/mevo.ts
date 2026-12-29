@@ -1011,7 +1011,8 @@ export type AiActionExecutionStatus =
   | 'partially_applied'
   | 'failed'
   | 'awaiting_clarification'
-  | 'awaiting_approval';
+  | 'awaiting_approval'
+  | 'cancelled';
 
 export interface AiActionResultRecord {
   id: string;

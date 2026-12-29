@@ -45,6 +45,20 @@ import {
 import { IND_CATALOG } from '../src/engine/indicators';
 import type { Bar, ChartConfig, PendingClarification } from '../src/types/mevo';
 
+async function withStubbedGlobalFetch<T>(
+  stub: typeof fetch,
+  run: () => Promise<T>
+): Promise<T> {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = stub;
+  try {
+    return await run();
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+}
+
+
 const TEST_SIGNING_SECRET = 'batch4131_test_only_hmac_secret_do_not_reuse';
 const TEST_CONNECTED_MODELS: ConnectedAiModel[] = SUPPORTED_GEMINI_MODELS.map((m) => ({
   ...m,
@@ -483,14 +497,12 @@ describe('MEVO CHARTS — Batch 4.1.3.1 Part A: modify_indicator / toggle_indica
       replayStore,
       serverProcessId,
     });
-    const verified = await verifyClarificationGrantWithServer({
+    const verified = await withStubbedGlobalFetch(createBridgedVerifyFetch(verifyHandler), () => verifyClarificationGrantWithServer({
       pendingClarification: resolved.pendingClarification,
       action: resolved.action,
       selectedCandidate: resolved.selectedCandidate,
       activeConversationId: 'conv_b4131',
-      activeChart: harness.getChart(),
-      fetchFn: createBridgedVerifyFetch(verifyHandler),
-    });
+      activeChart: harness.getChart(),    }));
     assert.equal(verified.ok, true);
     if (!verified.ok) return;
     assert.equal(verified.canonicalOperation, 'modify_indicator');
@@ -501,13 +513,11 @@ describe('MEVO CHARTS — Batch 4.1.3.1 Part A: modify_indicator / toggle_indica
       replayStore,
       serverProcessId,
     });
-    const execVerified = await verifyExecutionGrantWithServer({
+    const execVerified = await withStubbedGlobalFetch(createBridgedVerifyFetch(execHandler), () => verifyExecutionGrantWithServer({
       authorizationContext: verified.authorizationContext,
       action: resolved.action,
       activeConversationId: 'conv_b4131',
-      activeChart: harness.getChart(),
-      fetchFn: createBridgedVerifyFetch(execHandler),
-    });
+      activeChart: harness.getChart(),    }));
     assert.equal(execVerified.ok, true);
     if (!execVerified.ok) return;
 
@@ -576,14 +586,12 @@ describe('MEVO CHARTS — Batch 4.1.3.1 Part A: modify_indicator / toggle_indica
       replayStore: new InMemoryClarificationReplayStore(),
       serverProcessId,
     });
-    const verified = await verifyClarificationGrantWithServer({
+    const verified = await withStubbedGlobalFetch(createBridgedVerifyFetch(verifyHandler), () => verifyClarificationGrantWithServer({
       pendingClarification: step2.pendingClarification,
       action: step2.action,
       selectedCandidate: step2.selectedCandidate,
       activeConversationId: 'conv_b4131',
-      activeChart: harness.getChart(),
-      fetchFn: createBridgedVerifyFetch(verifyHandler),
-    });
+      activeChart: harness.getChart(),    }));
     assert.equal(verified.ok, true);
     if (!verified.ok) return;
 
@@ -593,13 +601,11 @@ describe('MEVO CHARTS — Batch 4.1.3.1 Part A: modify_indicator / toggle_indica
       replayStore: p2ReplayStore,
       serverProcessId,
     });
-    const execVerified = await verifyExecutionGrantWithServer({
+    const execVerified = await withStubbedGlobalFetch(createBridgedVerifyFetch(execHandler), () => verifyExecutionGrantWithServer({
       authorizationContext: verified.authorizationContext,
       action: step2.action,
       activeConversationId: 'conv_b4131',
-      activeChart: harness.getChart(),
-      fetchFn: createBridgedVerifyFetch(execHandler),
-    });
+      activeChart: harness.getChart(),    }));
     assert.equal(execVerified.ok, true);
     if (!execVerified.ok) return;
 
@@ -671,12 +677,7 @@ describe('MEVO CHARTS — Batch 4.1.3.1 Part A: modify_indicator / toggle_indica
     if (!verified.ok) return;
     assert.equal(verified.canonicalOperation, 'toggle_indicator');
 
-    const execVerified = await verifyExecutionGrantWithServer({
-      authorizationContext: verified.authorizationContext,
-      action: resolved.action,
-      activeConversationId: 'conv_b4131',
-      activeChart: harness.getChart(),
-      fetchFn: async () => {
+    const execVerified = await withStubbedGlobalFetch(async () => {
         const res = await verifyAndConsumeExecutionGrant({
           secret: TEST_SIGNING_SECRET,
           replayStore,
@@ -702,8 +703,11 @@ describe('MEVO CHARTS — Batch 4.1.3.1 Part A: modify_indicator / toggle_indica
           ),
           { status: res.ok ? 200 : res.status, headers: { 'Content-Type': 'application/json' } }
         );
-      },
-    });
+      }, () => verifyExecutionGrantWithServer({
+      authorizationContext: verified.authorizationContext,
+      action: resolved.action,
+      activeConversationId: 'conv_b4131',
+      activeChart: harness.getChart(),    }));
     assert.equal(execVerified.ok, true);
     if (!execVerified.ok) return;
 
@@ -972,14 +976,12 @@ describe('MEVO CHARTS — Batch 4.1.3.1 Part A: modify_indicator / toggle_indica
     assert.equal(resolved.action.type, 'modify_indicator');
     assert.equal(resolved.action.uid, 'ema_50');
 
-    const verified = await verifyClarificationGrantWithServer({
+    const verified = await withStubbedGlobalFetch(createBridgedVerifyFetch(verifyHandler), () => verifyClarificationGrantWithServer({
       pendingClarification: resolved.pendingClarification,
       action: resolved.action,
       selectedCandidate: resolved.selectedCandidate,
       activeConversationId: 'conv_e2e_4131',
-      activeChart: harness.getChart(),
-      fetchFn: createBridgedVerifyFetch(verifyHandler),
-    });
+      activeChart: harness.getChart(),    }));
     assert.equal(verified.ok, true);
     if (!verified.ok) return;
     assert.equal(verified.replayScope, 'single-instance-memory');
@@ -989,13 +991,11 @@ describe('MEVO CHARTS — Batch 4.1.3.1 Part A: modify_indicator / toggle_indica
       replayStore,
       serverProcessId,
     });
-    const execVerified = await verifyExecutionGrantWithServer({
+    const execVerified = await withStubbedGlobalFetch(createBridgedVerifyFetch(execHandler), () => verifyExecutionGrantWithServer({
       authorizationContext: verified.authorizationContext,
       action: resolved.action,
       activeConversationId: 'conv_e2e_4131',
-      activeChart: harness.getChart(),
-      fetchFn: createBridgedVerifyFetch(execHandler),
-    });
+      activeChart: harness.getChart(),    }));
     assert.equal(execVerified.ok, true);
     if (!execVerified.ok) return;
 
@@ -1013,14 +1013,12 @@ describe('MEVO CHARTS — Batch 4.1.3.1 Part A: modify_indicator / toggle_indica
     assert.equal(harness.getChart().indicators.find((i) => i.uid === 'ema_50')?.period, 34);
 
     // Replay of the exact same grant MUST fail with 409 grant_replayed
-    const replayed = await verifyClarificationGrantWithServer({
+    const replayed = await withStubbedGlobalFetch(createBridgedVerifyFetch(verifyHandler), () => verifyClarificationGrantWithServer({
       pendingClarification: resolved.pendingClarification,
       action: resolved.action,
       selectedCandidate: resolved.selectedCandidate,
       activeConversationId: 'conv_e2e_4131',
-      activeChart: harness.getChart(),
-      fetchFn: createBridgedVerifyFetch(verifyHandler),
-    });
+      activeChart: harness.getChart(),    }));
     assert.equal(replayed.ok, false);
     if (!replayed.ok) assert.equal(replayed.errorKind, 'grant_replayed');
   });
@@ -1364,12 +1362,7 @@ describe('MEVO CHARTS — Batch 4.1.3.1 Part B: Server-Side HMAC Provenance Matr
     assert.equal(harness.snapshot(), beforeSnapshot);
 
     // With explicit approval -> Phase 2 verification runs and action applies
-    const destrExecVerified = await verifyExecutionGrantWithServer({
-      authorizationContext: verified.authorizationContext,
-      action: { type: 'remove_indicator', indicatorId: 'all' },
-      activeConversationId: 'conv_b4131',
-      activeChart: harness.getChart(),
-      fetchFn: async () => {
+    const destrExecVerified = await withStubbedGlobalFetch(async () => {
         const res = await verifyAndConsumeExecutionGrant({
           secret: TEST_SIGNING_SECRET,
           replayStore: new InMemoryClarificationReplayStore(),
@@ -1395,8 +1388,11 @@ describe('MEVO CHARTS — Batch 4.1.3.1 Part B: Server-Side HMAC Provenance Matr
           ),
           { status: res.ok ? 200 : res.status, headers: { 'Content-Type': 'application/json' } }
         );
-      },
-    });
+      }, () => verifyExecutionGrantWithServer({
+      authorizationContext: verified.authorizationContext,
+      action: { type: 'remove_indicator', indicatorId: 'all' },
+      activeConversationId: 'conv_b4131',
+      activeChart: harness.getChart(),    }));
     assert.equal(destrExecVerified.ok, true);
     if (!destrExecVerified.ok) return;
 

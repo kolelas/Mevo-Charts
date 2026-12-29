@@ -37,6 +37,12 @@ import {
   resolveFollowUpWithMemory,
   saveConversationsToStorage,
 } from '../engine/ai/conversationMemory';
+import {
+  ApprovalLifecycleController,
+  applyExecutedApprovalResultIfStillPending,
+  executeApprovedActionWithLifecycle,
+  markActionResultCancelled,
+} from '../engine/ai/approvalLifecycle';
 import type { VerifiedExecutionCapability } from '../engine/ai/clarificationCapability';
 import {
   verifyClarificationGrantWithServer,
@@ -578,12 +584,43 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
     }
   });
   const [activeConvId, setActiveConvId] = useState<string | null>(() => conversations[0]?.id || null);
+  const approvalControllerRef = useRef<ApprovalLifecycleController>(
+    new ApprovalLifecycleController()
+  );
+  const [, setApprovalUiTick] = useState(0);
+  const conversationsRef = useRef<AiConversation[]>(conversations);
+  const activeConvIdRef = useRef<string | null>(activeConvId);
+  conversationsRef.current = conversations;
+  activeConvIdRef.current = activeConvId;
+
+  useEffect(() => {
+    const controller = approvalControllerRef.current;
+    const unsubscribe = controller.subscribe(() => {
+      setApprovalUiTick((tick) => tick + 1);
+    });
+    return () => {
+      unsubscribe();
+      controller.invalidateAllExcept(null);
+    };
+  }, []);
+
+  useEffect(() => {
+    activeConvIdRef.current = activeConvId;
+    approvalControllerRef.current.invalidateAllExcept(activeConvId);
+  }, [activeConvId]);
 
   const deleteMessage = (msgId: string) => {
     if (!activeConv) return;
+    const targetConvId = activeConv.id;
+    approvalControllerRef.current.invalidateMessage(targetConvId, msgId);
+    conversationsRef.current = conversationsRef.current.map((c) =>
+      c.id === targetConvId
+        ? { ...c, messages: c.messages.filter((m) => m.id !== msgId) }
+        : c
+    );
     setConversations((prev) =>
       prev.map((c) =>
-        c.id === activeConv.id
+        c.id === targetConvId
           ? { ...c, messages: c.messages.filter((m) => m.id !== msgId) }
           : c
       )
@@ -592,12 +629,23 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
 
   const clearCurrentChat = () => {
     if (!activeConv) return;
+    const targetConvId = activeConv.id;
+    approvalControllerRef.current.invalidateConversation(targetConvId);
     pendingClarificationRef.current = null;
     recentRefsRef.current = {};
     voiceUsedForInputRef.current = false;
+    conversationsRef.current = conversationsRef.current.map((c) =>
+      c.id === targetConvId
+        ? {
+            ...c,
+            messages: [],
+            memory: createEmptyConversationMemory(c.id, { symbol: chart.symbol, tf: chart.tf }),
+          }
+        : c
+    );
     setConversations((prev) =>
       prev.map((c) =>
-        c.id === activeConv.id
+        c.id === targetConvId
           ? {
               ...c,
               messages: [],
@@ -1079,118 +1127,127 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
     [runActionBatchVerified]
   );
 
-  const confirmingActionIdsRef = useRef<Set<string>>(new Set());
-
   const confirmMessageAction = useCallback(
     async (msgId: string, result: AiActionResultRecord) => {
-      if (!activeConv || !result.rawAction) return;
+      const targetConvId = activeConvIdRef.current || activeConv?.id || null;
+      if (!targetConvId || !result.rawAction) return;
       if (result.status !== 'awaiting_approval') return;
-      const confirmKey = `${activeConv.id}:${msgId}:${result.id}`;
-      if (confirmingActionIdsRef.current.has(confirmKey)) return;
-      confirmingActionIdsRef.current.add(confirmKey);
-      try {
-      const targetMsg = activeConv.messages.find((m) => m.id === msgId);
-      const liveResult = targetMsg?.actionResults?.find((r) => r.id === result.id);
-      if (liveResult && liveResult.status !== 'awaiting_approval') return;
-      const authCtx = targetMsg?.actionAuthorization;
 
-      let executionCapability: VerifiedExecutionCapability | null = null;
-      if (authCtx?.isResolvedClarification) {
-        const execCheck = await verifyExecutionGrantWithServer({
-          authorizationContext: authCtx,
-          action: result.rawAction as Record<string, unknown>,
-          activeConversationId: activeConv.id,
-          activeChart: liveChartRef.current,
-        });
-        if (!execCheck.ok) {
-          const failedRecord: AiActionResultRecord = {
-            id: result.id,
-            label: result.label,
-            status: 'failed',
-            message: execCheck.reason,
-            rawAction: result.rawAction,
-          };
+      let pendingCapability: VerifiedExecutionCapability | null = null;
+      const outcome = await executeApprovedActionWithLifecycle({
+        controller: approvalControllerRef.current,
+        conversationId: targetConvId,
+        messageId: msgId,
+        actionId: result.id,
+        expectedRawAction: result.rawAction,
+        getSnapshot: () => ({
+          activeConversationId: activeConvIdRef.current,
+          conversations: conversationsRef.current,
+        }),
+        beforeExecute: async ({ token, message, rawAction }) => {
+          const authCtx = message.actionAuthorization;
+          if (!authCtx?.isResolvedClarification) {
+            return { ok: true };
+          }
+          const execCheck = await verifyExecutionGrantWithServer({
+            authorizationContext: authCtx,
+            action: rawAction as Record<string, unknown>,
+            activeConversationId: targetConvId,
+            activeChart: liveChartRef.current,
+            signal: token.signal,
+          });
+          if (!execCheck.ok) {
+            return { ok: false, message: execCheck.reason };
+          }
+          pendingCapability = execCheck.executionCapability;
+          return { ok: true };
+        },
+        execute: ({ message, rawAction }) => {
+          const cap = pendingCapability;
+          pendingCapability = null;
+          const batch = runActionBatchVerified([{ id: result.id, raw: rawAction }], {
+            approvedIds: new Set([result.id]),
+            autoApplyMode: false,
+            silent: false,
+            authorizationContext: message.actionAuthorization,
+            enforceAuthorization: true,
+            origin: 'user_confirmed',
+            ...(cap ? { executionCapability: cap } : {}),
+          });
+          if (!batch) return;
+          const nextResult = batch.results[0];
+          const chartUpdated = batch.appliedCount > 0;
+          conversationsRef.current = applyExecutedApprovalResultIfStillPending(
+            conversationsRef.current,
+            {
+              conversationId: targetConvId,
+              messageId: msgId,
+              actionId: result.id,
+              nextResult,
+              chartUpdated,
+            }
+          );
           setConversations((prev) =>
-            prev.map((c) => {
-              if (c.id !== activeConv.id) return c;
-              return {
-                ...c,
-                messages: c.messages.map((m) =>
-                  m.id !== msgId
-                    ? m
-                    : {
-                        ...m,
-                        actionResults: (m.actionResults || []).map((r) =>
-                          r.id === result.id ? failedRecord : r
-                        ),
-                      }
-                ),
-              };
+            applyExecutedApprovalResultIfStillPending(prev, {
+              conversationId: targetConvId,
+              messageId: msgId,
+              actionId: result.id,
+              nextResult,
+              chartUpdated,
             })
           );
-          return;
-        }
-        executionCapability = execCheck.executionCapability;
-      }
-
-      const batch = runActionBatchVerified([{ id: result.id, raw: result.rawAction }], {
-        approvedIds: new Set([result.id]),
-        autoApplyMode: false,
-        silent: false,
-        authorizationContext: authCtx,
-        enforceAuthorization: true,
-        origin: 'user_confirmed',
-        ...(executionCapability ? { executionCapability } : {}),
+        },
       });
-      if (!batch) return;
-      setConversations((prev) =>
-        prev.map((c) => {
-          if (c.id !== activeConv.id) return c;
-          return {
-            ...c,
-            messages: c.messages.map((m) => {
-              if (m !== targetMsg && m.id !== msgId) return m;
-              const updatedResults = (m.actionResults || []).map((r) =>
-                r.id === result.id ? batch.results[0] : r
-              );
-              return {
-                ...m,
-                actionResults: updatedResults,
-                chartUpdated: m.chartUpdated || batch.appliedCount > 0,
-              };
-            }),
-          };
-        })
-      );
-      } finally {
-        confirmingActionIdsRef.current.delete(confirmKey);
+
+      pendingCapability = null;
+      if (outcome.status === 'error') {
+        const failedRecord: AiActionResultRecord = {
+          id: result.id,
+          label: result.label,
+          status: 'failed',
+          message: outcome.message,
+          rawAction: result.rawAction,
+        };
+        conversationsRef.current = applyExecutedApprovalResultIfStillPending(
+          conversationsRef.current,
+          {
+            conversationId: targetConvId,
+            messageId: msgId,
+            actionId: result.id,
+            nextResult: failedRecord,
+            chartUpdated: false,
+          }
+        );
+        setConversations((prev) =>
+          applyExecutedApprovalResultIfStillPending(prev, {
+            conversationId: targetConvId,
+            messageId: msgId,
+            actionId: result.id,
+            nextResult: failedRecord,
+            chartUpdated: false,
+          })
+        );
       }
     },
-    [activeConv, runActionBatchVerified]
+    [activeConv?.id, runActionBatchVerified]
   );
 
   const cancelMessageAction = useCallback(
     (msgId: string, resultId: string) => {
-      if (!activeConv) return;
+      const targetConvId = activeConvIdRef.current || activeConv?.id || null;
+      if (!targetConvId) return;
+      approvalControllerRef.current.cancel(targetConvId, msgId, resultId);
+      conversationsRef.current = markActionResultCancelled(
+        conversationsRef.current,
+        targetConvId,
+        msgId,
+        resultId
+      );
       setConversations((prev) =>
-        prev.map((c) => {
-          if (c.id !== activeConv.id) return c;
-          return {
-            ...c,
-            messages: c.messages.map((m) => {
-              if (m.id !== msgId) return m;
-              return {
-                ...m,
-                actionResults: (m.actionResults || []).map((r) =>
-                  r.id === resultId ? { ...r, status: 'failed' as const, message: 'Cancelled by user.' } : r
-                ),
-              };
-            }),
-          };
-        })
+        markActionResultCancelled(prev, targetConvId, msgId, resultId)
       );
     },
-    [activeConv]
+    [activeConv?.id]
   );
 
   const getConversationMemorySnapshot = useCallback(
@@ -2108,6 +2165,8 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
     pendingClarificationRef.current = null;
     recentRefsRef.current = {};
     voiceUsedForInputRef.current = false;
+    activeConvIdRef.current = cv.id;
+    approvalControllerRef.current.invalidateAllExcept(cv.id);
     setConversations((prev) => [cv, ...prev]);
     setActiveConvId(cv.id);
     setHistoryOpen(false);
@@ -2669,12 +2728,22 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
                           <div className="mai-studio-card" style={{ marginTop: 6 }}>
                             <div className="mai-action-list">
                               {m.actionResults.map((res) => {
+                                const isConfirming = Boolean(
+                                  activeConv &&
+                                    approvalControllerRef.current.isConfirming(
+                                      activeConv.id,
+                                      m.id,
+                                      res.id
+                                    )
+                                );
                                 const badgeClass =
                                   res.status === 'applied'
                                     ? 'ok'
                                     : res.status === 'failed'
                                       ? 'bad'
-                                      : '';
+                                      : res.status === 'cancelled'
+                                        ? 'cancelled'
+                                        : '';
                                 const badgeLabel =
                                   res.status === 'applied'
                                     ? 'Applied'
@@ -2682,11 +2751,13 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
                                       ? 'Partial'
                                       : res.status === 'failed'
                                         ? 'Failed'
-                                        : res.status === 'awaiting_approval'
-                                          ? 'Confirm'
-                                          : res.status === 'awaiting_clarification'
-                                            ? 'Needs Info'
-                                            : res.status;
+                                        : res.status === 'cancelled'
+                                          ? 'Cancelled'
+                                          : res.status === 'awaiting_approval'
+                                            ? 'Confirm'
+                                            : res.status === 'awaiting_clarification'
+                                              ? 'Needs Info'
+                                              : res.status;
                                 return (
                                   <div
                                     key={res.id}
@@ -2705,9 +2776,10 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
                                         <button
                                           type="button"
                                           className={res.destructive ? 'reject' : 'approve'}
+                                          disabled={isConfirming}
                                           onClick={() => confirmMessageAction(m.id, res)}
                                         >
-                                          Confirm
+                                          {isConfirming ? 'Verifying...' : 'Confirm'}
                                         </button>
                                         <button
                                           type="button"
@@ -3445,6 +3517,8 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
                       className={`mai-hist-item ${x.id === activeConv?.id ? 'active' : ''}`}
                       onClick={() => {
                         if (editingHistId === x.id) return;
+                        activeConvIdRef.current = x.id;
+                        approvalControllerRef.current.invalidateAllExcept(x.id);
                         setActiveConvId(x.id);
                         setHistoryOpen(false);
                       }}
@@ -3452,6 +3526,8 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
                         if (editingHistId === x.id) return;
                         if (e.key === 'Enter' || e.key === ' ') {
                           e.preventDefault();
+                          activeConvIdRef.current = x.id;
+                          approvalControllerRef.current.invalidateAllExcept(x.id);
                           setActiveConvId(x.id);
                           setHistoryOpen(false);
                         }
@@ -3526,9 +3602,16 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
                             <button type="button"
                               onClick={(e) => {
                                 e.stopPropagation();
+                                approvalControllerRef.current.invalidateConversation(x.id);
                                 const next = conversations.filter((c) => c.id !== x.id);
+                                conversationsRef.current = next;
                                 setConversations(next);
-                                if (activeConvId === x.id) setActiveConvId(next[0]?.id || null);
+                                if (activeConvId === x.id) {
+                                  const nextId = next[0]?.id || null;
+                                  activeConvIdRef.current = nextId;
+                                  approvalControllerRef.current.invalidateAllExcept(nextId);
+                                  setActiveConvId(nextId);
+                                }
                               }}
                               title="Delete"
                               style={{ color: 'var(--bear)' }}

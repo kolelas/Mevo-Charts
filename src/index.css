@@ -1268,6 +1268,7 @@ table.dt tr.sel td { background: var(--brass-soft); }
 }
 .mai-status.ok { background: var(--bull-soft); color: var(--bull); }
 .mai-status.bad { background: var(--bear-soft); color: var(--bear); }
+.mai-status.cancelled { background: rgba(148, 163, 184, 0.16); color: var(--text-muted); }
 .mai-action-btns { display: flex; gap: var(--space-2); margin-top: var(--space-2); }
 .mai-action-btns button {
   font-size: 11.5px; padding: var(--space-1) var(--space-2); border-radius: 5px;

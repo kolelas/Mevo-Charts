@@ -50,6 +50,20 @@ import {
 import { IND_CATALOG } from '../src/engine/indicators';
 import type { Bar, ChartConfig, PendingClarification } from '../src/types/mevo';
 
+async function withStubbedGlobalFetch<T>(
+  stub: typeof fetch,
+  run: () => Promise<T>
+): Promise<T> {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = stub;
+  try {
+    return await run();
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+}
+
+
 const TEST_SECRET_32_PLUS = 'batch4132_test_only_hmac_signing_secret_48bytes!';
 const TEST_CONNECTED_MODELS: ConnectedAiModel[] = SUPPORTED_GEMINI_MODELS.map((m) => ({
   ...m,
@@ -829,12 +843,7 @@ describe('MEVO CHARTS — Batch 4.1.3.2 Part A & E: Full Two-Stage Execution Gra
     });
     assert.equal(otherP1.ok, true);
     if (!otherP1.ok) return;
-    const otherP2 = await verifyExecutionGrantWithServer({
-      authorizationContext: otherP1.authorizationContext,
-      action: otherAction,
-      activeConversationId: 'conv_b4132',
-      activeChart: harness.getChart(),
-      fetchFn: async () => {
+    const otherP2 = await withStubbedGlobalFetch(async () => {
         const res = await verifyAndConsumeExecutionGrant({
           secret: TEST_SECRET_32_PLUS,
           replayStore: new InMemoryClarificationReplayStore(),
@@ -858,8 +867,11 @@ describe('MEVO CHARTS — Batch 4.1.3.2 Part A & E: Full Two-Stage Execution Gra
           JSON.stringify(res.ok ? res : { ok: false, errorKind: res.errorKind, error: res.reason }),
           { status: res.ok ? 200 : res.status, headers: { 'Content-Type': 'application/json' } }
         );
-      },
-    });
+      }, () => verifyExecutionGrantWithServer({
+      authorizationContext: otherP1.authorizationContext,
+      action: otherAction,
+      activeConversationId: 'conv_b4132',
+      activeChart: harness.getChart(),    }));
     assert.equal(otherP2.ok, true);
     if (!otherP2.ok) return;
     const subAttempt = harness.runActionBatch([{ id: 'sub_1', raw: baseAction }], {
@@ -976,25 +988,21 @@ describe('MEVO CHARTS — Batch 4.1.3.2 Part A & E: Full Two-Stage Execution Gra
     if (resolved.kind !== 'action') return;
 
     // Step 3: Phase 1 verification & consumption -> Phase 2 issuance
-    const p1 = await verifyClarificationGrantWithServer({
+    const p1 = await withStubbedGlobalFetch(createBridgedJsonFetch(phase1Handler), () => verifyClarificationGrantWithServer({
       pendingClarification: resolved.pendingClarification,
       action: resolved.action,
       selectedCandidate: resolved.selectedCandidate,
       activeConversationId: 'conv_e2e_4132',
-      activeChart: harness.getChart(),
-      fetchFn: createBridgedJsonFetch(phase1Handler),
-    });
+      activeChart: harness.getChart(),    }));
     assert.equal(p1.ok, true);
     if (!p1.ok) return;
 
     // Step 4: Phase 2 independent verification & consumption
-    const p2 = await verifyExecutionGrantWithServer({
+    const p2 = await withStubbedGlobalFetch(createBridgedJsonFetch(phase2Handler), () => verifyExecutionGrantWithServer({
       authorizationContext: p1.authorizationContext,
       action: resolved.action,
       activeConversationId: 'conv_e2e_4132',
-      activeChart: harness.getChart(),
-      fetchFn: createBridgedJsonFetch(phase2Handler),
-    });
+      activeChart: harness.getChart(),    }));
     assert.equal(p2.ok, true);
     if (!p2.ok) return;
 
@@ -1023,13 +1031,11 @@ describe('MEVO CHARTS — Batch 4.1.3.2 Part A & E: Full Two-Stage Execution Gra
     assert.equal(harness.snapshot(), snapAfter);
 
     // Replaying Phase 2 on server MUST fail
-    const p2Replay = await verifyExecutionGrantWithServer({
+    const p2Replay = await withStubbedGlobalFetch(createBridgedJsonFetch(phase2Handler), () => verifyExecutionGrantWithServer({
       authorizationContext: p1.authorizationContext,
       action: resolved.action,
       activeConversationId: 'conv_e2e_4132',
-      activeChart: harness.getChart(),
-      fetchFn: createBridgedJsonFetch(phase2Handler),
-    });
+      activeChart: harness.getChart(),    }));
     assert.equal(p2Replay.ok, false);
     if (!p2Replay.ok) assert.equal(p2Replay.errorKind, 'execution_grant_replayed');
 
@@ -1043,14 +1049,12 @@ describe('MEVO CHARTS — Batch 4.1.3.2 Part A & E: Full Two-Stage Execution Gra
       serverProcessId,
     });
     const dAction = { type: 'remove_indicator', indicatorId: 'all' };
-    const dp1 = await verifyClarificationGrantWithServer({
+    const dp1 = await withStubbedGlobalFetch(createBridgedJsonFetch(phase1Handler), () => verifyClarificationGrantWithServer({
       pendingClarification: dPending,
       action: dAction,
       selectedCandidate: { id: 'all', name: 'All indicators' },
       activeConversationId: 'conv_b4132',
-      activeChart: harness.getChart(),
-      fetchFn: createBridgedJsonFetch(phase1Handler),
-    });
+      activeChart: harness.getChart(),    }));
     assert.equal(dp1.ok, true);
     if (!dp1.ok) return;
 
@@ -1066,13 +1070,11 @@ describe('MEVO CHARTS — Batch 4.1.3.2 Part A & E: Full Two-Stage Execution Gra
     assert.equal(harness.getChart().indicators.length, 2);
 
     // On explicit Confirm: Phase 2 verifies & consumes, then mutation applies
-    const dp2 = await verifyExecutionGrantWithServer({
+    const dp2 = await withStubbedGlobalFetch(createBridgedJsonFetch(phase2Handler), () => verifyExecutionGrantWithServer({
       authorizationContext: dp1.authorizationContext,
       action: dAction,
       activeConversationId: 'conv_b4132',
-      activeChart: harness.getChart(),
-      fetchFn: createBridgedJsonFetch(phase2Handler),
-    });
+      activeChart: harness.getChart(),    }));
     assert.equal(dp2.ok, true);
     if (!dp2.ok) return;
 

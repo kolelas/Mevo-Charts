@@ -30,6 +30,20 @@ import {
 import { IND_CATALOG } from '../src/engine/indicators';
 import type { Bar, ChartConfig, PendingClarification } from '../src/types/mevo';
 
+async function withStubbedGlobalFetch<T>(
+  stub: typeof fetch,
+  run: () => Promise<T>
+): Promise<T> {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = stub;
+  try {
+    return await run();
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+}
+
+
 function makeMockBars(count = 60): Bar[] {
   const bars: Bar[] = [];
   const start = Date.UTC(2026, 0, 1);
@@ -297,12 +311,7 @@ describe('MEVO CHARTS — Batch 4.1.2: Clarification Execution Authorization', (
       ...grant.authorizationContext,
       serverExecutionGrantId: 'test_exec_id_01',
     };
-    const p2Verified = await verifyExecutionGrantWithServer({
-      authorizationContext: authCtxWithExecId,
-      action: resolution.action,
-      activeConversationId: 'conv_01',
-      activeChart: harness.getChart(),
-      fetchFn: async () =>
+    const p2Verified = await withStubbedGlobalFetch(async () =>
         new Response(
           JSON.stringify({
             ok: true,
@@ -315,8 +324,11 @@ describe('MEVO CHARTS — Batch 4.1.2: Clarification Execution Authorization', (
             replayScope: 'single-instance-memory',
           }),
           { status: 200, headers: { 'Content-Type': 'application/json' } }
-        ),
-    });
+        ), () => verifyExecutionGrantWithServer({
+      authorizationContext: authCtxWithExecId,
+      action: resolution.action,
+      activeConversationId: 'conv_01',
+      activeChart: harness.getChart(),    }));
     assert.equal(p2Verified.ok, true);
     if (!p2Verified.ok) return;
 

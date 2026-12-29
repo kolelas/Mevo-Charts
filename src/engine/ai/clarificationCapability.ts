@@ -87,7 +87,7 @@ export async function verifyExecutionGrantWithServer(params: {
   action: Record<string, unknown>;
   activeConversationId: string;
   activeChart: Pick<ChartConfig, 'symbol' | 'tf' | 'indicators' | 'drawings'>;
-  fetchFn?: typeof fetch;
+  signal?: AbortSignal;
 }): Promise<ServerExecutionVerifyOutcome> {
   const { authorizationContext: ctx, action, activeConversationId, activeChart } = params;
 
@@ -121,11 +121,19 @@ export async function verifyExecutionGrantWithServer(params: {
     };
   }
 
-  const fetchImpl = params.fetchFn ?? fetch;
+  if (params.signal?.aborted) {
+    return {
+      ok: false,
+      errorKind: 'aborted',
+      reason: 'Execution grant verification was cancelled or aborted. No chart changes were made.',
+    };
+  }
+
   try {
-    const res = await fetchImpl('/api/ai/clarification/verify-execution', {
+    const res = await fetch('/api/ai/clarification/verify-execution', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
+      signal: params.signal,
       body: JSON.stringify({
         executionGrantToken: ctx.executionGrantToken,
         ...(ctx.serverGrantId ? { parentGrantId: ctx.serverGrantId } : {}),
@@ -155,6 +163,14 @@ export async function verifyExecutionGrantWithServer(params: {
       verifiedAtMs?: number;
       replayScope?: 'single-instance-memory' | 'shared-external';
     } | null;
+
+    if (params.signal?.aborted) {
+      return {
+        ok: false,
+        errorKind: 'aborted',
+        reason: 'Execution grant verification was cancelled or aborted. No chart changes were made.',
+      };
+    }
 
     if (!res.ok || !data || data.ok !== true) {
       return {
@@ -224,6 +240,19 @@ export async function verifyExecutionGrantWithServer(params: {
       executionCapability,
     };
   } catch (err) {
+    const isAborted =
+      Boolean(params.signal?.aborted) ||
+      (err instanceof Error && err.name === 'AbortError') ||
+      (typeof DOMException !== 'undefined' &&
+        err instanceof DOMException &&
+        err.name === 'AbortError');
+    if (isAborted) {
+      return {
+        ok: false,
+        errorKind: 'aborted',
+        reason: 'Execution grant verification was cancelled or aborted. No chart changes were made.',
+      };
+    }
     return {
       ok: false,
       errorKind: 'network_error',
