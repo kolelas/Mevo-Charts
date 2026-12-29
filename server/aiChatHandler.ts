@@ -55,7 +55,10 @@ import {
   synthesizeSpecialistEvidence,
   type ActionAuthorizationContext,
 } from '../src/engine/ai/skills/index.ts';
-import { issueClarificationIntentGrant } from './clarificationGrant.ts';
+import {
+  issueClarificationIntentGrant,
+  type ClarificationReplayStore,
+} from './clarificationGrant.ts';
 
 export { validateCallResultPairing, formatPairingErrorSummary };
 export type { CallResultPairingReport, InteractionStepPayload };
@@ -129,6 +132,9 @@ export interface AiChatHandlerDeps {
   maxFailovers?: number;
   interpretPrompt?: typeof interpretWithGeminiStructured;
   clarificationSigningSecret?: string | null;
+  clarificationReplayStore?: ClarificationReplayStore;
+  clarificationReplayMode?: string | null;
+  nodeEnv?: string | null;
 }
 
 interface PendingFunctionCall {
@@ -1293,6 +1299,9 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
             const clarAuthCtx = buildCurrentActionAuthorizationContext();
             const issued = issueClarificationIntentGrant({
               secret: deps.clarificationSigningSecret,
+              replayStore: deps.clarificationReplayStore,
+              replayMode: deps.clarificationReplayMode,
+              nodeEnv: deps.nodeEnv,
               authContext: clarAuthCtx,
               pendingClarificationId: call.id,
               operation: mapped.payload.operation,
@@ -1319,7 +1328,9 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
                   }
                 : {
                     grantStatus:
-                      issued.reason === 'unconfigured_secret'
+                      issued.reason === 'unconfigured_secret' ||
+                      issued.reason === 'weak_signing_secret' ||
+                      issued.reason === 'replay_store_unconfigured'
                         ? 'unconfigured_secret'
                         : 'not_applicable',
                   }),

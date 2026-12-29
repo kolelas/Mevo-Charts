@@ -26,6 +26,10 @@ import {
   validateMevoChatAction,
 } from './chatActions';
 import {
+  consumeVerifiedExecutionCapability,
+  type VerifiedExecutionCapability,
+} from './clarificationCapability';
+import {
   authorizeChartActionExecution,
   canonicalizeActionScope,
   type ActionAuthorizationContext,
@@ -140,6 +144,7 @@ export interface ActionExecutionContext {
   enforceAuthorization?: boolean;
   origin?: ActionExecutionOrigin;
   localFollowUpToken?: LocalFollowUpToken | null;
+  executionCapability?: VerifiedExecutionCapability | null;
 }
 
 export interface ExecutedActionBatchResult {
@@ -313,6 +318,62 @@ export function executeValidatedActionBatch(
           label: deniedLabel,
           status: 'failed',
           message: authDecision.reason,
+          rawAction:
+            rawCandidate && typeof rawCandidate === 'object' && !Array.isArray(rawCandidate)
+              ? (rawCandidate as Record<string, unknown>)
+              : undefined,
+        });
+        continue;
+      }
+    }
+
+    // For resolved clarification actions, pause destructive actions for explicit approval
+    // BEFORE requiring/consuming the single-use Phase 2 VerifiedExecutionCapability.
+    // Once executing (non-destructive, or destructive with explicit approval), plain
+    // authorizationContext booleans/strings are NEVER sufficient on their own.
+    const isResolvedClarificationAuth = Boolean(
+      shouldEnforceAuth && ctx.authorizationContext?.isResolvedClarification
+    );
+    if (isResolvedClarificationAuth) {
+      const prelimValidation = item.action
+        ? validateMevoChatAction(item.action)
+        : validateMevoChatAction(item.raw);
+      if (
+        prelimValidation.ok &&
+        isDestructiveAction(prelimValidation.action) &&
+        !approvedIds.has(item.id)
+      ) {
+        results.push({
+          id: item.id,
+          label: summarizeActionLabel(prelimValidation.action),
+          status: 'awaiting_approval',
+          message: `Awaiting confirmation: ${summarizeActionLabel(prelimValidation.action)}`,
+          rawAction:
+            rawCandidate && typeof rawCandidate === 'object' && !Array.isArray(rawCandidate)
+              ? (rawCandidate as Record<string, unknown>)
+              : undefined,
+          destructive: true,
+        });
+        continue;
+      }
+
+      const capCheck = consumeVerifiedExecutionCapability({
+        capability: ctx.executionCapability,
+        actionOrRaw: rawCandidate,
+        authContext: ctx.authorizationContext,
+        activeChart: ctx.getChart(),
+      });
+      if (!capCheck.ok) {
+        const deniedLabel = item.action
+          ? summarizeActionLabel(item.action)
+          : prelimValidation.ok
+            ? summarizeActionLabel(prelimValidation.action)
+            : 'Unauthorized action';
+        results.push({
+          id: item.id,
+          label: deniedLabel,
+          status: 'failed',
+          message: capCheck.reason,
           rawAction:
             rawCandidate && typeof rawCandidate === 'object' && !Array.isArray(rawCandidate)
               ? (rawCandidate as Record<string, unknown>)

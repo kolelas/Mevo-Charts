@@ -13,8 +13,13 @@ import {
   resolveFollowUpWithMemory,
 } from '../src/engine/ai/conversationMemory';
 import {
+  mintVerifiedExecutionCapability,
+  type VerifiedExecutionCapability,
+} from '../src/engine/ai/clarificationCapability';
+import {
   authorizeChartActionExecution,
   buildCompactGuidanceBlock,
+  canonicalizeActionScope,
   createActionAuthorizationContext,
   deriveClarificationResolutionAuthorization,
   getSkillById,
@@ -167,6 +172,7 @@ function makeChartHarness() {
       enforceAuthorization?: boolean;
       origin?: ActionExecutionOrigin;
       localFollowUpToken?: LocalFollowUpToken | null;
+      executionCapability?: VerifiedExecutionCapability | null;
     }
   ) =>
     executeValidatedActionBatch(
@@ -182,6 +188,9 @@ function makeChartHarness() {
         origin: opts?.origin,
         ...(opts && 'localFollowUpToken' in opts
           ? { localFollowUpToken: opts.localFollowUpToken }
+          : {}),
+        ...(opts && 'executionCapability' in opts
+          ? { executionCapability: opts.executionCapability }
           : {}),
       },
       adapters
@@ -285,12 +294,28 @@ describe('MEVO CHARTS — Batch 4.1.2: Clarification Execution Authorization', (
     assert.equal(grant.ok, true);
     if (!grant.ok) return;
 
+    const scope = canonicalizeActionScope(resolution.action);
+    const execCap = mintVerifiedExecutionCapability({
+      executionGrantId: 'test_exec_id_01',
+      parentGrantId: 'test_grant_01',
+      canonicalOperation: scope.canonicalTool || 'modify_indicator',
+      canonicalActionKey: scope.canonicalKey,
+      actionDigest: 'test_digest_01',
+      conversationId: 'conv_01',
+      pendingClarificationId: pending.id,
+      originatingRequestId: 'req_orig_01',
+      originatingMessageId: 'msg_orig_01',
+      chartSymbol: harness.getChart().symbol,
+      chartTimeframe: harness.getChart().tf,
+    });
+
     const batch = harness.runActionBatch([{ id: 'clar_act_1', raw: resolution.action }], {
       autoApplyMode: true,
       approvedIds: new Set<string>(),
       authorizationContext: grant.authorizationContext,
       enforceAuthorization: true,
       origin: 'ai_model',
+      executionCapability: execCap,
     });
 
     assert.equal(batch.appliedCount, 1);

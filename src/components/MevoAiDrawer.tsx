@@ -13,8 +13,10 @@ import {
   buildStructureTelemetryForAi,
   type ChatModuleTarget,
   type ChatOverlayKey,
+  isDestructiveAction,
   type MevoChatAction,
   type ReplayCommand,
+  validateMevoChatAction,
 } from '../engine/ai/chatActions';
 import {
   type ActionExecutionAdapters,
@@ -35,7 +37,11 @@ import {
   resolveFollowUpWithMemory,
   saveConversationsToStorage,
 } from '../engine/ai/conversationMemory';
-import { verifyClarificationGrantWithServer } from '../engine/ai/clarificationClient';
+import type { VerifiedExecutionCapability } from '../engine/ai/clarificationCapability';
+import {
+  verifyClarificationGrantWithServer,
+  verifyExecutionGrantWithServer,
+} from '../engine/ai/clarificationClient';
 import { runIterativeAiTurn } from '../engine/ai/iterativeOrchestrator';
 import { deriveClarificationResolutionAuthorization } from '../engine/ai/skills/permissions';
 import {
@@ -799,6 +805,7 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
         enforceAuthorization?: boolean;
         origin?: ActionExecutionOrigin;
         localFollowUpToken?: LocalFollowUpToken | null;
+        executionCapability?: VerifiedExecutionCapability | null;
       }
     ) => {
       if (!items.length) return null;
@@ -981,6 +988,9 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
           ...(opts?.localFollowUpToken !== undefined
             ? { localFollowUpToken: opts.localFollowUpToken }
             : {}),
+          ...(opts?.executionCapability !== undefined
+            ? { executionCapability: opts.executionCapability }
+            : {}),
         },
         adapters
       );
@@ -1070,16 +1080,58 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
   );
 
   const confirmMessageAction = useCallback(
-    (msgId: string, result: AiActionResultRecord) => {
+    async (msgId: string, result: AiActionResultRecord) => {
       if (!activeConv || !result.rawAction) return;
       const targetMsg = activeConv.messages.find((m) => m.id === msgId);
+      const authCtx = targetMsg?.actionAuthorization;
+
+      let executionCapability: VerifiedExecutionCapability | null = null;
+      if (authCtx?.isResolvedClarification) {
+        const execCheck = await verifyExecutionGrantWithServer({
+          authorizationContext: authCtx,
+          action: result.rawAction as Record<string, unknown>,
+          activeConversationId: activeConv.id,
+          activeChart: liveChartRef.current,
+        });
+        if (!execCheck.ok) {
+          const failedRecord: AiActionResultRecord = {
+            id: result.id,
+            label: result.label,
+            status: 'failed',
+            message: execCheck.reason,
+            rawAction: result.rawAction,
+          };
+          setConversations((prev) =>
+            prev.map((c) => {
+              if (c.id !== activeConv.id) return c;
+              return {
+                ...c,
+                messages: c.messages.map((m) =>
+                  m.id !== msgId
+                    ? m
+                    : {
+                        ...m,
+                        actionResults: (m.actionResults || []).map((r) =>
+                          r.id === result.id ? failedRecord : r
+                        ),
+                      }
+                ),
+              };
+            })
+          );
+          return;
+        }
+        executionCapability = execCheck.executionCapability;
+      }
+
       const batch = runActionBatchVerified([{ id: result.id, raw: result.rawAction }], {
         approvedIds: new Set([result.id]),
         autoApplyMode: false,
         silent: false,
-        authorizationContext: targetMsg?.actionAuthorization,
+        authorizationContext: authCtx,
         enforceAuthorization: true,
         origin: 'user_confirmed',
+        ...(executionCapability ? { executionCapability } : {}),
       });
       if (!batch) return;
       setConversations((prev) =>
@@ -1088,7 +1140,7 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
           return {
             ...c,
             messages: c.messages.map((m) => {
-              if (m.id !== msgId) return m;
+              if (m !== targetMsg && m.id !== msgId) return m;
               const updatedResults = (m.actionResults || []).map((r) =>
                 r.id === result.id ? batch.results[0] : r
               );
@@ -1456,31 +1508,106 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
       }
 
       resolvedAuthCtx = serverCheck.authorizationContext;
+
+      // For destructive actions, defer Phase 2 execution grant verification/consumption
+      // until the user explicitly clicks Confirm in confirmMessageAction.
+      const prelimParsed = validateMevoChatAction(resolution.action);
+      const requiresSeparateApproval =
+        prelimParsed.ok && isDestructiveAction(prelimParsed.action);
+
+      let executionCapability: VerifiedExecutionCapability | null = null;
+      if (!requiresSeparateApproval) {
+        const execCheck = await verifyExecutionGrantWithServer({
+          authorizationContext: resolvedAuthCtx,
+          action: resolution.action,
+          activeConversationId: targetConvId,
+          activeChart: liveChartRef.current,
+        });
+        if (!execCheck.ok) {
+          recordDenied(execCheck.reason, execCheck.errorKind);
+          return true;
+        }
+        executionCapability = execCheck.executionCapability;
+      }
+
+      const batch = runActionBatchVerified([actionItem], {
+        autoApplyMode: autoApply,
+        approvedIds: new Set<string>(), // Empty set keeps destructive actions awaiting approval
+        silent: false,
+        authorizationContext: resolvedAuthCtx,
+        enforceAuthorization: true,
+        origin: 'ai_model',
+        executionCapability,
+      });
+      const results = batch?.results || [];
+      const appliedCount = batch?.appliedCount ?? 0;
+      const replyText =
+        results.map((r) => r.message).join(' ') || `Resolved selection: ${resolution.resolvedLabel}.`;
+
+      let nextMemory = resolution.nextMemory;
+      const toolName = String(resolution.action.type || 'modify_indicator');
+      const fp = actionFingerprint(resolution.action);
+      const ledger: ActionLedgerEntry[] = results.map((r) => {
+        const entry = createActionLedgerEntry({
+          requestId: aMsgId,
+          conversationId: targetConvId,
+          actionId: r.id,
+          modelUsed: 'conversation-memory',
+          toolName,
+          chart: liveChartRef.current,
+          rawPayload: resolution.action,
+          result: r,
+        });
+        nextMemory = recordExecutionInMemory(nextMemory, {
+          actionId: r.id,
+          fingerprint: fp,
+          toolName,
+          status: entry.status,
+          summary: r.message,
+          rawAction: resolution.action,
+          updatedRefs: batch?.updatedRefs ?? recentRefsRef.current,
+          chartAfter: liveChartRef.current,
+        });
+        return entry;
+      });
+
+      const aMsg: AiMessage = {
+        id: aMsgId,
+        role: 'assistant',
+        text: replyText,
+        timestamp: ts,
+        status: 'complete',
+        chartUpdated: appliedCount > 0,
+        actionResults: results,
+        actionLedger: ledger,
+        actionAuthorization: resolvedAuthCtx,
+        workedMs: Math.max(0, Date.now() - startedAtMs),
+        processNotes: [resolution.note],
+      };
+
+      setConversations((prev) =>
+        prev.map((c) =>
+          c.id === targetConvId
+            ? {
+                ...c,
+                updatedAt: ts,
+                messages: [...c.messages, uMsg, aMsg],
+                memory: nextMemory,
+              }
+            : c
+        )
+      );
+      return true;
     }
 
-    // Do NOT automatically approve!
-    // Destructive actions MUST require explicit user confirmation.
-    // Pending clarifications fail closed under the server-verified single-operation AI grant;
-    // deterministic local user corrections ("Actually, make it 50", "Change it back") run
+    // Deterministic local user corrections ("Actually, make it 50", "Change it back") run
     // strictly under the unforgeable single-use WeakMap-backed LocalFollowUpToken.
-    const batch = runActionBatchVerified(
-      [actionItem],
-      isPendingClarificationResolution
-        ? {
-            autoApplyMode: autoApply,
-            approvedIds: new Set<string>(), // Clean: empty set ensures destructive operations pause for approval
-            silent: false,
-            authorizationContext: resolvedAuthCtx,
-            enforceAuthorization: true,
-            origin: 'ai_model',
-          }
-        : {
-            autoApplyMode: autoApply,
-            approvedIds: new Set<string>(),
-            silent: false,
-            localFollowUpToken: resolution.localFollowUpToken ?? null,
-          }
-    );
+    const batch = runActionBatchVerified([actionItem], {
+      autoApplyMode: autoApply,
+      approvedIds: new Set<string>(),
+      silent: false,
+      localFollowUpToken: resolution.localFollowUpToken ?? null,
+    });
     const results = batch?.results || [];
     const appliedCount = batch?.appliedCount ?? 0;
     const replyText =

@@ -7,7 +7,9 @@ import {
   CLARIFICATION_SECRET_ENV_VAR,
   InMemoryClarificationReplayStore,
   createClarificationVerifyHandler,
+  createExecutionVerifyHandler,
   issueClarificationIntentGrant,
+  verifyAndConsumeExecutionGrant,
   verifyAndExchangeClarificationGrant,
 } from '../server/clarificationGrant';
 import { ConcurrencyGuard } from '../server/requestProtection';
@@ -19,7 +21,14 @@ import {
   type LocalFollowUpToken,
   type OverlayStateSnapshot,
 } from '../src/engine/ai/actionExecutor';
-import { verifyClarificationGrantWithServer } from '../src/engine/ai/clarificationClient';
+import {
+  mintVerifiedExecutionCapability,
+  type VerifiedExecutionCapability,
+} from '../src/engine/ai/clarificationCapability';
+import {
+  verifyClarificationGrantWithServer,
+  verifyExecutionGrantWithServer,
+} from '../src/engine/ai/clarificationClient';
 import {
   createEmptyConversationMemory,
   recordExecutionInMemory,
@@ -188,6 +197,7 @@ function makeChartHarness() {
       enforceAuthorization?: boolean;
       origin?: string;
       localFollowUpToken?: LocalFollowUpToken | null;
+      executionCapability?: VerifiedExecutionCapability | null;
     }
   ) =>
     executeValidatedActionBatch(
@@ -202,6 +212,7 @@ function makeChartHarness() {
         enforceAuthorization: opts?.enforceAuthorization,
         origin: opts?.origin as never,
         localFollowUpToken: opts?.localFollowUpToken,
+        executionCapability: opts?.executionCapability,
       },
       adapters
     );
@@ -482,6 +493,20 @@ describe('MEVO CHARTS — Batch 4.1.3.1 Part A: modify_indicator / toggle_indica
     assert.equal(verified.canonicalOperation, 'modify_indicator');
     assert.equal(verified.authorizationContext.serverProvenanceVerified, true);
 
+    const execHandler = createExecutionVerifyHandler({
+      signingSecret: TEST_SIGNING_SECRET,
+      replayStore,
+    });
+    const execVerified = await verifyExecutionGrantWithServer({
+      authorizationContext: verified.authorizationContext,
+      action: resolved.action,
+      activeConversationId: 'conv_b4131',
+      activeChart: harness.getChart(),
+      fetchFn: createBridgedVerifyFetch(execHandler),
+    });
+    assert.equal(execVerified.ok, true);
+    if (!execVerified.ok) return;
+
     const batch = harness.runActionBatch(
       [{ id: 'act_mod_1', raw: resolved.action }],
       {
@@ -489,6 +514,7 @@ describe('MEVO CHARTS — Batch 4.1.3.1 Part A: modify_indicator / toggle_indica
         authorizationContext: verified.authorizationContext,
         enforceAuthorization: true,
         origin: 'ai_model',
+        executionCapability: execVerified.executionCapability,
       }
     );
     assert.equal(batch.results[0].status, 'applied');
@@ -554,6 +580,21 @@ describe('MEVO CHARTS — Batch 4.1.3.1 Part A: modify_indicator / toggle_indica
     assert.equal(verified.ok, true);
     if (!verified.ok) return;
 
+    const p2ReplayStore = new InMemoryClarificationReplayStore();
+    const execHandler = createExecutionVerifyHandler({
+      signingSecret: TEST_SIGNING_SECRET,
+      replayStore: p2ReplayStore,
+    });
+    const execVerified = await verifyExecutionGrantWithServer({
+      authorizationContext: verified.authorizationContext,
+      action: step2.action,
+      activeConversationId: 'conv_b4131',
+      activeChart: harness.getChart(),
+      fetchFn: createBridgedVerifyFetch(execHandler),
+    });
+    assert.equal(execVerified.ok, true);
+    if (!execVerified.ok) return;
+
     const batch = harness.runActionBatch(
       [{ id: 'act_mod_step2', raw: step2.action }],
       {
@@ -561,6 +602,7 @@ describe('MEVO CHARTS — Batch 4.1.3.1 Part A: modify_indicator / toggle_indica
         authorizationContext: verified.authorizationContext,
         enforceAuthorization: true,
         origin: 'ai_model',
+        executionCapability: execVerified.executionCapability,
       }
     );
     assert.equal(batch.results[0].status, 'applied');
@@ -621,6 +663,42 @@ describe('MEVO CHARTS — Batch 4.1.3.1 Part A: modify_indicator / toggle_indica
     if (!verified.ok) return;
     assert.equal(verified.canonicalOperation, 'toggle_indicator');
 
+    const execVerified = await verifyAndConsumeExecutionGrant({
+      secret: TEST_SIGNING_SECRET,
+      replayStore,
+      input: {
+        executionGrantToken: verified.executionGrantToken,
+        parentGrantId: verified.grantId,
+        conversationId: 'conv_b4131',
+        pendingClarificationId: resolved.pendingClarification!.id,
+        originatingRequestId: resolved.pendingClarification!.originatingRequestId!,
+        originatingMessageId: resolved.pendingClarification!.originatingMessageId!,
+        activeChart: {
+          symbol: harness.getChart().symbol,
+          timeframe: harness.getChart().tf,
+          indicators: harness.getChart().indicators.map((i) => ({ uid: i.uid, id: i.id })),
+          drawings: [],
+        },
+        action: resolved.action,
+      },
+    });
+    assert.equal(execVerified.ok, true);
+    if (!execVerified.ok) return;
+
+    const execCap = mintVerifiedExecutionCapability({
+      executionGrantId: execVerified.executionGrantId,
+      parentGrantId: execVerified.parentGrantId,
+      canonicalOperation: execVerified.canonicalOperation,
+      canonicalActionKey: execVerified.canonicalActionKey,
+      actionDigest: execVerified.actionDigest,
+      conversationId: 'conv_b4131',
+      pendingClarificationId: resolved.pendingClarification!.id,
+      originatingRequestId: resolved.pendingClarification!.originatingRequestId!,
+      originatingMessageId: resolved.pendingClarification!.originatingMessageId!,
+      chartSymbol: harness.getChart().symbol,
+      chartTimeframe: harness.getChart().tf,
+    });
+
     const batch = harness.runActionBatch(
       [{ id: 'act_toggle_1', raw: resolved.action }],
       {
@@ -628,6 +706,7 @@ describe('MEVO CHARTS — Batch 4.1.3.1 Part A: modify_indicator / toggle_indica
         authorizationContext: verified.authorizationContext,
         enforceAuthorization: true,
         origin: 'ai_model',
+        executionCapability: execCap,
       }
     );
     assert.equal(batch.results[0].status, 'applied');
@@ -894,6 +973,20 @@ describe('MEVO CHARTS — Batch 4.1.3.1 Part A: modify_indicator / toggle_indica
     if (!verified.ok) return;
     assert.equal(verified.replayScope, 'single-instance-memory');
 
+    const execHandler = createExecutionVerifyHandler({
+      signingSecret: TEST_SIGNING_SECRET,
+      replayStore,
+    });
+    const execVerified = await verifyExecutionGrantWithServer({
+      authorizationContext: verified.authorizationContext,
+      action: resolved.action,
+      activeConversationId: 'conv_e2e_4131',
+      activeChart: harness.getChart(),
+      fetchFn: createBridgedVerifyFetch(execHandler),
+    });
+    assert.equal(execVerified.ok, true);
+    if (!execVerified.ok) return;
+
     const batch = harness.runActionBatch(
       [{ id: 'e2e_act_1', raw: resolved.action }],
       {
@@ -901,6 +994,7 @@ describe('MEVO CHARTS — Batch 4.1.3.1 Part A: modify_indicator / toggle_indica
         authorizationContext: verified.authorizationContext,
         enforceAuthorization: true,
         origin: 'ai_model',
+        executionCapability: execVerified.executionCapability,
       }
     );
     assert.equal(batch.results[0].status, 'applied');
@@ -1257,7 +1351,42 @@ describe('MEVO CHARTS — Batch 4.1.3.1 Part B: Server-Side HMAC Provenance Matr
     assert.equal(unapproved.results[0].status, 'awaiting_approval');
     assert.equal(harness.snapshot(), beforeSnapshot);
 
-    // With explicit approval -> applied
+    // With explicit approval -> Phase 2 verification runs and action applies
+    const destrExecVerified = await verifyAndConsumeExecutionGrant({
+      secret: TEST_SIGNING_SECRET,
+      replayStore: new InMemoryClarificationReplayStore(),
+      input: {
+        executionGrantToken: verified.executionGrantToken,
+        parentGrantId: verified.grantId,
+        conversationId: 'conv_b4131',
+        pendingClarificationId: pending.id,
+        originatingRequestId: pending.originatingRequestId!,
+        originatingMessageId: pending.originatingMessageId!,
+        activeChart: {
+          symbol: 'BTCUSDT',
+          timeframe: '1h',
+          indicators: [{ uid: 'ema_20', id: 'ema' }],
+          drawings: [],
+        },
+        action: { type: 'remove_indicator', indicatorId: 'all' },
+      },
+    });
+    assert.equal(destrExecVerified.ok, true);
+    if (!destrExecVerified.ok) return;
+    const destrCap = mintVerifiedExecutionCapability({
+      executionGrantId: destrExecVerified.executionGrantId,
+      parentGrantId: destrExecVerified.parentGrantId,
+      canonicalOperation: destrExecVerified.canonicalOperation,
+      canonicalActionKey: destrExecVerified.canonicalActionKey,
+      actionDigest: destrExecVerified.actionDigest,
+      conversationId: 'conv_b4131',
+      pendingClarificationId: pending.id,
+      originatingRequestId: pending.originatingRequestId!,
+      originatingMessageId: pending.originatingMessageId!,
+      chartSymbol: 'BTCUSDT',
+      chartTimeframe: '1h',
+    });
+
     const approved = harness.runActionBatch(
       [{ id: 'rm_act_1', raw: { type: 'remove_indicator', indicatorId: 'all' } }],
       {
@@ -1266,6 +1395,7 @@ describe('MEVO CHARTS — Batch 4.1.3.1 Part B: Server-Side HMAC Provenance Matr
         authorizationContext: verified.authorizationContext,
         enforceAuthorization: true,
         origin: 'user_confirmed',
+        executionCapability: destrCap,
       }
     );
     assert.equal(approved.results[0].status, 'applied');

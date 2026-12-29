@@ -1,22 +1,29 @@
 /**
- * MEVO CHARTS — Server-Side Verifiable Clarification Grant Authority (Batch 4.1.3.1)
+ * MEVO CHARTS — Server-Side Two-Stage Clarification & Execution Grant Authority (Batch 4.1.3.2)
  *
- * Server-only module using Node's `node:crypto` to issue and verify HMAC-SHA256 signed
- * clarification grants bound to:
- *   - conversationId, originatingRequestId, originatingMessageId, pendingClarificationId
- *   - canonical operation & original validated skill-plan permissions
- *   - allowed candidate list & server-locked pendingParameters (when provided)
- *   - active chart symbol & timeframe
- *   - issuedAtMs / expiresAtMs
- *   - unique single-use grantId (replay-protected via ClarificationReplayStore)
+ * Server-only module using Node's `node:crypto` to issue and independently verify:
+ *   - Phase 1 (`clarification_intent`): HMAC-SHA256 signed intent grant bound to conversation,
+ *     request, message, pending clarification ID, canonical operation, originating skill-plan
+ *     permissions, allowed candidates, server-locked pendingParameters, chart symbol/timeframe,
+ *     timestamps, and single-use `grantId`.
+ *   - Phase 2 (`clarification_execution`): Short-lived HMAC-SHA256 signed execution grant issued
+ *     only after Phase 1 is verified and consumed exactly once. Independently verified and
+ *     consumed exactly once at `POST /api/ai/clarification/verify-execution` immediately before
+ *     the client applies the local chart mutation.
  *
  * SECURITY INVARIANTS:
+ *   - Requires `MEVO_CLARIFICATION_SIGNING_SECRET` with at least 32 UTF-8 bytes of entropy.
  *   - Never hardcodes or invents a fallback signing secret.
- *   - Never exposes the secret to Vite/browser bundles, logs, or API responses.
- *   - Fails closed whenever `MEVO_CLARIFICATION_SIGNING_SECRET` is unset/empty.
- *   - Default `InMemoryClarificationReplayStore` protects a single Node process only
- *     (`scope: 'single-instance-memory'`). Multi-instance deployments MUST inject a
- *     shared external store (e.g., Redis atomic SET NX PX) for cluster-wide replay checks.
+ *   - Never exposes signing secrets or full tokens in browser bundles, logs, or API responses.
+ *   - Fails closed when signing secret is missing/weak OR production replay topology is unconfigured.
+ *   - `InMemoryClarificationReplayStore` NEVER evicts unexpired consumed grant IDs; if capacity
+ *     is reached, it fails closed instead of allowing a previously consumed grant to reappear.
+ *   - `InMemoryClarificationReplayStore` protects a single persistent Node.js process only and
+ *     resets on restart. Multi-instance deployments MUST inject an atomic `shared-external` store
+ *     (e.g., `RedisAtomicClarificationReplayStore` using `SET key consumed NX PX ttlMs`).
+ *   - Browser trust boundary note: no client-side mechanism can make an entirely user-controlled
+ *     browser's local chart state tamper-proof. This protects the normal application workflow via
+ *     independent server-side verification without claiming immunity to arbitrary client JS edits.
  */
 
 import { createHash, createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
@@ -34,26 +41,35 @@ import type {
 } from '../src/types/mevo.ts';
 
 export const CLARIFICATION_SECRET_ENV_VAR = 'MEVO_CLARIFICATION_SIGNING_SECRET';
-export const MIN_RECOMMENDED_SECRET_LENGTH = 16;
+export const CLARIFICATION_REPLAY_MODE_ENV_VAR = 'MEVO_CLARIFICATION_REPLAY_MODE';
+export const MIN_SIGNING_SECRET_BYTES = 32;
 export const CLARIFICATION_EXECUTION_GRANT_TTL_MS = 60 * 1000;
 export const MAX_ISSUED_AT_CLOCK_SKEW_MS = 60 * 1000;
 
 export const CLARIFICATION_REPLAY_DEPLOYMENT_LIMITATION =
-  'In-memory clarification replay tracking applies per server process only; multi-instance production deployments require a shared external atomic store (e.g., Redis SET NX PX).';
+  'In-memory clarification replay tracking applies to a single persistent server process only and resets on restart; multi-instance production deployments require a shared external atomic store (e.g., Redis SET NX PX).';
+
+export type ClarificationReplayScope = 'single-instance-memory' | 'shared-external';
+export type ClarificationReplayConsumeResult =
+  | 'consumed'
+  | 'replayed'
+  | 'capacity_exhausted'
+  | 'store_error';
 
 export interface ClarificationReplayStore {
-  readonly scope: 'single-instance-memory' | 'shared-external';
+  readonly scope: ClarificationReplayScope;
   readonly description?: string;
   /**
-   * Atomically marks `grantId` as consumed until `expiresAtMs`.
-   * Returns `true` if newly consumed, `false` if already consumed (replay).
+   * Atomically marks `replayKey` as consumed until `expiresAtMs`.
+   * Must NEVER evict unexpired consumed keys.
    */
   consumeOnce(
-    grantId: string,
+    replayKey: string,
     expiresAtMs: number,
     nowMs?: number
-  ): boolean | Promise<boolean>;
-  has?(grantId: string, nowMs?: number): boolean | Promise<boolean>;
+  ): ClarificationReplayConsumeResult | Promise<ClarificationReplayConsumeResult>;
+  has?(replayKey: string, nowMs?: number): boolean | Promise<boolean>;
+  size?(): number;
 }
 
 export class InMemoryClarificationReplayStore implements ClarificationReplayStore {
@@ -63,35 +79,265 @@ export class InMemoryClarificationReplayStore implements ClarificationReplayStor
   private maxEntries: number;
 
   constructor(maxEntries = 10_000) {
+    if (!Number.isInteger(maxEntries) || maxEntries < 1) {
+      throw new Error('InMemoryClarificationReplayStore maxEntries must be a positive integer.');
+    }
     this.maxEntries = maxEntries;
   }
 
-  private prune(nowMs: number): void {
+  private pruneExpired(nowMs: number): void {
     for (const [id, exp] of this.consumed.entries()) {
       if (exp <= nowMs) this.consumed.delete(id);
     }
   }
 
-  consumeOnce(grantId: string, expiresAtMs: number, nowMs = Date.now()): boolean {
-    if (!grantId) return false;
-    this.prune(nowMs);
-    const existingExp = this.consumed.get(grantId);
+  consumeOnce(
+    replayKey: string,
+    expiresAtMs: number,
+    nowMs = Date.now()
+  ): ClarificationReplayConsumeResult {
+    if (!replayKey || typeof replayKey !== 'string') return 'store_error';
+    this.pruneExpired(nowMs);
+
+    const existingExp = this.consumed.get(replayKey);
     if (existingExp !== undefined && existingExp > nowMs) {
-      return false;
+      return 'replayed';
     }
-    this.consumed.set(grantId, Math.max(expiresAtMs, nowMs + CLARIFICATION_EXECUTION_GRANT_TTL_MS));
-    if (this.consumed.size > this.maxEntries) {
-      const oldest = this.consumed.keys().next().value;
-      if (oldest) this.consumed.delete(oldest);
+
+    // NEVER evict unexpired consumed entries to make room. Fail closed at capacity.
+    if (this.consumed.size >= this.maxEntries) {
+      return 'capacity_exhausted';
     }
-    return true;
+
+    const retainUntil = Math.max(expiresAtMs, nowMs + CLARIFICATION_EXECUTION_GRANT_TTL_MS);
+    this.consumed.set(replayKey, retainUntil);
+    return 'consumed';
   }
 
-  has(grantId: string, nowMs = Date.now()): boolean {
-    this.prune(nowMs);
-    const exp = this.consumed.get(grantId);
+  has(replayKey: string, nowMs = Date.now()): boolean {
+    this.pruneExpired(nowMs);
+    const exp = this.consumed.get(replayKey);
     return exp !== undefined && exp > nowMs;
   }
+
+  size(): number {
+    this.pruneExpired(Date.now());
+    return this.consumed.size;
+  }
+}
+
+/**
+ * Minimal Redis-compatible atomic SET client contract (no new npm dependencies required).
+ * Implementations must execute `SET key value NX PX ttlMs` atomically and return `'OK'`
+ * only when the key did not previously exist.
+ */
+export interface AtomicRedisSetClient {
+  set(
+    key: string,
+    value: string,
+    nx: 'NX',
+    px: 'PX',
+    ttlMs: number
+  ): Promise<string | null | undefined>;
+}
+
+export class RedisAtomicClarificationReplayStore implements ClarificationReplayStore {
+  readonly scope = 'shared-external' as const;
+  readonly description =
+    'Shared atomic replay protection backed by Redis-compatible SET NX PX semantics.';
+  private client: AtomicRedisSetClient;
+  private keyPrefix: string;
+
+  constructor(client: AtomicRedisSetClient, keyPrefix = 'mevo:clarification:replay:') {
+    this.client = client;
+    this.keyPrefix = keyPrefix;
+  }
+
+  async consumeOnce(
+    replayKey: string,
+    expiresAtMs: number,
+    nowMs = Date.now()
+  ): Promise<ClarificationReplayConsumeResult> {
+    if (!replayKey || typeof replayKey !== 'string') return 'store_error';
+    const ttlMs = Math.max(
+      1_000,
+      Math.ceil(Math.max(expiresAtMs, nowMs + CLARIFICATION_EXECUTION_GRANT_TTL_MS) - nowMs)
+    );
+    try {
+      const res = await this.client.set(
+        `${this.keyPrefix}${replayKey}`,
+        'consumed',
+        'NX',
+        'PX',
+        ttlMs
+      );
+      return res === 'OK' ? 'consumed' : 'replayed';
+    } catch {
+      return 'store_error';
+    }
+  }
+}
+
+export type ReplayTopologyConfigResult =
+  | {
+      ok: true;
+      mode: ClarificationReplayScope;
+      explicitlyConfigured: boolean;
+      warning?: string;
+    }
+  | {
+      ok: false;
+      reason: 'replay_store_unconfigured' | 'invalid_replay_mode' | 'shared_store_required';
+      message: string;
+    };
+
+export function resolveReplayProtectionConfig(params: {
+  replayStore?: ClarificationReplayStore;
+  envMode?: string | null;
+  nodeEnv?: string | null;
+}): ReplayTopologyConfigResult {
+  const nodeEnv = (params.nodeEnv ?? process.env.NODE_ENV ?? 'development').trim().toLowerCase();
+  const isProd = nodeEnv === 'production';
+  const rawMode =
+    params.envMode !== undefined
+      ? params.envMode
+      : process.env[CLARIFICATION_REPLAY_MODE_ENV_VAR];
+  const mode = typeof rawMode === 'string' ? rawMode.trim().toLowerCase() : '';
+  const storeScope = params.replayStore?.scope;
+
+  if (mode && mode !== 'single-instance-memory' && mode !== 'shared-external') {
+    return {
+      ok: false,
+      reason: 'invalid_replay_mode',
+      message: `${CLARIFICATION_REPLAY_MODE_ENV_VAR}="${mode}" is invalid. Use "single-instance-memory" (single persistent process only) or "shared-external" (requires injected shared atomic replay store).`,
+    };
+  }
+
+  if (mode === 'shared-external') {
+    if (storeScope !== 'shared-external') {
+      return {
+        ok: false,
+        reason: 'shared_store_required',
+        message: `${CLARIFICATION_REPLAY_MODE_ENV_VAR}="shared-external" requires an injected shared-external atomic ClarificationReplayStore (e.g., Redis SET NX PX). Failing closed.`,
+      };
+    }
+    return { ok: true, mode: 'shared-external', explicitlyConfigured: true };
+  }
+
+  if (mode === 'single-instance-memory') {
+    if (storeScope && storeScope !== 'single-instance-memory') {
+      return {
+        ok: true,
+        mode: storeScope,
+        explicitlyConfigured: true,
+      };
+    }
+    return {
+      ok: true,
+      mode: 'single-instance-memory',
+      explicitlyConfigured: true,
+      warning: CLARIFICATION_REPLAY_DEPLOYMENT_LIMITATION,
+    };
+  }
+
+  // Env mode is unset:
+  if (storeScope === 'shared-external') {
+    return { ok: true, mode: 'shared-external', explicitlyConfigured: true };
+  }
+
+  if (isProd) {
+    return {
+      ok: false,
+      reason: 'replay_store_unconfigured',
+      message: `Production clarification grants fail closed until ${CLARIFICATION_REPLAY_MODE_ENV_VAR} is explicitly configured ("single-instance-memory" for a single persistent process, or "shared-external" with an atomic shared replay store).`,
+    };
+  }
+
+  return {
+    ok: true,
+    mode: 'single-instance-memory',
+    explicitlyConfigured: false,
+    warning: `Development mode defaults to single-instance-memory replay tracking. ${CLARIFICATION_REPLAY_DEPLOYMENT_LIMITATION}`,
+  };
+}
+
+export type SecretValidationResult =
+  | { ok: true; secret: string; byteLength: number }
+  | { ok: false; reason: 'missing' | 'too_short' | 'invalid'; message: string };
+
+export function validateClarificationSigningSecret(
+  explicitSecret?: string | null
+): SecretValidationResult {
+  const candidate =
+    explicitSecret !== undefined ? explicitSecret : process.env[CLARIFICATION_SECRET_ENV_VAR];
+  if (candidate === undefined || candidate === null) {
+    return {
+      ok: false,
+      reason: 'missing',
+      message: `${CLARIFICATION_SECRET_ENV_VAR} is not configured on the server; clarification grants fail closed.`,
+    };
+  }
+  if (typeof candidate !== 'string') {
+    return {
+      ok: false,
+      reason: 'invalid',
+      message: `${CLARIFICATION_SECRET_ENV_VAR} must be a valid string of at least ${MIN_SIGNING_SECRET_BYTES} UTF-8 bytes.`,
+    };
+  }
+  const trimmed = candidate.trim();
+  if (!trimmed) {
+    return {
+      ok: false,
+      reason: 'missing',
+      message: `${CLARIFICATION_SECRET_ENV_VAR} is empty or whitespace-only; provision a random ${MIN_SIGNING_SECRET_BYTES}+ byte server secret.`,
+    };
+  }
+  const byteLength = Buffer.byteLength(trimmed, 'utf8');
+  if (byteLength < MIN_SIGNING_SECRET_BYTES) {
+    return {
+      ok: false,
+      reason: 'too_short',
+      message: `${CLARIFICATION_SECRET_ENV_VAR} must be at least ${MIN_SIGNING_SECRET_BYTES} UTF-8 bytes. Provision a cryptographically secure random secret (e.g., openssl rand -base64 32).`,
+    };
+  }
+  return { ok: true, secret: trimmed, byteLength };
+}
+
+export function resolveClarificationSigningSecret(explicitSecret?: string | null): string | null {
+  const res = validateClarificationSigningSecret(explicitSecret);
+  return res.ok ? res.secret : null;
+}
+
+export function validateClarificationRuntimeConfig(params?: {
+  signingSecret?: string | null;
+  replayStore?: ClarificationReplayStore;
+  envMode?: string | null;
+  nodeEnv?: string | null;
+}): {
+  ok: boolean;
+  secretValid: boolean;
+  replayValid: boolean;
+  messages: string[];
+  replayScope: ClarificationReplayScope | null;
+} {
+  const secretRes = validateClarificationSigningSecret(params?.signingSecret);
+  const replayRes = resolveReplayProtectionConfig({
+    replayStore: params?.replayStore,
+    envMode: params?.envMode,
+    nodeEnv: params?.nodeEnv,
+  });
+  const messages: string[] = [];
+  if (!secretRes.ok) messages.push(secretRes.message);
+  if (!replayRes.ok) messages.push(replayRes.message);
+  else if (replayRes.warning) messages.push(replayRes.warning);
+
+  return {
+    ok: secretRes.ok && replayRes.ok,
+    secretValid: secretRes.ok,
+    replayValid: replayRes.ok,
+    messages,
+    replayScope: replayRes.ok ? replayRes.mode : null,
+  };
 }
 
 export interface BoundCandidateSnapshot {
@@ -127,9 +373,11 @@ export interface ClarificationIntentPayload {
 }
 
 export interface ClarificationExecutionPayload {
-  v: 1;
+  v: 2;
   kind: 'clarification_execution';
-  grantId: string;
+  executionGrantId: string;
+  parentGrantId: string;
+  grantId: string; // Equals parentGrantId for compatibility with existing diagnostics
   conversationId: string;
   originatingRequestId: string;
   originatingMessageId: string;
@@ -137,19 +385,14 @@ export interface ClarificationExecutionPayload {
   canonicalOperation: string;
   actionDigest: string;
   canonicalActionKey: string;
+  targetUid?: string;
+  drawingId?: number;
+  indicatorId?: string;
+  parameters: Record<string, unknown>;
   chartSymbol: string;
   chartTimeframe: string;
   issuedAtMs: number;
   expiresAtMs: number;
-}
-
-export function resolveClarificationSigningSecret(explicitSecret?: string | null): string | null {
-  const candidate =
-    explicitSecret !== undefined ? explicitSecret : process.env[CLARIFICATION_SECRET_ENV_VAR];
-  if (typeof candidate !== 'string') return null;
-  const trimmed = candidate.trim();
-  if (!trimmed) return null;
-  return trimmed;
 }
 
 function sha256Hex(input: string): string {
@@ -183,14 +426,17 @@ function signTokenPayload<T extends object>(payload: T, secret: string): string 
   return `${bodyB64}.${sigB64}`;
 }
 
-function verifyTokenPayload<T>(token: string, secret: string):
+function verifyTokenPayload<T>(
+  token: string,
+  secret: string
+):
   | { ok: true; payload: T }
   | { ok: false; errorKind: 'invalid_token' | 'invalid_signature'; reason: string } {
   if (typeof token !== 'string' || !token.includes('.')) {
     return {
       ok: false,
       errorKind: 'invalid_token',
-      reason: 'Clarification grant token is missing or malformed.',
+      reason: 'Grant token is missing or malformed.',
     };
   }
   const parts = token.split('.');
@@ -198,7 +444,7 @@ function verifyTokenPayload<T>(token: string, secret: string):
     return {
       ok: false,
       errorKind: 'invalid_token',
-      reason: 'Clarification grant token format is invalid.',
+      reason: 'Grant token format is invalid.',
     };
   }
   const [bodyB64, sigB64] = parts;
@@ -210,7 +456,7 @@ function verifyTokenPayload<T>(token: string, secret: string):
     return {
       ok: false,
       errorKind: 'invalid_signature',
-      reason: 'Clarification grant signature encoding is invalid.',
+      reason: 'Grant signature encoding is invalid.',
     };
   }
   if (
@@ -220,7 +466,7 @@ function verifyTokenPayload<T>(token: string, secret: string):
     return {
       ok: false,
       errorKind: 'invalid_signature',
-      reason: 'Clarification grant signature verification failed.',
+      reason: 'Grant signature verification failed.',
     };
   }
 
@@ -230,7 +476,7 @@ function verifyTokenPayload<T>(token: string, secret: string):
       return {
         ok: false,
         errorKind: 'invalid_token',
-        reason: 'Clarification grant payload is invalid.',
+        reason: 'Grant payload is invalid.',
       };
     }
     return { ok: true, payload: parsed };
@@ -238,9 +484,28 @@ function verifyTokenPayload<T>(token: string, secret: string):
     return {
       ok: false,
       errorKind: 'invalid_token',
-      reason: 'Clarification grant payload could not be decoded.',
+      reason: 'Grant payload could not be decoded.',
     };
   }
+}
+
+export function intentReplayKey(grantId: string): string {
+  return `intent:${grantId}`;
+}
+
+export function executionReplayKey(executionGrantId: string): string {
+  return `exec:${executionGrantId}`;
+}
+
+function stableJsonEqual(a: Record<string, unknown>, b: Record<string, unknown>): boolean {
+  const keysA = Object.keys(a).sort();
+  const keysB = Object.keys(b).sort();
+  if (keysA.length !== keysB.length) return false;
+  for (let i = 0; i < keysA.length; i++) {
+    if (keysA[i] !== keysB[i]) return false;
+    if (a[keysA[i]] !== b[keysB[i]]) return false;
+  }
+  return true;
 }
 
 export type IssueClarificationGrantResult =
@@ -256,6 +521,8 @@ export type IssueClarificationGrantResult =
       ok: false;
       reason:
         | 'unconfigured_secret'
+        | 'weak_signing_secret'
+        | 'replay_store_unconfigured'
         | 'invalid_context'
         | 'readonly_blocked'
         | 'unsupported_operation'
@@ -265,6 +532,9 @@ export type IssueClarificationGrantResult =
 
 export function issueClarificationIntentGrant(params: {
   secret?: string | null;
+  replayStore?: ClarificationReplayStore;
+  replayMode?: string | null;
+  nodeEnv?: string | null;
   authContext: AiActionAuthorizationContext;
   pendingClarificationId: string;
   operation: unknown;
@@ -278,12 +548,25 @@ export function issueClarificationIntentGrant(params: {
   nowMs?: number;
   ttlMs?: number;
 }): IssueClarificationGrantResult {
-  const secret = resolveClarificationSigningSecret(params.secret);
-  if (!secret) {
+  const secretCheck = validateClarificationSigningSecret(params.secret);
+  if (!secretCheck.ok) {
     return {
       ok: false,
-      reason: 'unconfigured_secret',
-      message: `${CLARIFICATION_SECRET_ENV_VAR} is not configured on the server; clarification execution will fail closed.`,
+      reason: secretCheck.reason === 'too_short' ? 'weak_signing_secret' : 'unconfigured_secret',
+      message: secretCheck.message,
+    };
+  }
+
+  const replayCheck = resolveReplayProtectionConfig({
+    replayStore: params.replayStore,
+    envMode: params.replayMode,
+    nodeEnv: params.nodeEnv,
+  });
+  if (!replayCheck.ok) {
+    return {
+      ok: false,
+      reason: 'replay_store_unconfigured',
+      message: replayCheck.message,
     };
   }
 
@@ -299,13 +582,22 @@ export function issueClarificationIntentGrant(params: {
     return {
       ok: false,
       reason: 'readonly_blocked',
-      message: 'Cannot issue clarification mutation grant on a read-only or strategy-research turn.',
+      message:
+        'Cannot issue clarification mutation grant on a read-only or strategy-research turn.',
     };
   }
 
   const conversationId = (params.conversationId || ctx.conversationId || '').trim();
-  const originatingRequestId = (params.originatingRequestId || ctx.originatingRequestId || '').trim();
-  const originatingMessageId = (params.originatingMessageId || ctx.originatingMessageId || '').trim();
+  const originatingRequestId = (
+    params.originatingRequestId ||
+    ctx.originatingRequestId ||
+    ''
+  ).trim();
+  const originatingMessageId = (
+    params.originatingMessageId ||
+    ctx.originatingMessageId ||
+    ''
+  ).trim();
   const chartSymbol = (params.chartSymbol || ctx.originatingChartSymbol || '').trim();
   const chartTimeframe = (params.chartTimeframe || ctx.originatingChartTimeframe || '').trim();
   const pendingClarificationId = params.pendingClarificationId.trim();
@@ -321,7 +613,8 @@ export function issueClarificationIntentGrant(params: {
     return {
       ok: false,
       reason: 'invalid_context',
-      message: 'Clarification grant requires conversation, request, message, clarification, and chart identities.',
+      message:
+        'Clarification grant requires conversation, request, message, clarification, and chart identities.',
     };
   }
 
@@ -398,7 +691,7 @@ export function issueClarificationIntentGrant(params: {
 
   return {
     ok: true,
-    token: signTokenPayload(payload, secret),
+    token: signTokenPayload(payload, secretCheck.secret),
     grantId,
     issuedAtMs,
     expiresAtMs,
@@ -424,6 +717,10 @@ export interface ClarificationVerifyRequestInput {
 
 export type ClarificationVerifyErrorKind =
   | 'signing_secret_missing'
+  | 'signing_secret_weak'
+  | 'replay_store_unconfigured'
+  | 'replay_capacity_exhausted'
+  | 'replay_store_error'
   | 'missing_grant'
   | 'invalid_token'
   | 'invalid_signature'
@@ -431,10 +728,14 @@ export type ClarificationVerifyErrorKind =
   | 'readonly_blocked'
   | 'context_mismatch'
   | 'expired_clarification'
+  | 'expired_execution_grant'
   | 'grant_replayed'
+  | 'execution_grant_replayed'
   | 'invalid_candidate'
   | 'operation_mismatch'
+  | 'target_mismatch'
   | 'parameter_mismatch'
+  | 'action_mismatch'
   | 'invalid_parameters'
   | 'unsupported_tool'
   | 'skill_permission_denied';
@@ -443,11 +744,13 @@ export type ClarificationVerifyResult =
   | {
       ok: true;
       grantId: string;
+      executionGrantId: string;
       canonicalOperation: string;
       actionDigest: string;
       canonicalActionKey: string;
       executionGrantToken: string;
-      replayScope: 'single-instance-memory' | 'shared-external';
+      executionExpiresAtMs: number;
+      replayScope: ClarificationReplayScope;
       authorizationContext: AiActionAuthorizationContext;
     }
   | {
@@ -469,8 +772,12 @@ function candidateMatchesBound(
   }
   if (bound.drawingId !== undefined) {
     if (candidate?.drawingId !== undefined && candidate.drawingId !== bound.drawingId) return false;
-    if (actionScope?.drawingId !== undefined && actionScope.drawingId !== bound.drawingId) return false;
-    return Boolean(candidate?.drawingId === bound.drawingId || actionScope?.drawingId === bound.drawingId);
+    if (actionScope?.drawingId !== undefined && actionScope.drawingId !== bound.drawingId) {
+      return false;
+    }
+    return Boolean(
+      candidate?.drawingId === bound.drawingId || actionScope?.drawingId === bound.drawingId
+    );
   }
   if (bound.id) {
     if (candidate?.id && candidate.id.toLowerCase() === bound.id.toLowerCase()) {
@@ -489,17 +796,36 @@ function candidateMatchesBound(
 export async function verifyAndExchangeClarificationGrant(params: {
   secret?: string | null;
   replayStore: ClarificationReplayStore;
+  replayMode?: string | null;
+  nodeEnv?: string | null;
   input: ClarificationVerifyRequestInput;
   nowMs?: number;
+  executionTtlMs?: number;
 }): Promise<ClarificationVerifyResult> {
   const { input, replayStore, nowMs = Date.now() } = params;
-  const secret = resolveClarificationSigningSecret(params.secret);
-  if (!secret) {
+
+  const secretCheck = validateClarificationSigningSecret(params.secret);
+  if (!secretCheck.ok) {
     return {
       ok: false,
       status: 503,
-      errorKind: 'signing_secret_missing',
-      reason: `Server clarification authorization is unavailable (${CLARIFICATION_SECRET_ENV_VAR} is not configured). Failing closed.`,
+      errorKind:
+        secretCheck.reason === 'too_short' ? 'signing_secret_weak' : 'signing_secret_missing',
+      reason: secretCheck.message,
+    };
+  }
+
+  const replayCheck = resolveReplayProtectionConfig({
+    replayStore,
+    envMode: params.replayMode,
+    nodeEnv: params.nodeEnv,
+  });
+  if (!replayCheck.ok) {
+    return {
+      ok: false,
+      status: 503,
+      errorKind: 'replay_store_unconfigured',
+      reason: replayCheck.message,
     };
   }
 
@@ -514,7 +840,7 @@ export async function verifyAndExchangeClarificationGrant(params: {
 
   const verified = verifyTokenPayload<ClarificationIntentPayload>(
     input.clarificationGrantToken,
-    secret
+    secretCheck.secret
   );
   if (!verified.ok) {
     return {
@@ -553,7 +879,6 @@ export async function verifyAndExchangeClarificationGrant(params: {
     };
   }
 
-  // Timestamp & expiry checks
   if (
     typeof payload.issuedAtMs !== 'number' ||
     typeof payload.expiresAtMs !== 'number' ||
@@ -578,7 +903,6 @@ export async function verifyAndExchangeClarificationGrant(params: {
     };
   }
 
-  // Exact identity & chart bindings
   if (
     payload.conversationId !== input.conversationId ||
     payload.pendingClarificationId !== input.pendingClarificationId ||
@@ -589,7 +913,8 @@ export async function verifyAndExchangeClarificationGrant(params: {
       ok: false,
       status: 403,
       errorKind: 'context_mismatch',
-      reason: 'Clarification grant identity does not match the active conversation, request, or message.',
+      reason:
+        'Clarification grant identity does not match the active conversation, request, or message.',
     };
   }
 
@@ -605,7 +930,6 @@ export async function verifyAndExchangeClarificationGrant(params: {
     };
   }
 
-  // Canonical operation match & originating skill plan permission check
   const actionMapping = mapChatActionToCanonicalTool(input.action);
   if (!actionMapping.canonicalTool) {
     return {
@@ -636,7 +960,6 @@ export async function verifyAndExchangeClarificationGrant(params: {
     };
   }
 
-  // Reject empty modify_indicator actions
   if (canonicalOp === 'modify_indicator' && !hasExplicitModificationParameters(input.action)) {
     return {
       ok: false,
@@ -647,7 +970,6 @@ export async function verifyAndExchangeClarificationGrant(params: {
     };
   }
 
-  // If the server locked pendingParameters when issuing the grant, parameters MUST match exactly
   if (payload.pendingParametersHash) {
     const actionPendingParams = canonicalizePendingParameters(input.action);
     const actualHash = actionPendingParams
@@ -665,7 +987,6 @@ export async function verifyAndExchangeClarificationGrant(params: {
 
   const actionScope = canonicalizeActionScope(input.action);
 
-  // Candidate binding check when the server bound explicit candidates
   if (payload.candidatesBound) {
     const matched = payload.allowedCandidates.some((bound) =>
       candidateMatchesBound(bound, input.selectedCandidate, actionScope)
@@ -675,12 +996,12 @@ export async function verifyAndExchangeClarificationGrant(params: {
         ok: false,
         status: 403,
         errorKind: 'invalid_candidate',
-        reason: 'Selected target does not match any candidate authorized by the server-signed clarification grant.',
+        reason:
+          'Selected target does not match any candidate authorized by the server-signed clarification grant.',
       };
     }
   }
 
-  // Live target verification against the submitted active chart snapshot
   if (
     canonicalOp === 'modify_indicator' ||
     canonicalOp === 'toggle_indicator' ||
@@ -724,9 +1045,13 @@ export async function verifyAndExchangeClarificationGrant(params: {
     }
   }
 
-  // Single-use replay check (after all stateless checks pass so bad requests don't burn a valid grant)
-  const consumed = await replayStore.consumeOnce(payload.grantId, payload.expiresAtMs, nowMs);
-  if (!consumed) {
+  // Single-use Phase 1 consumption AFTER all stateless checks pass
+  const consumeRes = await replayStore.consumeOnce(
+    intentReplayKey(payload.grantId),
+    payload.expiresAtMs,
+    nowMs
+  );
+  if (consumeRes === 'replayed') {
     return {
       ok: false,
       status: 409,
@@ -734,11 +1059,34 @@ export async function verifyAndExchangeClarificationGrant(params: {
       reason: 'This clarification grant has already been used. Please submit a new request.',
     };
   }
+  if (consumeRes === 'capacity_exhausted') {
+    return {
+      ok: false,
+      status: 503,
+      errorKind: 'replay_capacity_exhausted',
+      reason:
+        'Clarification replay store is at safe capacity; failing closed until expired entries clear.',
+    };
+  }
+  if (consumeRes !== 'consumed') {
+    return {
+      ok: false,
+      status: 503,
+      errorKind: 'replay_store_error',
+      reason: 'Clarification replay store is temporarily unavailable. Failing closed.',
+    };
+  }
 
+  const executionGrantId = randomUUID();
   const actionDigest = sha256Hex(actionScope.canonicalKey);
+  const executionExpiresAtMs =
+    nowMs + (params.executionTtlMs ?? CLARIFICATION_EXECUTION_GRANT_TTL_MS);
+
   const execPayload: ClarificationExecutionPayload = {
-    v: 1,
+    v: 2,
     kind: 'clarification_execution',
+    executionGrantId,
+    parentGrantId: payload.grantId,
     grantId: payload.grantId,
     conversationId: payload.conversationId,
     originatingRequestId: payload.originatingRequestId,
@@ -747,12 +1095,16 @@ export async function verifyAndExchangeClarificationGrant(params: {
     canonicalOperation: canonicalOp,
     actionDigest,
     canonicalActionKey: actionScope.canonicalKey,
+    ...(actionScope.targetUid !== undefined ? { targetUid: actionScope.targetUid } : {}),
+    ...(actionScope.drawingId !== undefined ? { drawingId: actionScope.drawingId } : {}),
+    ...(actionScope.indicatorId !== undefined ? { indicatorId: actionScope.indicatorId } : {}),
+    parameters: { ...actionScope.parameters },
     chartSymbol: payload.chartSymbol,
     chartTimeframe: payload.chartTimeframe,
     issuedAtMs: nowMs,
-    expiresAtMs: nowMs + CLARIFICATION_EXECUTION_GRANT_TTL_MS,
+    expiresAtMs: executionExpiresAtMs,
   };
-  const executionGrantToken = signTokenPayload(execPayload, secret);
+  const executionGrantToken = signTokenPayload(execPayload, secretCheck.secret);
 
   const authorizationContext: AiActionAuthorizationContext = {
     planId: payload.planId,
@@ -780,6 +1132,7 @@ export async function verifyAndExchangeClarificationGrant(params: {
     isResolvedClarification: true,
     serverProvenanceVerified: true,
     serverGrantId: payload.grantId,
+    serverExecutionGrantId: executionGrantId,
     serverActionDigest: actionDigest,
     boundActionCanonical: actionScope.canonicalKey,
     ...(actionScope.targetUid !== undefined ? { boundTargetUid: actionScope.targetUid } : {}),
@@ -792,51 +1145,340 @@ export async function verifyAndExchangeClarificationGrant(params: {
   return {
     ok: true,
     grantId: payload.grantId,
+    executionGrantId,
     canonicalOperation: canonicalOp,
     actionDigest,
     canonicalActionKey: actionScope.canonicalKey,
     executionGrantToken,
+    executionExpiresAtMs,
     replayScope: replayStore.scope,
     authorizationContext,
   };
 }
 
-function parseVerifyRequestBody(body: unknown):
-  | { ok: true; value: ClarificationVerifyRequestInput }
-  | { ok: false; error: string } {
-  if (!body || typeof body !== 'object' || Array.isArray(body)) {
-    return { ok: false, error: 'Request body must be a JSON object.' };
-  }
-  const obj = body as Record<string, unknown>;
-  const reqStr = (key: string): string | null => {
-    const v = obj[key];
-    return typeof v === 'string' && v.trim() && v.length <= 4096 ? v.trim() : null;
+export interface ExecutionVerifyRequestInput {
+  executionGrantToken: string;
+  parentGrantId?: string;
+  conversationId: string;
+  pendingClarificationId: string;
+  originatingRequestId: string;
+  originatingMessageId: string;
+  activeChart: {
+    symbol: string;
+    timeframe: string;
+    indicators: Array<{ uid: string; id: string }>;
+    drawings: Array<{ id: number; tool?: string }>;
   };
-  const clarificationGrantToken = reqStr('clarificationGrantToken');
-  const conversationId = reqStr('conversationId');
-  const pendingClarificationId = reqStr('pendingClarificationId');
-  const originatingRequestId = reqStr('originatingRequestId');
-  const originatingMessageId = reqStr('originatingMessageId');
+  action: Record<string, unknown>;
+}
+
+export type ExecutionVerifyResult =
+  | {
+      ok: true;
+      executionGrantId: string;
+      parentGrantId: string;
+      canonicalOperation: string;
+      actionDigest: string;
+      canonicalActionKey: string;
+      verifiedAtMs: number;
+      replayScope: ClarificationReplayScope;
+    }
+  | {
+      ok: false;
+      status: number;
+      errorKind: ClarificationVerifyErrorKind;
+      reason: string;
+    };
+
+/**
+ * Phase 2 independent verification & single-use consumption executed immediately before
+ * the client performs the local chart mutation.
+ */
+export async function verifyAndConsumeExecutionGrant(params: {
+  secret?: string | null;
+  replayStore: ClarificationReplayStore;
+  replayMode?: string | null;
+  nodeEnv?: string | null;
+  input: ExecutionVerifyRequestInput;
+  nowMs?: number;
+}): Promise<ExecutionVerifyResult> {
+  const { input, replayStore, nowMs = Date.now() } = params;
+
+  const secretCheck = validateClarificationSigningSecret(params.secret);
+  if (!secretCheck.ok) {
+    return {
+      ok: false,
+      status: 503,
+      errorKind:
+        secretCheck.reason === 'too_short' ? 'signing_secret_weak' : 'signing_secret_missing',
+      reason: secretCheck.message,
+    };
+  }
+
+  const replayCheck = resolveReplayProtectionConfig({
+    replayStore,
+    envMode: params.replayMode,
+    nodeEnv: params.nodeEnv,
+  });
+  if (!replayCheck.ok) {
+    return {
+      ok: false,
+      status: 503,
+      errorKind: 'replay_store_unconfigured',
+      reason: replayCheck.message,
+    };
+  }
+
+  if (!input.executionGrantToken || typeof input.executionGrantToken !== 'string') {
+    return {
+      ok: false,
+      status: 403,
+      errorKind: 'missing_grant',
+      reason: 'Missing Phase 2 execution grant token. Please submit a new request.',
+    };
+  }
+
+  const verified = verifyTokenPayload<ClarificationExecutionPayload>(
+    input.executionGrantToken,
+    secretCheck.secret
+  );
+  if (!verified.ok) {
+    return {
+      ok: false,
+      status: 403,
+      errorKind: verified.errorKind,
+      reason: verified.reason,
+    };
+  }
+
+  const payload = verified.payload;
   if (
-    !clarificationGrantToken ||
-    !conversationId ||
-    !pendingClarificationId ||
-    !originatingRequestId ||
-    !originatingMessageId
+    payload.v !== 2 ||
+    payload.kind !== 'clarification_execution' ||
+    typeof payload.executionGrantId !== 'string' ||
+    !payload.executionGrantId.trim() ||
+    typeof payload.parentGrantId !== 'string' ||
+    !payload.parentGrantId.trim() ||
+    payload.grantId !== payload.parentGrantId
   ) {
     return {
       ok: false,
-      error:
-        'clarificationGrantToken, conversationId, pendingClarificationId, originatingRequestId, and originatingMessageId are required strings.',
+      status: 403,
+      errorKind: 'invalid_token',
+      reason: 'Execution grant token version, type, or grant identity is invalid.',
     };
   }
-  if (!obj.action || typeof obj.action !== 'object' || Array.isArray(obj.action)) {
-    return { ok: false, error: 'action must be a JSON object.' };
+
+  if (
+    typeof payload.issuedAtMs !== 'number' ||
+    typeof payload.expiresAtMs !== 'number' ||
+    !Number.isFinite(payload.issuedAtMs) ||
+    !Number.isFinite(payload.expiresAtMs) ||
+    payload.issuedAtMs > nowMs + MAX_ISSUED_AT_CLOCK_SKEW_MS ||
+    payload.expiresAtMs < payload.issuedAtMs
+  ) {
+    return {
+      ok: false,
+      status: 403,
+      errorKind: 'invalid_token',
+      reason: 'Execution grant timestamps are invalid.',
+    };
   }
-  if (!obj.activeChart || typeof obj.activeChart !== 'object' || Array.isArray(obj.activeChart)) {
+
+  if (nowMs > payload.expiresAtMs) {
+    return {
+      ok: false,
+      status: 403,
+      errorKind: 'expired_execution_grant',
+      reason: 'The execution grant has expired. Please submit a fresh request.',
+    };
+  }
+
+  if (
+    (input.parentGrantId && payload.parentGrantId !== input.parentGrantId) ||
+    payload.conversationId !== input.conversationId ||
+    payload.pendingClarificationId !== input.pendingClarificationId ||
+    payload.originatingRequestId !== input.originatingRequestId ||
+    payload.originatingMessageId !== input.originatingMessageId
+  ) {
+    return {
+      ok: false,
+      status: 403,
+      errorKind: 'context_mismatch',
+      reason:
+        'Execution grant identity does not match the active conversation, request, message, or clarification.',
+    };
+  }
+
+  if (
+    payload.chartSymbol !== input.activeChart.symbol ||
+    payload.chartTimeframe !== input.activeChart.timeframe
+  ) {
+    return {
+      ok: false,
+      status: 403,
+      errorKind: 'context_mismatch',
+      reason: `Active chart (${input.activeChart.symbol} ${input.activeChart.timeframe}) does not match the signed execution context (${payload.chartSymbol} ${payload.chartTimeframe}).`,
+    };
+  }
+
+  const actionScope = canonicalizeActionScope(input.action);
+  if (!actionScope.canonicalTool) {
+    return {
+      ok: false,
+      status: 403,
+      errorKind: 'unsupported_tool',
+      reason: 'Submitted execution action is not a recognized canonical MEVO tool.',
+    };
+  }
+
+  if (actionScope.canonicalTool !== payload.canonicalOperation) {
+    return {
+      ok: false,
+      status: 403,
+      errorKind: 'operation_mismatch',
+      reason: `Action operation "${actionScope.canonicalTool}" does not match signed execution grant operation "${payload.canonicalOperation}".`,
+    };
+  }
+
+  if (
+    actionScope.canonicalTool === 'modify_indicator' &&
+    !hasExplicitModificationParameters(input.action)
+  ) {
+    return {
+      ok: false,
+      status: 400,
+      errorKind: 'invalid_parameters',
+      reason: 'modify_indicator execution requires explicit modification parameters.',
+    };
+  }
+
+  if (
+    (payload.targetUid ?? undefined) !== (actionScope.targetUid ?? undefined) ||
+    (payload.drawingId ?? undefined) !== (actionScope.drawingId ?? undefined) ||
+    (payload.indicatorId ?? undefined) !== (actionScope.indicatorId ?? undefined)
+  ) {
+    return {
+      ok: false,
+      status: 403,
+      errorKind: 'target_mismatch',
+      reason: 'Action target does not match the signed execution grant target.',
+    };
+  }
+
+  const expectedParams =
+    payload.parameters && typeof payload.parameters === 'object' && !Array.isArray(payload.parameters)
+      ? payload.parameters
+      : {};
+  if (!stableJsonEqual(expectedParams, actionScope.parameters)) {
+    return {
+      ok: false,
+      status: 403,
+      errorKind: 'parameter_mismatch',
+      reason: 'Action parameters do not match the signed execution grant parameters.',
+    };
+  }
+
+  const actualDigest = sha256Hex(actionScope.canonicalKey);
+  if (
+    actionScope.canonicalKey !== payload.canonicalActionKey ||
+    actualDigest !== payload.actionDigest
+  ) {
+    return {
+      ok: false,
+      status: 403,
+      errorKind: 'action_mismatch',
+      reason: 'Canonical action digest does not match the signed execution grant.',
+    };
+  }
+
+  // Live target verification before consuming single-use execution grant
+  if (
+    actionScope.canonicalTool === 'modify_indicator' ||
+    actionScope.canonicalTool === 'toggle_indicator' ||
+    (actionScope.canonicalTool === 'remove_indicator' && actionScope.indicatorId !== 'all')
+  ) {
+    if (
+      actionScope.targetUid &&
+      !input.activeChart.indicators.some((i) => i.uid === actionScope.targetUid)
+    ) {
+      return {
+        ok: false,
+        status: 409,
+        errorKind: 'invalid_candidate',
+        reason: `Target indicator "${actionScope.targetUid}" is no longer present on the active chart.`,
+      };
+    }
+  } else if (actionScope.canonicalTool === 'remove_drawing' && actionScope.drawingId !== undefined) {
+    if (!input.activeChart.drawings.some((d) => d.id === actionScope.drawingId)) {
+      return {
+        ok: false,
+        status: 409,
+        errorKind: 'invalid_candidate',
+        reason: `Target drawing #${actionScope.drawingId} is no longer present on the active chart.`,
+      };
+    }
+  }
+
+  // Atomically consume Phase 2 execution grant AFTER all stateless checks pass
+  const consumeRes = await replayStore.consumeOnce(
+    executionReplayKey(payload.executionGrantId),
+    payload.expiresAtMs,
+    nowMs
+  );
+  if (consumeRes === 'replayed') {
+    return {
+      ok: false,
+      status: 409,
+      errorKind: 'execution_grant_replayed',
+      reason: 'This execution grant has already been consumed. Please submit a fresh request.',
+    };
+  }
+  if (consumeRes === 'capacity_exhausted') {
+    return {
+      ok: false,
+      status: 503,
+      errorKind: 'replay_capacity_exhausted',
+      reason:
+        'Execution replay store is at safe capacity; failing closed until expired entries clear.',
+    };
+  }
+  if (consumeRes !== 'consumed') {
+    return {
+      ok: false,
+      status: 503,
+      errorKind: 'replay_store_error',
+      reason: 'Execution replay store is temporarily unavailable. Failing closed.',
+    };
+  }
+
+  return {
+    ok: true,
+    executionGrantId: payload.executionGrantId,
+    parentGrantId: payload.parentGrantId,
+    canonicalOperation: payload.canonicalOperation,
+    actionDigest: payload.actionDigest,
+    canonicalActionKey: payload.canonicalActionKey,
+    verifiedAtMs: nowMs,
+    replayScope: replayStore.scope,
+  };
+}
+
+function parseActiveChart(raw: unknown):
+  | {
+      ok: true;
+      activeChart: {
+        symbol: string;
+        timeframe: string;
+        indicators: Array<{ uid: string; id: string }>;
+        drawings: Array<{ id: number; tool?: string }>;
+      };
+    }
+  | { ok: false; error: string } {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     return { ok: false, error: 'activeChart must be a JSON object.' };
   }
-  const chartObj = obj.activeChart as Record<string, unknown>;
+  const chartObj = raw as Record<string, unknown>;
   const symbol = typeof chartObj.symbol === 'string' ? chartObj.symbol.trim() : '';
   const timeframe = typeof chartObj.timeframe === 'string' ? chartObj.timeframe.trim() : '';
   if (!symbol || !timeframe) {
@@ -860,9 +1502,51 @@ function parseVerifyRequestBody(body: unknown):
         }))
         .filter((x) => Number.isFinite(x.id))
     : [];
+  return { ok: true, activeChart: { symbol, timeframe, indicators, drawings } };
+}
+
+function reqBoundedStr(obj: Record<string, unknown>, key: string, maxLen = 4096): string | null {
+  const v = obj[key];
+  return typeof v === 'string' && v.trim() && v.length <= maxLen ? v.trim() : null;
+}
+
+function parseVerifyRequestBody(body: unknown):
+  | { ok: true; value: ClarificationVerifyRequestInput }
+  | { ok: false; error: string } {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    return { ok: false, error: 'Request body must be a JSON object.' };
+  }
+  const obj = body as Record<string, unknown>;
+  const clarificationGrantToken = reqBoundedStr(obj, 'clarificationGrantToken', 16384);
+  const conversationId = reqBoundedStr(obj, 'conversationId');
+  const pendingClarificationId = reqBoundedStr(obj, 'pendingClarificationId');
+  const originatingRequestId = reqBoundedStr(obj, 'originatingRequestId');
+  const originatingMessageId = reqBoundedStr(obj, 'originatingMessageId');
+  if (
+    !clarificationGrantToken ||
+    !conversationId ||
+    !pendingClarificationId ||
+    !originatingRequestId ||
+    !originatingMessageId
+  ) {
+    return {
+      ok: false,
+      error:
+        'clarificationGrantToken, conversationId, pendingClarificationId, originatingRequestId, and originatingMessageId are required strings.',
+    };
+  }
+  if (!obj.action || typeof obj.action !== 'object' || Array.isArray(obj.action)) {
+    return { ok: false, error: 'action must be a JSON object.' };
+  }
+  const chartParsed = parseActiveChart(obj.activeChart);
+  if (!chartParsed.ok) return chartParsed;
 
   let selectedCandidate: PendingClarificationCandidate | null = null;
-  if (obj.selectedCandidate && typeof obj.selectedCandidate === 'object' && !Array.isArray(obj.selectedCandidate)) {
+  if (
+    obj.selectedCandidate &&
+    typeof obj.selectedCandidate === 'object' &&
+    !Array.isArray(obj.selectedCandidate)
+  ) {
     const c = obj.selectedCandidate as Record<string, unknown>;
     if (typeof c.name === 'string' && c.name.trim()) {
       selectedCandidate = {
@@ -884,8 +1568,57 @@ function parseVerifyRequestBody(body: unknown):
       pendingClarificationId,
       originatingRequestId,
       originatingMessageId,
-      activeChart: { symbol, timeframe, indicators, drawings },
+      activeChart: chartParsed.activeChart,
       selectedCandidate,
+      action: obj.action as Record<string, unknown>,
+    },
+  };
+}
+
+function parseExecutionVerifyRequestBody(body: unknown):
+  | { ok: true; value: ExecutionVerifyRequestInput }
+  | { ok: false; error: string } {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    return { ok: false, error: 'Request body must be a JSON object.' };
+  }
+  const obj = body as Record<string, unknown>;
+  const executionGrantToken = reqBoundedStr(obj, 'executionGrantToken', 16384);
+  const conversationId = reqBoundedStr(obj, 'conversationId');
+  const pendingClarificationId = reqBoundedStr(obj, 'pendingClarificationId');
+  const originatingRequestId = reqBoundedStr(obj, 'originatingRequestId');
+  const originatingMessageId = reqBoundedStr(obj, 'originatingMessageId');
+  const parentGrantId =
+    obj.parentGrantId !== undefined ? reqBoundedStr(obj, 'parentGrantId') ?? undefined : undefined;
+
+  if (
+    !executionGrantToken ||
+    !conversationId ||
+    !pendingClarificationId ||
+    !originatingRequestId ||
+    !originatingMessageId
+  ) {
+    return {
+      ok: false,
+      error:
+        'executionGrantToken, conversationId, pendingClarificationId, originatingRequestId, and originatingMessageId are required strings.',
+    };
+  }
+  if (!obj.action || typeof obj.action !== 'object' || Array.isArray(obj.action)) {
+    return { ok: false, error: 'action must be a JSON object.' };
+  }
+  const chartParsed = parseActiveChart(obj.activeChart);
+  if (!chartParsed.ok) return chartParsed;
+
+  return {
+    ok: true,
+    value: {
+      executionGrantToken,
+      ...(parentGrantId ? { parentGrantId } : {}),
+      conversationId,
+      pendingClarificationId,
+      originatingRequestId,
+      originatingMessageId,
+      activeChart: chartParsed.activeChart,
       action: obj.action as Record<string, unknown>,
     },
   };
@@ -894,6 +1627,8 @@ function parseVerifyRequestBody(body: unknown):
 export interface ClarificationVerifyHandlerDeps {
   signingSecret?: string | null;
   replayStore?: ClarificationReplayStore;
+  replayMode?: string | null;
+  nodeEnv?: string | null;
 }
 
 export function createClarificationVerifyHandler(deps: ClarificationVerifyHandlerDeps = {}) {
@@ -913,6 +1648,8 @@ export function createClarificationVerifyHandler(deps: ClarificationVerifyHandle
     const result = await verifyAndExchangeClarificationGrant({
       secret: deps.signingSecret,
       replayStore,
+      replayMode: deps.replayMode,
+      nodeEnv: deps.nodeEnv,
       input: parsed.value,
     });
 
@@ -928,12 +1665,58 @@ export function createClarificationVerifyHandler(deps: ClarificationVerifyHandle
     res.status(200).json({
       ok: true,
       grantId: result.grantId,
+      executionGrantId: result.executionGrantId,
       canonicalOperation: result.canonicalOperation,
       actionDigest: result.actionDigest,
       canonicalActionKey: result.canonicalActionKey,
       executionGrantToken: result.executionGrantToken,
+      executionExpiresAtMs: result.executionExpiresAtMs,
       replayScope: result.replayScope,
       authorizationContext: result.authorizationContext,
+    });
+  };
+}
+
+export function createExecutionVerifyHandler(deps: ClarificationVerifyHandlerDeps = {}) {
+  const replayStore = deps.replayStore ?? new InMemoryClarificationReplayStore();
+
+  return async (req: Request, res: Response): Promise<void> => {
+    const parsed = parseExecutionVerifyRequestBody(req.body);
+    if (!parsed.ok) {
+      res.status(400).json({
+        ok: false,
+        errorKind: 'invalid_token',
+        error: parsed.error,
+      });
+      return;
+    }
+
+    const result = await verifyAndConsumeExecutionGrant({
+      secret: deps.signingSecret,
+      replayStore,
+      replayMode: deps.replayMode,
+      nodeEnv: deps.nodeEnv,
+      input: parsed.value,
+    });
+
+    if (!result.ok) {
+      res.status(result.status).json({
+        ok: false,
+        errorKind: result.errorKind,
+        error: result.reason,
+      });
+      return;
+    }
+
+    res.status(200).json({
+      ok: true,
+      executionGrantId: result.executionGrantId,
+      parentGrantId: result.parentGrantId,
+      canonicalOperation: result.canonicalOperation,
+      actionDigest: result.actionDigest,
+      canonicalActionKey: result.canonicalActionKey,
+      verifiedAtMs: result.verifiedAtMs,
+      replayScope: result.replayScope,
     });
   };
 }

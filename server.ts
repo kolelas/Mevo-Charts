@@ -7,7 +7,9 @@ import { GoogleGenAI } from '@google/genai';
 import { createAiChatHandler } from './server/aiChatHandler.ts';
 import {
   createClarificationVerifyHandler,
+  createExecutionVerifyHandler,
   InMemoryClarificationReplayStore,
+  validateClarificationRuntimeConfig,
 } from './server/clarificationGrant.ts';
 import {
   classifyGeminiError,
@@ -128,6 +130,14 @@ async function startServer() {
     message: 'Too many clarification verification attempts. Please retry shortly.',
   });
   const clarificationReplayStore = new InMemoryClarificationReplayStore();
+  const clarRuntimeCheck = validateClarificationRuntimeConfig({
+    replayStore: clarificationReplayStore,
+  });
+  if (!clarRuntimeCheck.ok || clarRuntimeCheck.messages.length > 0) {
+    for (const msg of clarRuntimeCheck.messages) {
+      console.warn(`[MEVO Clarification Security] ${msg}`);
+    }
+  }
 
   app.get('/api/ai/models', aiModelsLimiter, async (req: Request, res: Response) => {
     const force = req.query.refresh === '1';
@@ -538,6 +548,7 @@ async function startServer() {
       discoverConnectedModels,
       concurrencyGuard: aiChatConcurrency,
       formatErrorMessage,
+      clarificationReplayStore,
     })
   );
 
@@ -545,6 +556,14 @@ async function startServer() {
     '/api/ai/clarification/verify',
     clarificationVerifyLimiter,
     createClarificationVerifyHandler({
+      replayStore: clarificationReplayStore,
+    })
+  );
+
+  app.post(
+    '/api/ai/clarification/verify-execution',
+    clarificationVerifyLimiter,
+    createExecutionVerifyHandler({
       replayStore: clarificationReplayStore,
     })
   );

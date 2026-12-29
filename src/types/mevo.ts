@@ -1215,6 +1215,7 @@ export interface AiActionAuthorizationContext {
   isResolvedClarification?: boolean;
   serverProvenanceVerified?: boolean;
   serverGrantId?: string;
+  serverExecutionGrantId?: string;
   serverActionDigest?: string;
   boundActionCanonical?: string;
   boundTargetUid?: string;

@@ -592,6 +592,7 @@ export function deriveClarificationResolutionAuthorization(params: {
   serverProvenance?: {
     verified: true;
     grantId: string;
+    executionGrantId?: string;
     actionDigest: string;
     executionGrantToken: string;
     replayScope: 'single-instance-memory' | 'shared-external';
@@ -868,6 +869,9 @@ export function deriveClarificationResolutionAuthorization(params: {
         ? {
             serverProvenanceVerified: true,
             serverGrantId: serverProvenance.grantId,
+            ...(serverProvenance.executionGrantId
+              ? { serverExecutionGrantId: serverProvenance.executionGrantId }
+              : {}),
             serverActionDigest: serverProvenance.actionDigest,
             executionGrantToken: serverProvenance.executionGrantToken,
             replayScope: serverProvenance.replayScope,

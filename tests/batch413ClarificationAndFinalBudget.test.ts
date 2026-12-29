@@ -4,6 +4,7 @@ import { createAiChatHandler } from '../server/aiChatHandler';
 import { type ConnectedAiModel, SUPPORTED_GEMINI_MODELS } from '../server/aiModels';
 import {
   InMemoryClarificationReplayStore,
+  verifyAndConsumeExecutionGrant,
   verifyAndExchangeClarificationGrant,
 } from '../server/clarificationGrant';
 import { ConcurrencyGuard } from '../server/requestProtection';
@@ -20,8 +21,13 @@ import {
 } from '../src/engine/ai/conversationMemory';
 import { runIterativeAiTurn } from '../src/engine/ai/iterativeOrchestrator';
 import {
+  mintVerifiedExecutionCapability,
+  type VerifiedExecutionCapability,
+} from '../src/engine/ai/clarificationCapability';
+import {
   authorizeChartActionExecution,
   buildCompactGuidanceBlock,
+  canonicalizeActionScope,
   CLARIFICATION_TTL_MS,
   computeNormalizationSummary,
   createActionAuthorizationContext,
@@ -177,6 +183,7 @@ function makeChartHarness() {
       authorizationContext?: ActionAuthorizationContext | null;
       enforceAuthorization?: boolean;
       origin?: ActionExecutionOrigin;
+      executionCapability?: VerifiedExecutionCapability | null;
     }
   ) =>
     executeValidatedActionBatch(
@@ -190,6 +197,7 @@ function makeChartHarness() {
         authorizationContext: opts?.authorizationContext,
         enforceAuthorization: opts?.enforceAuthorization,
         origin: opts?.origin,
+        executionCapability: opts?.executionCapability,
       },
       adapters
     );
@@ -507,6 +515,43 @@ describe('MEVO CHARTS — Batch 4.1.3 A: Actual Clarification Permission Restora
     assert.equal(grant.authorizationContext.resolvedOperation, 'modify_indicator');
     assert.equal(grant.authorizationContext.serverProvenanceVerified, true);
 
+    // Phase 2 server verification & consumption
+    const p2Verified = await verifyAndConsumeExecutionGrant({
+      secret: testSecret,
+      replayStore,
+      input: {
+        executionGrantToken: exchanged.executionGrantToken,
+        parentGrantId: exchanged.grantId,
+        conversationId: 'conv_e2e_clar',
+        pendingClarificationId: pending.id,
+        originatingRequestId: 'req_e2e_clar_iter0',
+        originatingMessageId: 'amsg_e2e_clar',
+        activeChart: {
+          symbol: harness.getChart().symbol,
+          timeframe: harness.getChart().tf,
+          indicators: harness.getChart().indicators.map((i) => ({ uid: i.uid, id: i.id })),
+          drawings: harness.getChart().drawings.map((d) => ({ id: d.id, tool: d.tool })),
+        },
+        action: resolution.action,
+      },
+    });
+    assert.equal(p2Verified.ok, true);
+    if (!p2Verified.ok) return;
+
+    const execCap = mintVerifiedExecutionCapability({
+      executionGrantId: p2Verified.executionGrantId,
+      parentGrantId: p2Verified.parentGrantId,
+      canonicalOperation: p2Verified.canonicalOperation,
+      canonicalActionKey: p2Verified.canonicalActionKey,
+      actionDigest: p2Verified.actionDigest,
+      conversationId: 'conv_e2e_clar',
+      pendingClarificationId: pending.id,
+      originatingRequestId: 'req_e2e_clar_iter0',
+      originatingMessageId: 'amsg_e2e_clar',
+      chartSymbol: harness.getChart().symbol,
+      chartTimeframe: harness.getChart().tf,
+    });
+
     // Intended modification executes
     const batch = harness.runActionBatch([{ id: 'act_mod_1', raw: resolution.action }], {
       autoApplyMode: true,
@@ -514,6 +559,7 @@ describe('MEVO CHARTS — Batch 4.1.3 A: Actual Clarification Permission Restora
       authorizationContext: grant.authorizationContext,
       enforceAuthorization: true,
       origin: 'ai_model',
+      executionCapability: execCap,
     });
     assert.equal(batch.appliedCount, 1);
     assert.equal(harness.getChart().indicators.find((i) => i.uid === 'ema_20')?.period, 21);
@@ -819,13 +865,28 @@ describe('MEVO CHARTS — Batch 4.1.3 D: Destructive Approval Separation', () =>
     assert.equal(deniedBatch.results[0].status, 'failed');
     assert.equal(JSON.stringify(harness.getChart()), beforeDenied);
 
-    // 23: explicit confirmation allows authorized destructive op
+    // 23: explicit confirmation allows authorized destructive op with verified Phase 2 capability
+    const destrScope = canonicalizeActionScope(destrAction);
+    const destrExecCap = mintVerifiedExecutionCapability({
+      executionGrantId: 'test_exec_id_destr_01',
+      parentGrantId: 'test_grant_destr_01',
+      canonicalOperation: destrScope.canonicalTool || 'remove_indicator',
+      canonicalActionKey: destrScope.canonicalKey,
+      actionDigest: 'test_digest_destr_01',
+      conversationId: 'conv_b413',
+      pendingClarificationId: pending.id,
+      originatingRequestId: pending.originatingRequestId || 'req_b413_iter0',
+      originatingMessageId: pending.originatingMessageId || 'amsg_b413',
+      chartSymbol: harness.getChart().symbol,
+      chartTimeframe: harness.getChart().tf,
+    });
     const confirmedBatch = harness.runActionBatch([{ id: 'rm_clar_1', raw: destrAction }], {
       autoApplyMode: false,
       approvedIds: new Set(['rm_clar_1']),
       authorizationContext: grant.authorizationContext,
       enforceAuthorization: true,
       origin: 'user_confirmed',
+      executionCapability: destrExecCap,
     });
     assert.equal(confirmedBatch.appliedCount, 1);
     assert.equal(confirmedBatch.results[0].status, 'applied');
