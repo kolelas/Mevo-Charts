@@ -13,7 +13,7 @@ import {
   buildStructureTelemetryForAi,
   type ChatModuleTarget,
   type ChatOverlayKey,
-  isDestructiveAction,
+  doesActionRequireApproval,
   type MevoChatAction,
   type ReplayCommand,
   validateMevoChatAction,
@@ -1079,10 +1079,19 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
     [runActionBatchVerified]
   );
 
+  const confirmingActionIdsRef = useRef<Set<string>>(new Set());
+
   const confirmMessageAction = useCallback(
     async (msgId: string, result: AiActionResultRecord) => {
       if (!activeConv || !result.rawAction) return;
+      if (result.status !== 'awaiting_approval') return;
+      const confirmKey = `${activeConv.id}:${msgId}:${result.id}`;
+      if (confirmingActionIdsRef.current.has(confirmKey)) return;
+      confirmingActionIdsRef.current.add(confirmKey);
+      try {
       const targetMsg = activeConv.messages.find((m) => m.id === msgId);
+      const liveResult = targetMsg?.actionResults?.find((r) => r.id === result.id);
+      if (liveResult && liveResult.status !== 'awaiting_approval') return;
       const authCtx = targetMsg?.actionAuthorization;
 
       let executionCapability: VerifiedExecutionCapability | null = null;
@@ -1153,6 +1162,9 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
           };
         })
       );
+      } finally {
+        confirmingActionIdsRef.current.delete(confirmKey);
+      }
     },
     [activeConv, runActionBatchVerified]
   );
@@ -1509,11 +1521,12 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
 
       resolvedAuthCtx = serverCheck.authorizationContext;
 
-      // For destructive actions, defer Phase 2 execution grant verification/consumption
+      // For actions requiring explicit approval (destructive actions and unapproved
+      // auto-applied open_module), defer Phase 2 execution grant verification/consumption
       // until the user explicitly clicks Confirm in confirmMessageAction.
       const prelimParsed = validateMevoChatAction(resolution.action);
       const requiresSeparateApproval =
-        prelimParsed.ok && isDestructiveAction(prelimParsed.action);
+        prelimParsed.ok && doesActionRequireApproval(prelimParsed.action, { autoApply });
 
       let executionCapability: VerifiedExecutionCapability | null = null;
       if (!requiresSeparateApproval) {

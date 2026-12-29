@@ -12,21 +12,25 @@
  *     the client applies the local chart mutation.
  *
  * SECURITY INVARIANTS:
- *   - Requires `MEVO_CLARIFICATION_SIGNING_SECRET` with at least 32 UTF-8 bytes of entropy.
+ *   - Requires `MEVO_CLARIFICATION_SIGNING_SECRET` with at least 32 UTF-8 bytes.
+ *     NOTE: A 32-byte length check does NOT verify cryptographic randomness or entropy;
+ *     operators must generate this value from a CSPRNG (e.g., `openssl rand -base64 32`).
  *   - Never hardcodes or invents a fallback signing secret.
  *   - Never exposes signing secrets or full tokens in browser bundles, logs, or API responses.
  *   - Fails closed when signing secret is missing/weak OR production replay topology is unconfigured.
  *   - `InMemoryClarificationReplayStore` NEVER evicts unexpired consumed grant IDs; if capacity
  *     is reached, it fails closed instead of allowing a previously consumed grant to reappear.
- *   - `InMemoryClarificationReplayStore` protects a single persistent Node.js process only and
- *     resets on restart. Multi-instance deployments MUST inject an atomic `shared-external` store
+ *   - In `single-instance-memory` mode, both Phase 1 and Phase 2 grants are bound to the server
+ *     process boot ID (`processBootId`) generated once at startup so a server restart invalidates
+ *     all previously issued grants even if `MEVO_CLARIFICATION_SIGNING_SECRET` stays the same.
+ *   - Multi-instance deployments MUST inject an atomic `shared-external` store
  *     (e.g., `RedisAtomicClarificationReplayStore` using `SET key consumed NX PX ttlMs`).
  *   - Browser trust boundary note: no client-side mechanism can make an entirely user-controlled
  *     browser's local chart state tamper-proof. This protects the normal application workflow via
  *     independent server-side verification without claiming immunity to arbitrary client JS edits.
  */
 
-import { createHash, createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import type { Request, Response } from 'express';
 import {
   CANONICAL_MEVO_TOOL_NAMES,
@@ -45,9 +49,25 @@ export const CLARIFICATION_REPLAY_MODE_ENV_VAR = 'MEVO_CLARIFICATION_REPLAY_MODE
 export const MIN_SIGNING_SECRET_BYTES = 32;
 export const CLARIFICATION_EXECUTION_GRANT_TTL_MS = 60 * 1000;
 export const MAX_ISSUED_AT_CLOCK_SKEW_MS = 60 * 1000;
+export const DEFAULT_REDIS_REPLAY_TIMEOUT_MS = 5_000;
+
+/**
+ * Generates a cryptographically random per-process boot ID once at server startup.
+ * Inject the same value into chat, Phase 1 verify, and Phase 2 verify handlers.
+ */
+export function createServerProcessId(): string {
+  return randomBytes(16).toString('hex');
+}
+
+function constantTimeStringEqual(a: string, b: string): boolean {
+  const bufA = Buffer.from(a, 'utf8');
+  const bufB = Buffer.from(b, 'utf8');
+  if (bufA.length !== bufB.length) return false;
+  return timingSafeEqual(bufA, bufB);
+}
 
 export const CLARIFICATION_REPLAY_DEPLOYMENT_LIMITATION =
-  'In-memory clarification replay tracking applies to a single persistent server process only and resets on restart; multi-instance production deployments require a shared external atomic store (e.g., Redis SET NX PX).';
+  'In-memory clarification replay tracking applies to a single persistent server process only and resets on restart (grants in this mode are bound to the server process boot ID so restarts invalidate prior tokens); multi-instance production deployments require a shared external atomic store (e.g., Redis SET NX PX).';
 
 export type ClarificationReplayScope = 'single-instance-memory' | 'shared-external';
 export type ClarificationReplayConsumeResult =
@@ -147,10 +167,19 @@ export class RedisAtomicClarificationReplayStore implements ClarificationReplayS
     'Shared atomic replay protection backed by Redis-compatible SET NX PX semantics.';
   private client: AtomicRedisSetClient;
   private keyPrefix: string;
+  private timeoutMs: number;
 
-  constructor(client: AtomicRedisSetClient, keyPrefix = 'mevo:clarification:replay:') {
+  constructor(
+    client: AtomicRedisSetClient,
+    keyPrefix = 'mevo:clarification:replay:',
+    timeoutMs = DEFAULT_REDIS_REPLAY_TIMEOUT_MS
+  ) {
+    if (!Number.isFinite(timeoutMs) || timeoutMs < 1) {
+      throw new Error('RedisAtomicClarificationReplayStore timeoutMs must be a positive number.');
+    }
     this.client = client;
     this.keyPrefix = keyPrefix;
+    this.timeoutMs = timeoutMs;
   }
 
   async consumeOnce(
@@ -163,17 +192,24 @@ export class RedisAtomicClarificationReplayStore implements ClarificationReplayS
       1_000,
       Math.ceil(Math.max(expiresAtMs, nowMs + CLARIFICATION_EXECUTION_GRANT_TTL_MS) - nowMs)
     );
+    let timer: ReturnType<typeof setTimeout> | null = null;
     try {
-      const res = await this.client.set(
+      const setPromise = this.client.set(
         `${this.keyPrefix}${replayKey}`,
         'consumed',
         'NX',
         'PX',
         ttlMs
       );
+      const timeoutPromise = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error('replay_store_timeout')), this.timeoutMs);
+      });
+      const res = await Promise.race([setPromise, timeoutPromise]);
       return res === 'OK' ? 'consumed' : 'replayed';
     } catch {
       return 'store_error';
+    } finally {
+      if (timer) clearTimeout(timer);
     }
   }
 }
@@ -297,7 +333,7 @@ export function validateClarificationSigningSecret(
     return {
       ok: false,
       reason: 'too_short',
-      message: `${CLARIFICATION_SECRET_ENV_VAR} must be at least ${MIN_SIGNING_SECRET_BYTES} UTF-8 bytes. Provision a cryptographically secure random secret (e.g., openssl rand -base64 32).`,
+      message: `${CLARIFICATION_SECRET_ENV_VAR} must be at least ${MIN_SIGNING_SECRET_BYTES} UTF-8 bytes. Note that length alone does not guarantee entropy — generate it with a CSPRNG (e.g., openssl rand -base64 32).`,
     };
   }
   return { ok: true, secret: trimmed, byteLength };
@@ -370,6 +406,8 @@ export interface ClarificationIntentPayload {
   chartTimeframe: string;
   issuedAtMs: number;
   expiresAtMs: number;
+  /** Bound when issued in single-instance-memory mode so restarts invalidate old grants. */
+  processBootId?: string;
 }
 
 export interface ClarificationExecutionPayload {
@@ -393,6 +431,8 @@ export interface ClarificationExecutionPayload {
   chartTimeframe: string;
   issuedAtMs: number;
   expiresAtMs: number;
+  /** Bound when issued in single-instance-memory mode so restarts invalidate old grants. */
+  processBootId?: string;
 }
 
 function sha256Hex(input: string): string {
@@ -535,6 +575,7 @@ export function issueClarificationIntentGrant(params: {
   replayStore?: ClarificationReplayStore;
   replayMode?: string | null;
   nodeEnv?: string | null;
+  serverProcessId?: string | null;
   authContext: AiActionAuthorizationContext;
   pendingClarificationId: string;
   operation: unknown;
@@ -687,6 +728,11 @@ export function issueClarificationIntentGrant(params: {
     chartTimeframe,
     issuedAtMs,
     expiresAtMs,
+    ...(replayCheck.mode === 'single-instance-memory' &&
+    typeof params.serverProcessId === 'string' &&
+    params.serverProcessId.trim()
+      ? { processBootId: params.serverProcessId.trim() }
+      : {}),
   };
 
   return {
@@ -727,6 +773,7 @@ export type ClarificationVerifyErrorKind =
   | 'invalid_skill_plan'
   | 'readonly_blocked'
   | 'context_mismatch'
+  | 'process_mismatch'
   | 'expired_clarification'
   | 'expired_execution_grant'
   | 'grant_replayed'
@@ -798,6 +845,7 @@ export async function verifyAndExchangeClarificationGrant(params: {
   replayStore: ClarificationReplayStore;
   replayMode?: string | null;
   nodeEnv?: string | null;
+  serverProcessId?: string | null;
   input: ClarificationVerifyRequestInput;
   nowMs?: number;
   executionTtlMs?: number;
@@ -901,6 +949,29 @@ export async function verifyAndExchangeClarificationGrant(params: {
       errorKind: 'expired_clarification',
       reason: 'The server-signed clarification grant has expired. Please state your request again.',
     };
+  }
+
+  const expectedBootId =
+    typeof params.serverProcessId === 'string' && params.serverProcessId.trim()
+      ? params.serverProcessId.trim()
+      : null;
+  if (replayCheck.mode === 'single-instance-memory') {
+    const tokenBootId =
+      typeof payload.processBootId === 'string' && payload.processBootId.trim()
+        ? payload.processBootId.trim()
+        : null;
+    if (
+      (expectedBootId && (!tokenBootId || !constantTimeStringEqual(tokenBootId, expectedBootId))) ||
+      (!expectedBootId && tokenBootId)
+    ) {
+      return {
+        ok: false,
+        status: 403,
+        errorKind: 'process_mismatch',
+        reason:
+          'This clarification grant was issued by a previous or different server process and is no longer valid after restart. Please submit a new request.',
+      };
+    }
   }
 
   if (
@@ -1103,6 +1174,9 @@ export async function verifyAndExchangeClarificationGrant(params: {
     chartTimeframe: payload.chartTimeframe,
     issuedAtMs: nowMs,
     expiresAtMs: executionExpiresAtMs,
+    ...(replayCheck.mode === 'single-instance-memory' && expectedBootId
+      ? { processBootId: expectedBootId }
+      : {}),
   };
   const executionGrantToken = signTokenPayload(execPayload, secretCheck.secret);
 
@@ -1199,6 +1273,7 @@ export async function verifyAndConsumeExecutionGrant(params: {
   replayStore: ClarificationReplayStore;
   replayMode?: string | null;
   nodeEnv?: string | null;
+  serverProcessId?: string | null;
   input: ExecutionVerifyRequestInput;
   nowMs?: number;
 }): Promise<ExecutionVerifyResult> {
@@ -1292,6 +1367,30 @@ export async function verifyAndConsumeExecutionGrant(params: {
       errorKind: 'expired_execution_grant',
       reason: 'The execution grant has expired. Please submit a fresh request.',
     };
+  }
+
+  const expectedExecBootId =
+    typeof params.serverProcessId === 'string' && params.serverProcessId.trim()
+      ? params.serverProcessId.trim()
+      : null;
+  if (replayCheck.mode === 'single-instance-memory') {
+    const tokenBootId =
+      typeof payload.processBootId === 'string' && payload.processBootId.trim()
+        ? payload.processBootId.trim()
+        : null;
+    if (
+      (expectedExecBootId &&
+        (!tokenBootId || !constantTimeStringEqual(tokenBootId, expectedExecBootId))) ||
+      (!expectedExecBootId && tokenBootId)
+    ) {
+      return {
+        ok: false,
+        status: 403,
+        errorKind: 'process_mismatch',
+        reason:
+          'This execution grant was issued by a previous or different server process and is no longer valid after restart. Please submit a new request.',
+      };
+    }
   }
 
   if (
@@ -1629,10 +1728,13 @@ export interface ClarificationVerifyHandlerDeps {
   replayStore?: ClarificationReplayStore;
   replayMode?: string | null;
   nodeEnv?: string | null;
+  serverProcessId?: string | null;
 }
 
 export function createClarificationVerifyHandler(deps: ClarificationVerifyHandlerDeps = {}) {
   const replayStore = deps.replayStore ?? new InMemoryClarificationReplayStore();
+  const serverProcessId =
+    deps.serverProcessId !== undefined ? deps.serverProcessId : createServerProcessId();
 
   return async (req: Request, res: Response): Promise<void> => {
     const parsed = parseVerifyRequestBody(req.body);
@@ -1650,6 +1752,7 @@ export function createClarificationVerifyHandler(deps: ClarificationVerifyHandle
       replayStore,
       replayMode: deps.replayMode,
       nodeEnv: deps.nodeEnv,
+      serverProcessId,
       input: parsed.value,
     });
 
@@ -1679,6 +1782,8 @@ export function createClarificationVerifyHandler(deps: ClarificationVerifyHandle
 
 export function createExecutionVerifyHandler(deps: ClarificationVerifyHandlerDeps = {}) {
   const replayStore = deps.replayStore ?? new InMemoryClarificationReplayStore();
+  const serverProcessId =
+    deps.serverProcessId !== undefined ? deps.serverProcessId : createServerProcessId();
 
   return async (req: Request, res: Response): Promise<void> => {
     const parsed = parseExecutionVerifyRequestBody(req.body);
@@ -1696,6 +1801,7 @@ export function createExecutionVerifyHandler(deps: ClarificationVerifyHandlerDep
       replayStore,
       replayMode: deps.replayMode,
       nodeEnv: deps.nodeEnv,
+      serverProcessId,
       input: parsed.value,
     });
 

@@ -134,6 +134,7 @@ export interface AiChatHandlerDeps {
   clarificationSigningSecret?: string | null;
   clarificationReplayStore?: ClarificationReplayStore;
   clarificationReplayMode?: string | null;
+  clarificationServerProcessId?: string | null;
   nodeEnv?: string | null;
 }
 
@@ -1302,6 +1303,7 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
               replayStore: deps.clarificationReplayStore,
               replayMode: deps.clarificationReplayMode,
               nodeEnv: deps.nodeEnv,
+              serverProcessId: deps.clarificationServerProcessId,
               authContext: clarAuthCtx,
               pendingClarificationId: call.id,
               operation: mapped.payload.operation,

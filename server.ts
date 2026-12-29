@@ -8,6 +8,7 @@ import { createAiChatHandler } from './server/aiChatHandler.ts';
 import {
   createClarificationVerifyHandler,
   createExecutionVerifyHandler,
+  createServerProcessId,
   InMemoryClarificationReplayStore,
   validateClarificationRuntimeConfig,
 } from './server/clarificationGrant.ts';
@@ -130,6 +131,7 @@ async function startServer() {
     message: 'Too many clarification verification attempts. Please retry shortly.',
   });
   const clarificationReplayStore = new InMemoryClarificationReplayStore();
+  const clarificationServerProcessId = createServerProcessId();
   const clarRuntimeCheck = validateClarificationRuntimeConfig({
     replayStore: clarificationReplayStore,
   });
@@ -549,6 +551,7 @@ async function startServer() {
       concurrencyGuard: aiChatConcurrency,
       formatErrorMessage,
       clarificationReplayStore,
+      clarificationServerProcessId,
     })
   );
 
@@ -557,6 +560,7 @@ async function startServer() {
     clarificationVerifyLimiter,
     createClarificationVerifyHandler({
       replayStore: clarificationReplayStore,
+      serverProcessId: clarificationServerProcessId,
     })
   );
 
@@ -565,6 +569,7 @@ async function startServer() {
     clarificationVerifyLimiter,
     createExecutionVerifyHandler({
       replayStore: clarificationReplayStore,
+      serverProcessId: clarificationServerProcessId,
     })
   );
 

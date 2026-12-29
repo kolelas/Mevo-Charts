@@ -9,6 +9,7 @@ import {
   CLARIFICATION_SECRET_ENV_VAR,
   createClarificationVerifyHandler,
   createExecutionVerifyHandler,
+  createServerProcessId,
   InMemoryClarificationReplayStore,
   issueClarificationIntentGrant,
   MIN_SIGNING_SECRET_BYTES,
@@ -28,10 +29,7 @@ import {
   mintLocalFollowUpToken,
   type OverlayStateSnapshot,
 } from '../src/engine/ai/actionExecutor';
-import {
-  mintVerifiedExecutionCapability,
-  type VerifiedExecutionCapability,
-} from '../src/engine/ai/clarificationCapability';
+import type { VerifiedExecutionCapability } from '../src/engine/ai/clarificationCapability';
 import {
   verifyClarificationGrantWithServer,
   verifyExecutionGrantWithServer,
@@ -390,6 +388,7 @@ function makeSignedPending(params: {
   nowMs?: number;
   ttlMs?: number;
   replayStore?: InMemoryClarificationReplayStore;
+  serverProcessId?: string | null;
 }): PendingClarification {
   const id = params.id ?? 'clar_b4132_1';
   const authContext = makeRealAuthContext({
@@ -412,6 +411,7 @@ function makeSignedPending(params: {
     chartTimeframe: '1h',
     nowMs: params.nowMs,
     ttlMs: params.ttlMs,
+    serverProcessId: params.serverProcessId,
   });
   const createdAtMs = params.nowMs ?? Date.now();
   return {
@@ -801,33 +801,90 @@ describe('MEVO CHARTS — Batch 4.1.3.2 Part A & E: Full Two-Stage Execution Gra
     assert.equal(bypassAttempt.results[0].status, 'failed');
     assert.equal(harness.snapshot(), beforeSnapshot);
 
-    // 11. Minted capability for a different action cannot be substituted
-    const wrongCap: VerifiedExecutionCapability = mintVerifiedExecutionCapability({
-      executionGrantId: p1.executionGrantId,
-      parentGrantId: p1.grantId,
-      canonicalOperation: 'modify_indicator',
-      canonicalActionKey: JSON.stringify({
-        op: 'modify_indicator',
-        uid: 'ema_50',
-        indicatorId: 'ema',
-        params: { period: 21 },
-      }),
-      actionDigest: p1.actionDigest,
-      conversationId: 'conv_b4132',
-      pendingClarificationId: pending.id,
-      originatingRequestId: pending.originatingRequestId!,
-      originatingMessageId: pending.originatingMessageId!,
-      chartSymbol: 'BTCUSDT',
-      chartTimeframe: '1h',
+    // 11. Legitimate Phase 2 capability minted for a different action (ema_50) cannot be substituted onto ema_20
+    const otherAction = { type: 'modify_indicator', uid: 'ema_50', indicatorId: 'ema', period: 21 };
+    const otherPending = makeSignedPending({
+      operation: 'modify_indicator',
+      pendingParameters: { period: 21 },
+      candidates: [{ uid: 'ema_50', id: 'ema', name: 'EMA (50)' }],
     });
+    const otherP1 = await verifyAndExchangeClarificationGrant({
+      secret: TEST_SECRET_32_PLUS,
+      replayStore: new InMemoryClarificationReplayStore(),
+      input: {
+        clarificationGrantToken: otherPending.serverGrantToken ?? '',
+        conversationId: 'conv_b4132',
+        pendingClarificationId: otherPending.id,
+        originatingRequestId: otherPending.originatingRequestId ?? '',
+        originatingMessageId: otherPending.originatingMessageId ?? '',
+        activeChart: {
+          symbol: 'BTCUSDT',
+          timeframe: '1h',
+          indicators: harness.getChart().indicators.map((i) => ({ uid: i.uid, id: i.id })),
+          drawings: [],
+        },
+        selectedCandidate: { uid: 'ema_50', id: 'ema', name: 'EMA (50)' },
+        action: otherAction,
+      },
+    });
+    assert.equal(otherP1.ok, true);
+    if (!otherP1.ok) return;
+    const otherP2 = await verifyExecutionGrantWithServer({
+      authorizationContext: otherP1.authorizationContext,
+      action: otherAction,
+      activeConversationId: 'conv_b4132',
+      activeChart: harness.getChart(),
+      fetchFn: async () => {
+        const res = await verifyAndConsumeExecutionGrant({
+          secret: TEST_SECRET_32_PLUS,
+          replayStore: new InMemoryClarificationReplayStore(),
+          input: {
+            executionGrantToken: otherP1.executionGrantToken,
+            parentGrantId: otherP1.grantId,
+            conversationId: 'conv_b4132',
+            pendingClarificationId: otherPending.id,
+            originatingRequestId: otherPending.originatingRequestId ?? '',
+            originatingMessageId: otherPending.originatingMessageId ?? '',
+            activeChart: {
+              symbol: 'BTCUSDT',
+              timeframe: '1h',
+              indicators: harness.getChart().indicators.map((i) => ({ uid: i.uid, id: i.id })),
+              drawings: [],
+            },
+            action: otherAction,
+          },
+        });
+        return new Response(
+          JSON.stringify(res.ok ? res : { ok: false, errorKind: res.errorKind, error: res.reason }),
+          { status: res.ok ? 200 : res.status, headers: { 'Content-Type': 'application/json' } }
+        );
+      },
+    });
+    assert.equal(otherP2.ok, true);
+    if (!otherP2.ok) return;
     const subAttempt = harness.runActionBatch([{ id: 'sub_1', raw: baseAction }], {
       autoApplyMode: true,
       authorizationContext: p1.authorizationContext,
       enforceAuthorization: true,
       origin: 'ai_model',
-      executionCapability: wrongCap,
+      executionCapability: otherP2.executionCapability,
     });
     assert.equal(subAttempt.results[0].status, 'failed');
+    assert.equal(harness.snapshot(), beforeSnapshot);
+
+    // 12. Forged plain object impersonating VerifiedExecutionCapability is rejected
+    const forgedAttempt = harness.runActionBatch([{ id: 'forge_1', raw: baseAction }], {
+      autoApplyMode: true,
+      authorizationContext: p1.authorizationContext,
+      enforceAuthorization: true,
+      origin: 'ai_model',
+      executionCapability: {
+        executionGrantId: p1.executionGrantId,
+        parentGrantId: p1.grantId,
+        actionDigest: p1.actionDigest,
+      } as unknown as VerifiedExecutionCapability,
+    });
+    assert.equal(forgedAttempt.results[0].status, 'failed');
     assert.equal(harness.snapshot(), beforeSnapshot);
   });
 
@@ -868,6 +925,7 @@ describe('MEVO CHARTS — Batch 4.1.3.2 Part A & E: Full Two-Stage Execution Gra
       },
     };
 
+    const serverProcessId = createServerProcessId();
     const aiHandler = createAiChatHandler({
       concurrencyGuard: new ConcurrencyGuard(2, 1),
       discoverConnectedModels: async () => ({ models: TEST_CONNECTED_MODELS, error: null }),
@@ -875,14 +933,17 @@ describe('MEVO CHARTS — Batch 4.1.3.2 Part A & E: Full Two-Stage Execution Gra
       createGeminiClient: () => fakeClient as never,
       clarificationSigningSecret: TEST_SECRET_32_PLUS,
       clarificationReplayStore: replayStore,
+      clarificationServerProcessId: serverProcessId,
     });
     const phase1Handler = createClarificationVerifyHandler({
       signingSecret: TEST_SECRET_32_PLUS,
       replayStore,
+      serverProcessId,
     });
     const phase2Handler = createExecutionVerifyHandler({
       signingSecret: TEST_SECRET_32_PLUS,
       replayStore,
+      serverProcessId,
     });
 
     // Step 1: AI clarification
@@ -979,6 +1040,7 @@ describe('MEVO CHARTS — Batch 4.1.3.2 Part A & E: Full Two-Stage Execution Gra
       primaryIntent: 'chart_action',
       candidates: [{ id: 'all', name: 'All indicators' }],
       replayStore,
+      serverProcessId,
     });
     const dAction = { type: 'remove_indicator', indicatorId: 'all' };
     const dp1 = await verifyClarificationGrantWithServer({

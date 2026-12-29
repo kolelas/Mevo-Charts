@@ -398,6 +398,26 @@ export function isDestructiveAction(action: MevoChatAction): boolean {
   return false;
 }
 
+/**
+ * Single source of truth for whether a validated action must pause at `awaiting_approval`
+ * BEFORE consuming any single-use Phase 2 execution grant capability.
+ */
+export function doesActionRequireApproval(
+  action: MevoChatAction,
+  opts?: {
+    autoApply?: boolean;
+    approvedIds?: ReadonlySet<string>;
+    actionId?: string;
+  }
+): boolean {
+  if (opts?.actionId && opts.approvedIds?.has(opts.actionId)) {
+    return false;
+  }
+  if (isDestructiveAction(action)) return true;
+  if (action.type === 'open_module' && Boolean(opts?.autoApply)) return true;
+  return false;
+}
+
 function normalizeDrawingTool(raw: unknown): DrawingTool | null {
   if (typeof raw !== 'string') return null;
   const key = raw.trim().toLowerCase().replace(/[\s-]+/g, '_');

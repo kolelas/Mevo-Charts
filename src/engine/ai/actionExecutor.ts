@@ -18,6 +18,7 @@ import {
   type AiConversationRefs,
   type ChatModuleTarget,
   type ChatOverlayKey,
+  doesActionRequireApproval,
   isDestructiveAction,
   type MevoChatAction,
   type ReplayCommand,
@@ -327,62 +328,6 @@ export function executeValidatedActionBatch(
       }
     }
 
-    // For resolved clarification actions, pause destructive actions for explicit approval
-    // BEFORE requiring/consuming the single-use Phase 2 VerifiedExecutionCapability.
-    // Once executing (non-destructive, or destructive with explicit approval), plain
-    // authorizationContext booleans/strings are NEVER sufficient on their own.
-    const isResolvedClarificationAuth = Boolean(
-      shouldEnforceAuth && ctx.authorizationContext?.isResolvedClarification
-    );
-    if (isResolvedClarificationAuth) {
-      const prelimValidation = item.action
-        ? validateMevoChatAction(item.action)
-        : validateMevoChatAction(item.raw);
-      if (
-        prelimValidation.ok &&
-        isDestructiveAction(prelimValidation.action) &&
-        !approvedIds.has(item.id)
-      ) {
-        results.push({
-          id: item.id,
-          label: summarizeActionLabel(prelimValidation.action),
-          status: 'awaiting_approval',
-          message: `Awaiting confirmation: ${summarizeActionLabel(prelimValidation.action)}`,
-          rawAction:
-            rawCandidate && typeof rawCandidate === 'object' && !Array.isArray(rawCandidate)
-              ? (rawCandidate as Record<string, unknown>)
-              : undefined,
-          destructive: true,
-        });
-        continue;
-      }
-
-      const capCheck = consumeVerifiedExecutionCapability({
-        capability: ctx.executionCapability,
-        actionOrRaw: rawCandidate,
-        authContext: ctx.authorizationContext,
-        activeChart: ctx.getChart(),
-      });
-      if (!capCheck.ok) {
-        const deniedLabel = item.action
-          ? summarizeActionLabel(item.action)
-          : prelimValidation.ok
-            ? summarizeActionLabel(prelimValidation.action)
-            : 'Unauthorized action';
-        results.push({
-          id: item.id,
-          label: deniedLabel,
-          status: 'failed',
-          message: capCheck.reason,
-          rawAction:
-            rawCandidate && typeof rawCandidate === 'object' && !Array.isArray(rawCandidate)
-              ? (rawCandidate as Record<string, unknown>)
-              : undefined,
-        });
-        continue;
-      }
-    }
-
     let action: MevoChatAction;
     if (item.action) {
       const recheck = validateMevoChatAction(item.action);
@@ -418,37 +363,42 @@ export function executeValidatedActionBatch(
     const label = summarizeActionLabel(action);
     const destructive = isDestructiveAction(action);
 
-    // Module navigation is never auto-applied unless explicitly approved/clicked
-    if (action.type === 'open_module' && ctx.autoApply && !approvedIds.has(item.id)) {
-      results.push({
-        id: item.id,
-        label,
-        status: 'awaiting_approval',
-        message: 'Click Open to switch modules.',
-        rawAction: action as unknown as Record<string, unknown>,
-        destructive: false,
-      });
-      continue;
-    }
-
-    // Confirmation gate for destructive chart mutations
-    if (destructive && !approvedIds.has(item.id)) {
-      const chartNow = ctx.getChart();
-      const targetCount =
-        action.type === 'clear_drawings'
-          ? (chartNow?.drawings.filter((d) => !action.tool || d.tool === action.tool).length ?? 0)
-          : (chartNow?.indicators.length ?? 0);
-      results.push({
-        id: item.id,
-        label,
-        status: 'awaiting_approval',
-        message:
-          targetCount > 0
-            ? `Confirmation required before removing ${targetCount} item${targetCount === 1 ? '' : 's'}.`
-            : 'Confirmation required for this destructive action.',
-        rawAction: action as unknown as Record<string, unknown>,
-        destructive: true,
-      });
+    // Approval gate runs BEFORE consuming any single-use Phase 2 execution capability
+    // (covers destructive actions AND unapproved auto-applied `open_module`).
+    if (
+      doesActionRequireApproval(action, {
+        autoApply: ctx.autoApply,
+        approvedIds,
+        actionId: item.id,
+      })
+    ) {
+      if (action.type === 'open_module') {
+        results.push({
+          id: item.id,
+          label,
+          status: 'awaiting_approval',
+          message: 'Click Open to switch modules.',
+          rawAction: action as unknown as Record<string, unknown>,
+          destructive: false,
+        });
+      } else {
+        const chartNow = ctx.getChart();
+        const targetCount =
+          action.type === 'clear_drawings'
+            ? (chartNow?.drawings.filter((d) => !action.tool || d.tool === action.tool).length ?? 0)
+            : (chartNow?.indicators.length ?? 0);
+        results.push({
+          id: item.id,
+          label,
+          status: 'awaiting_approval',
+          message:
+            targetCount > 0
+              ? `Confirmation required before removing ${targetCount} item${targetCount === 1 ? '' : 's'}.`
+              : 'Confirmation required for this destructive action.',
+          rawAction: action as unknown as Record<string, unknown>,
+          destructive: true,
+        });
+      }
       continue;
     }
 
@@ -463,6 +413,142 @@ export function executeValidatedActionBatch(
         destructive,
       });
       continue;
+    }
+
+    // For resolved clarification actions, validate live target existence, adapter readiness,
+    // and exact UID/drawingId binding BEFORE consuming the single-use Phase 2 capability so
+    // invalid/stale targets or missing adapters never burn the capability or mutate the chart.
+    const isResolvedClarificationAuth = Boolean(
+      shouldEnforceAuth && ctx.authorizationContext?.isResolvedClarification
+    );
+    if (isResolvedClarificationAuth) {
+      let preCheckError: { status: AiActionExecutionStatus; message: string } | null = null;
+      const chart = chartBefore as ChartConfig;
+      if (action.type === 'modify_indicator') {
+        const exactUid = action.uid ?? ctx.authorizationContext?.boundTargetUid;
+        if (exactUid) {
+          if (!chart.indicators.some((i) => i.uid === exactUid)) {
+            preCheckError = {
+              status: 'failed',
+              message: `Target indicator "${exactUid}" is no longer present on the active chart. No chart changes were made.`,
+            };
+          }
+        } else if (!findMatchingIndicator(chart, { indicatorId: action.indicatorId }, updatedRefs)) {
+          preCheckError = {
+            status: 'failed',
+            message: action.indicatorId
+              ? `${action.indicatorId.toUpperCase()} is not currently on the chart.`
+              : 'No target indicator found on the chart to modify. Specify which indicator.',
+          };
+        }
+        if (!preCheckError && !adapters.updateIndicator) {
+          preCheckError = { status: 'failed', message: 'Modify indicator adapter is not connected.' };
+        }
+      } else if (action.type === 'toggle_indicator') {
+        const exactUid = action.uid ?? ctx.authorizationContext?.boundTargetUid;
+        if (exactUid) {
+          if (!chart.indicators.some((i) => i.uid === exactUid)) {
+            preCheckError = {
+              status: 'failed',
+              message: `Target indicator "${exactUid}" is no longer present on the active chart. No chart changes were made.`,
+            };
+          }
+        } else if (!findMatchingIndicator(chart, { indicatorId: action.indicatorId }, updatedRefs)) {
+          preCheckError = {
+            status: 'failed',
+            message: `${action.indicatorId ? action.indicatorId.toUpperCase() : 'Indicator'} is not currently on the chart.`,
+          };
+        }
+        if (!preCheckError && !adapters.updateIndicator && !adapters.toggleIndicator) {
+          preCheckError = { status: 'failed', message: 'Toggle indicator adapter is not connected.' };
+        }
+      } else if (action.type === 'remove_indicator' && action.indicatorId.toLowerCase() !== 'all') {
+        const exactUid = action.uid ?? ctx.authorizationContext?.boundTargetUid;
+        if (exactUid) {
+          if (!chart.indicators.some((i) => i.uid === exactUid)) {
+            preCheckError = {
+              status: 'failed',
+              message: `Target indicator "${exactUid}" is no longer present on the active chart. No chart changes were made.`,
+            };
+          }
+        } else if (!findMatchingIndicator(chart, { indicatorId: action.indicatorId }, updatedRefs)) {
+          preCheckError = {
+            status: 'failed',
+            message: `${action.indicatorId ? action.indicatorId.toUpperCase() : 'Indicator'} is not currently on the chart.`,
+          };
+        }
+        if (!preCheckError && !adapters.removeIndicator) {
+          preCheckError = { status: 'failed', message: 'Remove indicator adapter is not connected.' };
+        }
+      } else if (action.type === 'remove_indicator') {
+        if (!adapters.removeIndicator) {
+          preCheckError = { status: 'failed', message: 'Remove indicator adapter is not connected.' };
+        }
+      } else if (action.type === 'remove_drawing') {
+        const exactDrawingId = action.drawingId ?? ctx.authorizationContext?.boundDrawingId;
+        if (exactDrawingId !== undefined) {
+          if (!chart.drawings.some((d) => d.id === exactDrawingId)) {
+            preCheckError = {
+              status: 'failed',
+              message: `Target drawing #${exactDrawingId} is no longer present on the active chart. No chart changes were made.`,
+            };
+          }
+        }
+        if (!preCheckError && !adapters.removeDrawing && !adapters.deleteLastDrawing) {
+          preCheckError = { status: 'failed', message: 'Remove drawing adapter is not connected.' };
+        }
+      } else if (action.type === 'add_drawing') {
+        if (!adapters.addDrawing) {
+          preCheckError = { status: 'failed', message: 'Add drawing adapter is not connected.' };
+        } else {
+          const anchorCheck = resolveDrawingFromActionStrict(action, ctx.getBars());
+          if (!anchorCheck.ok) {
+            preCheckError = { status: anchorCheck.status, message: anchorCheck.reason };
+          }
+        }
+      } else if (action.type === 'clear_drawings' && !adapters.clearDrawings) {
+        preCheckError = { status: 'failed', message: 'Clear drawings adapter is not connected.' };
+      } else if (action.type === 'add_indicator' && !getIndicatorMeta(action.indicatorId)) {
+        preCheckError = { status: 'failed', message: `Unknown indicator "${action.indicatorId}".` };
+      } else if (action.type === 'open_module' && !adapters.openModule) {
+        preCheckError = { status: 'failed', message: 'Module navigation is not connected.' };
+      } else if (action.type === 'set_overlay' && !adapters.setOverlay) {
+        preCheckError = { status: 'failed', message: 'Overlay adapter is not connected.' };
+      } else if (action.type === 'control_replay' && !adapters.controlReplay) {
+        preCheckError = { status: 'failed', message: 'Replay control is not connected on this view.' };
+      }
+
+      if (preCheckError) {
+        results.push({
+          id: item.id,
+          label,
+          status: preCheckError.status,
+          message: preCheckError.message,
+          rawAction: action as unknown as Record<string, unknown>,
+          destructive,
+        });
+        continue;
+      }
+
+      const capCheck = consumeVerifiedExecutionCapability({
+        capability: ctx.executionCapability,
+        actionOrRaw: rawCandidate,
+        authContext: ctx.authorizationContext,
+        activeChart: ctx.getChart(),
+      });
+      if (!capCheck.ok) {
+        results.push({
+          id: item.id,
+          label,
+          status: 'failed',
+          message: capCheck.reason,
+          rawAction:
+            rawCandidate && typeof rawCandidate === 'object' && !Array.isArray(rawCandidate)
+              ? (rawCandidate as Record<string, unknown>)
+              : undefined,
+        });
+        continue;
+      }
     }
 
     try {

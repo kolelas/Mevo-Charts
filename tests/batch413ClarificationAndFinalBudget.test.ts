@@ -20,10 +20,8 @@ import {
   resolveFollowUpWithMemory,
 } from '../src/engine/ai/conversationMemory';
 import { runIterativeAiTurn } from '../src/engine/ai/iterativeOrchestrator';
-import {
-  mintVerifiedExecutionCapability,
-  type VerifiedExecutionCapability,
-} from '../src/engine/ai/clarificationCapability';
+import type { VerifiedExecutionCapability } from '../src/engine/ai/clarificationCapability';
+import { verifyExecutionGrantWithServer } from '../src/engine/ai/clarificationClient';
 import {
   authorizeChartActionExecution,
   buildCompactGuidanceBlock,
@@ -515,51 +513,53 @@ describe('MEVO CHARTS — Batch 4.1.3 A: Actual Clarification Permission Restora
     assert.equal(grant.authorizationContext.resolvedOperation, 'modify_indicator');
     assert.equal(grant.authorizationContext.serverProvenanceVerified, true);
 
-    // Phase 2 server verification & consumption
-    const p2Verified = await verifyAndConsumeExecutionGrant({
-      secret: testSecret,
-      replayStore,
-      input: {
-        executionGrantToken: exchanged.executionGrantToken,
-        parentGrantId: exchanged.grantId,
-        conversationId: 'conv_e2e_clar',
-        pendingClarificationId: pending.id,
-        originatingRequestId: 'req_e2e_clar_iter0',
-        originatingMessageId: 'amsg_e2e_clar',
-        activeChart: {
-          symbol: harness.getChart().symbol,
-          timeframe: harness.getChart().tf,
-          indicators: harness.getChart().indicators.map((i) => ({ uid: i.uid, id: i.id })),
-          drawings: harness.getChart().drawings.map((d) => ({ id: d.id, tool: d.tool })),
-        },
-        action: resolution.action,
+    // Phase 2 server verification & consumption via controlled client verification flow
+    const p2Client = await verifyExecutionGrantWithServer({
+      authorizationContext: exchanged.authorizationContext,
+      action: resolution.action,
+      activeConversationId: 'conv_e2e_clar',
+      activeChart: harness.getChart(),
+      fetchFn: async () => {
+        const res = await verifyAndConsumeExecutionGrant({
+          secret: testSecret,
+          replayStore,
+          input: {
+            executionGrantToken: exchanged.executionGrantToken,
+            parentGrantId: exchanged.grantId,
+            conversationId: 'conv_e2e_clar',
+            pendingClarificationId: pending.id,
+            originatingRequestId: 'req_e2e_clar_iter0',
+            originatingMessageId: 'amsg_e2e_clar',
+            activeChart: {
+              symbol: harness.getChart().symbol,
+              timeframe: harness.getChart().tf,
+              indicators: harness.getChart().indicators.map((i) => ({ uid: i.uid, id: i.id })),
+              drawings: harness.getChart().drawings.map((d) => ({ id: d.id, tool: d.tool })),
+            },
+            action: resolution.action,
+          },
+        });
+        return new Response(
+          JSON.stringify(
+            res.ok
+              ? res
+              : { ok: false, errorKind: res.errorKind, error: res.reason }
+          ),
+          { status: res.ok ? 200 : res.status, headers: { 'Content-Type': 'application/json' } }
+        );
       },
     });
-    assert.equal(p2Verified.ok, true);
-    if (!p2Verified.ok) return;
-
-    const execCap = mintVerifiedExecutionCapability({
-      executionGrantId: p2Verified.executionGrantId,
-      parentGrantId: p2Verified.parentGrantId,
-      canonicalOperation: p2Verified.canonicalOperation,
-      canonicalActionKey: p2Verified.canonicalActionKey,
-      actionDigest: p2Verified.actionDigest,
-      conversationId: 'conv_e2e_clar',
-      pendingClarificationId: pending.id,
-      originatingRequestId: 'req_e2e_clar_iter0',
-      originatingMessageId: 'amsg_e2e_clar',
-      chartSymbol: harness.getChart().symbol,
-      chartTimeframe: harness.getChart().tf,
-    });
+    assert.equal(p2Client.ok, true);
+    if (!p2Client.ok) return;
 
     // Intended modification executes
     const batch = harness.runActionBatch([{ id: 'act_mod_1', raw: resolution.action }], {
       autoApplyMode: true,
       approvedIds: new Set<string>(),
-      authorizationContext: grant.authorizationContext,
+      authorizationContext: exchanged.authorizationContext,
       enforceAuthorization: true,
       origin: 'ai_model',
-      executionCapability: execCap,
+      executionCapability: p2Client.executionCapability,
     });
     assert.equal(batch.appliedCount, 1);
     assert.equal(harness.getChart().indicators.find((i) => i.uid === 'ema_20')?.period, 21);
@@ -811,7 +811,7 @@ describe('MEVO CHARTS — Batch 4.1.3 C: Read-Only & Scope Restrictions', () => 
 });
 
 describe('MEVO CHARTS — Batch 4.1.3 D: Destructive Approval Separation', () => {
-  it('B4.1.3-21..25: destructive clarification still pauses for approval, honors explicit confirm, rejects unauthorized, and leaves chart untouched', () => {
+  it('B4.1.3-21..25: destructive clarification still pauses for approval, honors explicit confirm, rejects unauthorized, and leaves chart untouched', async () => {
     const harness = makeChartHarness();
     harness.adapters.addIndicator?.('rsi', { uid: 'rsi_1', period: 14 });
     harness.adapters.addIndicator?.('ema', { uid: 'ema_1', period: 20 });
@@ -867,26 +867,39 @@ describe('MEVO CHARTS — Batch 4.1.3 D: Destructive Approval Separation', () =>
 
     // 23: explicit confirmation allows authorized destructive op with verified Phase 2 capability
     const destrScope = canonicalizeActionScope(destrAction);
-    const destrExecCap = mintVerifiedExecutionCapability({
-      executionGrantId: 'test_exec_id_destr_01',
-      parentGrantId: 'test_grant_destr_01',
-      canonicalOperation: destrScope.canonicalTool || 'remove_indicator',
-      canonicalActionKey: destrScope.canonicalKey,
-      actionDigest: 'test_digest_destr_01',
-      conversationId: 'conv_b413',
-      pendingClarificationId: pending.id,
-      originatingRequestId: pending.originatingRequestId || 'req_b413_iter0',
-      originatingMessageId: pending.originatingMessageId || 'amsg_b413',
-      chartSymbol: harness.getChart().symbol,
-      chartTimeframe: harness.getChart().tf,
+    const destrAuthCtx: ActionAuthorizationContext = {
+      ...grant.authorizationContext,
+      serverExecutionGrantId: 'test_exec_id_destr_01',
+    };
+    const destrP2 = await verifyExecutionGrantWithServer({
+      authorizationContext: destrAuthCtx,
+      action: destrAction,
+      activeConversationId: 'conv_b413',
+      activeChart: harness.getChart(),
+      fetchFn: async () =>
+        new Response(
+          JSON.stringify({
+            ok: true,
+            executionGrantId: 'test_exec_id_destr_01',
+            parentGrantId: 'test_grant_destr_01',
+            canonicalOperation: destrScope.canonicalTool || 'remove_indicator',
+            canonicalActionKey: destrScope.canonicalKey,
+            actionDigest: 'test_digest_destr_01',
+            verifiedAtMs: Date.now(),
+            replayScope: 'single-instance-memory',
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        ),
     });
+    assert.equal(destrP2.ok, true);
+    if (!destrP2.ok) return;
     const confirmedBatch = harness.runActionBatch([{ id: 'rm_clar_1', raw: destrAction }], {
       autoApplyMode: false,
       approvedIds: new Set(['rm_clar_1']),
-      authorizationContext: grant.authorizationContext,
+      authorizationContext: destrAuthCtx,
       enforceAuthorization: true,
       origin: 'user_confirmed',
-      executionCapability: destrExecCap,
+      executionCapability: destrP2.executionCapability,
     });
     assert.equal(confirmedBatch.appliedCount, 1);
     assert.equal(confirmedBatch.results[0].status, 'applied');

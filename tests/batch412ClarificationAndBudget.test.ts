@@ -12,10 +12,8 @@ import {
   createEmptyConversationMemory,
   resolveFollowUpWithMemory,
 } from '../src/engine/ai/conversationMemory';
-import {
-  mintVerifiedExecutionCapability,
-  type VerifiedExecutionCapability,
-} from '../src/engine/ai/clarificationCapability';
+import type { VerifiedExecutionCapability } from '../src/engine/ai/clarificationCapability';
+import { verifyExecutionGrantWithServer } from '../src/engine/ai/clarificationClient';
 import {
   authorizeChartActionExecution,
   buildCompactGuidanceBlock,
@@ -234,7 +232,7 @@ function makeAuthCtx(params: {
 }
 
 describe('MEVO CHARTS — Batch 4.1.2: Clarification Execution Authorization', () => {
-  it('B4.1.2-01: authorized non-destructive pending clarification executes after resolution', () => {
+  it('B4.1.2-01: authorized non-destructive pending clarification executes after resolution', async () => {
     const harness = makeChartHarness();
     harness.adapters.addIndicator?.('ema', { uid: 'ema_20', period: 20 });
     harness.adapters.addIndicator?.('ema', { uid: 'ema_50', period: 50 });
@@ -295,27 +293,40 @@ describe('MEVO CHARTS — Batch 4.1.2: Clarification Execution Authorization', (
     if (!grant.ok) return;
 
     const scope = canonicalizeActionScope(resolution.action);
-    const execCap = mintVerifiedExecutionCapability({
-      executionGrantId: 'test_exec_id_01',
-      parentGrantId: 'test_grant_01',
-      canonicalOperation: scope.canonicalTool || 'modify_indicator',
-      canonicalActionKey: scope.canonicalKey,
-      actionDigest: 'test_digest_01',
-      conversationId: 'conv_01',
-      pendingClarificationId: pending.id,
-      originatingRequestId: 'req_orig_01',
-      originatingMessageId: 'msg_orig_01',
-      chartSymbol: harness.getChart().symbol,
-      chartTimeframe: harness.getChart().tf,
+    const authCtxWithExecId: ActionAuthorizationContext = {
+      ...grant.authorizationContext,
+      serverExecutionGrantId: 'test_exec_id_01',
+    };
+    const p2Verified = await verifyExecutionGrantWithServer({
+      authorizationContext: authCtxWithExecId,
+      action: resolution.action,
+      activeConversationId: 'conv_01',
+      activeChart: harness.getChart(),
+      fetchFn: async () =>
+        new Response(
+          JSON.stringify({
+            ok: true,
+            executionGrantId: 'test_exec_id_01',
+            parentGrantId: 'test_grant_01',
+            canonicalOperation: scope.canonicalTool || 'modify_indicator',
+            canonicalActionKey: scope.canonicalKey,
+            actionDigest: 'test_digest_01',
+            verifiedAtMs: Date.now(),
+            replayScope: 'single-instance-memory',
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        ),
     });
+    assert.equal(p2Verified.ok, true);
+    if (!p2Verified.ok) return;
 
     const batch = harness.runActionBatch([{ id: 'clar_act_1', raw: resolution.action }], {
       autoApplyMode: true,
       approvedIds: new Set<string>(),
-      authorizationContext: grant.authorizationContext,
+      authorizationContext: authCtxWithExecId,
       enforceAuthorization: true,
       origin: 'ai_model',
-      executionCapability: execCap,
+      executionCapability: p2Verified.executionCapability,
     });
 
     assert.equal(batch.appliedCount, 1);

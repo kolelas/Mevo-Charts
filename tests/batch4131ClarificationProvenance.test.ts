@@ -8,6 +8,7 @@ import {
   InMemoryClarificationReplayStore,
   createClarificationVerifyHandler,
   createExecutionVerifyHandler,
+  createServerProcessId,
   issueClarificationIntentGrant,
   verifyAndConsumeExecutionGrant,
   verifyAndExchangeClarificationGrant,
@@ -21,10 +22,7 @@ import {
   type LocalFollowUpToken,
   type OverlayStateSnapshot,
 } from '../src/engine/ai/actionExecutor';
-import {
-  mintVerifiedExecutionCapability,
-  type VerifiedExecutionCapability,
-} from '../src/engine/ai/clarificationCapability';
+import type { VerifiedExecutionCapability } from '../src/engine/ai/clarificationCapability';
 import {
   verifyClarificationGrantWithServer,
   verifyExecutionGrantWithServer,
@@ -294,6 +292,7 @@ function makeSignedPendingClarification(params: {
   originatingPermittedToolNamesOverride?: string[];
   primaryIntent?: 'modify_indicator' | 'chart_action' | 'draw_object' | 'explain';
   requestedOperations?: string[];
+  serverProcessId?: string | null;
 }): PendingClarification {
   const convId = params.conversationId ?? 'conv_b4131';
   const reqId = params.originatingRequestId ?? 'req_b4131_1';
@@ -332,6 +331,7 @@ function makeSignedPendingClarification(params: {
     chartTimeframe: tf,
     nowMs: params.nowMs,
     ttlMs: params.ttlMs,
+    serverProcessId: params.serverProcessId,
   });
 
   const createdAtMs = params.nowMs ?? Date.now();
@@ -453,6 +453,7 @@ describe('MEVO CHARTS — Batch 4.1.3.1 Part A: modify_indicator / toggle_indica
     harness.adapters.addIndicator?.('ema', { uid: 'ema_20', period: 20 });
     harness.adapters.addIndicator?.('ema', { uid: 'ema_50', period: 50 });
 
+    const serverProcessId = createServerProcessId();
     const pending = makeSignedPendingClarification({
       prompt: 'Change the EMA to 21',
       operation: 'modify_indicator',
@@ -461,6 +462,7 @@ describe('MEVO CHARTS — Batch 4.1.3.1 Part A: modify_indicator / toggle_indica
         { uid: 'ema_20', id: 'ema', name: 'EMA (20)' },
         { uid: 'ema_50', id: 'ema', name: 'EMA (50)' },
       ],
+      serverProcessId,
     });
 
     const mem = {
@@ -479,6 +481,7 @@ describe('MEVO CHARTS — Batch 4.1.3.1 Part A: modify_indicator / toggle_indica
     const verifyHandler = createClarificationVerifyHandler({
       signingSecret: TEST_SIGNING_SECRET,
       replayStore,
+      serverProcessId,
     });
     const verified = await verifyClarificationGrantWithServer({
       pendingClarification: resolved.pendingClarification,
@@ -496,6 +499,7 @@ describe('MEVO CHARTS — Batch 4.1.3.1 Part A: modify_indicator / toggle_indica
     const execHandler = createExecutionVerifyHandler({
       signingSecret: TEST_SIGNING_SECRET,
       replayStore,
+      serverProcessId,
     });
     const execVerified = await verifyExecutionGrantWithServer({
       authorizationContext: verified.authorizationContext,
@@ -528,6 +532,7 @@ describe('MEVO CHARTS — Batch 4.1.3.1 Part A: modify_indicator / toggle_indica
     harness.adapters.addIndicator?.('ema', { uid: 'ema_50', period: 50 });
     const beforeSnapshot = harness.snapshot();
 
+    const serverProcessId = createServerProcessId();
     const pending = makeSignedPendingClarification({
       prompt: 'Modify my EMA',
       operation: 'modify_indicator',
@@ -536,6 +541,7 @@ describe('MEVO CHARTS — Batch 4.1.3.1 Part A: modify_indicator / toggle_indica
         { uid: 'ema_20', id: 'ema', name: 'EMA (20)' },
         { uid: 'ema_50', id: 'ema', name: 'EMA (50)' },
       ],
+      serverProcessId,
     });
     assert.equal(pending.grantStatus, 'signed');
     assert.ok(pending.serverGrantToken);
@@ -568,6 +574,7 @@ describe('MEVO CHARTS — Batch 4.1.3.1 Part A: modify_indicator / toggle_indica
     const verifyHandler = createClarificationVerifyHandler({
       signingSecret: TEST_SIGNING_SECRET,
       replayStore: new InMemoryClarificationReplayStore(),
+      serverProcessId,
     });
     const verified = await verifyClarificationGrantWithServer({
       pendingClarification: step2.pendingClarification,
@@ -584,6 +591,7 @@ describe('MEVO CHARTS — Batch 4.1.3.1 Part A: modify_indicator / toggle_indica
     const execHandler = createExecutionVerifyHandler({
       signingSecret: TEST_SIGNING_SECRET,
       replayStore: p2ReplayStore,
+      serverProcessId,
     });
     const execVerified = await verifyExecutionGrantWithServer({
       authorizationContext: verified.authorizationContext,
@@ -663,41 +671,41 @@ describe('MEVO CHARTS — Batch 4.1.3.1 Part A: modify_indicator / toggle_indica
     if (!verified.ok) return;
     assert.equal(verified.canonicalOperation, 'toggle_indicator');
 
-    const execVerified = await verifyAndConsumeExecutionGrant({
-      secret: TEST_SIGNING_SECRET,
-      replayStore,
-      input: {
-        executionGrantToken: verified.executionGrantToken,
-        parentGrantId: verified.grantId,
-        conversationId: 'conv_b4131',
-        pendingClarificationId: resolved.pendingClarification!.id,
-        originatingRequestId: resolved.pendingClarification!.originatingRequestId!,
-        originatingMessageId: resolved.pendingClarification!.originatingMessageId!,
-        activeChart: {
-          symbol: harness.getChart().symbol,
-          timeframe: harness.getChart().tf,
-          indicators: harness.getChart().indicators.map((i) => ({ uid: i.uid, id: i.id })),
-          drawings: [],
-        },
-        action: resolved.action,
+    const execVerified = await verifyExecutionGrantWithServer({
+      authorizationContext: verified.authorizationContext,
+      action: resolved.action,
+      activeConversationId: 'conv_b4131',
+      activeChart: harness.getChart(),
+      fetchFn: async () => {
+        const res = await verifyAndConsumeExecutionGrant({
+          secret: TEST_SIGNING_SECRET,
+          replayStore,
+          input: {
+            executionGrantToken: verified.executionGrantToken,
+            parentGrantId: verified.grantId,
+            conversationId: 'conv_b4131',
+            pendingClarificationId: resolved.pendingClarification?.id ?? '',
+            originatingRequestId: resolved.pendingClarification?.originatingRequestId ?? '',
+            originatingMessageId: resolved.pendingClarification?.originatingMessageId ?? '',
+            activeChart: {
+              symbol: harness.getChart().symbol,
+              timeframe: harness.getChart().tf,
+              indicators: harness.getChart().indicators.map((i) => ({ uid: i.uid, id: i.id })),
+              drawings: [],
+            },
+            action: resolved.action,
+          },
+        });
+        return new Response(
+          JSON.stringify(
+            res.ok ? res : { ok: false, errorKind: res.errorKind, error: res.reason }
+          ),
+          { status: res.ok ? 200 : res.status, headers: { 'Content-Type': 'application/json' } }
+        );
       },
     });
     assert.equal(execVerified.ok, true);
     if (!execVerified.ok) return;
-
-    const execCap = mintVerifiedExecutionCapability({
-      executionGrantId: execVerified.executionGrantId,
-      parentGrantId: execVerified.parentGrantId,
-      canonicalOperation: execVerified.canonicalOperation,
-      canonicalActionKey: execVerified.canonicalActionKey,
-      actionDigest: execVerified.actionDigest,
-      conversationId: 'conv_b4131',
-      pendingClarificationId: resolved.pendingClarification!.id,
-      originatingRequestId: resolved.pendingClarification!.originatingRequestId!,
-      originatingMessageId: resolved.pendingClarification!.originatingMessageId!,
-      chartSymbol: harness.getChart().symbol,
-      chartTimeframe: harness.getChart().tf,
-    });
 
     const batch = harness.runActionBatch(
       [{ id: 'act_toggle_1', raw: resolved.action }],
@@ -706,7 +714,7 @@ describe('MEVO CHARTS — Batch 4.1.3.1 Part A: modify_indicator / toggle_indica
         authorizationContext: verified.authorizationContext,
         enforceAuthorization: true,
         origin: 'ai_model',
-        executionCapability: execCap,
+        executionCapability: execVerified.executionCapability,
       }
     );
     assert.equal(batch.results[0].status, 'applied');
@@ -914,17 +922,20 @@ describe('MEVO CHARTS — Batch 4.1.3.1 Part A: modify_indicator / toggle_indica
       },
     };
 
+    const serverProcessId = createServerProcessId();
     const handler = createAiChatHandler({
       concurrencyGuard: new ConcurrencyGuard(2, 1),
       discoverConnectedModels: async () => ({ models: TEST_CONNECTED_MODELS, error: null }),
       formatErrorMessage: (err) => ({ status: 500, message: (err as Error).message }),
       createGeminiClient: () => fakeClient as never,
       clarificationSigningSecret: TEST_SIGNING_SECRET,
+      clarificationServerProcessId: serverProcessId,
     });
     const replayStore = new InMemoryClarificationReplayStore();
     const verifyHandler = createClarificationVerifyHandler({
       signingSecret: TEST_SIGNING_SECRET,
       replayStore,
+      serverProcessId,
     });
 
     const turn = await runIterativeAiTurn({
@@ -976,6 +987,7 @@ describe('MEVO CHARTS — Batch 4.1.3.1 Part A: modify_indicator / toggle_indica
     const execHandler = createExecutionVerifyHandler({
       signingSecret: TEST_SIGNING_SECRET,
       replayStore,
+      serverProcessId,
     });
     const execVerified = await verifyExecutionGrantWithServer({
       authorizationContext: verified.authorizationContext,
@@ -1352,40 +1364,41 @@ describe('MEVO CHARTS — Batch 4.1.3.1 Part B: Server-Side HMAC Provenance Matr
     assert.equal(harness.snapshot(), beforeSnapshot);
 
     // With explicit approval -> Phase 2 verification runs and action applies
-    const destrExecVerified = await verifyAndConsumeExecutionGrant({
-      secret: TEST_SIGNING_SECRET,
-      replayStore: new InMemoryClarificationReplayStore(),
-      input: {
-        executionGrantToken: verified.executionGrantToken,
-        parentGrantId: verified.grantId,
-        conversationId: 'conv_b4131',
-        pendingClarificationId: pending.id,
-        originatingRequestId: pending.originatingRequestId!,
-        originatingMessageId: pending.originatingMessageId!,
-        activeChart: {
-          symbol: 'BTCUSDT',
-          timeframe: '1h',
-          indicators: [{ uid: 'ema_20', id: 'ema' }],
-          drawings: [],
-        },
-        action: { type: 'remove_indicator', indicatorId: 'all' },
+    const destrExecVerified = await verifyExecutionGrantWithServer({
+      authorizationContext: verified.authorizationContext,
+      action: { type: 'remove_indicator', indicatorId: 'all' },
+      activeConversationId: 'conv_b4131',
+      activeChart: harness.getChart(),
+      fetchFn: async () => {
+        const res = await verifyAndConsumeExecutionGrant({
+          secret: TEST_SIGNING_SECRET,
+          replayStore: new InMemoryClarificationReplayStore(),
+          input: {
+            executionGrantToken: verified.executionGrantToken,
+            parentGrantId: verified.grantId,
+            conversationId: 'conv_b4131',
+            pendingClarificationId: pending.id,
+            originatingRequestId: pending.originatingRequestId ?? '',
+            originatingMessageId: pending.originatingMessageId ?? '',
+            activeChart: {
+              symbol: 'BTCUSDT',
+              timeframe: '1h',
+              indicators: [{ uid: 'ema_20', id: 'ema' }],
+              drawings: [],
+            },
+            action: { type: 'remove_indicator', indicatorId: 'all' },
+          },
+        });
+        return new Response(
+          JSON.stringify(
+            res.ok ? res : { ok: false, errorKind: res.errorKind, error: res.reason }
+          ),
+          { status: res.ok ? 200 : res.status, headers: { 'Content-Type': 'application/json' } }
+        );
       },
     });
     assert.equal(destrExecVerified.ok, true);
     if (!destrExecVerified.ok) return;
-    const destrCap = mintVerifiedExecutionCapability({
-      executionGrantId: destrExecVerified.executionGrantId,
-      parentGrantId: destrExecVerified.parentGrantId,
-      canonicalOperation: destrExecVerified.canonicalOperation,
-      canonicalActionKey: destrExecVerified.canonicalActionKey,
-      actionDigest: destrExecVerified.actionDigest,
-      conversationId: 'conv_b4131',
-      pendingClarificationId: pending.id,
-      originatingRequestId: pending.originatingRequestId!,
-      originatingMessageId: pending.originatingMessageId!,
-      chartSymbol: 'BTCUSDT',
-      chartTimeframe: '1h',
-    });
 
     const approved = harness.runActionBatch(
       [{ id: 'rm_act_1', raw: { type: 'remove_indicator', indicatorId: 'all' } }],
@@ -1395,7 +1408,7 @@ describe('MEVO CHARTS — Batch 4.1.3.1 Part B: Server-Side HMAC Provenance Matr
         authorizationContext: verified.authorizationContext,
         enforceAuthorization: true,
         origin: 'user_confirmed',
-        executionCapability: destrCap,
+        executionCapability: destrExecVerified.executionCapability,
       }
     );
     assert.equal(approved.results[0].status, 'applied');
