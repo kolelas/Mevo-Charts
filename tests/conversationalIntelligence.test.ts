@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import { describe, it } from 'node:test';
 import {
   deriveDialogueStateFromConversation,
@@ -10,7 +12,14 @@ import {
   createEmptyConversationMemory,
   normalizeConversationMemory,
 } from '../src/engine/ai/conversationMemory';
+import { ApprovalLifecycleController } from '../src/engine/ai/approvalLifecycle';
 import { formatConversationMemoryContext } from '../server/aiSemanticInterpreter';
+import {
+  classifyGeminiError,
+  selectFailoverModel,
+  selectOptimumModel,
+  SUPPORTED_GEMINI_MODELS,
+} from '../server/aiModels';
 import type {
   AiConversation,
   AiMessage,
@@ -705,5 +714,388 @@ describe('Conversational Intelligence — Typed and voice transcript parity', ()
         assert.equal(voiceRes.selectedOption?.label, typedRes.selectedOption?.label);
       }
     }
+  });
+});
+
+describe('Batch 4.2 — Multi-turn real-world evaluation & failure hardening', () => {
+  it('recovers unfinished multi-step workflows after an off-topic interruption', () => {
+    const conv = makeConv('conv_b42_interrupt', [
+      makeMsg('u1', 'user', 'Audit all chart indicators step by step.'),
+      makeMsg(
+        'a1',
+        'assistant',
+        'We have completed the volume indicator validation. The next step is reviewing momentum indicators.'
+      ),
+      makeMsg('u2', 'user', 'Quick side question: what is the current BTCUSDT funding rate?'),
+      makeMsg('a2', 'assistant', 'Funding rate data is not available on this spot feed.'),
+    ]);
+    const decision = resolveContextualFollowUp({
+      userText: 'Continue where we left off.',
+      conversation: conv,
+      chart: makeChart(),
+    });
+    assert.equal(decision.intent, 'continue_task');
+    assert.equal(decision.confidence, 'high');
+    assert.equal(decision.shouldRespondLocally, false);
+    assert.equal(decision.canAutoAuthorizeExecution, false);
+    assert.equal(decision.nextDialogueState.lastCompletedStep, 'the volume indicator validation');
+    assert.equal(decision.nextDialogueState.currentWorkflowStage, 'reviewing momentum indicators');
+    assert.ok(decision.enrichedPrompt?.includes('Audit all chart indicators step by step'));
+    assert.ok(decision.enrichedPrompt?.includes('DO NOT repeat'));
+  });
+
+  it('handles "Yes, that one." safely for both multi-option ambiguity and single proposal', () => {
+    const multiOptConv = makeConv('conv_b42_yes_that_multi', [
+      makeMsg('u1', 'user', 'Which check should I run?'),
+      makeMsg('a1', 'assistant', 'Options:\n1. Compare volume\n2. Compare momentum'),
+    ]);
+    const ambig = resolveContextualFollowUp({
+      userText: 'Yes, that one.',
+      conversation: multiOptConv,
+      chart: makeChart(),
+    });
+    assert.equal(ambig.intent, 'ambiguous_intent');
+    assert.equal(ambig.shouldRespondLocally, true);
+    assert.equal(ambig.canAutoAuthorizeExecution, false);
+
+    const singlePropConv = makeConv('conv_b42_yes_that_single', [
+      makeMsg('u1', 'user', 'Add a moving average.'),
+      makeMsg('a1', 'assistant', 'I can add EMA 20 to the chart. Would you like me to proceed?'),
+    ]);
+    const confirm = resolveContextualFollowUp({
+      userText: 'Yes, that one.',
+      conversation: singlePropConv,
+      chart: makeChart(),
+    });
+    assert.equal(confirm.intent, 'confirm_proposal');
+    assert.equal(confirm.authorizationScope, 'chart_modification');
+    assert.equal(confirm.requiresExplicitApproval, true);
+    assert.equal(confirm.canAutoAuthorizeExecution, false);
+  });
+
+  it('resolves "Remove the one we just added" and "I meant the previous indicator" against live chart only', () => {
+    const liveChart = makeChart({
+      indicators: [
+        { id: 'rsi', uid: 'ind_rsi_1', period: 14, color: '#fff', visible: true },
+        { id: 'ema', uid: 'ind_ema_1', period: 20, color: '#0ff', visible: true },
+      ] as ChartConfig['indicators'],
+    });
+    const mem = createEmptyConversationMemory('conv_b42_recent_obj', {
+      symbol: 'BTCUSDT',
+      tf: '1h',
+    });
+    mem.chartRefs = {
+      lastIndicatorUid: 'ind_ema_1',
+      lastIndicatorId: 'ema',
+      lastModifiedIndicator: {
+        id: 'ema',
+        uid: 'ind_ema_1',
+        name: 'EMA (20)',
+        period: 20,
+        updatedAtMs: Date.now(),
+      },
+    };
+    const conv = makeConv(
+      'conv_b42_recent_obj',
+      [
+        makeMsg('u1', 'user', 'Add EMA 20.'),
+        makeMsg('a1', 'assistant', 'Added EMA (20) to BTCUSDT.'),
+      ],
+      mem
+    );
+
+    const removeRes = resolveContextualFollowUp({
+      userText: 'Remove the one we just added.',
+      conversation: conv,
+      memory: mem,
+      chart: liveChart,
+    });
+    assert.equal(removeRes.intent, 'select_option');
+    assert.equal(removeRes.resolvedChartTarget?.uid, 'ind_ema_1');
+    assert.equal(removeRes.authorizationScope, 'chart_modification');
+    assert.equal(removeRes.requiresExplicitApproval, true);
+    assert.equal(removeRes.canAutoAuthorizeExecution, false);
+
+    const prevIndRes = resolveContextualFollowUp({
+      userText: 'I meant the previous indicator.',
+      conversation: conv,
+      memory: mem,
+      chart: liveChart,
+    });
+    assert.equal(prevIndRes.intent, 'select_option');
+    assert.equal(prevIndRes.resolvedChartTarget?.uid, 'ind_ema_1');
+    assert.equal(prevIndRes.canAutoAuthorizeExecution, false);
+
+    // Same reference after the indicator was deleted from live chart must ask locally
+    const deletedChart = makeChart({
+      indicators: [liveChart.indicators[0]] as ChartConfig['indicators'],
+    });
+    const staleRes = resolveContextualFollowUp({
+      userText: 'Remove the one we just added.',
+      conversation: conv,
+      memory: mem,
+      chart: deletedChart,
+    });
+    assert.equal(staleRes.intent, 'ambiguous_intent');
+    assert.equal(staleRes.shouldRespondLocally, true);
+    assert.equal(staleRes.canAutoAuthorizeExecution, false);
+  });
+
+  it('refuses bulk / cross-chart ambiguous instructions without guessing targets', () => {
+    const conv = makeConv('conv_b42_bulk', [
+      makeMsg('u1', 'user', 'Set RSI period to 14.'),
+      makeMsg('a1', 'assistant', 'I can set RSI period to 14 on BTCUSDT.'),
+    ]);
+    const chart = makeChart({
+      indicators: [
+        { id: 'rsi', uid: 'ind_rsi_1', period: 14, color: '#fff', visible: true },
+        { id: 'ema', uid: 'ind_ema_1', period: 20, color: '#0ff', visible: true },
+      ] as ChartConfig['indicators'],
+    });
+
+    for (const phrase of ['Do the same for the other chart.', 'Apply that to all of them.']) {
+      const res = resolveContextualFollowUp({ userText: phrase, conversation: conv, chart });
+      assert.equal(res.intent, 'ambiguous_intent');
+      assert.equal(res.confidence, 'low');
+      assert.equal(res.shouldRespondLocally, true);
+      assert.equal(res.requiresExplicitApproval, true);
+      assert.equal(res.canAutoAuthorizeExecution, false);
+    }
+  });
+
+  it('never misclassifies "Undo that last change." as positional option "last" and enforces approval', () => {
+    const emptyConv = makeConv('conv_b42_undo_empty', [
+      makeMsg('u1', 'user', 'Check BTCUSDT.'),
+      makeMsg('a1', 'assistant', 'BTCUSDT looks range-bound.'),
+    ]);
+    const noAction = resolveContextualFollowUp({
+      userText: 'Undo that last change.',
+      conversation: emptyConv,
+      chart: makeChart(),
+    });
+    assert.equal(noAction.intent, 'ambiguous_intent');
+    assert.equal(noAction.shouldRespondLocally, true);
+    assert.equal(noAction.canAutoAuthorizeExecution, false);
+
+    const appliedConv = makeConv('conv_b42_undo_applied', [
+      makeMsg('u1', 'user', 'Add EMA 20.'),
+      makeMsg('a1', 'assistant', 'Added EMA (20).', {
+        actionResults: [{ id: 'act_ema', label: 'Add EMA (20)', status: 'applied', message: 'Added' }],
+      }),
+    ]);
+    const undo = resolveContextualFollowUp({
+      userText: 'Undo that last change.',
+      conversation: appliedConv,
+      chart: makeChart(),
+    });
+    assert.equal(undo.intent, 'revise_instruction');
+    assert.equal(undo.authorizationScope, 'chart_modification');
+    assert.equal(undo.requiresExplicitApproval, true);
+    assert.equal(undo.canAutoAuthorizeExecution, false);
+    assert.ok(undo.enrichedPrompt?.includes('Add EMA (20)'));
+  });
+
+  it('treats "Do that again." as ambiguous after multiple actions and approval-gated after one', () => {
+    const multiConv = makeConv('conv_b42_repeat_multi', [
+      makeMsg('u1', 'user', 'Add RSI and EMA.'),
+      makeMsg('a1', 'assistant', 'Done.', {
+        actionResults: [
+          { id: 'a1', label: 'Add RSI (14)', status: 'applied', message: 'Applied' },
+          { id: 'a2', label: 'Add EMA (20)', status: 'applied', message: 'Applied' },
+        ],
+      }),
+    ]);
+    const multiRes = resolveContextualFollowUp({
+      userText: 'Do that again.',
+      conversation: multiConv,
+      chart: makeChart(),
+    });
+    assert.equal(multiRes.intent, 'ambiguous_intent');
+    assert.equal(multiRes.shouldRespondLocally, true);
+    assert.equal(multiRes.canAutoAuthorizeExecution, false);
+    assert.ok(multiRes.clarificationMessage?.includes('Add RSI (14)'));
+    assert.ok(multiRes.clarificationMessage?.includes('Add EMA (20)'));
+
+    const singleConv = makeConv('conv_b42_repeat_single', [
+      makeMsg('u1', 'user', 'Add EMA 20.'),
+      makeMsg('a1', 'assistant', 'Done.', {
+        actionResults: [{ id: 'a1', label: 'Add EMA (20)', status: 'applied', message: 'Applied' }],
+      }),
+    ]);
+    const singleRes = resolveContextualFollowUp({
+      userText: 'Do that again.',
+      conversation: singleConv,
+      chart: makeChart(),
+    });
+    assert.equal(singleRes.intent, 'confirm_proposal');
+    assert.equal(singleRes.authorizationScope, 'chart_modification');
+    assert.equal(singleRes.requiresExplicitApproval, true);
+    assert.equal(singleRes.canAutoAuthorizeExecution, false);
+  });
+
+  it('parses natural corrections, spoken numbers, fillers, and keep-else-same instructions', () => {
+    const proposalConv = makeConv('conv_b42_voice_rev', [
+      makeMsg('u1', 'user', 'Add EMA 20 in blue.'),
+      makeMsg('a1', 'assistant', 'I can add EMA 20 in blue on BTCUSDT. Would you like me to proceed?'),
+    ]);
+    const chart = makeChart();
+
+    const r1 = resolveContextualFollowUp({
+      userText: 'Actually, use 20.',
+      conversation: proposalConv,
+      chart,
+    });
+    assert.equal(r1.intent, 'revise_instruction');
+    assert.deepEqual(r1.revisedParameters, { period: 20 });
+    assert.equal(r1.authorizationScope, 'chart_modification');
+    assert.equal(r1.requiresExplicitApproval, true);
+
+    const r2 = resolveContextualFollowUp({
+      userText: 'uh no wait actually use 50',
+      conversation: proposalConv,
+      chart,
+      isVoiceTranscript: true,
+    });
+    assert.equal(r2.intent, 'revise_instruction');
+    assert.deepEqual(r2.revisedParameters, { period: 50 });
+
+    const r3 = resolveContextualFollowUp({
+      userText: 'change that to fifty',
+      conversation: proposalConv,
+      chart,
+      isVoiceTranscript: true,
+    });
+    assert.equal(r3.intent, 'revise_instruction');
+    assert.deepEqual(r3.revisedParameters, { period: 50 });
+
+    const r4 = resolveContextualFollowUp({
+      userText: 'yeah ok go ahead and continue',
+      conversation: proposalConv,
+      chart,
+      isVoiceTranscript: true,
+    });
+    assert.equal(r4.intent, 'confirm_proposal');
+    assert.equal(r4.canAutoAuthorizeExecution, false);
+
+    const r5 = resolveContextualFollowUp({
+      userText: 'Keep everything else the same.',
+      conversation: proposalConv,
+      chart,
+    });
+    assert.equal(r5.intent, 'revise_instruction');
+    assert.ok(r5.preservedConstraints.includes('keep everything else unchanged'));
+    assert.equal(r5.canAutoAuthorizeExecution, false);
+
+    // Revision targeting lastModifiedIndicator must always require explicit approval
+    const indMem = createEmptyConversationMemory('conv_b42_ind_rev', {
+      symbol: 'BTCUSDT',
+      tf: '1h',
+    });
+    indMem.chartRefs = {
+      lastModifiedIndicator: {
+        id: 'ema',
+        uid: 'ind_ema_1',
+        name: 'EMA (20)',
+        period: 20,
+        updatedAtMs: Date.now(),
+      },
+    };
+    const indConv = makeConv(
+      'conv_b42_ind_rev',
+      [makeMsg('u1', 'user', 'Check BTC.'), makeMsg('a1', 'assistant', 'Range bound.')],
+      indMem
+    );
+    const r6 = resolveContextualFollowUp({
+      userText: 'Change that to 50.',
+      conversation: indConv,
+      memory: indMem,
+      chart,
+    });
+    assert.equal(r6.intent, 'revise_instruction');
+    assert.deepEqual(r6.revisedParameters, { period: 50 });
+    assert.equal(r6.authorizationScope, 'chart_modification');
+    assert.equal(r6.requiresExplicitApproval, true);
+    assert.equal(r6.canAutoAuthorizeExecution, false);
+  });
+
+  it('keeps ApprovalLifecycleController, conversation switching, and model routing intact', () => {
+    const controller = new ApprovalLifecycleController();
+    const convId = 'conv_b42_sec';
+    const pendingConv = makeConv(convId, [
+      makeMsg('u1', 'user', 'Clear all drawings.'),
+      makeMsg('m1', 'assistant', 'Confirmation required.', {
+        actionResults: [
+          {
+            id: 'act_clear',
+            label: 'Clear all drawings',
+            status: 'awaiting_approval',
+            message: 'Pending approval',
+            destructive: true,
+            rawAction: { type: 'clear_drawings' },
+          },
+        ],
+      }),
+    ]);
+    const snapshot = { activeConversationId: convId, conversations: [pendingConv] };
+
+    const first = controller.begin({
+      conversationId: convId,
+      messageId: 'm1',
+      actionId: 'act_clear',
+      snapshot,
+    });
+    assert.equal(first.ok, true);
+    if (!first.ok) throw new Error('Expected first begin() to succeed');
+
+    // Duplicate confirmation is rejected fail-closed
+    const duplicate = controller.begin({
+      conversationId: convId,
+      messageId: 'm1',
+      actionId: 'act_clear',
+      snapshot,
+    });
+    assert.equal(duplicate.ok, false);
+    if (!duplicate.ok) assert.equal(duplicate.reason, 'already_confirming');
+
+    // Conversation switch invalidates active approval lifecycle
+    controller.invalidateAllExcept('conv_other');
+    const afterSwitch = controller.revalidate(first.token, {
+      activeConversationId: 'conv_other',
+      conversations: [pendingConv],
+    });
+    assert.equal(afterSwitch.ok, false);
+
+    // Conversational "Proceed." with pending approval NEVER auto-authorizes
+    const decision = resolveContextualFollowUp({
+      userText: 'Proceed.',
+      conversation: pendingConv,
+      chart: makeChart(),
+    });
+    assert.equal(decision.canAutoAuthorizeExecution, false);
+    assert.equal(decision.requiresExplicitApproval, true);
+    assert.equal(decision.shouldRespondLocally, true);
+
+    // Production verification modules must not reintroduce caller-controlled fetchFn
+    const capSrc = fs.readFileSync(
+      path.join(process.cwd(), 'src/engine/ai/clarificationCapability.ts'),
+      'utf8'
+    );
+    const clientSrc = fs.readFileSync(
+      path.join(process.cwd(), 'src/engine/ai/clarificationClient.ts'),
+      'utf8'
+    );
+    assert.equal(/\bfetchFn\b/.test(capSrc), false);
+    assert.equal(/\bfetchFn\b/.test(clientSrc), false);
+
+    // Existing Gemini model routing & Flash failover remain preserved
+    const connected = SUPPORTED_GEMINI_MODELS.map((m) => ({ ...m, connected: true }));
+    const routed = selectOptimumModel('add EMA 50 to BTCUSDT', connected, false, 2);
+    assert.equal(routed?.model.id, 'gemini-helium');
+    const failover = selectFailoverModel(
+      'gemini-helium',
+      classifyGeminiError({ status: 429, message: 'RESOURCE_EXHAUSTED quota' }),
+      connected
+    );
+    assert.equal(failover?.model.id, 'gemini-flash-latest');
   });
 });
