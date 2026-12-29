@@ -484,11 +484,13 @@ export function runQuantAnalysis(params: {
   if (bars.length < 100) {
     validationChallenges.push(`Sample size (${bars.length} bars) is small for regime or tail-risk conclusions.`);
   }
-  if (stats.twoSidedPValue != null && stats.twoSidedPValue > 0.1) {
-    validationChallenges.push(`Mean return t-test is statistically indistinguishable from drift noise (p=${stats.twoSidedPValue.toFixed(3)} > 0.10).`);
+  if (stats.twoSidedPValue != null && Number.isFinite(stats.twoSidedPValue) && stats.twoSidedPValue > 0.05) {
+    validationChallenges.push(
+      `Statistical test inconclusive at α=0.05 (two-sided Student-t p=${stats.twoSidedPValue.toFixed(3)}, N=${stats.sampleSize}, mean=${stats.meanReturnPct?.toFixed(4) ?? 'N/A'}%): failure to reject the null hypothesis does not prove no effect exists; check statistical power, autocorrelation, and out-of-sample evidence.`
+    );
   }
   if (backtest?.isOverfitRisk) {
-    validationChallenges.push('REJECT OPTIMISM: Walk-forward OOS performance diverges negatively from In-Sample (overfitting hazard).');
+    validationChallenges.push('CAUTION (overfitting risk): Walk-forward OOS metrics degraded materially relative to In-Sample; treat in-sample parameters skeptically until tested across broader regimes.');
   }
   if (backtest?.auditFlags.length) {
     validationChallenges.push(...backtest.auditFlags);
@@ -549,18 +551,21 @@ export function runQuantAnalysis(params: {
 
   const specialists: SpecialistAgentReport[] = [
     {
+      specialistId: 'chart_intelligence_engine',
       agent: 'Chart Intelligence',
       status: !bars.length ? 'INSUFFICIENT_DATA' : marketType === 'synthetic' ? 'CAUTION' : 'VERIFIED',
       findings: chartIntelFindings,
       metrics: { bars: bars.length, tf: chart.tf, close: last?.c ?? null },
     },
     {
+      specialistId: 'market_structure_engine',
       agent: 'Market Structure',
       status: structure.regime === 'INSUFFICIENT_DATA' ? 'INSUFFICIENT_DATA' : 'VERIFIED',
       findings: structFindings,
       metrics: { swings: structure.swings.length, events: structure.events.length, fvgs: structure.fvgs.length },
     },
     {
+      specialistId: 'order_flow_engine',
       agent: 'Order Flow & Volume',
       status: !bars.length ? 'INSUFFICIENT_DATA' : !meta.hasL2 || cvd20 == null ? 'CAUTION' : 'VERIFIED',
       findings: flowFindings,
@@ -574,12 +579,14 @@ export function runQuantAnalysis(params: {
       },
     },
     {
+      specialistId: 'indicator_engineering_engine',
       agent: 'Indicator Engineering',
       status: bars.length < 20 ? 'INSUFFICIENT_DATA' : scriptRepaintWarnings.length > 0 ? 'CAUTION' : 'VERIFIED',
       findings: indFindings,
       metrics: { rsi14: lastRsi ?? null, atr14: lastAtr ?? null, vwap: lastVwap ?? null },
     },
     {
+      specialistId: 'strategy_research_engine',
       agent: 'Strategy Research',
       status: !backtest ? 'INSUFFICIENT_DATA' : backtest.isOverfitRisk ? 'CAUTION' : 'VERIFIED',
       findings: stratFindings,
@@ -590,6 +597,7 @@ export function runQuantAnalysis(params: {
       },
     },
     {
+      specialistId: 'quantitative_math_engine',
       agent: 'Quantitative Mathematics',
       status: stats.sampleSize < 10 ? 'INSUFFICIENT_DATA' : 'VERIFIED',
       findings: mathFindings,
@@ -600,12 +608,14 @@ export function runQuantAnalysis(params: {
       },
     },
     {
+      specialistId: 'chart_rendering_engine',
       agent: 'Chart Rendering',
       status: 'VERIFIED',
       findings: renderFindings,
       metrics: { viewCount: chart.viewCount, logScale: chart.logScale ? 1 : 0 },
     },
     {
+      specialistId: 'validation_quality_auditor_engine',
       agent: 'Validation & Quality',
       status: !bars.length ? 'INSUFFICIENT_DATA' : hasLookaheadBias || validationChallenges.some((c) => c.startsWith('CAUTION') || c.startsWith('REJECT')) ? 'CAUTION' : 'VERIFIED',
       findings: validationChallenges,

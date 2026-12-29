@@ -1,5 +1,5 @@
 /**
- * MEVO CHARTS AI — Specialist Collaboration, Auditor Cross-Checks & Epistemic Synthesis (Batch 4, Stage F)
+ * MEVO CHARTS AI — Specialist Collaboration, Auditor Cross-Checks & Epistemic Synthesis (Batch 4.3)
  *
  * Bridges deterministic specialist outputs from `src/engine/quant/agents.ts`,
  * Knowledge Centre RAG hits, and runtime tool/feed state into standardized
@@ -7,9 +7,13 @@
  * + strict 6-bucket epistemic separation (`facts`, `directObservations`,
  * `calculatedMetrics`, `interpretations`, `hypotheses`, `unavailableInformation`).
  *
- * Honest Attribution Rule: Explicitly clarifies when outputs were produced by
- * deterministic local engines or single-model synthesis — NEVER claims separate
- * independent AI models collaborated unless separately invoked.
+ * Key Batch 4.3 fixes:
+ *  - Stable `specialistId` matching (replaces broken display-string matching).
+ *  - Explicit shared-evidence attribution when multiple skills read one engine report.
+ *  - Truthful execution states (`configured_not_executed` instead of fake `'partial'`).
+ *  - Statistically rigorous auditor language referencing predeclared alpha (0.05),
+ *    sample size, effect size, test statistic, and non-conclusive caveats.
+ *  - Human-readable UI labels & explanations via `describeAuditorChallenge()`.
  */
 
 import type { KnowledgeRagPacket } from '../../knowledge/types.ts';
@@ -21,14 +25,162 @@ import type {
   SkillExecutionPlan,
   SkillId,
   SpecialistCollaborationPacket,
+  SpecialistEngineId,
+  SpecialistExecutionState,
   SpecialistValidationStatus,
+  StatisticalAuditDetails,
   StructuredEvidenceSynthesis,
 } from './types.ts';
+
+export const DEFAULT_SIGNIFICANCE_ALPHA = 0.05;
+
+/**
+ * Legacy fallback mapping for older serialized `SpecialistAgentReport` payloads
+ * that omitted `specialistId`. Maps ONLY exact canonical `agents.ts` identifiers —
+ * NEVER matches against `skill.specialistAgentName` display strings.
+ */
+const CANONICAL_AGENT_LABEL_TO_ID: Readonly<Record<string, SpecialistEngineId>> = {
+  'Chart Intelligence': 'chart_intelligence_engine',
+  'Market Structure': 'market_structure_engine',
+  'Order Flow & Volume': 'order_flow_engine',
+  'Indicator Engineering': 'indicator_engineering_engine',
+  'Strategy Research': 'strategy_research_engine',
+  'Quantitative Mathematics': 'quantitative_math_engine',
+  'Chart Rendering': 'chart_rendering_engine',
+  'Validation & Quality': 'validation_quality_auditor_engine',
+};
+
+/**
+ * Canonical owner skill ID for each shared specialist engine so secondary skills
+ * reading the same report are explicitly attributed as shared evidence.
+ */
+const ENGINE_PRIMARY_OWNER_SKILL: Readonly<Record<SpecialistEngineId, SkillId>> = {
+  chart_intelligence_engine: 'chart_intelligence',
+  market_structure_engine: 'market_structure_price_action',
+  order_flow_engine: 'volume_order_flow',
+  indicator_engineering_engine: 'technical_indicator_engineering',
+  strategy_research_engine: 'strategy_research',
+  quantitative_math_engine: 'quantitative_mathematics',
+  chart_rendering_engine: 'chart_visualization_rendering',
+  validation_quality_auditor_engine: 'validation_quality_auditor',
+};
+
+export interface AuditorChallengeDisplayInfo {
+  label: string;
+  explanation: string;
+}
+
+export const AUDITOR_CHALLENGE_DISPLAY_MAP: Readonly<Record<string, AuditorChallengeDisplayInfo>> = {
+  high_p_value_noise: {
+    label: 'Limited Statistical Significance',
+    explanation:
+      'Observed sample returns did not cross the predeclared significance threshold (α = 0.05). Absence of statistical significance does not prove no effect exists—check sample size, power, autocorrelation, and out-of-sample tests.',
+  },
+  inconclusive_statistical_evidence: {
+    label: 'Statistical Evidence Inconclusive',
+    explanation:
+      'Key statistical diagnostics (or sufficient sample power) are borderline or missing, so no definitive claim can be made about whether an observed tendency is real.',
+  },
+  insufficient_sample: {
+    label: 'Small Sample Size',
+    explanation:
+      'Too few bars or closed out-of-sample trades are available for reliable statistical generalization.',
+  },
+  unclosed_forming_bar: {
+    label: 'Live Candle Still Forming',
+    explanation:
+      'The rightmost candle has not closed yet, so signals on it may change before bar close.',
+  },
+  missing_bar_gaps: {
+    label: 'Data Gaps Detected',
+    explanation:
+      'One or more expected bar intervals are missing, which can distort indicator and volatility calculations.',
+  },
+  unavailable_order_flow: {
+    label: 'Order Flow Unavailable',
+    explanation:
+      'Verified exchange taker buy/sell delta is unavailable on this asset or data feed; CVD and footprint claims are disabled.',
+  },
+  unavailable_l2_depth: {
+    label: 'Order Book Depth Unavailable',
+    explanation:
+      'Live L2 order-book depth is disconnected or unavailable, so resting bid/ask walls cannot be verified.',
+  },
+  synthetic_or_demo_data: {
+    label: 'Demo / Sample Data',
+    explanation:
+      'This series uses synthetic or sample preview data rather than live market feeds.',
+  },
+  delayed_or_eod_feed: {
+    label: 'Delayed / End-of-Day Feed',
+    explanation:
+      'Quotes are delayed or end-of-day rather than real-time streaming.',
+  },
+  overfitting_or_cliff_risk: {
+    label: 'Out-of-Sample Degradation Risk',
+    explanation:
+      'Out-of-sample results weakened relative to in-sample performance, indicating possible overfitting or regime shift.',
+  },
+  anti_repainting_violation: {
+    label: 'Lookahead / Repainting Risk',
+    explanation:
+      'A script or calculation references future/unconfirmed data that would not be available in real time.',
+  },
+  retrospective_kernel_lookahead: {
+    label: 'Retrospective Smoothing Caveat',
+    explanation:
+      'Pattern smoothing uses historical context across bars and should be interpreted descriptively rather than as a live causal entry signal.',
+  },
+  missing_market_data: {
+    label: 'Market Data Missing',
+    explanation:
+      'No verified OHLCV bars are currently loaded or the data feed is disconnected.',
+  },
+  contradictory_signals: {
+    label: 'Cross-Check Caution',
+    explanation:
+      'Active indicators or validation checks flagged conflicting signals or caveats to review.',
+  },
+};
+
+export function describeAuditorChallenge(flag: {
+  code: string;
+  summary: string;
+  severity: 'info' | 'warning' | 'blocker';
+  userFacingLabel?: string;
+  userFacingExplanation?: string;
+}): {
+  label: string;
+  explanation: string;
+  severityLabel: string;
+} {
+  const mapped = AUDITOR_CHALLENGE_DISPLAY_MAP[flag.code];
+  return {
+    label: flag.userFacingLabel || mapped?.label || flag.code.replace(/_/g, ' '),
+    explanation: flag.userFacingExplanation || mapped?.explanation || flag.summary,
+    severityLabel:
+      flag.severity === 'blocker'
+        ? 'Blocked'
+        : flag.severity === 'warning'
+          ? 'Audit Caution'
+          : 'Audit Note',
+  };
+}
+
+export function resolveSpecialistEngineId(
+  report: Pick<SpecialistAgentReport, 'specialistId' | 'agent'>
+): SpecialistEngineId | undefined {
+  if (report.specialistId && report.specialistId in ENGINE_PRIMARY_OWNER_SKILL) {
+    return report.specialistId as SpecialistEngineId;
+  }
+  return CANONICAL_AGENT_LABEL_TO_ID[report.agent];
+}
 
 export interface SpecialistSynthesisInput {
   plan: SkillExecutionPlan;
   quantReport?: Partial<QuantAnalysisReport> | null;
   ragPacket?: KnowledgeRagPacket | null;
+  significanceAlpha?: number;
   chartSummary?: {
     symbol?: string;
     timeframe?: string;
@@ -51,7 +203,16 @@ function mapAgentStatusToValidation(
   if (agentStatus === 'VERIFIED') return 'verified';
   if (agentStatus === 'CAUTION') return 'challenged';
   if (agentStatus === 'INSUFFICIENT_DATA') return 'insufficient_data';
-  return 'partial';
+  return 'not_executed';
+}
+
+function mapAgentStatusToExecutionState(
+  agentStatus?: SpecialistAgentReport['status']
+): SpecialistExecutionState {
+  if (agentStatus === 'VERIFIED') return 'validated_deterministic';
+  if (agentStatus === 'CAUTION') return 'challenged';
+  if (agentStatus === 'INSUFFICIENT_DATA') return 'insufficient_data';
+  return 'configured_not_executed';
 }
 
 function buildPacketForSkill(
@@ -59,9 +220,23 @@ function buildPacketForSkill(
   input: SpecialistSynthesisInput
 ): SpecialistCollaborationPacket {
   const report = input.quantReport;
-  const matchingAgent = report?.specialists?.find(
-    (sp) => sp.agent.toLowerCase() === skill.specialistAgentName.toLowerCase()
+  const targetEngineId = skill.specialistId;
+  const matchingAgent = targetEngineId
+    ? report?.specialists?.find((sp) => resolveSpecialistEngineId(sp) === targetEngineId)
+    : undefined;
+
+  const isSharedEvidence = Boolean(
+    matchingAgent &&
+      targetEngineId &&
+      ENGINE_PRIMARY_OWNER_SKILL[targetEngineId] !== skill.skillId
   );
+
+  const evidenceNote =
+    matchingAgent && isSharedEvidence && targetEngineId
+      ? `Shared deterministic report from "${targetEngineId}" (primary owner: ${ENGINE_PRIMARY_OWNER_SKILL[targetEngineId]}).`
+      : matchingAgent && targetEngineId
+        ? `Direct deterministic report from "${targetEngineId}".`
+        : 'No matching deterministic specialist report was executed for this turn.';
 
   const sourceEvidence: string[] = [];
   const calculationsUsed: string[] = [];
@@ -100,12 +275,17 @@ function buildPacketForSkill(
     : (dq?.repaintWarnings ?? []);
 
   if (cs?.symbol && cs?.timeframe) {
-    sourceEvidence.push(`Active feed ${cs.symbol} (${cs.timeframe}, provider=${cs.provider || 'unknown'})`);
+    sourceEvidence.push(
+      `Active feed ${cs.symbol} (${cs.timeframe}, provider=${cs.provider || 'unknown'})`
+    );
   }
 
   let validationStatus: SpecialistValidationStatus = matchingAgent
     ? mapAgentStatusToValidation(matchingAgent.status)
-    : 'partial';
+    : 'not_executed';
+  let executionState: SpecialistExecutionState = matchingAgent
+    ? mapAgentStatusToExecutionState(matchingAgent.status)
+    : 'configured_not_executed';
 
   if (skill.skillId === 'volume_order_flow') {
     const prov = String(dq?.volumeProvenance ?? '').toLowerCase();
@@ -115,6 +295,7 @@ function buildPacketForSkill(
       prov.includes('synthetic');
     if (unavailable) {
       validationStatus = 'unavailable';
+      executionState = 'unavailable';
       missingInformation.push(
         'Verified exchange taker buy/sell delta provenance or L2 DOM depth is unavailable on the current feed.'
       );
@@ -127,32 +308,47 @@ function buildPacketForSkill(
 
   if (skill.skillId === 'multi_asset_market_intelligence' && isDemoSample) {
     validationStatus = 'challenged';
+    executionState = 'challenged';
     limitations.push('Active dataset is a deterministic Demo/Sample Preview — not live exchange data.');
   }
 
   if (skill.skillId === 'indicator_mevo_script_creation' && repaintWarnings.length > 0) {
     validationStatus = 'challenged';
+    executionState = 'challenged';
     limitations.push(...repaintWarnings);
   }
 
   const effectiveBarCount = cs?.barCount ?? report?.sampleBars;
   if (effectiveBarCount === 0) {
     validationStatus = 'insufficient_data';
+    executionState = 'awaiting_input';
     missingInformation.push('No OHLCV bars loaded on the active chart.');
   } else if (effectiveBarCount != null && effectiveBarCount > 0 && effectiveBarCount < 30) {
     validationStatus = 'insufficient_data';
+    executionState = 'insufficient_data';
     missingInformation.push('Sample window contains fewer than 30 bars.');
   }
 
   if (findings.length === 0) {
-    findings.push(`${skill.name} prepared scope boundaries and tool requirements for this request.`);
+    findings.push(
+      matchingAgent
+        ? `${skill.name} attached deterministic report with no discrete finding strings.`
+        : `${skill.name} is configured and prepared scope boundaries; no dedicated engine report ran for this turn.`
+    );
   }
 
   return {
     skillId: skill.skillId,
     skillName: skill.name,
     skillVersion: skill.version,
-    analysisPerformed: skill.supportedTasks[0] || skill.description,
+    specialistId: targetEngineId,
+    originatingSpecialistId: matchingAgent ? targetEngineId : undefined,
+    isSharedEvidence,
+    evidenceNote,
+    executionState,
+    analysisPerformed: matchingAgent
+      ? skill.supportedTasks[0] || skill.description
+      : `Configured scope & tool boundary guidance (${skill.name}); deterministic engine report not attached.`,
     sourceEvidence,
     calculationsUsed,
     findings,
@@ -160,6 +356,117 @@ function buildPacketForSkill(
     missingInformation,
     validationStatus,
   };
+}
+
+function buildRigorousStatAuditFlag(
+  stats: NonNullable<QuantAnalysisReport['stats']>,
+  alpha: number
+): AuditorChallengeFlag | null {
+  const pVal = stats.twoSidedPValue;
+  const sampleSize = stats.sampleSize;
+  const effectSize = stats.meanReturnPct;
+  const tStat = stats.tStatistic;
+
+  const missingCoreDiagnostics: string[] = [];
+  if (sampleSize == null || !Number.isFinite(sampleSize) || sampleSize <= 0) {
+    missingCoreDiagnostics.push('sample size (N)');
+  }
+  if (tStat == null || !Number.isFinite(tStat)) {
+    missingCoreDiagnostics.push('t-statistic');
+  }
+  if (effectSize == null || !Number.isFinite(effectSize)) {
+    missingCoreDiagnostics.push('effect size (mean return)');
+  }
+
+  if (pVal == null || !Number.isFinite(pVal)) {
+    if (sampleSize != null && sampleSize > 0 && sampleSize < 30) {
+      return {
+        code: 'inconclusive_statistical_evidence',
+        severity: 'info',
+        summary: `Statistical hypothesis test is inconclusive: p-value unavailable (N=${sampleSize}, missing ${missingCoreDiagnostics.join(', ') || 'test output'}).`,
+        userFacingLabel: 'Statistical Evidence Inconclusive',
+        userFacingExplanation:
+          'Hypothesis-test diagnostics are incomplete or sample size is too small to judge whether observed returns differ from zero.',
+        statisticalDetails: {
+          testMethod: 'two-sided Student-t test on bar returns',
+          alpha,
+          sampleSize,
+          effectSize: effectSize ?? undefined,
+          statistic: tStat ?? undefined,
+          interpretation: 'inconclusive',
+          caveats: [
+            'Missing p-value or required test diagnostics.',
+            'Confidence interval and statistical power were not computed.',
+          ],
+        },
+        affectedSkillIds: ['quantitative_mathematics', 'strategy_research'],
+      };
+    }
+    return null;
+  }
+
+  const caveats: string[] = [
+    'Failure to reject the null hypothesis does not prove that no effect exists.',
+    'Single-window bar-return tests do not adjust for multiple hypothesis testing, serial autocorrelation, or regime shifts.',
+  ];
+  if (sampleSize != null && sampleSize < 60) {
+    caveats.push(`Low statistical power risk at N=${sampleSize} observations; small real effects are easy to miss.`);
+  }
+  caveats.push('No confidence interval or independent-observation count adjustment is computed in this summary.');
+
+  if (pVal > 0.1) {
+    const details: StatisticalAuditDetails = {
+      testMethod: 'two-sided Student-t test on bar returns',
+      alpha,
+      pValue: pVal,
+      ...(sampleSize != null ? { sampleSize } : {}),
+      ...(effectSize != null && Number.isFinite(effectSize) ? { effectSize } : {}),
+      ...(tStat != null && Number.isFinite(tStat) ? { statistic: tStat } : {}),
+      interpretation: 'not_significant_at_alpha',
+      caveats,
+    };
+    const metaParts = [
+      `p=${pVal.toFixed(3)}`,
+      `α=${alpha.toFixed(2)}`,
+      sampleSize != null ? `N=${sampleSize}` : null,
+      effectSize != null && Number.isFinite(effectSize) ? `mean=${effectSize.toFixed(4)}%` : null,
+      tStat != null && Number.isFinite(tStat) ? `t=${tStat.toFixed(2)}` : null,
+    ].filter(Boolean);
+
+    return {
+      code: 'high_p_value_noise',
+      severity: 'warning',
+      summary: `Two-sided Student-t test did not reach significance (${metaParts.join(', ')}). Absence of significance does not prove no effect exists; evaluate power, confidence intervals, autocorrelation, multiple testing, and out-of-sample stability.`,
+      userFacingLabel: 'Limited Statistical Significance',
+      userFacingExplanation: `In the inspected window (${metaParts.join(', ')}), mean bar returns were not statistically distinguishable from zero at α=${alpha.toFixed(2)}. This is inconclusive rather than proof of zero edge—small samples and noisy regimes can mask modest effects.`,
+      statisticalDetails: details,
+      affectedSkillIds: ['quantitative_mathematics', 'strategy_research'],
+    };
+  }
+
+  if (pVal > alpha) {
+    const details: StatisticalAuditDetails = {
+      testMethod: 'two-sided Student-t test on bar returns',
+      alpha,
+      pValue: pVal,
+      ...(sampleSize != null ? { sampleSize } : {}),
+      ...(effectSize != null && Number.isFinite(effectSize) ? { effectSize } : {}),
+      ...(tStat != null && Number.isFinite(tStat) ? { statistic: tStat } : {}),
+      interpretation: 'inconclusive',
+      caveats,
+    };
+    return {
+      code: 'inconclusive_statistical_evidence',
+      severity: 'info',
+      summary: `Borderline two-sided Student-t result (p=${pVal.toFixed(3)} vs predeclared α=${alpha.toFixed(2)}, N=${sampleSize ?? 'N/A'}); evidence is inconclusive—verify effect size, power, autocorrelation, and out-of-sample persistence.`,
+      userFacingLabel: 'Statistical Evidence Inconclusive',
+      userFacingExplanation: `The test result (p=${pVal.toFixed(3)}) sits above α=${alpha.toFixed(2)} but below 0.10. Treat the evidence as inconclusive rather than confirmed or disproven.`,
+      statisticalDetails: details,
+      affectedSkillIds: ['quantitative_mathematics', 'strategy_research'],
+    };
+  }
+
+  return null;
 }
 
 export function runAuditorCrossChecks(
@@ -170,32 +477,48 @@ export function runAuditorCrossChecks(
   const dq = report?.dataQuality;
   const cs = input.chartSummary;
   const activated = input.plan.activatedSkillIds;
+  const alpha =
+    input.significanceAlpha != null &&
+    Number.isFinite(input.significanceAlpha) &&
+    input.significanceAlpha > 0 &&
+    input.significanceAlpha < 0.5
+      ? input.significanceAlpha
+      : DEFAULT_SIGNIFICANCE_ALPHA;
+
+  const pushFlag = (flag: Omit<AuditorChallengeFlag, 'userFacingLabel' | 'userFacingExplanation'> & Partial<Pick<AuditorChallengeFlag, 'userFacingLabel' | 'userFacingExplanation'>>) => {
+    const disp = describeAuditorChallenge(flag);
+    flags.push({
+      ...flag,
+      userFacingLabel: flag.userFacingLabel || disp.label,
+      userFacingExplanation: flag.userFacingExplanation || disp.explanation,
+    });
+  };
 
   const sampleBars = cs?.barCount ?? report?.sampleBars;
   const feedDisconnected = Boolean(
     cs?.feedStatus && /\b(disconnected|unavailable|error|no\s+ohcl?v|no\s+bars)\b/i.test(cs.feedStatus)
   );
   if (sampleBars === 0 || feedDisconnected) {
-    flags.push({
+    pushFlag({
       code: 'missing_market_data',
       severity: 'blocker',
       summary: 'No verified OHLCV bars are currently loaded or the active feed is disconnected.',
       affectedSkillIds: activated.filter((id) => id !== 'validation_quality_auditor'),
     });
   } else if (sampleBars != null && sampleBars > 0 && sampleBars < 30) {
-    flags.push({
+    pushFlag({
       code: 'insufficient_sample',
       severity: 'warning',
-      summary: `Sample count (${sampleBars} bars) is below 30 bars; statistical generalization is weak.`,
+      summary: `Sample count (${sampleBars} bars) is below 30 bars; statistical power and generalization are weak.`,
       affectedSkillIds: activated.filter((id) => id !== 'validation_quality_auditor'),
     });
   }
 
   if (dq?.incompleteTrailingBar) {
-    flags.push({
+    pushFlag({
       code: 'unclosed_forming_bar',
       severity: 'info',
-      summary: 'Trailing bar is still forming (`isClosed=false`); treat unconfirmed breakout/indicator changes on the live candle as provisional.',
+      summary: 'Trailing bar is still forming (`isClosed=false`); treat unconfirmed breakout or indicator shifts on the live candle as provisional.',
       affectedSkillIds: ['chart_intelligence', 'market_structure_price_action', 'multi_timeframe_sessions'].filter((id): id is SkillId =>
         activated.includes(id as SkillId)
       ),
@@ -203,7 +526,7 @@ export function runAuditorCrossChecks(
   }
 
   if ((dq?.missingBarsDetected ?? 0) > 0) {
-    flags.push({
+    pushFlag({
       code: 'missing_bar_gaps',
       severity: 'warning',
       summary: `Detected ${dq?.missingBarsDetected} missing base-bar intervals; structure and volatility calculations span discontinuous gaps.`,
@@ -221,7 +544,7 @@ export function runAuditorCrossChecks(
     provStr.includes('unavailable') ||
     provStr.includes('tick')
   ) {
-    flags.push({
+    pushFlag({
       code: 'unavailable_order_flow',
       severity: flowSkillActive ? 'blocker' : 'warning',
       summary: 'Centralized exchange taker delta / order-flow provenance is unavailable on this asset or window; CVD and footprint claims are blocked.',
@@ -230,7 +553,7 @@ export function runAuditorCrossChecks(
   }
 
   if (liveDepthAvailable === false) {
-    flags.push({
+    pushFlag({
       code: 'unavailable_l2_depth',
       severity: flowSkillActive ? 'blocker' : 'info',
       summary: 'Live L2 order-book depth (DOM) is disconnected or unavailable; resting bid/ask wall claims cannot be verified.',
@@ -240,7 +563,7 @@ export function runAuditorCrossChecks(
 
   const isDemoSample = Boolean(cs?.isDemoSample || dq?.isDemoSample || provStr.includes('synthetic'));
   if (isDemoSample) {
-    flags.push({
+    pushFlag({
       code: 'synthetic_or_demo_data',
       severity: 'warning',
       summary: 'Active data includes deterministic Demo/Sample Preview or synthetic volume; never cite as live empirical market performance.',
@@ -250,7 +573,7 @@ export function runAuditorCrossChecks(
 
   const isDelayedOrEod = Boolean(cs?.isDelayedOrEod || dq?.isDelayedOrEod);
   if (isDelayedOrEod) {
-    flags.push({
+    pushFlag({
       code: 'delayed_or_eod_feed',
       severity: 'info',
       summary: 'Provider cadence is Delayed or End-of-Day; do not label prices as Live real-time streaming.',
@@ -258,17 +581,9 @@ export function runAuditorCrossChecks(
     });
   }
 
-  if (
-    report?.stats?.twoSidedPValue != null &&
-    Number.isFinite(report.stats.twoSidedPValue) &&
-    report.stats.twoSidedPValue > 0.1
-  ) {
-    flags.push({
-      code: 'high_p_value_noise',
-      severity: 'warning',
-      summary: `Measured return p-value (${report.stats.twoSidedPValue.toFixed(3)}) exceeds 0.10; edge is indistinguishable from sampling noise.`,
-      affectedSkillIds: ['quantitative_mathematics', 'strategy_research'],
-    });
+  if (report?.stats) {
+    const statFlag = buildRigorousStatAuditFlag(report.stats, alpha);
+    if (statFlag) flags.push(statFlag);
   }
 
   if (report?.backtest) {
@@ -277,10 +592,10 @@ export function runAuditorCrossChecks(
     const inSharpe = bt.inSample?.sharpeApprox;
     const oosSharpe = bt.outOfSample?.sharpeApprox;
     if (oosTrades > 0 && oosTrades < 15) {
-      flags.push({
+      pushFlag({
         code: 'insufficient_sample',
         severity: 'warning',
-        summary: `Out-of-sample backtest closed only ${oosTrades} trades (< 15 minimum); performance statistics are unreliable.`,
+        summary: `Out-of-sample backtest closed only ${oosTrades} trades (< 15 minimum heuristic); estimates carry wide uncertainty and should not be treated as conclusive.`,
         affectedSkillIds: ['strategy_research', 'quantitative_mathematics'],
       });
     }
@@ -291,10 +606,10 @@ export function runAuditorCrossChecks(
         inSharpe > 0.5 &&
         oosSharpe < inSharpe * 0.45)
     ) {
-      flags.push({
+      pushFlag({
         code: 'overfitting_or_cliff_risk',
         severity: 'warning',
-        summary: `Out-of-sample Sharpe (${oosSharpe != null ? oosSharpe.toFixed(2) : 'N/A'}) decayed or triggered overfit risk vs in-sample (${inSharpe != null ? inSharpe.toFixed(2) : 'N/A'}).`,
+        summary: `Out-of-sample Sharpe (${oosSharpe != null ? oosSharpe.toFixed(2) : 'N/A'}) weakened relative to in-sample (${inSharpe != null ? inSharpe.toFixed(2) : 'N/A'}); review parameter stability, sample size, and regime shifts for overfitting risk.`,
         affectedSkillIds: ['strategy_research'],
       });
     }
@@ -304,7 +619,7 @@ export function runAuditorCrossChecks(
     ? cs.repaintWarnings
     : (dq?.repaintWarnings ?? []);
   if (repaintWarnings.length > 0) {
-    flags.push({
+    pushFlag({
       code: 'anti_repainting_violation',
       severity: 'blocker',
       summary: `Repainting or lookahead violation flagged: ${repaintWarnings.join('; ')}`,
@@ -315,14 +630,14 @@ export function runAuditorCrossChecks(
   const hasBacktestLookahead = Boolean(report?.backtest?.hasLookaheadBias || dq?.hasLookaheadBias);
   const kernelPatterns = report?.stats?.mlClustering?.patterns ?? [];
   if (hasBacktestLookahead) {
-    flags.push({
+    pushFlag({
       code: 'retrospective_kernel_lookahead',
       severity: 'blocker',
-      summary: 'Lookahead / non-causal indexing detected in strategy backtest or active script; results cannot be trusted.',
+      summary: 'Lookahead / non-causal indexing detected in strategy backtest or active script; historical results are invalid for real-time evaluation.',
       affectedSkillIds: ['strategy_research', 'indicator_mevo_script_creation', 'quantitative_mathematics'],
     });
   } else if (kernelPatterns.length > 0) {
-    flags.push({
+    pushFlag({
       code: 'retrospective_kernel_lookahead',
       severity: 'info',
       summary: `NBER W7613 kernel smoother detected ${kernelPatterns.length} retrospective formation(s); treat strictly as historical descriptive classification rather than causal live entry signals.`,
@@ -333,7 +648,7 @@ export function runAuditorCrossChecks(
   if (report?.validationChallenges?.length) {
     for (const ch of report.validationChallenges.slice(0, 4)) {
       if (!flags.some((f) => f.summary.includes(ch.slice(0, 24)))) {
-        flags.push({
+        pushFlag({
           code: 'contradictory_signals',
           severity: 'info',
           summary: ch,
@@ -393,7 +708,10 @@ export function synthesizeSpecialistEvidence(
 
   for (const pkt of specialistPackets) {
     if (pkt.calculationsUsed.length > 0) {
-      calculatedMetrics.push(`${pkt.skillName}: ${pkt.calculationsUsed.slice(0, 5).join(', ')}`);
+      const sharedTag = pkt.isSharedEvidence ? ' [shared evidence]' : '';
+      calculatedMetrics.push(
+        `${pkt.skillName}${sharedTag}: ${pkt.calculationsUsed.slice(0, 5).join(', ')}`
+      );
     }
     if (pkt.skillId !== 'validation_quality_auditor') {
       interpretations.push(`${pkt.skillName}: ${pkt.findings[0]}`);
@@ -424,7 +742,6 @@ export function synthesizeSpecialistEvidence(
     );
   }
 
-  // Stage 4 Evidence Precedence:
   // Empirical / causality / missing-data blockers ALWAYS override RAG theoretical support.
   const ragLevel = input.ragPacket?.evidenceAssessment.level ?? null;
   const hasBlocker = auditorChallenges.some((c) => c.severity === 'blocker');
@@ -450,6 +767,11 @@ export function synthesizeSpecialistEvidence(
     evidenceSupportLevel = 'Interpretative';
   }
 
+  const matchedCount = specialistPackets.filter(
+    (p) => p.executionState !== 'configured_not_executed' && p.executionState !== 'awaiting_input'
+  ).length;
+  const sharedCount = specialistPackets.filter((p) => p.isSharedEvidence).length;
+
   return {
     planId: input.plan.planId,
     primarySkillId: input.plan.primarySkill.skillId,
@@ -462,6 +784,6 @@ export function synthesizeSpecialistEvidence(
     interpretations: Array.from(new Set(interpretations)),
     hypotheses: Array.from(new Set(hypotheses)),
     unavailableInformation: Array.from(new Set(unavailableInformation)),
-    methodologyNote: `Synthesized using deterministic MEVO specialist engines and single-model reasoning under Skill Registry v${getSkillById(input.plan.primarySkill.skillId).version}; no separate independent AI models were fabricated or invoked.`,
+    methodologyNote: `Synthesized using deterministic MEVO specialist engines (${matchedCount}/${specialistPackets.length} packet(s) backed by engine reports${sharedCount > 0 ? `, ${sharedCount} shared` : ''}) and single-model reasoning under Skill Registry v${getSkillById(input.plan.primarySkill.skillId).version}; no separate independent AI models were fabricated or invoked.`,
   };
 }

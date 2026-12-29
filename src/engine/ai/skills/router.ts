@@ -53,6 +53,10 @@ export interface SkillRoutingInput {
   hardMaxSkills?: number;
   skillMap?: Readonly<Record<string, MevoSkillDefinition>>;
   requireAuditor?: boolean;
+  /** Optional conversational context inherited from prior dialogue turns for follow-up routing. */
+  conversationContextTerms?: string[];
+  activeTask?: string;
+  lastReferencedTopic?: string;
 }
 
 const COMPOUND_SCRIPT_RE =
@@ -107,17 +111,41 @@ const SIMPLE_TERMINOLOGY_Q_RE =
 const BUILTIN_ACTION_ALSO_REQUESTED_RE =
   /\b(add|remove|delete|toggle|hide|show|modify|update)\b.*\b(rsi|ema|sma|wma|hma|kama|macd|bollinger|bb|vwap|atr|stoch|supertrend|ichimoku|adx|cci|obv|mfi)\b/i;
 
+// Natural paraphrased objective patterns (Batch 4.3) — avoids relying on exact technical keywords alone
+const PARAPHRASED_HISTORICAL_SETUP_RE =
+  /\b(?:worked\s+historically|performed\s+in\s+the\s+past|held\s+up\s+historically|tested?\s+(?:this|that|the)\s+setup|historical(?:ly)?\s+(?:results?|outcomes?|edge|track\s+record))\b/i;
+const PARAPHRASED_BASELINE_COMPARE_RE =
+  /\b(?:compare\s+(?:the\s+)?results?|benchmark\s+(?:against|vs)|against\s+a\s+simple\s+trend|simple\s+trend[- ]following|versus\s+(?:buy\s+and\s+hold|a\s+baseline))\b/i;
+const PARAPHRASED_INDICATOR_BEHAVIOR_RE =
+  /\b(?:why\s+does\s+(?:this|the)\s+indicator|behaves?\s+differently\s+(?:during|in)|sideways\s+market|choppy\s+market|flat\s+market)\b/i;
+const PARAPHRASED_BREAKOUT_CONDITIONS_RE =
+  /\b(?:common\s+conditions\s+before|what\s+(?:usually|typically)\s+happens?\s+before|preced(?:e|es|ed)\s+these\s+breakouts?|before\s+these\s+breakouts?)\b/i;
+const PARAPHRASED_PATTERN_RELIABILITY_RE =
+  /\b(?:actually\s+reliable|really\s+reliable|statistically\s+reliable|worth\s+trusting|genuinely\s+works?|just\s+(?:luck|noise|random))\b/i;
+const PARAPHRASED_BUILD_INDICATOR_BEHAVIOR_RE =
+  /\b(?:build|create|make|write)\s+(?:an?\s+)?indicator\s+that\s+(?:identifies|detects|spots|flags|highlights|tracks|measures)\b/i;
+const PARAPHRASED_EXPLAIN_AND_MARK_RE =
+  /\b(?:explain\s+what(?:'s|\s+is)\s+happening.*mark\s+it|walk\s+me\s+through.*mark\s+it|mark\s+it\s+on\s+my\s+chart|highlight\s+(?:it|this|that)\s+on\s+(?:my|the)\s+chart)\b/i;
+const PARAPHRASED_HTF_STRUCTURE_COMPARE_RE =
+  /\b(?:compare\s+(?:the\s+)?higher\s+timeframe|higher\s+timeframe\s+structure\s+(?:with|vs|against)\s+(?:the\s+)?current|bigger\s+picture\s+structure)\b/i;
+const VAGUE_AMBIGUOUS_REQUEST_RE =
+  /^\s*(?:check\s+this|analyze\s+it|look\s+at\s+that|what\s+do\s+you\s+think|is\s+it\s+good|fix\s+it|improve\s+this|help\s+me\s+with\s+this)\s*[?.!]*$/i;
+
 function scoreSkills(
   normText: string,
   input: SkillRoutingInput,
   detectedAssetHints: MarketType[]
 ): SkillActivationCandidate[] {
   const ql = normText.toLowerCase();
-  const scores = new Map<SkillId, { score: number; matched: string[] }>();
+  const scores = new Map<
+    SkillId,
+    { score: number; matched: string[]; breakdown: Record<string, number> }
+  >();
 
-  const bump = (id: SkillId, amount: number, signal: string) => {
-    const cur = scores.get(id) ?? { score: 0, matched: [] };
+  const bump = (id: SkillId, amount: number, signal: string, category = 'domain') => {
+    const cur = scores.get(id) ?? { score: 0, matched: [], breakdown: {} };
     cur.score += amount;
+    cur.breakdown[category] = Number(((cur.breakdown[category] ?? 0) + amount).toFixed(2));
     if (!cur.matched.includes(signal)) cur.matched.push(signal);
     scores.set(id, cur);
   };
@@ -212,13 +240,71 @@ function scoreSkills(
     bump('chart_intelligence', 1.2, 'attached_context');
   }
 
+  // Natural paraphrased objective signals (Batch 4.3)
+  if (PARAPHRASED_HISTORICAL_SETUP_RE.test(normText)) {
+    bump('strategy_research', 8.6, 'objective:historical_setup_evaluation', 'objective');
+    bump('quantitative_mathematics', 3.8, 'objective:historical_setup_stats', 'objective');
+    bump('validation_quality_auditor', 2.4, 'objective:historical_validation', 'objective');
+  }
+  if (PARAPHRASED_BASELINE_COMPARE_RE.test(normText)) {
+    bump('strategy_research', 5.0, 'objective:baseline_comparison', 'objective');
+    bump('quantitative_mathematics', 2.6, 'objective:comparison_metrics', 'objective');
+  }
+  if (PARAPHRASED_INDICATOR_BEHAVIOR_RE.test(normText)) {
+    bump('technical_indicator_engineering', 4.8, 'objective:indicator_regime_behavior', 'objective');
+    bump('market_structure_price_action', 2.4, 'objective:sideways_regime_context', 'objective');
+  }
+  if (PARAPHRASED_BREAKOUT_CONDITIONS_RE.test(normText)) {
+    bump('quantitative_mathematics', 8.8, 'objective:breakout_preconditions_quant', 'objective');
+    bump('market_structure_price_action', 3.4, 'objective:breakout_preconditions_structure', 'objective');
+  }
+  if (PARAPHRASED_PATTERN_RELIABILITY_RE.test(normText)) {
+    bump('quantitative_mathematics', 5.2, 'objective:pattern_reliability_stats', 'objective');
+    bump('validation_quality_auditor', 3.8, 'objective:pattern_reliability_audit', 'objective');
+    bump('market_structure_price_action', 2.4, 'objective:pattern_context', 'objective');
+  }
+  if (PARAPHRASED_BUILD_INDICATOR_BEHAVIOR_RE.test(normText)) {
+    bump('indicator_mevo_script_creation', 5.8, 'objective:build_indicator_from_behavior', 'objective');
+  }
+  if (PARAPHRASED_EXPLAIN_AND_MARK_RE.test(normText)) {
+    bump('chart_intelligence', 4.4, 'objective:explain_chart_state', 'objective');
+    bump('chart_visualization_rendering', 4.2, 'objective:mark_on_chart', 'objective');
+  }
+  if (PARAPHRASED_HTF_STRUCTURE_COMPARE_RE.test(normText)) {
+    bump('multi_timeframe_sessions', 5.0, 'objective:htf_comparison', 'objective');
+    bump('market_structure_price_action', 3.8, 'objective:structure_comparison', 'objective');
+  }
+
+  // Conversation context inheritance for short follow-ups (gentle, never overrides strong direct signals)
+  const convTermsText = [
+    ...(input.conversationContextTerms ?? []),
+    input.activeTask ?? '',
+    input.lastReferencedTopic ?? '',
+  ]
+    .join(' ')
+    .trim()
+    .toLowerCase();
+  if (convTermsText.length >= 3) {
+    for (const skill of MEVO_AI_SKILLS) {
+      let ctxMatches = 0;
+      for (const c of skill.triggerConcepts) {
+        if (c.length >= 3 && convTermsText.includes(c.toLowerCase())) {
+          ctxMatches++;
+          if (ctxMatches <= 2) {
+            bump(skill.skillId, 1.4, `conv_context:${c}`, 'conversation');
+          }
+        }
+      }
+    }
+  }
+
   // Specific chart intelligence fallback signal
   if (
     /\b(chart|what'?s happening|overview|summarize|summarise|latest bar|price|replay|journal)\b/i.test(
       normText
     )
   ) {
-    bump('chart_intelligence', 3.4, 'chart_situation_query');
+    bump('chart_intelligence', 3.4, 'chart_situation_query', 'context');
   }
 
   // Pure action disambiguation boost: draw/overlay -> rendering; add/modify indicator -> indicator_engineering
@@ -227,9 +313,9 @@ function scoreSkills(
       (DRAWING_RENDER_RE.test(normText) || EXPLICIT_OVERLAY_ACTION_RE.test(normText)) &&
       !INDICATOR_ENGINEERING_RE.test(normText)
     ) {
-      bump('chart_visualization_rendering', 2.4, 'fast_action_draw');
+      bump('chart_visualization_rendering', 2.4, 'fast_action_draw', 'fast_action');
     } else if (INDICATOR_ENGINEERING_RE.test(normText)) {
-      bump('technical_indicator_engineering', 2.4, 'fast_action_indicator');
+      bump('technical_indicator_engineering', 2.4, 'fast_action_indicator', 'fast_action');
     }
   }
 
@@ -238,6 +324,7 @@ function scoreSkills(
       skillId,
       score: Number(data.score.toFixed(2)),
       matchedSignals: data.matched,
+      scoreBreakdown: data.breakdown,
     }))
     .sort((a, b) => b.score - a.score);
 }
@@ -597,26 +684,63 @@ export function buildCompactGuidanceBlock(params: {
     };
   }
 
+  // Analysis mode: prioritized section ordering so essential procedure, inputs/tools,
+  // mandatory safety/evidence/causality rules, and auditor gate ALWAYS appear before
+  // optional supporting details, normalization notes, or conflict traces.
   const headerLine = `ACTIVE_SKILL_PLAN (Registry v${MEVO_SKILL_REGISTRY_VERSION}):`;
   const primaryLine = `Primary Skill: ${primarySkill.name} (v${primarySkill.version}) — ${primarySkill.description}`;
+  const procedureText = primarySkill.analyticalProcedures?.[0]
+    ? `Procedure: ${primarySkill.analyticalProcedures[0]}`
+    : null;
+  const inputsLine = `Inputs/Tools: ${[...primarySkill.requiredChartContext.slice(0, 4), ...primarySkill.requiredAnalyticalTools.slice(0, 3)].join(', ')}`;
+  const safeguardsLine = `Mandatory Rules: ${[...primarySkill.evidenceRequirements, ...primarySkill.qualityValidationRules].slice(0, 3).join(' ; ')}`;
   const structureLine = `Required Structure: ${primarySkill.expectedOutputStructure.join(' | ')}`;
-  const safeguardsLine = `Primary Safeguards: ${[...primarySkill.evidenceRequirements, ...primarySkill.qualityValidationRules].slice(0, 3).join(' ; ')}`;
-  const sections: string[] = [headerLine, primaryLine, structureLine, safeguardsLine];
 
-  let supportingLen = 0;
-  if (supportingSkills.length > 0) {
-    const line = `Supporting Skills (${supportingSkills.length}): ${supportingSkills
-      .map((s) => `${s.name} [${s.qualityValidationRules[0] || s.evidenceRequirements[0]}]`)
-      .join(' || ')}`;
-    supportingLen = line.length;
-    sections.push(line);
-  }
+  const coreLines = [headerLine, primaryLine, procedureText, inputsLine, safeguardsLine, structureLine].filter(
+    (x): x is string => Boolean(x)
+  );
+  const sections: string[] = [...coreLines];
 
   let auditorLen = 0;
   if (auditorSkill) {
     const line = `Quality Auditor Gate (${auditorSkill.name}): ${auditorSkill.qualityValidationRules.join(' ; ')}`;
     auditorLen = line.length;
     sections.push(line);
+  }
+
+  let supportingLen = 0;
+  const includedSupporting: MevoSkillDefinition[] = [];
+  const excludedOptionalSkillSections: SkillId[] = [];
+  if (supportingSkills.length > 0) {
+    const currentLen = sections.join('\n').length;
+    const candidateFullLine = `Supporting Skills (${supportingSkills.length}): ${supportingSkills
+      .map((s) => `${s.name} [${s.qualityValidationRules[0] || s.evidenceRequirements[0]}]`)
+      .join(' || ')}`;
+    if (currentLen + 1 + candidateFullLine.length <= safeMax || safeMax >= 2100) {
+      supportingLen = candidateFullLine.length;
+      sections.push(candidateFullLine);
+      includedSupporting.push(...supportingSkills);
+    } else {
+      // Include supporting skills in priority order that fit cleanly without ever sacrificing mandatory rules
+      let runningLen = currentLen;
+      const fitParts: string[] = [];
+      for (const s of supportingSkills) {
+        const part = `${s.name} [${s.qualityValidationRules[0] || s.evidenceRequirements[0]}]`;
+        const extra = (fitParts.length === 0 ? 'Supporting Skills: '.length + 1 : ' || '.length) + part.length;
+        if (runningLen + extra <= safeMax) {
+          fitParts.push(part);
+          runningLen += extra;
+          includedSupporting.push(s);
+        } else {
+          excludedOptionalSkillSections.push(s.skillId);
+        }
+      }
+      if (fitParts.length > 0) {
+        const line = `Supporting Skills (${fitParts.length}): ${fitParts.join(' || ')}`;
+        supportingLen = line.length;
+        sections.push(line);
+      }
+    }
   }
 
   let normalizationLen = 0;
@@ -650,14 +774,9 @@ export function buildCompactGuidanceBlock(params: {
     allocatedChars: renderedChars,
     maxChars: safeMax,
     wasTruncated,
-    excludedOptionalSkillSections: [],
+    excludedOptionalSkillSections,
     sectionSizes: {
-      primary:
-        headerLine.length +
-        primaryLine.length +
-        structureLine.length +
-        safeguardsLine.length +
-        3,
+      primary: coreLines.join('\n').length,
       supporting: supportingLen,
       auditor: auditorLen,
       normalization: normalizationLen,
@@ -944,6 +1063,31 @@ export function planSkillsForRequest(input: SkillRoutingInput): SkillExecutionPl
 
   const promptGuidanceBlock = finalGuidance.block;
 
+  // Explainable routing confidence & ambiguity assessment (zero extra LLM calls)
+  const topScore = nonAuditorRanked[0]?.score ?? 0;
+  const secondScore = nonAuditorRanked[1]?.score ?? 0;
+  const scoreMargin = topScore - secondScore;
+  const isVaguePrompt =
+    VAGUE_AMBIGUOUS_REQUEST_RE.test(effectiveText) &&
+    !(input.conversationContextTerms?.length) &&
+    !input.activeTask;
+  let routingConfidence: 'high' | 'medium' | 'low' = 'high';
+  let needsRoutingClarification = false;
+  let routingClarificationReason: string | undefined;
+
+  if (isVaguePrompt || (topScore < 2.2 && !CASUAL_GREETING_RE.test(effectiveText) && !actionFastPath)) {
+    routingConfidence = 'low';
+    needsRoutingClarification = true;
+    routingClarificationReason =
+      'Request lacks sufficient domain detail or active conversation context to select a specialist confidently.';
+  } else if (scoreMargin < 1.0 && topScore > 0 && secondScore >= 3.0) {
+    routingConfidence = 'medium';
+  } else if (topScore < 3.6 && !CASUAL_GREETING_RE.test(effectiveText)) {
+    routingConfidence = 'medium';
+  }
+
+  const topCandidateScores = ranked.slice(0, 4);
+
   const routingReason = `Primary: ${primarySkill.name}${
     finalSupporting.length > 0
       ? ` + Support: ${finalSupporting.map((s) => s.name).join(', ')}`
@@ -991,11 +1135,19 @@ export function planSkillsForRequest(input: SkillRoutingInput): SkillExecutionPl
     circularDependencies: finalRes.circularDependencies,
     prunedOptionalSkills,
     routingReason,
+    routingConfidence,
+    needsRoutingClarification,
+    ...(routingClarificationReason ? { routingClarificationReason } : {}),
+    topCandidateScores,
     promptGuidanceBlock,
   };
 }
 
 export function summarizeSkillPlan(plan: SkillExecutionPlan): CompactSkillPlanSummary {
+  const primarySignals = plan.topCandidateScores?.find(
+    (c) => c.skillId === plan.primarySkill.skillId
+  )?.matchedSignals;
+
   return {
     planId: plan.planId,
     registryVersion: plan.registryVersion,
@@ -1011,6 +1163,12 @@ export function summarizeSkillPlan(plan: SkillExecutionPlan): CompactSkillPlanSu
     wasTruncated: plan.tokenBudget.wasTruncated,
     excludedOptionalSkillSections: plan.tokenBudget.excludedOptionalSkillSections,
     routingReason: plan.routingReason,
+    ...(plan.routingConfidence ? { routingConfidence: plan.routingConfidence } : {}),
+    ...(plan.needsRoutingClarification ? { needsRoutingClarification: true } : {}),
+    ...(plan.routingClarificationReason
+      ? { routingClarificationReason: plan.routingClarificationReason }
+      : {}),
+    ...(primarySignals?.length ? { routingSignals: primarySignals.slice(0, 6) } : {}),
     ...(plan.normalization.isVoiceTranscript ? { isVoiceNormalized: true } : {}),
     ...(plan.normalization.selfCorrection.detected ? { selfCorrectionApplied: true } : {}),
     dependencyOrderIds: plan.dependencyOrder.map((d) => d.skillId),

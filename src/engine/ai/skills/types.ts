@@ -38,11 +38,22 @@ export type SkillExecutionPhase =
   | 'quality_audit'
   | 'synthesis';
 
+export type SpecialistEngineId =
+  | 'chart_intelligence_engine'
+  | 'market_structure_engine'
+  | 'order_flow_engine'
+  | 'indicator_engineering_engine'
+  | 'strategy_research_engine'
+  | 'quantitative_math_engine'
+  | 'chart_rendering_engine'
+  | 'validation_quality_auditor_engine';
+
 export interface MevoSkillDefinition {
   skillId: SkillId;
   name: string;
   version: string;
   category: SkillCategory;
+  specialistId?: SpecialistEngineId;
   specialistAgentName: string;
   description: string;
   supportedTasks: string[];
@@ -53,10 +64,13 @@ export interface MevoSkillDefinition {
   requiredMarketDataFields: string[];
   requiredAnalyticalTools: string[];
   permittedToolOperations: string[];
+  analyticalProcedures?: string[];
   expectedOutputStructure: string[];
   evidenceRequirements: string[];
   qualityValidationRules: string[];
+  failureConditions?: string[];
   knownLimitations: string[];
+  competencyTestIds?: string[];
   dependencies: SkillId[];
   relatedSkills: SkillId[];
   learningResourceIds: string[];
@@ -105,6 +119,7 @@ export interface SkillActivationCandidate {
   skillId: SkillId;
   score: number;
   matchedSignals: string[];
+  scoreBreakdown?: Record<string, number>;
 }
 
 export interface SkillExecutionStep {
@@ -151,6 +166,10 @@ export interface SkillExecutionPlan {
   circularDependencies: string[];
   prunedOptionalSkills: Array<{ skillId: SkillId; reason: string }>;
   routingReason: string;
+  routingConfidence?: 'high' | 'medium' | 'low';
+  needsRoutingClarification?: boolean;
+  routingClarificationReason?: string;
+  topCandidateScores?: SkillActivationCandidate[];
   promptGuidanceBlock: string;
 }
 
@@ -169,6 +188,10 @@ export interface CompactSkillPlanSummary {
   wasTruncated?: boolean;
   excludedOptionalSkillSections?: SkillId[];
   routingReason: string;
+  routingConfidence?: 'high' | 'medium' | 'low';
+  needsRoutingClarification?: boolean;
+  routingClarificationReason?: string;
+  routingSignals?: string[];
   isVoiceNormalized?: boolean;
   selfCorrectionApplied?: boolean;
   dependencyOrderIds?: SkillId[];
@@ -185,12 +208,30 @@ export type SpecialistValidationStatus =
   | 'partial'
   | 'challenged'
   | 'insufficient_data'
-  | 'unavailable';
+  | 'unavailable'
+  | 'not_executed';
+
+export type SpecialistExecutionState =
+  | 'configured_not_executed'
+  | 'awaiting_input'
+  | 'executing'
+  | 'completed'
+  | 'partial'
+  | 'validated_deterministic'
+  | 'challenged'
+  | 'insufficient_data'
+  | 'unavailable'
+  | 'failed';
 
 export interface SpecialistCollaborationPacket {
   skillId: SkillId;
   skillName: string;
   skillVersion: string;
+  specialistId?: SpecialistEngineId;
+  originatingSpecialistId?: SpecialistEngineId;
+  isSharedEvidence?: boolean;
+  evidenceNote?: string;
+  executionState?: SpecialistExecutionState;
   analysisPerformed: string;
   sourceEvidence: string[];
   calculationsUsed: string[];
@@ -208,10 +249,23 @@ export type EpistemicBucketKey =
   | 'hypotheses'
   | 'unavailableInformation';
 
+export interface StatisticalAuditDetails {
+  testMethod: string;
+  alpha: number;
+  pValue?: number;
+  sampleSize?: number;
+  independentObservations?: number;
+  effectSize?: number;
+  statistic?: number;
+  interpretation: 'significant_at_alpha' | 'not_significant_at_alpha' | 'inconclusive';
+  caveats: string[];
+}
+
 export interface AuditorChallengeFlag {
   code:
     | 'insufficient_sample'
     | 'high_p_value_noise'
+    | 'inconclusive_statistical_evidence'
     | 'retrospective_kernel_lookahead'
     | 'synthetic_or_demo_data'
     | 'unavailable_order_flow'
@@ -225,6 +279,9 @@ export interface AuditorChallengeFlag {
     | 'contradictory_signals';
   severity: 'info' | 'warning' | 'blocker';
   summary: string;
+  userFacingLabel?: string;
+  userFacingExplanation?: string;
+  statisticalDetails?: StatisticalAuditDetails;
   affectedSkillIds: SkillId[];
 }
 
@@ -261,4 +318,45 @@ export interface SkillSelfEvaluationReport {
   passedCases: number;
   passRatePct: number;
   results: SkillEvaluationCaseResult[];
+}
+
+export type CapabilityExecutionBackingKind =
+  | 'deterministic_engine'
+  | 'tool_backed'
+  | 'compiler_backed'
+  | 'simulation_backed'
+  | 'feed_dependent'
+  | 'guidance_and_audit';
+
+export interface SkillCapabilityReadinessSpec {
+  skillId: SkillId;
+  availability: 'configured';
+  executionBackingKind: CapabilityExecutionBackingKind;
+  realModules: string[];
+  realTools: string[];
+  activationCriteria: string;
+  evidenceSupportCeiling: EvidenceSupportLevel;
+  validationBasis: string;
+  knownGaps: string[];
+}
+
+export interface LiveSkillReadinessEntry {
+  skillId: SkillId;
+  skillName: string;
+  available: boolean;
+  activated: boolean;
+  executionState: SpecialistExecutionState;
+  executionBackingKind: CapabilityExecutionBackingKind;
+  evidenceSupportLevel: EvidenceSupportLevel;
+  validationStatus: SpecialistValidationStatus;
+  isSharedEvidence: boolean;
+  originatingSpecialistId?: SpecialistEngineId;
+  knownGaps: string[];
+}
+
+export interface CapabilityReadinessSnapshot {
+  planId: string;
+  primarySkillId: SkillId;
+  entries: LiveSkillReadinessEntry[];
+  summaryNote: string;
 }

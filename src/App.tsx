@@ -1,7 +1,7 @@
-import { lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BottomDock } from './components/BottomDock';
 import { ChartGrid } from './components/ChartGrid';
-import { LazyModuleBoundary, OpenedOnceGate } from './components/LazyModuleBoundary';
+import { LazyModuleBoundary, lazyWithRetry as lazy, OpenedOnceGate } from './components/LazyModuleBoundary';
 import { LeftRail } from './components/LeftRail';
 import { RightDock } from './components/RightDock';
 import { computeMarketRegimeReport, REGIME_LABELS } from './engine/intelligence/regime';

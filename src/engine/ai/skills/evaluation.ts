@@ -137,6 +137,67 @@ const DEFAULT_BENCHMARK_CASES: SkillBenchmarkCase[] = [
     isVoiceTranscript: true,
     expectAuditor: false,
   },
+  // Batch 4.3 paraphrased natural-language competency cases
+  {
+    caseId: 'b43_historical_setup_eval',
+    title: 'Paraphrased historical setup evaluation',
+    prompt: 'Find out whether this setup has worked historically.',
+    expectedPrimarySkill: 'strategy_research',
+    expectSupportingSkill: 'quantitative_mathematics',
+    expectAuditor: true,
+  },
+  {
+    caseId: 'b43_compare_trend_baseline',
+    title: 'Paraphrased benchmark comparison against simple baseline',
+    prompt: 'Compare the results against a simple trend-following approach.',
+    expectedPrimarySkill: 'strategy_research',
+    expectSupportingSkill: 'quantitative_mathematics',
+    expectAuditor: true,
+  },
+  {
+    caseId: 'b43_indicator_sideways_regime',
+    title: 'Paraphrased indicator behavior in sideways regime',
+    prompt: 'Why does this indicator behave differently during a sideways market?',
+    expectedPrimarySkill: 'technical_indicator_engineering',
+    expectAuditor: true,
+  },
+  {
+    caseId: 'b43_breakout_preconditions',
+    title: 'Paraphrased breakout preconditions research',
+    prompt: 'Find the most common conditions before these breakouts.',
+    expectedPrimarySkill: 'quantitative_mathematics',
+    expectSupportingSkill: 'market_structure_price_action',
+    expectAuditor: true,
+  },
+  {
+    caseId: 'b43_pattern_reliability_check',
+    title: 'Paraphrased statistical reliability audit',
+    prompt: 'Can you check whether this pattern is actually reliable?',
+    expectedPrimarySkill: 'quantitative_mathematics',
+    expectAuditor: true,
+  },
+  {
+    caseId: 'b43_build_indicator_from_behavior',
+    title: 'Paraphrased custom indicator build from behavior description',
+    prompt: 'Build an indicator that identifies this behaviour.',
+    expectedPrimarySkill: 'indicator_mevo_script_creation',
+    expectAuditor: true,
+  },
+  {
+    caseId: 'b43_explain_then_mark_chart',
+    title: 'Paraphrased explain-then-mark compound request',
+    prompt: 'Explain what is happening here, then mark it on my chart.',
+    expectedPrimarySkill: 'chart_intelligence',
+    expectSupportingSkill: 'chart_visualization_rendering',
+  },
+  {
+    caseId: 'b43_mtf_compare_higher_tf',
+    title: 'Paraphrased higher timeframe structure comparison',
+    prompt: 'Compare the higher timeframe structure with the current chart.',
+    expectedPrimarySkill: 'multi_timeframe_sessions',
+    expectSupportingSkill: 'market_structure_price_action',
+    expectAuditor: true,
+  },
 ];
 
 export function runSkillSystemSelfEvaluation(): SkillSelfEvaluationReport {

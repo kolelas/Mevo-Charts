@@ -93,13 +93,30 @@ const EXPLAIN_CLAUSE_RE =
 const ACTION_CLAUSE_RE =
   /\b(add|put|plot|enable|turn\s+on|show|draw|mark|remove|delete|hide|change|switch|set|modify|update|toggle|apply|clear|attach|write|create|build|generate)\b/i;
 
+const ADVERBIAL_ACTUALLY_BEFORE_RE = /\b(?:is|are|was|were|be|been|being|do|does|did|can|could|will|would|should|may|might|has|have|had|that|this|which|it|they|really|not)\s*$/i;
+const CORRECTION_FOLLOWS_ACTUALLY_RE = /^\s*(?:make|change|switch|use|add|remove|delete|put|show|hide|draw|plot|set|try|give|let'?s|do\s+it|no|wait|better|just|run|test)\b/i;
+
 export function detectSelfCorrectionInPrompt(text: string): DetectedSelfCorrection {
   const m = text.match(SELF_CORRECTION_SPLIT_RE);
   if (m && m[2] && m[2].trim().length >= 2) {
-    const cueMatch = text.slice(m[1].length).match(/\b(no\s+wait|wait(?:\s+no)?|actually|scratch\s+that|never\s+mind(?:\s+that)?|i\s+mean|or\s+rather|instead\s+of\s+that)\b/i);
+    const cueRaw = text.slice(m[1].length);
+    const cueMatch = cueRaw.match(/\b(no\s+wait|wait(?:\s+no)?|actually|scratch\s+that|never\s+mind(?:\s+that)?|i\s+mean|or\s+rather|instead\s+of\s+that)\b/i);
+    const cue = cueMatch?.[0]?.toLowerCase() || 'correction';
+    // Guard against inline adverbial "actually" (e.g. "is this pattern actually reliable?")
+    if (cue === 'actually') {
+      const hasHardSeparator = /[,;:—-]\s*$/.test(cueRaw.slice(0, cueMatch?.index ?? 0));
+      const followsCopula = ADVERBIAL_ACTUALLY_BEFORE_RE.test(m[1].trim());
+      const startsCorrection = CORRECTION_FOLLOWS_ACTUALLY_RE.test(m[2].trim());
+      if (!hasHardSeparator && (followsCopula || !startsCorrection)) {
+        return {
+          detected: false,
+          retainedClause: text.trim(),
+        };
+      }
+    }
     return {
       detected: true,
-      cuePhrase: cueMatch?.[0]?.toLowerCase() || 'correction',
+      cuePhrase: cue,
       discardedClause: m[1].trim(),
       retainedClause: m[2].trim(),
     };

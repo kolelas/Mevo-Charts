@@ -12,6 +12,7 @@ export const QUANT_RESEARCH_SKILLS: MevoSkillDefinition[] = [
     name: 'Multi-Timeframe & Session Intelligence Skill',
     version: '4.0.0',
     category: 'multi_asset_and_sessions',
+    specialistId: 'chart_intelligence_engine',
     specialistAgentName: 'Chart Intelligence Agent',
     description:
       'Coordinates top-down HTF/LTF confluence, strict closed-bar alignment without lookahead leakage, and DST-aware cash/futures/FX/crypto market sessions.',
@@ -77,6 +78,15 @@ export const QUANT_RESEARCH_SKILLS: MevoSkillDefinition[] = [
     knownLimitations: [
       'Intraday MTF backtests on coarse daily providers cannot reconstruct sub-session sequencing',
     ],
+    analyticalProcedures: [
+      'Compare confirmed higher-timeframe structure against lower-timeframe bars using strict causal closed-bar sync',
+      'Verify DST-aware session boundaries and note whether series bars are native or resampled',
+    ],
+    failureConditions: [
+      'Leaking unfinished HTF close data onto earlier LTF bars (`lookahead_on` defect)',
+      'Ignoring exchange session calendars for FX/equities versus 24/7 UTC crypto',
+    ],
+    competencyTestIds: ['eval_mtf_sessions_dst', 'b43_mtf_compare_higher_tf'],
     dependencies: ['chart_intelligence'],
     relatedSkills: [
       'chart_intelligence',
@@ -98,6 +108,7 @@ export const QUANT_RESEARCH_SKILLS: MevoSkillDefinition[] = [
     name: 'Quantitative Mathematics Skill',
     version: '4.0.0',
     category: 'quant_and_strategy',
+    specialistId: 'quantitative_math_engine',
     specialistAgentName: 'Quantitative Mathematics Agent',
     description:
       'Executes and interprets deterministic statistical metrics: t-statistics, two-sided Student-t p-values, skewness, excess kurtosis, OLS slope/R², Parkinson & EWMA volatility, Z-scores, Beta-Binomial calibration, Brier scores, regimes, and historical analogues.',
@@ -178,6 +189,15 @@ export const QUANT_RESEARCH_SKILLS: MevoSkillDefinition[] = [
     knownLimitations: [
       'Historical conditional return stability does not imply stationarity across structural regime shifts',
     ],
+    analyticalProcedures: [
+      'Pull deterministic statistics (N, mean, σ, t-stat, two-sided p, skewness, kurtosis, OLS, EWMA/Parkinson vol) and historical analogues',
+      'Evaluate statistical significance relative to predeclared alpha (0.05) alongside power, autocorrelation, multiple-testing, and OOS caveats',
+    ],
+    failureConditions: [
+      'Equating non-significance (high p-value) with proof that no effect exists',
+      'Using retrospective NBER kernel smoothers as causal live trading triggers',
+    ],
+    competencyTestIds: ['eval_quant_statistics', 'b43_pattern_reliability_check'],
     dependencies: ['chart_intelligence'],
     relatedSkills: ['strategy_research', 'validation_quality_auditor', 'chart_intelligence'],
     learningResourceIds: [
@@ -196,6 +216,7 @@ export const QUANT_RESEARCH_SKILLS: MevoSkillDefinition[] = [
     name: 'Indicator & MEVO Script Creation Skill',
     version: '4.0.0',
     category: 'indicator_and_script',
+    specialistId: 'indicator_engineering_engine',
     specialistAgentName: 'Indicator Engineering Agent',
     description:
       'Guides conversational custom indicator authoring end-to-end: clarify vague intent, design causal math, emit strictly valid MEVO Script v1.0 (`//@version=1`), verify compilation & diagnostics, repair errors, and surface one-click Save & Attach to Chart.',
@@ -249,6 +270,15 @@ export const QUANT_RESEARCH_SKILLS: MevoSkillDefinition[] = [
     knownLimitations: [
       'MEVO Script v1.0 supports indicator plotting & inputs only (strategy order submission belongs in Quant Lab `mevo-strategy` definitions)',
     ],
+    analyticalProcedures: [
+      'Clarify signal logic and overlay vs sub-pane mode when prompt is underspecified',
+      'Emit valid causal MEVO Script v1.0 (`//@version=1`) and run compiler + repainting audit before Attach/Save',
+    ],
+    failureConditions: [
+      'Emitting unsupported Pine v5 builtins or negative lookback indexing (`close[-1]`)',
+      'Reporting a script ready to attach while compiler errors remain unresolved',
+    ],
+    competencyTestIds: ['eval_mevo_script_creation', 'b43_build_indicator_from_behavior'],
     dependencies: ['technical_indicator_engineering'],
     relatedSkills: [
       'technical_indicator_engineering',
@@ -265,6 +295,7 @@ export const QUANT_RESEARCH_SKILLS: MevoSkillDefinition[] = [
     name: 'Strategy Research Skill',
     version: '4.0.0',
     category: 'quant_and_strategy',
+    specialistId: 'strategy_research_engine',
     specialistAgentName: 'Strategy Research Agent',
     description:
       'Constructs strictly offline educational Quant Lab strategy specifications (`mevo-strategy`), runs deterministic next-bar-open simulations with explicit fees/slippage/spread, TimeSeriesSplit purged walk-forward validation, Monte Carlo robustness checks, and cliff-overfitting audits.',
@@ -337,6 +368,15 @@ export const QUANT_RESEARCH_SKILLS: MevoSkillDefinition[] = [
     knownLimitations: [
       'OHLC bar simulation cannot model exact tick-level queue priority or exchange-specific market-impact slippage',
     ],
+    analyticalProcedures: [
+      'Formalize causal entry/exit/stop rules with explicit fees, slippage, and spread assumptions',
+      'Execute offline TimeSeriesSplit walk-forward simulation and benchmark against a simple baseline before drawing conclusions',
+    ],
+    failureConditions: [
+      'Fabricating returns, win rates, or Sharpe ratios before deterministic simulation runs',
+      'Issuing live broker orders or personalized financial recommendations',
+    ],
+    competencyTestIds: ['eval_strategy_research_walkforward', 'b43_historical_setup_eval', 'b43_compare_trend_baseline'],
     dependencies: ['quantitative_mathematics'],
     relatedSkills: [
       'quantitative_mathematics',
@@ -359,6 +399,7 @@ export const QUANT_RESEARCH_SKILLS: MevoSkillDefinition[] = [
     name: 'Multi-Asset Market Intelligence Skill',
     version: '4.0.0',
     category: 'multi_asset_and_sessions',
+    specialistId: 'chart_intelligence_engine',
     specialistAgentName: 'Chart Intelligence Agent',
     description:
       'Provides genuine multi-asset coverage across Crypto (Spot/USD-M/COIN-M), Forex, Stocks/Equities (NYSE, NASDAQ, JSE, LSE, Euronext, TSX, HKEX), ETFs, Indices, and Commodities while honoring exact adapter tiering, delayed/EOD limits, corporate adjustments, and Demo/Sample disclosures.',
@@ -449,6 +490,15 @@ export const QUANT_RESEARCH_SKILLS: MevoSkillDefinition[] = [
     knownLimitations: [
       'Alpha Vantage free tier enforces strict daily quota caps; certain regional exchanges or commodities may fall back to delayed/EOD or Demo/Sample Preview without a broker link',
     ],
+    analyticalProcedures: [
+      'Verify market type, exchange calendar, provider cadence (Live vs Delayed vs EOD vs Demo/Sample), and volume class',
+      'Apply asset-class-specific conventions (FX tick volume, equity corporate actions, crypto contract vs base volume)',
+    ],
+    failureConditions: [
+      'Mislabeling delayed, EOD, or deterministic Demo/Sample data as live streaming quotes',
+      'Applying centralized crypto order-flow assumptions to OTC FX or EOD equity feeds',
+    ],
+    competencyTestIds: ['eval_multi_asset_fx_equity', 'b43_multi_asset_demo_disclosure'],
     dependencies: ['chart_intelligence'],
     relatedSkills: [
       'multi_timeframe_sessions',
@@ -471,6 +521,7 @@ export const QUANT_RESEARCH_SKILLS: MevoSkillDefinition[] = [
     name: 'Validation & Quality Auditor Skill',
     version: '4.0.0',
     category: 'auditor',
+    specialistId: 'validation_quality_auditor_engine',
     specialistAgentName: 'Validation & Quality Auditor',
     description:
       'Final verification gate across all specialist skills. Actively challenges unsupported assumptions, missing data, synthetic/demo feeds, repainting/lookahead leakage, small sample sizes, parameter cliffs, contradictions, and unverified tool claims.',
@@ -518,6 +569,15 @@ export const QUANT_RESEARCH_SKILLS: MevoSkillDefinition[] = [
     knownLimitations: [
       'Auditor guarantees methodological rigor on available inputs, not future out-of-sample profitability',
     ],
+    analyticalProcedures: [
+      'Audit sample size, missing-bar gaps, trailing bar closure, provenance, repainting/lookahead, and OOS decay across active skills',
+      'Distinguish verified facts, calculations, observations, interpretations, hypotheses, and unavailable information with non-overconfident statistical wording',
+    ],
+    failureConditions: [
+      'Claiming a null effect solely because p > alpha without discussing power, sample size, or CI',
+      'Inventing numerical confidence percentages unsupported by empirical counts',
+    ],
+    competencyTestIds: ['b43_auditor_statistical_rigor', 'b43_auditor_shared_evidence_honesty'],
     dependencies: [],
     relatedSkills: [
       'quantitative_mathematics',

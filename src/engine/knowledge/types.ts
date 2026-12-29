@@ -122,6 +122,8 @@ export interface SpecialistRoutingPlan {
   crossChecks: string[];
   conflictResolutionRule: string;
   routingReason: string;
+  coordinatedWithSkillId?: string;
+  alignmentStatus?: 'aligned' | 'supplemented' | 'fallback';
 }
 
 export interface EvidenceAssessment {

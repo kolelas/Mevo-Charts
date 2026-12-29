@@ -760,6 +760,13 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
         ? 'NO OHLCV BARS LOADED'
         : undefined;
 
+      const conversationContextTerms = [
+        typeof conversationMemory?.summary === 'string' ? conversationMemory.summary : '',
+        typeof (conversationMemory as { dialogueState?: { activeTask?: string } } | null)?.dialogueState?.activeTask === 'string'
+          ? (conversationMemory as { dialogueState?: { activeTask?: string } }).dialogueState?.activeTask || ''
+          : '',
+      ].filter(Boolean);
+
       const skillPlan = planSkillsForRequest({
         prompt,
         semantic,
@@ -776,6 +783,7 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
         hasRepaintWarnings: mergedRepaintWarnings.length > 0,
         isDemoOrDelayed: isDemoSample || isDelayedOrEod,
         hasChartState: Boolean(chartContext.trim()) || Boolean(quantReportObj),
+        conversationContextTerms,
       });
 
       const isStrategyResearchTurn = baseIntent === 'script_or_strategy';
@@ -795,6 +803,11 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
           maxResults: isActionRequest ? 3 : 4,
           maxContextChars: isActionRequest ? 1500 : 2800,
           activeIndicatorIds: activeIndicatorIdsForRag,
+          activeDrawingTools,
+          preferredDomains: skillPlan.resolvedKnowledgeDomains,
+          primarySkillId: skillPlan.primarySkill.skillId,
+          supportingSkillIds: skillPlan.supportingSkills.map((s) => s.skillId),
+          conversationContextTerms,
           hasChartState: Boolean(chartContext.trim()) || Boolean(quantReportObj),
           orderFlowAvailable,
           liveDepthAvailable,
@@ -824,7 +837,7 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
       const blockerAuditorNote = specialistSynthesis.auditorChallenges
         .filter((c) => c.severity === 'blocker' || c.severity === 'warning')
         .slice(0, 3)
-        .map((c) => `[${c.severity.toUpperCase()} · ${c.code}] ${c.summary}`)
+        .map((c) => `[${c.severity.toUpperCase()} · ${c.userFacingLabel || c.code}] ${c.summary}`)
         .join('\n');
 
       const shouldInjectRagContext =
@@ -841,6 +854,13 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
         specialistSynthesis.evidenceSupportLevel === 'Unsupported or unavailable'
           ? {
               primarySpecialist: ragPacket.specialistPlan.primaryRole.title,
+              primarySpecialistId: ragPacket.specialistPlan.primaryRole.id,
+              ...(ragPacket.specialistPlan.coordinatedWithSkillId
+                ? { coordinatedWithSkillId: ragPacket.specialistPlan.coordinatedWithSkillId }
+                : {}),
+              ...(ragPacket.specialistPlan.alignmentStatus
+                ? { specialistAlignmentStatus: ragPacket.specialistPlan.alignmentStatus }
+                : {}),
               secondarySpecialists: ragPacket.specialistPlan.secondaryRoles.map((r) => r.title),
               evidenceLevel: specialistSynthesis.evidenceSupportLevel,
               evidenceBasis:

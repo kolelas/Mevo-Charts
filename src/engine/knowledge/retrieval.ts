@@ -238,6 +238,10 @@ export interface RetrievalOptions {
   maxResults?: number;
   minScore?: number;
   domainFilter?: KnowledgeDomainId[];
+  preferredDomains?: KnowledgeDomainId[];
+  primarySkillId?: string;
+  supportingSkillIds?: string[];
+  conversationContextTerms?: string[];
   activeIndicatorIds?: string[];
   activeDrawingTools?: string[];
   maxContextChars?: number;
@@ -330,8 +334,12 @@ export class KnowledgeRetriever {
     const maxResults = Math.max(1, Math.min(options.maxResults ?? 4, 12));
     const minScore = options.minScore ?? 1.8;
     const domainAllow = options.domainFilter?.length ? new Set(options.domainFilter) : null;
+    const preferredDomains = new Set(options.preferredDomains ?? []);
     const activeInds = new Set((options.activeIndicatorIds ?? []).map((i) => i.toLowerCase()));
     const activeDraws = new Set((options.activeDrawingTools ?? []).map((d) => d.toLowerCase()));
+    const contextTokens = (options.conversationContextTerms ?? [])
+      .flatMap((t) => tokenizeQueryText(t))
+      .slice(0, 12);
 
     const rawTokens = tokenizeQueryText(query);
     if (rawTokens.length === 0) return [];
@@ -405,12 +413,35 @@ export class KnowledgeRetriever {
           }
         }
       }
-      if (activeDraws.size > 0 && /\b(drawing|trendline|fib|channel|chart)\b/i.test(query)) {
+      if (activeDraws.size > 0 && /\b(drawing|drawings|trendline|fib|channel|chart)\b/i.test(query)) {
         for (const dt of doc.drawingToolsLower) {
           if (activeDraws.has(dt)) {
             score += 1.6;
           }
         }
+      }
+
+      // Conversation follow-up term relevance (gentle tie-breaker)
+      if (contextTokens.length > 0 && score > 0) {
+        let ctxHits = 0;
+        for (const ct of contextTokens) {
+          if (doc.allTextTokens.has(ct) && ctxHits < 3) {
+            score += 0.65;
+            ctxHits++;
+          }
+        }
+      }
+
+      // Active Skill Plan domain alignment + verified MEVO source preference (only when already relevant)
+      if (score >= minScore * 0.75 && preferredDomains.has(doc.entry.domain)) {
+        score += 1.4;
+        matchedTerms.add(`skillDomain:${doc.entry.domain}`);
+      }
+      if (score >= minScore * 0.85) {
+        const hasVerifiedMevo = doc.entry.sourceIds.some(
+          (sid) => KNOWLEDGE_SOURCE_MAP[sid]?.verificationStatus === 'verified_mevo_source'
+        );
+        if (hasVerifiedMevo) score += 0.45;
       }
 
       if (score >= minScore) {
@@ -441,6 +472,10 @@ export class KnowledgeRetriever {
     const cacheKey = JSON.stringify({
       q: query.trim().toLowerCase(),
       d: options.domainFilter ?? [],
+      pd: options.preferredDomains ?? [],
+      ps: options.primarySkillId ?? '',
+      ss: options.supportingSkillIds ?? [],
+      ct: options.conversationContextTerms ?? [],
       i: options.activeIndicatorIds ?? [],
       dr: options.activeDrawingTools ?? [],
       m: options.maxResults ?? 4,
@@ -459,6 +494,9 @@ export class KnowledgeRetriever {
     const specialistPlan = routeSpecialistRoles(query, hits, {
       hasActiveIndicators: (options.activeIndicatorIds?.length ?? 0) > 0,
       activeIndicatorIds: options.activeIndicatorIds,
+      primarySkillId: options.primarySkillId,
+      supportingSkillIds: options.supportingSkillIds,
+      preferredDomains: options.preferredDomains,
     });
 
     const evidenceAssessment = assessEvidenceSupport({

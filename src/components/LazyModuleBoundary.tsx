@@ -215,3 +215,61 @@ export const OpenedOnceGate: React.FC<{
   if (!hasOpened) return null;
   return <>{children}</>;
 };
+
+const TRANSIENT_IMPORT_ERROR_RE =
+  /Failed to fetch dynamically imported module|Importing a module script failed|error loading dynamically imported module|Loading chunk|Outdated Optimize Dep/i;
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+interface RetryableLazyState<T extends React.ComponentType<any>> {
+  cachedLazy: React.LazyExoticComponent<T> | null;
+  lastLoadFailed: boolean;
+  loader: () => Promise<{ default: T }>;
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function RetryableLazyHost<T extends React.ComponentType<any>>(
+  state: RetryableLazyState<T>,
+  props: React.ComponentProps<T>
+): React.ReactElement {
+  if (!state.cachedLazy || state.lastLoadFailed) {
+    state.lastLoadFailed = false;
+    state.cachedLazy = React.lazy(state.loader);
+  }
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const LazyTarget = state.cachedLazy as unknown as React.ComponentType<any>;
+  return <LazyTarget {...props} />;
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export function lazyWithRetry<T extends React.ComponentType<any>>(
+  loader: () => Promise<{ default: T }>
+): React.ComponentType<React.ComponentProps<T>> {
+  const state: RetryableLazyState<T> = {
+    cachedLazy: null,
+    lastLoadFailed: false,
+    loader: async () => {
+      const delays = [250, 650];
+      let lastError: unknown;
+      for (let attempt = 0; attempt <= delays.length; attempt++) {
+        try {
+          const mod = await loader();
+          state.lastLoadFailed = false;
+          return mod;
+        } catch (err) {
+          lastError = err;
+          const msg = err instanceof Error ? err.message : String(err ?? '');
+          if (attempt < delays.length && TRANSIENT_IMPORT_ERROR_RE.test(msg)) {
+            await new Promise((resolve) => setTimeout(resolve, delays[attempt]));
+            continue;
+          }
+          break;
+        }
+      }
+      state.lastLoadFailed = true;
+      throw lastError;
+    },
+  };
+
+  return RetryableLazyHost.bind(null, state) as React.ComponentType<React.ComponentProps<T>>;
+}
+

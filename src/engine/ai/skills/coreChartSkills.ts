@@ -12,6 +12,7 @@ export const CORE_CHART_SKILLS: MevoSkillDefinition[] = [
     name: 'Chart Intelligence Skill',
     version: '4.0.0',
     category: 'chart_analysis',
+    specialistId: 'chart_intelligence_engine',
     specialistAgentName: 'Chart Intelligence Agent',
     description:
       'Synthesizes active chart OHLCV telemetry, data quality, bar completeness, active indicators, drawings, and session context for accurate chart situation awareness.',
@@ -64,6 +65,15 @@ export const CORE_CHART_SKILLS: MevoSkillDefinition[] = [
     knownLimitations: [
       'OHLCV bars alone cannot verify intrabar tick sequence or hidden limit order depth',
     ],
+    analyticalProcedures: [
+      'Verify active symbol, timeframe, bar count, and trailing bar closure via inspect_chart_state',
+      'Audit missing-bar gaps, data freshness lag, and active session before summarizing price context',
+    ],
+    failureConditions: [
+      'No OHLCV bars loaded or disconnected provider feed',
+      'Unverified claim of chart mutation before tool execution result returns',
+    ],
+    competencyTestIds: ['b43_chart_intel_overview', 'b43_chart_intel_gap_audit'],
     dependencies: [],
     relatedSkills: [
       'market_structure_price_action',
@@ -80,6 +90,7 @@ export const CORE_CHART_SKILLS: MevoSkillDefinition[] = [
     name: 'Technical Indicator Engineering Skill',
     version: '4.0.0',
     category: 'indicator_and_script',
+    specialistId: 'indicator_engineering_engine',
     specialistAgentName: 'Indicator Engineering Agent',
     description:
       'Explains, compares, configures, modifies, and troubleshoots MEVO built-in indicators (`IND_CATALOG`) using exact repository formulas, warmup bounds, and anti-repainting rules.',
@@ -150,6 +161,15 @@ export const CORE_CHART_SKILLS: MevoSkillDefinition[] = [
     knownLimitations: [
       'Indicators lag price by smoothing window and suffer whipsaws during sideways compression regimes',
     ],
+    analyticalProcedures: [
+      'Match active or requested indicator IDs against IND_CATALOG and Knowledge Centre specs',
+      'Explain regime sensitivity (trend vs sideways compression), warmup limits, and formula mismatches against external platforms',
+    ],
+    failureConditions: [
+      'Mutating chart indicators during a read-only explanation or comparison query',
+      'Claiming textbook formula parity where MEVO uses a distinct convention (e.g. BB population σ)',
+    ],
+    competencyTestIds: ['eval_indicator_reading_diff', 'b43_indicator_sideways_regime'],
     dependencies: [],
     relatedSkills: [
       'indicator_mevo_script_creation',
@@ -172,6 +192,7 @@ export const CORE_CHART_SKILLS: MevoSkillDefinition[] = [
     name: 'Market Structure & Price Action Skill',
     version: '4.0.0',
     category: 'structure_and_flow',
+    specialistId: 'market_structure_engine',
     specialistAgentName: 'Market Structure Agent',
     description:
       'Analyzes causal swing points (HH/HL/LH/LL), BOS/CHoCH/MSS, FVGs, Order Blocks, Liquidity Sweeps, compression, candlestick OHLC patterns, and classical chart formations while explicitly separating competing school conventions.',
@@ -260,6 +281,15 @@ export const CORE_CHART_SKILLS: MevoSkillDefinition[] = [
     knownLimitations: [
       'Standard OHLC candles do not reveal the intrabar tick sequence inside a single wick sweep',
     ],
+    analyticalProcedures: [
+      'Inspect confirmed causal swings, BOS/CHoCH/MSS events, and FVG/OB zones with explicit convention preset',
+      'Cross-check candlestick and geometric pattern detections plus active volatility regime before characterizing breakouts',
+    ],
+    failureConditions: [
+      'Treating right-side-unconfirmed pivot swings as finalized breaks',
+      'Conflating discretionary SMC/ICT terminology with empirically verified predictive edge',
+    ],
+    competencyTestIds: ['eval_market_structure_conventions', 'b43_breakout_preconditions'],
     dependencies: ['chart_intelligence'],
     relatedSkills: [
       'chart_visualization_rendering',
@@ -276,6 +306,7 @@ export const CORE_CHART_SKILLS: MevoSkillDefinition[] = [
     name: 'Volume & Order Flow Skill',
     version: '4.0.0',
     category: 'structure_and_flow',
+    specialistId: 'order_flow_engine',
     specialistAgentName: 'Order Flow & Volume Agent',
     description:
       'Evaluates Session/Anchored VWAP, range-weighted Volume Profile (POC/VAH/VAL), CME Market Profile/TPO Initial Balance, Taker CVD, Footprint, and Binance L2 DOM with strict provenance enforcement.',
@@ -346,6 +377,15 @@ export const CORE_CHART_SKILLS: MevoSkillDefinition[] = [
     knownLimitations: [
       'Hidden iceberg orders, dark-pool liquidity, and off-exchange OTC flow are never observable from exchange klines or top-N depth',
     ],
+    analyticalProcedures: [
+      'Audit volume class and taker-delta provenance before reporting CVD, Footprint, or L2 DOM metrics',
+      'Interpret Session/Anchored VWAP, range-weighted VP (POC/VAH/VAL), and TPO Initial Balance only within verified schema bounds',
+    ],
+    failureConditions: [
+      'Fabricating or coercing unavailable CVD, Footprint, or L2 DOM values to zero',
+      'Labeling FX/equity tick volume or synthetic demo volume as centralized exchange order flow',
+    ],
+    competencyTestIds: ['eval_orderflow_unavailable_provenance', 'b43_flow_provenance_audit'],
     dependencies: ['chart_intelligence'],
     relatedSkills: [
       'multi_asset_market_intelligence',
@@ -368,6 +408,7 @@ export const CORE_CHART_SKILLS: MevoSkillDefinition[] = [
     name: 'Chart Visualization & Rendering Skill',
     version: '4.0.0',
     category: 'visualization',
+    specialistId: 'chart_rendering_engine',
     specialistAgentName: 'Chart Rendering Agent',
     description:
       'Translates analytical intents into clean visual chart layers, scale configurations (linear vs log), sub-pane allocations, and properly anchored drawing objects from the 58-tool catalog.',
@@ -442,6 +483,15 @@ export const CORE_CHART_SKILLS: MevoSkillDefinition[] = [
     knownLimitations: [
       'Linear trendlines project differently visually when toggled to logarithmic scale unless log-projected',
     ],
+    analyticalProcedures: [
+      'Resolve target anchors from observed swing points (`swingPair` or inspected bar offsets) before emitting drawing calls',
+      'Confirm post-execution drawing/overlay state strictly from tool execution results',
+    ],
+    failureConditions: [
+      'Inventing arbitrary price coordinates absent from chart telemetry',
+      'Invoking drawing tool IDs outside the 58-tool DRAWING_TOOL_CATALOG',
+    ],
+    competencyTestIds: ['eval_compound_explain_and_draw', 'b43_explain_then_mark_chart'],
     dependencies: ['chart_intelligence'],
     relatedSkills: [
       'market_structure_price_action',

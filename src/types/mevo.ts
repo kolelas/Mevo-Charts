@@ -1158,6 +1158,9 @@ export interface AiKnowledgeCitation {
 
 export interface AiKnowledgeContextSummary {
   primarySpecialist: string;
+  primarySpecialistId?: string;
+  coordinatedWithSkillId?: string;
+  specialistAlignmentStatus?: 'aligned' | 'supplemented' | 'fallback';
   secondarySpecialists: string[];
   evidenceLevel:
     | 'Strongly supported'
@@ -1180,7 +1183,15 @@ export interface AiSkillPlanSummary {
   resolvedKnowledgeDomains: string[];
   actionFastPath: boolean;
   allocatedChars: number;
+  requiredChars?: number;
+  renderedChars?: number;
+  wasTruncated?: boolean;
+  excludedOptionalSkillSections?: string[];
   routingReason: string;
+  routingConfidence?: 'high' | 'medium' | 'low';
+  needsRoutingClarification?: boolean;
+  routingClarificationReason?: string;
+  routingSignals?: string[];
   isVoiceNormalized?: boolean;
   selfCorrectionApplied?: boolean;
   planStatus?: 'complete' | 'error' | 'clarification_required';
@@ -1226,10 +1237,25 @@ export interface AiActionAuthorizationContext {
   replayScope?: 'single-instance-memory' | 'shared-external';
 }
 
+export interface AiAuditorStatisticalDetails {
+  testMethod: string;
+  alpha: number;
+  pValue?: number;
+  sampleSize?: number;
+  independentObservations?: number;
+  effectSize?: number;
+  statistic?: number;
+  interpretation: 'significant_at_alpha' | 'not_significant_at_alpha' | 'inconclusive';
+  caveats: string[];
+}
+
 export interface AiAuditorChallengeSummary {
   code: string;
   severity: 'info' | 'warning' | 'blocker';
   summary: string;
+  userFacingLabel?: string;
+  userFacingExplanation?: string;
+  statisticalDetails?: AiAuditorStatisticalDetails;
   affectedSkillIds: string[];
 }
 
@@ -1664,6 +1690,7 @@ export interface BacktestReport {
 }
 
 export interface SpecialistAgentReport {
+  specialistId?: string;
   agent:
     | 'Chart Intelligence'
     | 'Market Structure'

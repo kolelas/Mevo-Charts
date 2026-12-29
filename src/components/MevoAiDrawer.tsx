@@ -56,6 +56,7 @@ import {
 } from '../engine/ai/clarificationClient';
 import { runIterativeAiTurn } from '../engine/ai/iterativeOrchestrator';
 import { deriveClarificationResolutionAuthorization } from '../engine/ai/skills/permissions';
+import { describeAuditorChallenge } from '../engine/ai/skills/collaboration';
 import {
   MevoActionInlineCard,
   MevoScriptInlineCard,
@@ -523,6 +524,7 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
   const [historyOpen, setHistoryOpen] = useState(false);
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const [expandedWorkedIds, setExpandedWorkedIds] = useState<Record<string, boolean>>({});
+  const [expandedAuditIds, setExpandedAuditIds] = useState<Record<string, boolean>>({});
   const [showScrollDown, setShowScrollDown] = useState(false);
   const [nowTick, setNowTick] = useState(() => Date.now());
   const [histSearch, setHistSearch] = useState('');
@@ -2914,7 +2916,7 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
                                     color: '#6EE7B7',
                                     fontWeight: 600,
                                   }}
-                                  title={`${m.skillPlan.routingReason}${m.methodologyNote ? ` · ${m.methodologyNote}` : ''}`}
+                                  title={`${m.skillPlan.routingReason}${m.skillPlan.routingConfidence ? ` · Confidence: ${m.skillPlan.routingConfidence}` : ''}${m.methodologyNote ? ` · ${m.methodologyNote}` : ''}`}
                                 >
                                   {m.skillPlan.primarySkillName}
                                 </span>
@@ -2922,25 +2924,42 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
                               {m.auditorChallenges
                                 ?.filter((c) => c.severity === 'blocker' || c.severity === 'warning')
                                 .slice(0, 1)
-                                .map((flag) => (
-                                  <span
-                                    key={`${m.id}_audit_${flag.code}`}
-                                    style={{
-                                      fontSize: 10,
-                                      padding: '2px 6px',
-                                      borderRadius: 4,
-                                      background:
-                                        flag.severity === 'blocker'
-                                          ? 'rgba(239, 68, 68, 0.14)'
-                                          : 'rgba(245, 158, 11, 0.14)',
-                                      color: flag.severity === 'blocker' ? '#FCA5A5' : '#FCD34D',
-                                      fontWeight: 600,
-                                    }}
-                                    title={flag.summary}
-                                  >
-                                    {flag.severity === 'blocker' ? 'Blocked' : 'Audit'}: {flag.code.replace(/_/g, ' ')}
-                                  </span>
-                                ))}
+                                .map((flag) => {
+                                  const display = describeAuditorChallenge(flag);
+                                  const isAuditExpanded = Boolean(expandedAuditIds[m.id]);
+                                  return (
+                                    <button
+                                      key={`${m.id}_audit_${flag.code}`}
+                                      type="button"
+                                      onClick={() =>
+                                        setExpandedAuditIds((prev) => ({
+                                          ...prev,
+                                          [m.id]: !prev[m.id],
+                                        }))
+                                      }
+                                      aria-expanded={isAuditExpanded}
+                                      style={{
+                                        fontSize: 10,
+                                        padding: '2px 6px',
+                                        borderRadius: 4,
+                                        border: 'none',
+                                        cursor: 'pointer',
+                                        background:
+                                          flag.severity === 'blocker'
+                                            ? 'rgba(239, 68, 68, 0.14)'
+                                            : 'rgba(245, 158, 11, 0.14)',
+                                        color: flag.severity === 'blocker' ? '#FCA5A5' : '#FCD34D',
+                                        fontWeight: 600,
+                                      }}
+                                      title={`${display.explanation} (Click for diagnostic details)`}
+                                    >
+                                      {display.severityLabel}: {display.label}
+                                      {(m.auditorChallenges?.filter((c) => c.severity !== 'info').length ?? 0) > 1
+                                        ? ` (+${(m.auditorChallenges?.filter((c) => c.severity !== 'info').length ?? 1) - 1})`
+                                        : ''}
+                                    </button>
+                                  );
+                                })}
                               {m.knowledgeContext?.evidenceLevel && (
                                 <span
                                   style={{
@@ -2951,7 +2970,10 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
                                     color: '#93C5FD',
                                     fontWeight: 600,
                                   }}
-                                  title="Qualitative evidence support assessment"
+                                  title={
+                                    m.knowledgeContext.evidenceBasis ||
+                                    'Qualitative evidence support assessment'
+                                  }
                                 >
                                   {m.knowledgeContext.evidenceLevel}
                                 </span>
@@ -2963,6 +2985,11 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
                                     color: 'var(--text-secondary)',
                                     padding: '2px 4px',
                                   }}
+                                  title={
+                                    m.knowledgeContext.specialistAlignmentStatus === 'aligned'
+                                      ? `Aligned with ${m.skillPlan?.primarySkillName || m.knowledgeContext.coordinatedWithSkillId || 'active skill plan'}`
+                                      : 'Knowledge Centre specialist focus'
+                                  }
                                 >
                                   {m.knowledgeContext.primarySpecialist}
                                 </span>
@@ -3004,6 +3031,69 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
                                   Knowledge Centre
                                 </button>
                               ) : null}
+                              {Boolean(expandedAuditIds[m.id]) &&
+                                (m.auditorChallenges?.length ?? 0) > 0 && (
+                                  <div
+                                    style={{
+                                      width: '100%',
+                                      marginTop: 4,
+                                      padding: '6px 8px',
+                                      borderRadius: 5,
+                                      background: 'rgba(15, 23, 42, 0.55)',
+                                      border: '1px solid rgba(255,255,255,0.08)',
+                                      fontSize: 10,
+                                      color: 'var(--text-secondary)',
+                                      display: 'flex',
+                                      flexDirection: 'column',
+                                      gap: 4,
+                                    }}
+                                  >
+                                    {m.auditorChallenges?.map((ch) => {
+                                      const disp = describeAuditorChallenge(ch);
+                                      return (
+                                        <div key={`${m.id}_diag_${ch.code}_${ch.summary.slice(0, 24)}`}>
+                                          <strong
+                                            style={{
+                                              color:
+                                                ch.severity === 'blocker'
+                                                  ? '#FCA5A5'
+                                                  : ch.severity === 'warning'
+                                                    ? '#FCD34D'
+                                                    : '#93C5FD',
+                                            }}
+                                          >
+                                            {disp.severityLabel} — {disp.label}
+                                          </strong>
+                                          <span style={{ opacity: 0.65 }}> ({ch.code})</span>
+                                          <div>{ch.summary}</div>
+                                          {ch.statisticalDetails && (
+                                            <div style={{ opacity: 0.85, marginTop: 2 }}>
+                                              {ch.statisticalDetails.testMethod} · α=
+                                              {ch.statisticalDetails.alpha.toFixed(2)}
+                                              {ch.statisticalDetails.pValue != null
+                                                ? ` · p=${ch.statisticalDetails.pValue.toFixed(3)}`
+                                                : ''}
+                                              {ch.statisticalDetails.sampleSize != null
+                                                ? ` · N=${ch.statisticalDetails.sampleSize}`
+                                                : ''}
+                                            </div>
+                                          )}
+                                        </div>
+                                      );
+                                    })}
+                                    {m.skillPlan?.routingReason && (
+                                      <div style={{ opacity: 0.75, paddingTop: 2, borderTop: '1px solid rgba(255,255,255,0.06)' }}>
+                                        Routing: {m.skillPlan.routingReason}
+                                        {m.skillPlan.routingConfidence
+                                          ? ` (${m.skillPlan.routingConfidence} confidence)`
+                                          : ''}
+                                        {m.knowledgeContext?.specialistAlignmentStatus
+                                          ? ` · Specialist: ${m.knowledgeContext.specialistAlignmentStatus}`
+                                          : ''}
+                                      </div>
+                                    )}
+                                  </div>
+                                )}
                             </div>
                           )}
                         {m.isContext && (

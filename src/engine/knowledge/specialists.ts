@@ -212,16 +212,48 @@ const ROUTE_SIGNAL_RULES: RouteSignalRule[] = [
   },
 ];
 
+/**
+ * Canonical mapping from the 11-skill AI architecture (`SkillId`) to Knowledge Centre
+ * specialist role IDs (`SpecialistRoleId`). Ensures the Knowledge Centre specialist router
+ * coordinates directly with the Skill Router instead of producing mismatched labels
+ * (e.g., Strategy Research Skill paired with Indicator Intelligence Specialist).
+ */
+export const SKILL_TO_SPECIALIST_ROLE_MAP: Readonly<Record<string, SpecialistRoleId>> = {
+  chart_intelligence: 'technical_analysis_specialist',
+  technical_indicator_engineering: 'indicator_intelligence_specialist',
+  market_structure_price_action: 'market_structure_specialist',
+  volume_order_flow: 'volume_order_flow_specialist',
+  multi_timeframe_sessions: 'multi_timeframe_specialist',
+  quantitative_mathematics: 'quantitative_research_specialist',
+  indicator_mevo_script_creation: 'indicator_intelligence_specialist',
+  strategy_research: 'strategy_research_specialist',
+  multi_asset_market_intelligence: 'multi_timeframe_specialist',
+  chart_visualization_rendering: 'drawing_annotation_specialist',
+  validation_quality_auditor: 'statistics_hypothesis_specialist',
+};
+
+export interface RouteSpecialistOptions {
+  hasActiveIndicators?: boolean;
+  activeIndicatorIds?: string[];
+  primarySkillId?: string;
+  supportingSkillIds?: string[];
+  preferredDomains?: KnowledgeDomainId[];
+}
+
 export function routeSpecialistRoles(
   query: string,
   hits: RetrievedKnowledgeHit[] = [],
-  options?: { hasActiveIndicators?: boolean; activeIndicatorIds?: string[] }
+  options?: RouteSpecialistOptions
 ): SpecialistRoutingPlan {
   const scores = new Map<SpecialistRoleId, number>();
   const matchedDomains = new Set<KnowledgeDomainId>();
 
   for (const role of SPECIALIST_ROLES) {
     scores.set(role.id, 0);
+  }
+
+  for (const dom of options?.preferredDomains ?? []) {
+    matchedDomains.add(dom);
   }
 
   for (const rule of ROUTE_SIGNAL_RULES) {
@@ -240,20 +272,56 @@ export function routeSpecialistRoles(
     matchedDomains.add(hit.entry.domain);
   }
 
-  if (options?.hasActiveIndicators && (options.activeIndicatorIds?.length ?? 0) > 0 && /\b(this indicator|indicator|chart|reading)\b/i.test(query)) {
-    scores.set('indicator_intelligence_specialist', (scores.get('indicator_intelligence_specialist') ?? 0) + 2.4);
+  // Only let active-indicator context boost indicator specialist when a skill plan has NOT
+  // already assigned a different primary analytical domain (e.g. strategy_research).
+  const coordinatedPrimaryRoleId = options?.primarySkillId
+    ? SKILL_TO_SPECIALIST_ROLE_MAP[options.primarySkillId]
+    : undefined;
+
+  if (
+    options?.hasActiveIndicators &&
+    (options.activeIndicatorIds?.length ?? 0) > 0 &&
+    /\b(this indicator|indicator|chart|reading)\b/i.test(query)
+  ) {
+    const boostWeight =
+      coordinatedPrimaryRoleId && coordinatedPrimaryRoleId !== 'indicator_intelligence_specialist'
+        ? 0.9
+        : 2.4;
+    scores.set(
+      'indicator_intelligence_specialist',
+      (scores.get('indicator_intelligence_specialist') ?? 0) + boostWeight
+    );
     matchedDomains.add('indicators');
+  }
+
+  let alignmentStatus: 'aligned' | 'supplemented' | 'fallback' = 'fallback';
+  if (coordinatedPrimaryRoleId) {
+    scores.set(coordinatedPrimaryRoleId, (scores.get(coordinatedPrimaryRoleId) ?? 0) + 6.0);
+    alignmentStatus = 'aligned';
+    for (const supSkillId of options?.supportingSkillIds ?? []) {
+      const supRoleId = SKILL_TO_SPECIALIST_ROLE_MAP[supSkillId];
+      if (supRoleId && supRoleId !== coordinatedPrimaryRoleId) {
+        scores.set(supRoleId, (scores.get(supRoleId) ?? 0) + 2.6);
+      }
+    }
   }
 
   const ranked = [...scores.entries()]
     .sort((a, b) => b[1] - a[1])
     .filter(([, s]) => s > 0);
 
-  const primaryRoleId: SpecialistRoleId = ranked[0]?.[0] ?? 'technical_analysis_specialist';
+  const primaryRoleId: SpecialistRoleId =
+    coordinatedPrimaryRoleId ?? ranked[0]?.[0] ?? 'technical_analysis_specialist';
+
   const secondaryRoleIds = ranked
-    .slice(1, 3)
-    .filter(([, s]) => s >= 1.2)
-    .map(([id]) => id);
+    .map(([id, s]) => ({ id, s }))
+    .filter(({ id, s }) => id !== primaryRoleId && s >= 1.2)
+    .slice(0, 2)
+    .map(({ id }) => id);
+
+  if (!coordinatedPrimaryRoleId && ranked.length > 0) {
+    alignmentStatus = 'supplemented';
+  }
 
   const primaryRole = SPECIALIST_ROLE_MAP[primaryRoleId];
   const secondaryRoles = secondaryRoleIds.map((id) => SPECIALIST_ROLE_MAP[id]);
@@ -261,19 +329,34 @@ export function routeSpecialistRoles(
   const prioritizedDomains: KnowledgeDomainId[] = [
     ...new Set<KnowledgeDomainId>([
       ...primaryRole.primaryDomains,
+      ...(options?.preferredDomains ?? []),
       ...secondaryRoles.flatMap((r) => r.primaryDomains),
       ...matchedDomains,
     ]),
   ];
 
-  const crossChecks = [...new Set([...primaryRole.requiredSafeguards, ...secondaryRoles.flatMap((r) => r.requiredSafeguards)])];
+  const crossChecks = [
+    ...new Set([
+      ...primaryRole.requiredSafeguards,
+      ...secondaryRoles.flatMap((r) => r.requiredSafeguards),
+    ]),
+  ];
 
   const conflictResolutionRule =
     'When external textbook conventions differ from MEVO’s live code (e.g., BB population σ, KC fixed ATR-14, Stoch Fast-%K, Ichimoku non-shifted spans, or causal 3-bar structure pivots), report both explicitly and anchor calculations strictly to MEVO source formulas; reject unverified data claims.';
 
-  const routingReason =
-    ranked.length > 0
-      ? `Routed primarily to ${primaryRole.title}${secondaryRoles.length > 0 ? ` with cross-checks from ${secondaryRoles.map((r) => r.title).join(', ')}` : ''}.`
+  const routingReason = coordinatedPrimaryRoleId
+    ? `Aligned with Skill Plan (${options?.primarySkillId}) -> ${primaryRole.title}${
+        secondaryRoles.length > 0
+          ? ` with cross-checks from ${secondaryRoles.map((r) => r.title).join(', ')}`
+          : ''
+      }.`
+    : ranked.length > 0
+      ? `Routed primarily to ${primaryRole.title}${
+          secondaryRoles.length > 0
+            ? ` with cross-checks from ${secondaryRoles.map((r) => r.title).join(', ')}`
+            : ''
+        }.`
       : 'Defaulted to Technical Analysis Specialist for general chart/market inquiry.';
 
   return {
@@ -283,5 +366,7 @@ export function routeSpecialistRoles(
     crossChecks,
     conflictResolutionRule,
     routingReason,
+    ...(options?.primarySkillId ? { coordinatedWithSkillId: options.primarySkillId } : {}),
+    alignmentStatus,
   };
 }
