@@ -1,0 +1,1111 @@
+/**
+ * MEVO CHARTS AI — Conversation-Scoped Dialogue Context & Ambiguous Intent Resolver
+ *
+ * Bridges short, natural, or voice-transcribed follow-ups ("Proceed.", "Continue.",
+ * "Go ahead.", "Yes.", "Do it.", "Carry on.", "The second one.", "No, make it 50.")
+ * to the active conversation's actual task, pending question, options, proposal,
+ * workflow stage, constraints, and live chart state.
+ *
+ * Security boundary:
+ *   - Strictly conversation-scoped: never reads or merges state from other conversations.
+ *   - Never fabricates context when no task/proposal/question exists.
+ *   - Never guesses when multiple alternatives or pending actions exist.
+ *   - Separates conversational confirmation from execution authorization:
+ *     `canAutoAuthorizeExecution` is ALWAYS `false` for chart modifications and
+ *     destructive actions so Phase 1/Phase 2 verification and approval gates remain intact.
+ */
+
+import { IND_CATALOG } from '../indicators';
+import type {
+  AiConversation,
+  AiMessage,
+  ChartConfig,
+  ConversationDialogueState,
+  ConversationMemoryRecord,
+  DialogueAuthorizationScope,
+  DialogueOptionItem,
+  DialogueResolutionDecision,
+} from '../../types/mevo';
+import { normalizeConversationalPrompt } from './skills/naturalLanguage';
+
+const DIALOGUE_STATE_TTL_MS = 30 * 60 * 1000;
+
+const AFFIRMATIVE_CONTINUATION_RE =
+  /^(?:(?:yes|yeah|yep|yup|sure|ok|okay|alright|fine|great|good|sounds\s+good|that'?s\s+fine|looks\s+good|perfect)\s*[,!]?\s*)?(?:proceed|continue|go\s+ahead|carry\s+on|keep\s+going|do\s+it|do\s+that|go\s+for\s+it|let'?s\s+(?:do\s+(?:it|that)|proceed|continue|go\s+ahead)|move\s+(?:on|forward)|next(?:\s+step)?|resume(?:\s+that|\s+from\s+there)?|keep\s+going\s+from\s+there|continue\s+from\s+there|follow\s+through|make\s+it\s+happen)$/i;
+
+const BARE_AFFIRMATIVE_RE =
+  /^(?:yes|yeah|yep|yup|sure|ok|okay|alright|that'?s\s+fine|fine|sounds\s+good|looks\s+good|agreed|confirmed|affirmative|go)$/i;
+
+const NEXT_STEP_RE = /^(?:next|next\s+step|what'?s\s+next|move\s+to\s+the\s+next(?:\s+step)?|continue\s+to\s+the\s+next(?:\s+step)?)$/i;
+
+const SAME_OR_PREVIOUS_RE =
+  /^(?:(?:the\s+)?same(?:\s+one|\s+as\s+before)?|do\s+the\s+previous\s+one|use\s+the\s+previous\s+one|use\s+that\s+one|do\s+that\s+one|the\s+previous\s+one|the\s+earlier\s+(?:one|suggestion|proposal)|repeat\s+the\s+last(?:\s+one)?)$/i;
+
+const REJECT_OR_CANCEL_RE =
+  /^(?:cancel(?:\s+that|\s+it)?|stop|abort|never\s*mind(?:\s+that)?|nevermind|forget\s+it|dismiss|no\s+thanks|skip\s+(?:it|that)|don'?t\s+(?:do\s+(?:it|that)|proceed|continue)|not\s+now)$/i;
+
+const BARE_REJECTION_RE = /^(?:no|nope|nah|not\s+that(?:\s+one)?|wrong\s+one|reject)$/i;
+
+const REPEAT_OR_EXPLAIN_RE =
+  /^(?:(?:can\s+you\s+)?(?:repeat|explain|clarify|elaborate|restate|summarize|summarise)(?:\s+(?:that|it|again|this|more))?|what\s+do\s+you\s+mean|why|how\s+so|tell\s+me\s+more)$/i;
+
+const CONSTRAINT_FOCUS_RE =
+  /\b(?:start\s+with|focus\s+on|only(?:\s+on|\s+for|\s+the)?|limit\s+to|restrict\s+to|stick\s+to|keep\s+(?:the\s+)?focus\s+on|specifically|without\s+(?:changing|removing|touching))\s+([^.!?\n]{3,90})/i;
+
+const OPTION_ORDINAL_MAP: Array<{ pattern: RegExp; indexFromStart?: number; fromEnd?: number; isOther?: boolean }> = [
+  { pattern: /\b(?:first(?:\s+one|\s+option)?|option\s*1|#1|\b1st\b)\b/i, indexFromStart: 0 },
+  { pattern: /\b(?:second(?:\s+one|\s+option)?|option\s*2|#2|\b2nd\b)\b/i, indexFromStart: 1 },
+  { pattern: /\b(?:third(?:\s+one|\s+option)?|option\s*3|#3|\b3rd\b)\b/i, indexFromStart: 2 },
+  { pattern: /\b(?:fourth(?:\s+one|\s+option)?|option\s*4|#4|\b4th\b)\b/i, indexFromStart: 3 },
+  { pattern: /\b(?:last(?:\s+one|\s+option)?|final(?:\s+one|\s+option)?|latter)\b/i, fromEnd: 1 },
+  { pattern: /\b(?:the\s+)?other(?:\s+one|\s+option)?\b/i, isOther: true },
+];
+
+const CHART_ACTION_VERB_RE =
+  /\b(?:add|put|plot|insert|enable|turn\s+on|show|draw|mark|remove|delete|clear|hide|toggle|change|update|modify|set|switch|apply)\b/i;
+
+const DESTRUCTIVE_HINT_RE =
+  /\b(?:remove\s+all|delete\s+all|clear\s+all|clear\s+drawings|wipe|reset\s+chart)\b/i;
+
+const EXPLANATION_TASK_RE =
+  /\b(?:comparison\s+table|organi[sz]e\s+the\s+results|explain|explanation|summary|report|breakdown|walkthrough|describe|outline)\b/i;
+
+const RESEARCH_TASK_RE =
+  /\b(?:review|audit|analy[sz]e|analysis|validation|compare|comparison|research|inspect|check|evaluate|backtest|regime|structure)\b/i;
+
+function stripEdgePunct(text: string): string {
+  return text.replace(/^[,\s;:]+|[.!?,;:]+$/g, '').trim();
+}
+
+function normalizeFollowUpText(raw: string, isVoiceTranscript?: boolean): string {
+  const normalized = normalizeConversationalPrompt(raw, { isVoiceTranscript });
+  let text = normalized.normalizedPrompt.trim();
+  // Strip harmless leading conversational acknowledgements for voice & typed parity
+  text = text
+    .replace(/^(?:(?:hey|hi|well|so|actually|okay|ok|alright|yeah|yes)\s*,\s*)+/i, (prefix) => {
+      // Preserve "actually," and "yes," only when needed by keeping bare affirmations intact
+      const stripped = text.slice(prefix.length).trim();
+      if (!stripped) return prefix;
+      if (/^actually\b/i.test(prefix.trim()) && !/^(?:change|make|set|use|go|proceed|continue|carry|keep)/i.test(stripped)) {
+        return prefix;
+      }
+      return '';
+    })
+    .trim();
+  return stripEdgePunct(text);
+}
+
+function extractNumberedOptions(text: string): DialogueOptionItem[] {
+  const lines = text.split('\n');
+  const options: DialogueOptionItem[] = [];
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    const numMatch = line.match(/^(?:(\d{1,2})[.)]|[-*]\s+(?:option\s+(\d{1,2})[:.)]?))\s+(.{3,160})$/i);
+    if (!numMatch) continue;
+    const label = numMatch[3].trim().replace(/\s+/g, ' ');
+    if (label.length < 3) continue;
+    options.push({
+      index: options.length,
+      label,
+      objectKind: 'option',
+    });
+  }
+  return options.length >= 2 ? options.slice(0, 8) : [];
+}
+
+function extractLastQuestion(text: string): string | undefined {
+  const sentences = text
+    .split(/(?<=[.!?])\s+|\n+/)
+    .map((s) => s.trim())
+    .filter((s) => s.length > 0);
+  for (let i = sentences.length - 1; i >= 0; i--) {
+    if (sentences[i].endsWith('?')) {
+      return sentences[i];
+    }
+  }
+  return undefined;
+}
+
+function extractProposalAndStage(text: string): {
+  proposal?: string;
+  currentStage?: string;
+  lastCompletedStep?: string;
+  isCompleted?: boolean;
+} {
+  const cleaned = text.replace(/\s+/g, ' ').trim();
+  let proposal: string | undefined;
+  let currentStage: string | undefined;
+  let lastCompletedStep: string | undefined;
+  let isCompleted = false;
+
+  const completedMatch = cleaned.match(
+    /(?:i\s+have|we\s+have|i'?ve|we'?ve)\s+completed\s+([^.!?]{4,120})/i
+  );
+  if (completedMatch) {
+    lastCompletedStep = completedMatch[1].trim();
+  }
+
+  const nextStageMatch = cleaned.match(
+    /(?:the\s+)?(?:next\s+step|remaining\s+stage|remaining\s+task|next\s+stage|next\s+phase)\s+is\s+(?:to\s+)?([^.!?]{4,140})/i
+  );
+  if (nextStageMatch) {
+    currentStage = nextStageMatch[1].trim();
+    proposal = nextStageMatch[1].trim();
+  }
+
+  const offerMatch = cleaned.match(
+    /(?:i\s+can|i'?ll|i\s+will|let\s+me)\s+([^.!?]{4,140}?)(?:\s*\.\s*(?:would\s+you\s+like|shall\s+i|should\s+i|want\s+me\s+to)|[.!?]?$)/i
+  );
+  if (offerMatch && !proposal) {
+    proposal = offerMatch[1].trim();
+  }
+
+  if (!proposal) {
+    const questionOfferMatch = cleaned.match(
+      /(?:would\s+you\s+like\s+(?:me\s+to|to)|shall\s+i|should\s+i|do\s+you\s+want\s+me\s+to|want\s+me\s+to)\s+([^?]{4,140})\?/i
+    );
+    if (questionOfferMatch) {
+      proposal = questionOfferMatch[1].trim();
+    }
+  }
+
+  if (
+    !nextStageMatch &&
+    !extractLastQuestion(text) &&
+    /\b(?:all\s+stages?\s+(?:are\s+)?complete|review\s+is\s+complete|task\s+(?:is\s+)?complete|everything\s+(?:is\s+)?done|finished\s+all)\b/i.test(
+      cleaned
+    )
+  ) {
+    isCompleted = true;
+  }
+
+  return { proposal, currentStage, lastCompletedStep, isCompleted };
+}
+
+function extractPresentedChartItems(
+  text: string,
+  chart: ChartConfig
+): DialogueOptionItem[] {
+  const textLower = text.toLowerCase();
+  const found: Array<{ pos: number; item: DialogueOptionItem }> = [];
+
+  for (const ind of chart.indicators) {
+    const metaName = IND_CATALOG.find((m) => m.id === ind.id)?.name || '';
+    const candidates = [
+      ind.scriptName?.toLowerCase(),
+      ind.id.toLowerCase(),
+      metaName.toLowerCase(),
+    ].filter((v): v is string => Boolean(v && v.length >= 2));
+
+    let bestPos = -1;
+    for (const c of candidates) {
+      const re = new RegExp(`\\b${c.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i');
+      const m = textLower.match(re);
+      if (m && m.index !== undefined && (bestPos === -1 || m.index < bestPos)) {
+        bestPos = m.index;
+      }
+    }
+    if (bestPos !== -1) {
+      found.push({
+        pos: bestPos,
+        item: {
+          index: 0,
+          label: ind.scriptName || `${ind.id.toUpperCase()}${ind.period ? ` (${ind.period})` : ''}`,
+          objectUid: ind.uid,
+          objectId: ind.id,
+          objectKind: 'indicator',
+        },
+      });
+    }
+  }
+
+  for (const d of chart.drawings) {
+    const tokens = [d.name?.toLowerCase(), d.tool.toLowerCase()].filter(
+      (v): v is string => Boolean(v && v.length >= 3)
+    );
+    let bestPos = -1;
+    for (const tok of tokens) {
+      const idx = textLower.indexOf(tok);
+      if (idx !== -1 && (bestPos === -1 || idx < bestPos)) {
+        bestPos = idx;
+      }
+    }
+    if (bestPos !== -1) {
+      found.push({
+        pos: bestPos,
+        item: {
+          index: 0,
+          label: d.name || `${d.tool} #${d.id}`,
+          objectUid: String(d.id),
+          objectId: d.tool,
+          objectKind: 'drawing',
+        },
+      });
+    }
+  }
+
+  found.sort((a, b) => a.pos - b.pos);
+  return found.map((entry, idx) => ({ ...entry.item, index: idx }));
+}
+
+function extractConstraintsFromMessages(messages: readonly AiMessage[]): string[] {
+  const constraints: string[] = [];
+  for (const msg of messages) {
+    if (msg.role !== 'user') continue;
+    const m = msg.text.match(CONSTRAINT_FOCUS_RE);
+    if (m?.[1]) {
+      const phrase = m[0].trim().replace(/\s+/g, ' ');
+      if (!constraints.some((c) => c.toLowerCase() === phrase.toLowerCase())) {
+        constraints.push(phrase);
+      }
+    }
+  }
+  return constraints.slice(-6);
+}
+
+function classifyAuthorizationScope(
+  proposalOrActionText: string,
+  hasPendingDestructiveAction: boolean
+): DialogueAuthorizationScope {
+  if (hasPendingDestructiveAction || DESTRUCTIVE_HINT_RE.test(proposalOrActionText)) {
+    return 'destructive_action';
+  }
+  if (CHART_ACTION_VERB_RE.test(proposalOrActionText)) {
+    return 'chart_modification';
+  }
+  if (EXPLANATION_TASK_RE.test(proposalOrActionText)) {
+    return 'explanation';
+  }
+  if (RESEARCH_TASK_RE.test(proposalOrActionText)) {
+    return 'research_task';
+  }
+  return 'workflow_step';
+}
+
+function pickInitialActiveTask(messages: readonly AiMessage[]): string | undefined {
+  const userMsgs = messages.filter((m) => m.role === 'user' && m.text.trim().length > 0);
+  // Walk backwards to find the most recent substantive task-setting instruction (not a 1-2 word follow-up)
+  for (let i = userMsgs.length - 1; i >= 0; i--) {
+    const clean = stripEdgePunct(userMsgs[i].text.trim());
+    const looksLikeShortRevision =
+      /^(?:no[,\s]+|actually[,\s]+|instead[,\s]+|wait[,\s]+|make\s+it|change\s+it|set\s+it|switch\s+it)\b/i.test(
+        clean
+      ) && clean.split(/\s+/).length <= 8;
+    const looksLikeOptionSelection =
+      OPTION_ORDINAL_MAP.some((r) => r.pattern.test(clean)) && clean.split(/\s+/).length <= 8;
+    if (
+      clean.length >= 12 &&
+      !AFFIRMATIVE_CONTINUATION_RE.test(clean) &&
+      !BARE_AFFIRMATIVE_RE.test(clean) &&
+      !NEXT_STEP_RE.test(clean) &&
+      !SAME_OR_PREVIOUS_RE.test(clean) &&
+      !REJECT_OR_CANCEL_RE.test(clean) &&
+      !BARE_REJECTION_RE.test(clean) &&
+      !REPEAT_OR_EXPLAIN_RE.test(clean) &&
+      !CONSTRAINT_FOCUS_RE.test(clean) &&
+      !looksLikeShortRevision &&
+      !looksLikeOptionSelection
+    ) {
+      return clean.slice(0, 220);
+    }
+  }
+  return userMsgs[0]?.text.trim().slice(0, 220);
+}
+
+/**
+ * Derives structured, conversation-scoped dialogue state from the current conversation's
+ * messages, memory, and live chart. Never inspects or leaks data from other conversations.
+ */
+export function deriveDialogueStateFromConversation(
+  conversation: AiConversation,
+  memory: ConversationMemoryRecord | null | undefined,
+  chart: ChartConfig,
+  nowMs: number = Date.now()
+): ConversationDialogueState {
+  const convId = conversation.id;
+  const messages = conversation.messages.filter(
+    (m) => !m.isContext && !m.id.startsWith('welcome') && m.text.trim().length > 0
+  );
+  const recentMessages = messages.slice(-12);
+
+  const lastAssistant = [...recentMessages].reverse().find((m) => m.role === 'assistant');
+  const lastUser = [...recentMessages].reverse().find((m) => m.role === 'user');
+  const existingState =
+    memory?.dialogueState?.conversationId === convId ? memory.dialogueState : undefined;
+
+  const pendingActionReferences: string[] = [];
+  let hasPendingDestructiveAction = false;
+  for (const m of recentMessages) {
+    for (const ar of m.actionResults || []) {
+      if (ar.status === 'awaiting_approval') {
+        pendingActionReferences.push(ar.label || ar.id);
+        if (ar.destructive) hasPendingDestructiveAction = true;
+      }
+    }
+  }
+
+  const pendingClar =
+    memory?.pendingClarification &&
+    (!memory.pendingClarification.conversationId ||
+      memory.pendingClarification.conversationId === convId)
+      ? memory.pendingClarification
+      : null;
+
+  const lastAssistantText = lastAssistant?.text ?? '';
+  const pendingQuestion = pendingClar?.question ?? extractLastQuestion(lastAssistantText);
+  const numberedOptions = extractNumberedOptions(lastAssistantText);
+  const pendingOptions: DialogueOptionItem[] =
+    pendingClar && pendingClar.candidates.length > 0
+      ? pendingClar.candidates.map((c, idx) => ({
+          index: idx,
+          label: c.name,
+          description: c.description,
+          objectUid: c.uid,
+          objectId: c.id,
+          objectKind: c.drawingId !== undefined ? 'drawing' : 'indicator',
+        }))
+      : numberedOptions;
+
+  const { proposal, currentStage, lastCompletedStep, isCompleted } =
+    extractProposalAndStage(lastAssistantText);
+  const presentedChartItems = extractPresentedChartItems(lastAssistantText, chart);
+
+  const extractedConstraints = extractConstraintsFromMessages(recentMessages);
+  const mergedConstraints = Array.from(
+    new Set([...(existingState?.conversationConstraints || []), ...extractedConstraints])
+  ).slice(-6);
+
+  const activeTask =
+    pickInitialActiveTask(recentMessages) ||
+    existingState?.activeTask ||
+    (pendingClar?.originalInstruction ? pendingClar.originalInstruction.slice(0, 220) : undefined);
+
+  const effectiveProposal =
+    proposal ??
+    (pendingOptions.length === 1
+      ? pendingOptions[0].label
+      : !lastAssistant
+        ? existingState?.lastAssistantProposal
+        : undefined);
+  const effectivePendingQuestion =
+    pendingQuestion ?? (!lastAssistant ? existingState?.pendingQuestion : undefined);
+
+  let taskStatus: ConversationDialogueState['taskStatus'] = 'idle';
+  if (pendingClar || pendingOptions.length >= 2 || pendingActionReferences.length > 0) {
+    taskStatus = 'awaiting_decision';
+  } else if (effectivePendingQuestion || effectiveProposal) {
+    taskStatus = 'awaiting_decision';
+  } else if (isCompleted) {
+    taskStatus = 'completed';
+  } else if (currentStage || lastCompletedStep || activeTask) {
+    taskStatus = 'active';
+  } else if (existingState?.taskStatus === 'cancelled') {
+    taskStatus = 'cancelled';
+  }
+
+  const pendingDecision =
+    pendingActionReferences.length > 0
+      ? `Pending approval for: ${pendingActionReferences.join(', ')}`
+      : pendingOptions.length >= 2
+        ? `Choose among ${pendingOptions.length} presented options`
+        : effectiveProposal && effectivePendingQuestion
+          ? effectiveProposal
+          : hasPendingDestructiveAction
+            ? 'Confirmation required for destructive chart action'
+            : !lastAssistant
+              ? existingState?.pendingDecision
+              : undefined;
+
+  // Respect explicit TTL on existing dialogue state if proposal has aged out
+  const proposalTimestampMs =
+    lastAssistant && (proposal || pendingQuestion || pendingOptions.length > 0)
+      ? nowMs
+      : existingState?.proposalTimestampMs;
+  const expiresAtMs =
+    lastAssistant && (proposal || pendingQuestion || pendingOptions.length > 0)
+      ? nowMs + DIALOGUE_STATE_TTL_MS
+      : existingState?.expiresAtMs ??
+        (proposalTimestampMs ? proposalTimestampMs + DIALOGUE_STATE_TTL_MS : undefined);
+
+  return {
+    conversationId: convId,
+    taskStatus,
+    activeTask,
+    pendingQuestion: effectivePendingQuestion,
+    pendingDecision,
+    pendingOptions,
+    lastUserInstruction: lastUser?.text.trim().slice(0, 220) ?? existingState?.lastUserInstruction,
+    lastAssistantProposal: effectiveProposal,
+    currentWorkflowStage: currentStage ?? existingState?.currentWorkflowStage,
+    lastCompletedStep: lastCompletedStep ?? existingState?.lastCompletedStep,
+    unresolvedClarification: pendingClar,
+    pendingActionReferences,
+    conversationConstraints: mergedConstraints,
+    presentedChartItems,
+    proposalTimestampMs,
+    expiresAtMs,
+    updatedAtMs: nowMs,
+  };
+}
+
+function resolveOptionFromUtterance(
+  normalizedText: string,
+  options: readonly DialogueOptionItem[]
+): { option: DialogueOptionItem | null; ambiguous: boolean } {
+  if (options.length === 0) return { option: null, ambiguous: false };
+  const lower = normalizedText.toLowerCase();
+
+  // Exact or clear substring label match
+  const labelMatches = options.filter(
+    (opt) =>
+      lower === opt.label.toLowerCase() ||
+      (opt.objectId && lower === opt.objectId.toLowerCase()) ||
+      (opt.label.length >= 4 && lower.includes(opt.label.toLowerCase()))
+  );
+  if (labelMatches.length === 1) return { option: labelMatches[0], ambiguous: false };
+  if (labelMatches.length > 1) return { option: null, ambiguous: true };
+
+  // Ordinal / positional matching
+  for (const rule of OPTION_ORDINAL_MAP) {
+    if (!rule.pattern.test(lower)) continue;
+    if (rule.isOther) {
+      if (options.length === 2) return { option: options[1], ambiguous: false };
+      return { option: null, ambiguous: true };
+    }
+    if (rule.fromEnd !== undefined) {
+      const idx = options.length - rule.fromEnd;
+      return idx >= 0 && idx < options.length
+        ? { option: options[idx], ambiguous: false }
+        : { option: null, ambiguous: true };
+    }
+    if (rule.indexFromStart !== undefined) {
+      return rule.indexFromStart < options.length
+        ? { option: options[rule.indexFromStart], ambiguous: false }
+        : { option: null, ambiguous: true };
+    }
+  }
+
+  return { option: null, ambiguous: false };
+}
+
+function extractInlineParameterRevision(text: string): Record<string, unknown> {
+  const params: Record<string, unknown> = {};
+  const periodMatch =
+    text.match(/\b(?:make|change|set|switch|update)\s+(?:it|that|this|the\s+\w+)?\s*(?:to\s+)?(\d{1,3})\b/i) ||
+    text.match(/^(?:no[,\s]+|actually[,\s]+|instead[,\s]+)?(?:make\s+it|set\s+to|use)\s+(\d{1,3})\b/i) ||
+    text.match(/^(?:no[,\s]+)?(\d{1,3})$/i);
+  if (periodMatch?.[1]) {
+    const num = Number(periodMatch[1]);
+    if (Number.isFinite(num) && num >= 1 && num <= 500) {
+      params.period = num;
+    }
+  }
+  return params;
+}
+
+function validateChartObjectExists(
+  item: DialogueOptionItem,
+  chart: ChartConfig
+): boolean {
+  if (item.objectKind === 'indicator') {
+    if (item.objectUid) return chart.indicators.some((i) => i.uid === item.objectUid);
+    if (item.objectId) {
+      return chart.indicators.some((i) => i.id.toLowerCase() === item.objectId?.toLowerCase());
+    }
+  }
+  if (item.objectKind === 'drawing') {
+    if (item.objectUid) return chart.drawings.some((d) => String(d.id) === item.objectUid);
+  }
+  return true;
+}
+
+/**
+ * Resolves a typed or voice-transcribed message against the active conversation's
+ * structured dialogue state and live chart context.
+ */
+export function resolveContextualFollowUp(params: {
+  userText: string;
+  conversation: AiConversation;
+  memory?: ConversationMemoryRecord | null;
+  chart: ChartConfig;
+  isVoiceTranscript?: boolean;
+  nowMs?: number;
+}): DialogueResolutionDecision {
+  const nowMs = params.nowMs ?? Date.now();
+  const raw = params.userText.trim();
+  const baseState = deriveDialogueStateFromConversation(
+    params.conversation,
+    params.memory,
+    params.chart,
+    nowMs
+  );
+
+  // Enforce conversation isolation if caller passed memory from a different conversation
+  if (params.memory?.conversationId && params.memory.conversationId !== params.conversation.id) {
+    return {
+      intent: 'ambiguous_intent',
+      confidence: 'low',
+      authorizationScope: 'none',
+      requiresExplicitApproval: false,
+      canAutoAuthorizeExecution: false,
+      shouldRespondLocally: true,
+      clarificationMessage:
+        'I cannot reuse context from a different conversation. What would you like me to do on this chart?',
+      preservedConstraints: [],
+      reason: 'Cross-conversation memory isolation blocked mismatched conversationId.',
+      nextDialogueState: {
+        conversationId: params.conversation.id,
+        taskStatus: 'idle',
+        pendingOptions: [],
+        pendingActionReferences: [],
+        conversationConstraints: [],
+        presentedChartItems: [],
+        updatedAtMs: nowMs,
+      },
+    };
+  }
+
+  const normalized = normalizeFollowUpText(raw, params.isVoiceTranscript);
+  const isExpired =
+    typeof baseState.expiresAtMs === 'number' && nowMs > baseState.expiresAtMs;
+
+  const isBareAffirmative = BARE_AFFIRMATIVE_RE.test(normalized);
+  const isContinuation = AFFIRMATIVE_CONTINUATION_RE.test(normalized);
+  const isNextStep = NEXT_STEP_RE.test(normalized);
+  const isSameOrPrev = SAME_OR_PREVIOUS_RE.test(normalized);
+  const isCancel = REJECT_OR_CANCEL_RE.test(normalized);
+  const isReject = BARE_REJECTION_RE.test(normalized);
+  const isRepeatExplain = REPEAT_OR_EXPLAIN_RE.test(normalized);
+
+  // 1. Rejection / Cancellation of current pending proposal or task
+  if (isCancel || isReject) {
+    const hasPending =
+      baseState.taskStatus === 'awaiting_decision' ||
+      baseState.taskStatus === 'active' ||
+      Boolean(baseState.lastAssistantProposal);
+
+    // Check for inline parameter correction: "No, make it 50" / "Not that one, use 21"
+    const revisedParams = extractInlineParameterRevision(raw);
+    if (Object.keys(revisedParams).length > 0 && (baseState.lastAssistantProposal || baseState.lastUserInstruction)) {
+      const targetContext =
+        baseState.lastAssistantProposal || baseState.activeTask || baseState.lastUserInstruction || '';
+      const enriched = [
+        `Conversational revision of previous proposal/instruction: "${targetContext}".`,
+        baseState.conversationConstraints.length
+          ? `Preserved constraints: ${baseState.conversationConstraints.join('; ')}.`
+          : '',
+        `User update: "${raw}". Apply the revised parameter(s) ${JSON.stringify(revisedParams)} while keeping the rest of the previous selection unchanged.`,
+      ]
+        .filter(Boolean)
+        .join(' ');
+      return {
+        intent: 'revise_instruction',
+        confidence: 'high',
+        authorizationScope: classifyAuthorizationScope(targetContext, false),
+        requiresExplicitApproval: CHART_ACTION_VERB_RE.test(targetContext),
+        canAutoAuthorizeExecution: false,
+        shouldRespondLocally: false,
+        enrichedPrompt: enriched,
+        preservedConstraints: baseState.conversationConstraints,
+        revisedParameters: revisedParams,
+        reason: 'User rejected only the previous parameter and provided a replacement value.',
+        nextDialogueState: {
+          ...baseState,
+          taskStatus: 'active',
+          updatedAtMs: nowMs,
+        },
+      };
+    }
+
+    if (hasPending) {
+      return {
+        intent: isCancel ? 'cancel_task' : 'reject_proposal',
+        confidence: 'high',
+        authorizationScope: 'none',
+        requiresExplicitApproval: false,
+        canAutoAuthorizeExecution: false,
+        shouldRespondLocally: true,
+        clarificationMessage: isCancel
+          ? 'Cancelled the current task — no chart changes were made. Let me know what you would like to do next.'
+          : 'Understood, I will not proceed with that proposal. What would you like to do instead?',
+        preservedConstraints: [],
+        reason: isCancel ? 'Explicit task cancellation.' : 'User rejected pending proposal.',
+        nextDialogueState: {
+          ...baseState,
+          taskStatus: 'cancelled',
+          pendingQuestion: undefined,
+          pendingDecision: undefined,
+          pendingOptions: [],
+          lastAssistantProposal: undefined,
+          updatedAtMs: nowMs,
+        },
+      };
+    }
+  }
+
+  // 2. Inline revision without explicit "no": e.g. "Actually, make it 50", "Change it to 34"
+  const inlineRevision = extractInlineParameterRevision(raw);
+  const hasOrdinalOrOtherRef = OPTION_ORDINAL_MAP.some((r) => r.pattern.test(normalized));
+  const looksLikeRevision =
+    (!hasOrdinalOrOtherRef || Object.keys(inlineRevision).length > 0) &&
+    (/^(?:no[,\s]+|actually[,\s]+|instead[,\s]+|wait[,\s]+|make\s+it|change\s+it|set\s+it|switch\s+it)\b/i.test(
+      normalized
+    ) ||
+      (/\bchange\s+(?:it|that)\b/i.test(normalized) && raw.split(/\s+/).length <= 6));
+  if (looksLikeRevision && (baseState.lastAssistantProposal || baseState.activeTask || params.memory?.chartRefs.lastModifiedIndicator)) {
+    const hasConcreteParam = Object.keys(inlineRevision).length > 0;
+    const prior =
+      baseState.lastAssistantProposal ||
+      params.memory?.chartRefs.lastModifiedIndicator?.name ||
+      baseState.activeTask ||
+      '';
+    if (!hasConcreteParam) {
+      return {
+        intent: 'revise_instruction',
+        confidence: 'medium',
+        authorizationScope: 'none',
+        requiresExplicitApproval: false,
+        canAutoAuthorizeExecution: false,
+        shouldRespondLocally: true,
+        clarificationMessage: `What would you like to change${prior ? ` about "${prior}"` : ''}?`,
+        preservedConstraints: baseState.conversationConstraints,
+        reason: 'Revision phrase detected without specifying the new parameter or value.',
+        nextDialogueState: baseState,
+      };
+    }
+    return {
+      intent: 'revise_instruction',
+      confidence: 'high',
+      authorizationScope: classifyAuthorizationScope(prior, false),
+      requiresExplicitApproval: CHART_ACTION_VERB_RE.test(prior),
+      canAutoAuthorizeExecution: false,
+      shouldRespondLocally: false,
+      enrichedPrompt: [
+        `Revise previous instruction/proposal: "${prior}".`,
+        baseState.conversationConstraints.length
+          ? `Preserved constraints: ${baseState.conversationConstraints.join('; ')}.`
+          : '',
+        `User said: "${raw}". Replace only the specified parameter(s) ${JSON.stringify(inlineRevision)}.`,
+      ]
+        .filter(Boolean)
+        .join(' '),
+      preservedConstraints: baseState.conversationConstraints,
+      revisedParameters: inlineRevision,
+      reason: 'Concrete parameter revision bound to previous proposal/target.',
+      nextDialogueState: {
+        ...baseState,
+        taskStatus: 'active',
+        updatedAtMs: nowMs,
+      },
+    };
+  }
+
+  // 3. Repeat or explain previous response
+  if (isRepeatExplain) {
+    const prior = baseState.lastAssistantProposal || baseState.pendingQuestion || baseState.activeTask;
+    if (!prior) {
+      return {
+        intent: 'ambiguous_intent',
+        confidence: 'low',
+        authorizationScope: 'none',
+        requiresExplicitApproval: false,
+        canAutoAuthorizeExecution: false,
+        shouldRespondLocally: true,
+        clarificationMessage: 'What would you like me to explain or repeat?',
+        preservedConstraints: [],
+        reason: 'No preceding proposal, question, or active task to explain.',
+        nextDialogueState: baseState,
+      };
+    }
+    return {
+      intent: 'repeat_or_explain',
+      confidence: 'high',
+      authorizationScope: 'explanation',
+      requiresExplicitApproval: false,
+      canAutoAuthorizeExecution: false,
+      shouldRespondLocally: false,
+      enrichedPrompt: `Please explain or clarify the previous point in the context of: "${prior}". User message: "${raw}".`,
+      preservedConstraints: baseState.conversationConstraints,
+      reason: 'User asked to repeat or explain the active conversational context.',
+      nextDialogueState: baseState,
+    };
+  }
+
+  // 4. Reference / option selection ("the second one", "the other one", "use that one", "remove the second one")
+  const hasPositionalRef = OPTION_ORDINAL_MAP.some((r) => r.pattern.test(normalized));
+  const isChartRefCommand = hasPositionalRef && CHART_ACTION_VERB_RE.test(normalized);
+  if (
+    (hasPositionalRef && (baseState.pendingOptions.length > 0 || baseState.presentedChartItems.length > 0)) ||
+    (isChartRefCommand && baseState.presentedChartItems.length > 0)
+  ) {
+    const candidatePool =
+      baseState.pendingOptions.length > 0 && !isChartRefCommand
+        ? baseState.pendingOptions
+        : baseState.presentedChartItems.length > 0
+          ? baseState.presentedChartItems
+          : baseState.pendingOptions;
+    const match = resolveOptionFromUtterance(normalized, candidatePool);
+
+    if (match.ambiguous || !match.option) {
+      const list = candidatePool.map((o, i) => `${i + 1}. ${o.label}`).join('\n');
+      return {
+        intent: 'ambiguous_intent',
+        confidence: 'low',
+        authorizationScope: 'none',
+        requiresExplicitApproval: false,
+        canAutoAuthorizeExecution: false,
+        shouldRespondLocally: true,
+        clarificationMessage: `Which option did you mean?\n${list}`,
+        preservedConstraints: baseState.conversationConstraints,
+        reason: 'Positional or option reference was ambiguous against available candidates.',
+        nextDialogueState: baseState,
+      };
+    }
+
+    const chosen = match.option;
+    if (
+      (chosen.objectKind === 'indicator' || chosen.objectKind === 'drawing') &&
+      !validateChartObjectExists(chosen, params.chart)
+    ) {
+      return {
+        intent: 'ambiguous_intent',
+        confidence: 'low',
+        authorizationScope: 'none',
+        requiresExplicitApproval: false,
+        canAutoAuthorizeExecution: false,
+        shouldRespondLocally: true,
+        clarificationMessage: `"${chosen.label}" is no longer on the active chart. Which current item should I use instead?`,
+        preservedConstraints: baseState.conversationConstraints,
+        reason: 'Referenced chart object no longer exists on live chart.',
+        nextDialogueState: {
+          ...baseState,
+          presentedChartItems: baseState.presentedChartItems.filter((i) =>
+            validateChartObjectExists(i, params.chart)
+          ),
+          updatedAtMs: nowMs,
+        },
+      };
+    }
+
+    const scope = isChartRefCommand
+      ? classifyAuthorizationScope(normalized, DESTRUCTIVE_HINT_RE.test(normalized))
+      : classifyAuthorizationScope(chosen.label, false);
+
+    return {
+      intent: 'select_option',
+      confidence: 'high',
+      authorizationScope: scope,
+      requiresExplicitApproval: scope === 'chart_modification' || scope === 'destructive_action',
+      canAutoAuthorizeExecution: false,
+      shouldRespondLocally: false,
+      selectedOption: chosen,
+      ...(chosen.objectKind === 'indicator' || chosen.objectKind === 'drawing'
+        ? {
+            resolvedChartTarget: {
+              uid: chosen.objectUid,
+              id: chosen.objectId,
+              label: chosen.label,
+              kind: chosen.objectKind,
+            },
+          }
+        : {}),
+      enrichedPrompt: [
+        `Resolved user reference "${raw}" to option #${chosen.index + 1}: "${chosen.label}"${chosen.objectUid ? ` (uid=${chosen.objectUid})` : ''}.`,
+        baseState.activeTask ? `Active task: "${baseState.activeTask}".` : '',
+        baseState.conversationConstraints.length
+          ? `Preserved constraints: ${baseState.conversationConstraints.join('; ')}.`
+          : '',
+        'Validate target existence and enforce existing approval safeguards before any chart modification.',
+      ]
+        .filter(Boolean)
+        .join(' '),
+      preservedConstraints: baseState.conversationConstraints,
+      reason: `Resolved reference to "${chosen.label}".`,
+      nextDialogueState: {
+        ...baseState,
+        taskStatus: 'active',
+        pendingOptions: [],
+        updatedAtMs: nowMs,
+      },
+    };
+  }
+
+  // 5. Short continuation / confirmation / next-step / same-as-before follow-ups
+  if (isContinuation || isBareAffirmative || isNextStep || isSameOrPrev) {
+    // Safety gate: never interpret vague "yes"/"proceed" as approval when multiple chart actions are pending
+    if (baseState.pendingActionReferences.length > 1) {
+      return {
+        intent: 'ambiguous_intent',
+        confidence: 'low',
+        authorizationScope: 'none',
+        requiresExplicitApproval: true,
+        canAutoAuthorizeExecution: false,
+        shouldRespondLocally: true,
+        clarificationMessage: `There are multiple pending actions (${baseState.pendingActionReferences.join(', ')}). Please confirm or cancel each one explicitly using its action buttons.`,
+        preservedConstraints: baseState.conversationConstraints,
+        reason: 'Multiple pending chart actions cannot be authorized by a vague follow-up.',
+        nextDialogueState: baseState,
+      };
+    }
+
+    // Multiple alternatives presented -> MUST ask which option; never arbitrarily choose one!
+    if (baseState.pendingOptions.length >= 2) {
+      const list = baseState.pendingOptions.map((o, i) => `${i + 1}. ${o.label}`).join('\n');
+      return {
+        intent: 'ambiguous_intent',
+        confidence: 'low',
+        authorizationScope: 'none',
+        requiresExplicitApproval: false,
+        canAutoAuthorizeExecution: false,
+        shouldRespondLocally: true,
+        clarificationMessage: `Before I proceed, which option would you like?\n${list}`,
+        preservedConstraints: baseState.conversationConstraints,
+        reason: 'Multiple alternatives remain unresolved; cannot guess on generic continuation.',
+        nextDialogueState: baseState,
+      };
+    }
+
+    // Expired pending decision
+    if (isExpired && baseState.taskStatus === 'awaiting_decision') {
+      return {
+        intent: 'ambiguous_intent',
+        confidence: 'low',
+        authorizationScope: 'none',
+        requiresExplicitApproval: false,
+        canAutoAuthorizeExecution: false,
+        shouldRespondLocally: true,
+        clarificationMessage:
+          'The previous proposal has expired. Please restate what you would like to proceed with.',
+        preservedConstraints: [],
+        reason: 'Pending decision expired past DIALOGUE_STATE_TTL_MS.',
+        nextDialogueState: {
+          ...baseState,
+          taskStatus: 'idle',
+          pendingQuestion: undefined,
+          pendingDecision: undefined,
+          pendingOptions: [],
+          lastAssistantProposal: undefined,
+          updatedAtMs: nowMs,
+        },
+      };
+    }
+
+    // Pending single chart action approval must still use explicit approval controls
+    if (baseState.pendingActionReferences.length === 1) {
+      const onlyAction = baseState.pendingActionReferences[0];
+      return {
+        intent: 'confirm_proposal',
+        confidence: 'high',
+        authorizationScope: classifyAuthorizationScope(onlyAction, true),
+        requiresExplicitApproval: true,
+        canAutoAuthorizeExecution: false,
+        shouldRespondLocally: true,
+        clarificationMessage: `Please click the Confirm button on "${onlyAction}" so it can pass execution verification safely.`,
+        preservedConstraints: baseState.conversationConstraints,
+        reason: 'Conversational confirmation does not bypass explicit action approval controls.',
+        nextDialogueState: baseState,
+      };
+    }
+
+    // No context or already completed task -> ask honestly instead of fabricating context
+    if (
+      baseState.taskStatus === 'idle' ||
+      baseState.taskStatus === 'completed' ||
+      baseState.taskStatus === 'cancelled' ||
+      (!baseState.activeTask && !baseState.lastAssistantProposal && !baseState.currentWorkflowStage && !baseState.pendingQuestion)
+    ) {
+      const msg =
+        baseState.taskStatus === 'completed'
+          ? 'The previous task is already complete. What would you like to work on next?'
+          : 'What would you like me to proceed with?';
+      return {
+        intent: 'ambiguous_intent',
+        confidence: 'low',
+        authorizationScope: 'none',
+        requiresExplicitApproval: false,
+        canAutoAuthorizeExecution: false,
+        shouldRespondLocally: true,
+        clarificationMessage: msg,
+        preservedConstraints: [],
+        reason:
+          baseState.taskStatus === 'completed'
+            ? 'Previous task already completed.'
+            : 'No active task, proposal, or pending question in this conversation.',
+        nextDialogueState: baseState,
+      };
+    }
+
+    // High-confidence continuation / proposal confirmation / next-step / answer to pending question
+    const targetProposal =
+      baseState.lastAssistantProposal ||
+      baseState.currentWorkflowStage ||
+      baseState.activeTask ||
+      '';
+    const scope = classifyAuthorizationScope(targetProposal, false);
+    const intent =
+      isNextStep
+        ? 'request_next_step'
+        : baseState.lastAssistantProposal
+          ? 'confirm_proposal'
+          : baseState.pendingQuestion && isBareAffirmative
+            ? 'answer_pending_question'
+            : 'continue_task';
+
+    const promptParts = [
+      `User follow-up ("${raw}") resolved as intent=${intent}.`,
+      baseState.activeTask ? `Active task: "${baseState.activeTask}".` : '',
+      baseState.lastCompletedStep
+        ? `Already completed (DO NOT repeat): "${baseState.lastCompletedStep}".`
+        : '',
+      baseState.currentWorkflowStage
+        ? `Resume at next incomplete stage: "${baseState.currentWorkflowStage}".`
+        : '',
+      baseState.lastAssistantProposal
+        ? `Accepted proposal: "${baseState.lastAssistantProposal}".`
+        : '',
+      baseState.conversationConstraints.length
+        ? `Preserved constraints: ${baseState.conversationConstraints.join('; ')}.`
+        : '',
+      scope === 'chart_modification' || scope === 'destructive_action'
+        ? 'Pass any chart change through normal tool validation, approval, and server verification gates.'
+        : 'Continue directly without asking the user what they meant or restarting completed steps.',
+    ].filter(Boolean);
+
+    return {
+      intent,
+      confidence: 'high',
+      authorizationScope: scope,
+      requiresExplicitApproval: scope === 'chart_modification' || scope === 'destructive_action',
+      canAutoAuthorizeExecution: false,
+      shouldRespondLocally: false,
+      enrichedPrompt: promptParts.join(' '),
+      preservedConstraints: baseState.conversationConstraints,
+      reason: 'Single clear active task or proposal matched follow-up.',
+      nextDialogueState: {
+        ...baseState,
+        taskStatus: 'active',
+        updatedAtMs: nowMs,
+      },
+    };
+  }
+
+  // 6. Focus-narrowing constraint follow-up ("Start with the volume indicators")
+  if (CONSTRAINT_FOCUS_RE.test(normalized) && baseState.activeTask) {
+    const newConstraint = normalized.slice(0, 110);
+    const merged = Array.from(
+      new Set([...baseState.conversationConstraints, newConstraint])
+    ).slice(-6);
+    return {
+      intent: 'revise_instruction',
+      confidence: 'high',
+      authorizationScope: classifyAuthorizationScope(baseState.activeTask, false),
+      requiresExplicitApproval: false,
+      canAutoAuthorizeExecution: false,
+      shouldRespondLocally: false,
+      enrichedPrompt: [
+        `Continue active task: "${baseState.activeTask}".`,
+        `Updated focus/constraints: ${merged.join('; ')}.`,
+        `User instruction: "${raw}".`,
+      ].join(' '),
+      preservedConstraints: merged,
+      reason: 'User narrowed or updated focus constraint within the active task.',
+      nextDialogueState: {
+        ...baseState,
+        taskStatus: 'active',
+        conversationConstraints: merged,
+        updatedAtMs: nowMs,
+      },
+    };
+  }
+
+  // 7. Default: genuine new request
+  return {
+    intent: 'new_request',
+    confidence: 'high',
+    authorizationScope: 'none',
+    requiresExplicitApproval: false,
+    canAutoAuthorizeExecution: false,
+    shouldRespondLocally: false,
+    preservedConstraints: [],
+    reason: 'Message introduces a standalone or new request.',
+    nextDialogueState: {
+      ...baseState,
+      activeTask: raw.slice(0, 220),
+      taskStatus: 'active',
+      lastUserInstruction: raw.slice(0, 220),
+      pendingQuestion: undefined,
+      pendingDecision: undefined,
+      pendingOptions: [],
+      conversationConstraints: [],
+      updatedAtMs: nowMs,
+    },
+  };
+}
+
+/**
+ * Formats a compact, bounded dialogue-state summary for inclusion in Gemini context.
+ */
+export function formatDialogueStateForContext(
+  state: ConversationDialogueState | null | undefined
+): string {
+  if (!state) return '';
+  const parts: string[] = [];
+  if (state.taskStatus !== 'idle') parts.push(`status=${state.taskStatus}`);
+  if (state.activeTask) parts.push(`activeTask="${state.activeTask.slice(0, 160)}"`);
+  if (state.lastCompletedStep) parts.push(`completed="${state.lastCompletedStep.slice(0, 120)}"`);
+  if (state.currentWorkflowStage) parts.push(`nextStage="${state.currentWorkflowStage.slice(0, 120)}"`);
+  if (state.lastAssistantProposal) parts.push(`proposal="${state.lastAssistantProposal.slice(0, 140)}"`);
+  if (state.pendingQuestion) parts.push(`pendingQ="${state.pendingQuestion.slice(0, 140)}"`);
+  if (state.pendingOptions.length > 0) {
+    parts.push(
+      `options=[${state.pendingOptions.map((o, i) => `${i + 1}:${o.label.slice(0, 48)}`).join('; ')}]`
+    );
+  }
+  if (state.conversationConstraints.length > 0) {
+    parts.push(`constraints=[${state.conversationConstraints.join('; ')}]`);
+  }
+  return parts.length > 0 ? `DialogueState: ${parts.join(' | ')}` : '';
+}
+
+/**
+ * Bounded, relevance-preserving conversation history selector.
+ * Keeps the most recent turns within `maxTurns` and ensures an earlier active-task
+ * user message is retained if recent chatter would otherwise push it out of the window.
+ */
+export function selectRelevantHistoryMessages(
+  messages: readonly AiMessage[],
+  dialogueState?: ConversationDialogueState | null,
+  maxTurns = 10,
+  maxCharsPerMsg = 2200
+): Array<{ role: 'user' | 'assistant'; text: string }> {
+  const clean = messages.filter(
+    (m) => !m.isContext && !m.id.startsWith('welcome') && m.status !== 'error' && m.text.trim().length > 0
+  );
+  const recent = clean.slice(-maxTurns);
+
+  // Preserve the originating activeTask turn if it dropped out of the rolling tail
+  let selected = recent;
+  if (dialogueState?.activeTask && clean.length > maxTurns) {
+    const taskNeedle = dialogueState.activeTask.slice(0, 48).toLowerCase();
+    const alreadyIncluded = recent.some((m) => m.text.toLowerCase().includes(taskNeedle));
+    if (!alreadyIncluded) {
+      const originMsg = [...clean]
+        .slice(0, clean.length - maxTurns)
+        .reverse()
+        .find((m) => m.role === 'user' && m.text.toLowerCase().includes(taskNeedle));
+      if (originMsg) {
+        selected = [originMsg, ...recent.slice(-(maxTurns - 1))];
+      }
+    }
+  }
+
+  return selected.map((m) => {
+    const text = m.text.trim();
+    if (text.length <= maxCharsPerMsg) {
+      return { role: m.role, text };
+    }
+    const head = text.slice(0, maxCharsPerMsg - 240);
+    const tail = text.slice(-180);
+    return { role: m.role, text: `${head}\n[...truncated for context...]\n${tail}` };
+  });
+}

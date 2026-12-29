@@ -38,6 +38,12 @@ import {
   saveConversationsToStorage,
 } from '../engine/ai/conversationMemory';
 import {
+  deriveDialogueStateFromConversation,
+  formatDialogueStateForContext,
+  resolveContextualFollowUp,
+  selectRelevantHistoryMessages,
+} from '../engine/ai/dialogueContext';
+import {
   ApprovalLifecycleController,
   applyExecutedApprovalResultIfStillPending,
   executeApprovedActionWithLifecycle,
@@ -128,25 +134,6 @@ function isExplicitAlertPrompt(q: string): boolean {
     /\b(create|set|add|make|send|propose)\b.*\b(alert|notification|reminder)\b/i.test(q) ||
     /\b(alert me|notify me|ping me|warn me)\b/i.test(q)
   );
-}
-
-function compactHistoryForRequest(
-  messages: AiMessage[],
-  maxTurns = 10,
-  maxCharsPerMsg = 2200
-): Array<{ role: 'user' | 'assistant'; text: string }> {
-  return messages
-    .filter((m) => !m.isContext && !m.id.startsWith('welcome') && m.status !== 'error' && m.text.trim().length > 0)
-    .slice(-maxTurns)
-    .map((m) => {
-      const clean = m.text.trim();
-      if (clean.length <= maxCharsPerMsg) {
-        return { role: m.role, text: clean };
-      }
-      const head = clean.slice(0, maxCharsPerMsg - 240);
-      const tail = clean.slice(-180);
-      return { role: m.role, text: `${head}\n[...truncated for context...]\n${tail}` };
-    });
 }
 
 function actionFingerprint(action: Record<string, unknown>): string {
@@ -1339,11 +1326,18 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
           .map((c, idx) => `${idx + 1}:"${c.name}"(id=${c.id || ''},uid=${c.uid || ''})`)
           .join(', ')}]`
       : '';
+    const activeDialogueState =
+      memorySnapshot?.dialogueState &&
+      memorySnapshot.dialogueState.conversationId === currentConvId
+        ? memorySnapshot.dialogueState
+        : null;
+    const formattedDialogueState = formatDialogueStateForContext(activeDialogueState);
+    const dialogueStateLine = formattedDialogueState ? `\n${formattedDialogueState}` : '';
 
     if (!liveBars.length) {
       return {
         report,
-        telemetry: `Symbol: ${liveChart.symbol} | Market: ${(liveChart.marketType || meta.marketType || 'spot').toUpperCase()} | Timeframe: ${liveChart.tf} | Chart Mode: ${liveChart.type} | Dock Tab: ${rightTab} | Feed Status: ${meta.status} (NO OHLCV BARS LOADED) | Active Indicators: ${activeInds}\n${structureTelemetry}${pendingClarificationLine}`,
+        telemetry: `Symbol: ${liveChart.symbol} | Market: ${(liveChart.marketType || meta.marketType || 'spot').toUpperCase()} | Timeframe: ${liveChart.tf} | Chart Mode: ${liveChart.type} | Dock Tab: ${rightTab} | Feed Status: ${meta.status} (NO OHLCV BARS LOADED) | Active Indicators: ${activeInds}\n${structureTelemetry}${pendingClarificationLine}${dialogueStateLine}`,
       };
     }
 
@@ -1389,7 +1383,7 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
       `Feed: ${meta.provider} (${meta.status}) | ${statusParts} | Layers: ${meta.layersLoaded?.join(' + ') || 'none'} | Timestamp Unit: ${report.dataQuality.timestampUnit} | Bars Loaded: ${liveBars.length} | Missing Base Bars: ${report.dataQuality.missingBarsDetected} | Incomplete Trailing: ${report.dataQuality.incompleteTrailingBar}`,
       `Volume Provenance: ${report.dataQuality.volumeProvenance} | Last Close=${fmtPx(last.c, liveChart.symbol)} O=${fmtPx(last.o, liveChart.symbol)} H=${fmtPx(last.h, liveChart.symbol)} L=${fmtPx(last.l, liveChart.symbol)} V=${last.v.toLocaleString()} (Quote=${last.quoteAssetVolume ?? 'N/A'}, Trades=${last.numberOfTrades ?? 'N/A'})`,
       `Active Indicators: ${activeInds}`,
-      structureTelemetry + pendingClarificationLine,
+      structureTelemetry + pendingClarificationLine + dialogueStateLine,
     ].join('\n');
 
     const bodyLines = [...specialistLines, challengesLine, ...batch9Lines].join('\n');
@@ -1757,6 +1751,51 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
     }
 
     const reconciledMemory = getConversationMemorySnapshot(activeConv);
+    const dialogueDecision = resolveContextualFollowUp({
+      userText: q,
+      conversation: activeConv,
+      memory: reconciledMemory,
+      chart: liveChartRef.current,
+      isVoiceTranscript: usedVoiceInput,
+    });
+    const workingMemory: ConversationMemoryRecord = {
+      ...reconciledMemory,
+      dialogueState: dialogueDecision.nextDialogueState,
+    };
+
+    if (dialogueDecision.shouldRespondLocally) {
+      const localUserMsg: AiMessage = {
+        id: `u_${Date.now()}`,
+        role: 'user',
+        text: q + (attachment ? ` [Attached: ${attachment.name}]` : ''),
+        timestamp: ts,
+        status: 'complete',
+      };
+      const localAssistantMsg: AiMessage = {
+        id: `a_${Date.now() + 1}`,
+        role: 'assistant',
+        text: dialogueDecision.clarificationMessage || 'What would you like me to proceed with?',
+        timestamp: ts,
+        status: 'complete',
+        chartUpdated: false,
+      };
+      setAttachment(null);
+      setInputVal('');
+      if (textareaRef.current) textareaRef.current.style.height = '7rem';
+      setConversations((prev) =>
+        prev.map((c) =>
+          c.id === targetConvId
+            ? {
+                ...c,
+                updatedAt: ts,
+                messages: [...c.messages, localUserMsg, localAssistantMsg],
+                memory: workingMemory,
+              }
+            : c
+        )
+      );
+      return;
+    }
 
     const wantsAlertProposal = isExplicitAlertPrompt(q);
     const lb = bars[bars.length - 1];
@@ -1796,7 +1835,10 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
         : null;
 
     const currentAttachment = attachment;
-    const priorHistory = compactHistoryForRequest(activeConv.messages);
+    const priorHistory = selectRelevantHistoryMessages(
+      activeConv.messages,
+      dialogueDecision.nextDialogueState
+    );
 
     const uMsg: AiMessage = {
       id: `u_${Date.now()}`,
@@ -1838,7 +1880,7 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
               ...c,
               updatedAt: ts,
               messages: [...c.messages, uMsg, aMsg],
-              memory: reconciledMemory,
+              memory: workingMemory,
             }
           : c
       )
@@ -1860,17 +1902,17 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
       );
     };
 
-    let latestWorkingMemory: ConversationMemoryRecord = reconciledMemory;
+    let latestWorkingMemory: ConversationMemoryRecord = workingMemory;
 
     try {
       const turnResult = await runIterativeAiTurn({
-        prompt: q,
+        prompt: dialogueDecision.enrichedPrompt ?? q,
         requestedModel,
         history: priorHistory,
         conversationId: targetConvId,
         requestId,
         aMsgId,
-        initialMemory: reconciledMemory,
+        initialMemory: workingMemory,
         autoApply,
         usedVoiceInput,
         attachmentText: currentAttachment?.content || '',
@@ -2107,7 +2149,31 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
         };
       });
 
-      persistConversationMemory(targetConvId, () => turnResult.workingMemory);
+      const refreshedAssistantMsg: AiMessage = {
+        ...aMsg,
+        streaming: false,
+        toolUsed: null,
+        text:
+          turnResult.accumulatedText.trim().length > 0
+            ? turnResult.accumulatedText
+            : turnResult.pendingClarification
+              ? turnResult.pendingClarification.question
+              : combinedResults.map((r) => r.message).join(' '),
+        actionResults: combinedResults,
+        pendingClarification: turnResult.pendingClarification ?? undefined,
+      };
+      const refreshedDialogueState = deriveDialogueStateFromConversation(
+        {
+          ...activeConv,
+          messages: [...activeConv.messages, uMsg, refreshedAssistantMsg],
+        },
+        turnResult.workingMemory,
+        liveChartRef.current
+      );
+      persistConversationMemory(targetConvId, () => ({
+        ...turnResult.workingMemory,
+        dialogueState: refreshedDialogueState,
+      }));
     } catch (err) {
       const errWorkedMs = Math.max(0, Date.now() - startedAtMs);
       if ((err as Error)?.name === 'AbortError') {

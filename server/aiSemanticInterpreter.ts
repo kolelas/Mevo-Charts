@@ -778,5 +778,48 @@ export function formatConversationMemoryContext(mem?: Record<string, unknown> | 
       .join('; ');
     if (recent) parts.push(`RecentExecutedActions: ${recent}`);
   }
+  if (mem.dialogueState && typeof mem.dialogueState === 'object') {
+    const ds = mem.dialogueState as Record<string, unknown>;
+    const dsParts: string[] = [];
+    if (typeof ds.taskStatus === 'string' && ds.taskStatus !== 'idle') {
+      dsParts.push(`status=${ds.taskStatus}`);
+    }
+    if (typeof ds.activeTask === 'string' && ds.activeTask.trim()) {
+      dsParts.push(`activeTask="${ds.activeTask.trim().slice(0, 140)}"`);
+    }
+    if (typeof ds.lastCompletedStep === 'string' && ds.lastCompletedStep.trim()) {
+      dsParts.push(`completed="${ds.lastCompletedStep.trim().slice(0, 100)}"`);
+    }
+    if (typeof ds.currentWorkflowStage === 'string' && ds.currentWorkflowStage.trim()) {
+      dsParts.push(`nextStage="${ds.currentWorkflowStage.trim().slice(0, 100)}"`);
+    }
+    if (typeof ds.lastAssistantProposal === 'string' && ds.lastAssistantProposal.trim()) {
+      dsParts.push(`proposal="${ds.lastAssistantProposal.trim().slice(0, 120)}"`);
+    }
+    if (typeof ds.pendingQuestion === 'string' && ds.pendingQuestion.trim()) {
+      dsParts.push(`pendingQ="${ds.pendingQuestion.trim().slice(0, 120)}"`);
+    }
+    if (Array.isArray(ds.pendingOptions) && ds.pendingOptions.length > 0) {
+      const opts = ds.pendingOptions
+        .slice(0, 6)
+        .map((o: unknown, idx: number) => {
+          const item = (o && typeof o === 'object' ? o : {}) as Record<string, unknown>;
+          return `${idx + 1}:${String(item.label || '').slice(0, 40)}`;
+        })
+        .join('; ');
+      dsParts.push(`options=[${opts}]`);
+    }
+    if (Array.isArray(ds.conversationConstraints) && ds.conversationConstraints.length > 0) {
+      dsParts.push(
+        `constraints=[${ds.conversationConstraints
+          .slice(-4)
+          .map((c: unknown) => String(c))
+          .join('; ')}]`
+      );
+    }
+    if (dsParts.length > 0) {
+      parts.push(`DialogueState: ${dsParts.join(' | ')}`);
+    }
+  }
   return parts.join('\n');
 }

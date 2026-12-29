@@ -1272,6 +1272,81 @@ export interface ConversationCorrectionRecord {
   updatedParameters?: Record<string, unknown>;
 }
 
+export type DialogueFollowUpIntent =
+  | 'continue_task'
+  | 'confirm_proposal'
+  | 'answer_pending_question'
+  | 'select_option'
+  | 'reject_proposal'
+  | 'revise_instruction'
+  | 'cancel_task'
+  | 'request_next_step'
+  | 'repeat_or_explain'
+  | 'new_request'
+  | 'ambiguous_intent';
+
+export type DialogueConfidenceBand = 'high' | 'medium' | 'low';
+
+export type DialogueAuthorizationScope =
+  | 'explanation'
+  | 'research_task'
+  | 'workflow_step'
+  | 'chart_modification'
+  | 'destructive_action'
+  | 'none';
+
+export interface DialogueOptionItem {
+  index: number;
+  label: string;
+  description?: string;
+  objectUid?: string;
+  objectId?: string;
+  objectKind?: 'indicator' | 'drawing' | 'option';
+}
+
+export interface ConversationDialogueState {
+  conversationId: string;
+  taskStatus: 'idle' | 'active' | 'awaiting_decision' | 'completed' | 'cancelled';
+  activeTask?: string;
+  pendingQuestion?: string;
+  pendingDecision?: string;
+  pendingOptions: DialogueOptionItem[];
+  lastUserInstruction?: string;
+  lastAssistantProposal?: string;
+  currentWorkflowStage?: string;
+  lastCompletedStep?: string;
+  unresolvedClarification?: PendingClarification | null;
+  pendingActionReferences: string[];
+  conversationConstraints: string[];
+  presentedChartItems: DialogueOptionItem[];
+  proposalTimestampMs?: number;
+  expiresAtMs?: number;
+  updatedAtMs: number;
+}
+
+export interface DialogueResolutionDecision {
+  intent: DialogueFollowUpIntent;
+  confidence: DialogueConfidenceBand;
+  authorizationScope: DialogueAuthorizationScope;
+  requiresExplicitApproval: boolean;
+  /** Always false for chart_modification / destructive_action — conversational intent never bypasses server/approval gates. */
+  canAutoAuthorizeExecution: boolean;
+  shouldRespondLocally: boolean;
+  clarificationMessage?: string;
+  enrichedPrompt?: string;
+  selectedOption?: DialogueOptionItem;
+  resolvedChartTarget?: {
+    uid?: string;
+    id?: string;
+    label: string;
+    kind: 'indicator' | 'drawing';
+  };
+  preservedConstraints: string[];
+  revisedParameters?: Record<string, unknown>;
+  reason: string;
+  nextDialogueState: ConversationDialogueState;
+}
+
 export interface ConversationMemoryRecord {
   conversationId: string;
   activeSymbol?: string;
@@ -1295,6 +1370,7 @@ export interface ConversationMemoryRecord {
     lastReferencedObjectLabel?: string;
   };
   pendingClarification: PendingClarification | null;
+  dialogueState?: ConversationDialogueState;
   executedActions: ConversationExecutedActionSummary[];
   completedActionIds: string[];
   previousCorrections: ConversationCorrectionRecord[];
