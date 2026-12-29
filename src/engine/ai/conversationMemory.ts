@@ -910,11 +910,13 @@ export function createActionLedgerEntry(params: {
       ? 'applied'
       : params.result?.status === 'partially_applied'
         ? 'partially_completed'
-        : params.result?.status === 'awaiting_approval'
-          ? 'awaiting_approval'
-          : params.result?.status === 'awaiting_clarification'
-            ? 'awaiting_clarification'
-            : 'failed');
+        : params.result?.status === 'cancelled'
+          ? 'cancelled'
+          : params.result?.status === 'awaiting_approval'
+            ? 'awaiting_approval'
+            : params.result?.status === 'awaiting_clarification'
+              ? 'awaiting_clarification'
+              : 'failed');
 
   const validationResult: ActionLedgerEntry['validationResult'] =
     status === 'awaiting_approval'
