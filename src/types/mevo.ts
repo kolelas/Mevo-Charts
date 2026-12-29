@@ -1048,6 +1048,9 @@ export interface PendingClarification {
     symbol?: string;
     timeframe?: string;
   };
+  originatingRequestId?: string;
+  originatingMessageId?: string;
+  actionAuthorization?: AiActionAuthorizationContext | null;
 }
 
 export type ActionLedgerStatus =
@@ -1189,6 +1192,9 @@ export interface AiActionAuthorizationContext {
   isClarificationTurn: boolean;
   isStrategyResearchTurn?: boolean;
   requiresClarification: boolean;
+  originatingRequestId?: string;
+  originatingMessageId?: string;
+  isResolvedClarification?: boolean;
 }
 
 export interface AiAuditorChallengeSummary {

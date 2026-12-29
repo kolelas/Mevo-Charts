@@ -36,6 +36,7 @@ import { IND_CATALOG } from '../indicators';
 import { buildKnowledgeRagPacket } from '../knowledge/index';
 import type {
   ActionExecutionItem,
+  ActionExecutionOrigin,
   ExecutedActionBatchResult,
   OverlayStateSnapshot,
 } from './actionExecutor';
@@ -292,6 +293,7 @@ export interface RunIterativeAiTurnParams {
       silent?: boolean;
       authorizationContext?: ActionAuthorizationContext | null;
       enforceAuthorization?: boolean;
+      origin?: ActionExecutionOrigin;
     }
   ) => ExecutedActionBatchResult | null;
   onMeta?: (meta: {
@@ -494,6 +496,9 @@ export async function runIterativeAiTurn(
       pendingParameters,
       createdAtMs: Date.now(),
       chartContext: { symbol: liveChart.symbol, timeframe: liveChart.tf },
+      originatingRequestId: params.requestId,
+      originatingMessageId: params.aMsgId,
+      actionAuthorization: actionAuthorizationMeta,
     };
   };
 
@@ -896,6 +901,7 @@ export async function runIterativeAiTurn(
                 silent: false,
                 authorizationContext: actionAuthorizationMeta,
                 enforceAuthorization: actionAuthorizationMeta !== null,
+                origin: 'ai_model',
               });
               if (batch) {
                 for (const res of batch.results) {
@@ -1226,6 +1232,7 @@ export async function runIterativeAiTurn(
           silent: false,
           authorizationContext: actionAuthorizationMeta,
           enforceAuthorization: true,
+          origin: 'ai_model',
         });
         if (batch) {
           for (const r of batch.results) {

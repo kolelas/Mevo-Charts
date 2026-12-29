@@ -74,6 +74,8 @@ export interface ActionExecutionAdapters {
   openModule?: (module: ChatModuleTarget) => void;
 }
 
+export type ActionExecutionOrigin = 'ai_model' | 'user_confirmed' | 'trusted_app';
+
 export interface ActionExecutionContext {
   getChart: () => ChartConfig | null;
   getBars: () => Bar[];
@@ -83,6 +85,7 @@ export interface ActionExecutionContext {
   approvedIds?: ReadonlySet<string>;
   authorizationContext?: ActionAuthorizationContext | null;
   enforceAuthorization?: boolean;
+  origin?: ActionExecutionOrigin;
 }
 
 export interface ExecutedActionBatchResult {
@@ -216,9 +219,13 @@ export function executeValidatedActionBatch(
   const updatedRefs: AiConversationRefs = { ...(ctx.recentRefs || {}) };
   const results: AiActionResultRecord[] = [];
   const approvedIds = ctx.approvedIds ?? new Set<string>();
+  const isTrustedApp = ctx.origin === 'trusted_app';
   const shouldEnforceAuth =
-    Boolean(ctx.enforceAuthorization) ||
-    Object.prototype.hasOwnProperty.call(ctx, 'authorizationContext');
+    !isTrustedApp &&
+    (Boolean(ctx.enforceAuthorization) ||
+      ctx.origin === 'ai_model' ||
+      ctx.origin === 'user_confirmed' ||
+      Object.prototype.hasOwnProperty.call(ctx, 'authorizationContext'));
 
   for (const item of items) {
     const rawCandidate = item.raw ?? item.action;

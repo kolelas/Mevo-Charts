@@ -10,6 +10,7 @@ import { IND_CATALOG } from '../indicators';
 import type {
   ActionLedgerEntry,
   ActionLedgerStatus,
+  AiActionAuthorizationContext,
   AiActionResultRecord,
   AiConversation,
   Bar,
@@ -330,6 +331,10 @@ export type FollowUpResolution =
       note: string;
       nextMemory: ConversationMemoryRecord;
       clearPendingClarification: boolean;
+      originatingRequestId?: string;
+      originatingMessageId?: string;
+      actionAuthorization?: AiActionAuthorizationContext | null;
+      fromPendingClarification?: boolean;
     }
   | {
       kind: 'clarification';
@@ -360,6 +365,36 @@ export function resolveFollowUpWithMemory(
     // Conversation isolation: do not apply pending clarification from a different conversation
     if (rawPending.conversationId && memory.conversationId && rawPending.conversationId !== memory.conversationId) {
       return { kind: 'none' };
+    }
+
+    // Expiration check (15 minutes = 900_000 ms)
+    if (rawPending.createdAtMs && Date.now() - rawPending.createdAtMs > 15 * 60 * 1000) {
+      return {
+        kind: 'stale_reference',
+        message: 'The previous clarification context has expired. Please state your request again.',
+        nextMemory: {
+          ...memory,
+          pendingClarification: null,
+          updatedAtMs: Date.now(),
+        },
+      };
+    }
+
+    // Chart context mismatch check
+    if (
+      rawPending.chartContext &&
+      ((rawPending.chartContext.symbol && rawPending.chartContext.symbol !== chart.symbol) ||
+        (rawPending.chartContext.timeframe && rawPending.chartContext.timeframe !== chart.tf))
+    ) {
+      return {
+        kind: 'stale_reference',
+        message: `The chart context has changed (${chart.symbol} ${chart.tf}) since the clarification was requested.`,
+        nextMemory: {
+          ...memory,
+          pendingClarification: null,
+          updatedAtMs: Date.now(),
+        },
+      };
     }
 
     if (
@@ -497,6 +532,10 @@ export function resolveFollowUpWithMemory(
         resolvedLabel: chosen.name,
         note: `Clarification resolved: "${chosen.name}"`,
         clearPendingClarification: true,
+        originatingRequestId: rawPending.originatingRequestId,
+        originatingMessageId: rawPending.originatingMessageId,
+        actionAuthorization: rawPending.actionAuthorization ?? null,
+        fromPendingClarification: true,
         nextMemory: {
           ...memory,
           pendingClarification: null,

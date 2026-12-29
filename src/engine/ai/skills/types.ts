@@ -135,6 +135,10 @@ export interface SkillExecutionPlan {
     actionFastPath: boolean;
     maxSkillPromptChars: number;
     allocatedChars: number;
+    requiredChars: number;
+    renderedChars: number;
+    wasTruncated: boolean;
+    excludedOptionalSkillSections: SkillId[];
   };
   conflictsResolved: string[];
   deduplicatedSkillIds: SkillId[];
@@ -158,6 +162,10 @@ export interface CompactSkillPlanSummary {
   resolvedKnowledgeDomains: KnowledgeDomainId[];
   actionFastPath: boolean;
   allocatedChars: number;
+  requiredChars?: number;
+  renderedChars?: number;
+  wasTruncated?: boolean;
+  excludedOptionalSkillSections?: SkillId[];
   routingReason: string;
   isVoiceNormalized?: boolean;
   selfCorrectionApplied?: boolean;

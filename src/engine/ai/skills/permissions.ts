@@ -368,6 +368,9 @@ export function createActionAuthorizationContext(params: {
   isReadOnlyQuestion: boolean;
   isClarificationTurn: boolean;
   isStrategyResearchTurn?: boolean;
+  originatingRequestId?: string;
+  originatingMessageId?: string;
+  isResolvedClarification?: boolean;
 }): ActionAuthorizationContext {
   const {
     plan,
@@ -376,6 +379,9 @@ export function createActionAuthorizationContext(params: {
     isReadOnlyQuestion,
     isClarificationTurn,
     isStrategyResearchTurn,
+    originatingRequestId,
+    originatingMessageId,
+    isResolvedClarification,
   } = params;
   const planValid =
     plan.planStatus !== 'error' &&
@@ -407,6 +413,9 @@ export function createActionAuthorizationContext(params: {
     isClarificationTurn: requiresClarification,
     isStrategyResearchTurn: Boolean(isStrategyResearchTurn),
     requiresClarification,
+    ...(originatingRequestId ? { originatingRequestId } : {}),
+    ...(originatingMessageId ? { originatingMessageId } : {}),
+    ...(isResolvedClarification !== undefined ? { isResolvedClarification } : {}),
   };
 }
 
@@ -421,6 +430,7 @@ export function createActionAuthorizationContext(params: {
  *   - Ignores any model-supplied permission claims, `autoApply`, or `bypassAuth` flags on actions.
  *   - Unknown operations are always denied.
  *   - Missing or invalid active skill plans fail closed for mutations while keeping valid read-only ops working.
+ *   - Resolved clarifications preserve originating plan tool permissions and read-only restrictions.
  */
 export function authorizeChartActionExecution(
   actionOrRaw: unknown,
@@ -474,9 +484,10 @@ export function authorizeChartActionExecution(
   );
 
   if (
-    authContext.isClarificationTurn ||
-    authContext.requiresClarification ||
-    authContext.toolMode === 'clarification_tools'
+    !authContext.isResolvedClarification &&
+    (authContext.isClarificationTurn ||
+      authContext.requiresClarification ||
+      authContext.toolMode === 'clarification_tools')
   ) {
     if (!permittedSet.has(canonicalTool)) {
       return {

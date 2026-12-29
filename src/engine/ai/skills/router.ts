@@ -473,7 +473,17 @@ function resolveConflictsAndTools(params: {
   };
 }
 
-function buildCompactGuidanceBlock(params: {
+export interface GuidanceBlockResult {
+  block: string;
+  requiredChars: number;
+  renderedChars: number;
+  allocatedChars: number;
+  maxChars: number;
+  wasTruncated: boolean;
+  excludedOptionalSkillSections: SkillId[];
+}
+
+export function buildCompactGuidanceBlock(params: {
   primarySkill: MevoSkillDefinition;
   supportingSkills: MevoSkillDefinition[];
   auditorSkill: MevoSkillDefinition | null;
@@ -481,23 +491,37 @@ function buildCompactGuidanceBlock(params: {
   maxChars: number;
   normalizationSummary?: string;
   conflictsResolved: string[];
-}): { block: string; allocatedChars: number } {
+}): GuidanceBlockResult {
   const { primarySkill, supportingSkills, auditorSkill, actionFastPath, maxChars } = params;
 
   if (actionFastPath) {
-    const compact = [
+    const rawLines = [
       `SKILL_PLAN [${primarySkill.name} v${primarySkill.version}]:`,
       `- Core Rule: ${primarySkill.evidenceRequirements[0] || primarySkill.qualityValidationRules[0]}`,
       params.normalizationSummary ? `- Context Note: ${params.normalizationSummary}` : null,
       supportingSkills[0]
         ? `- Support (${supportingSkills[0].name}): ${supportingSkills[0].qualityValidationRules[0]}`
         : null,
-    ]
-      .filter((x): x is string => Boolean(x))
-      .join('\n')
-      .slice(0, maxChars);
+    ].filter((x): x is string => Boolean(x));
 
-    return { block: compact, allocatedChars: compact.length };
+    const fullText = rawLines.join('\n');
+    const requiredChars = fullText.length;
+    const wasTruncated = requiredChars > maxChars;
+    const block = wasTruncated ? fullText.slice(0, maxChars) : fullText;
+    const renderedChars = block.length;
+    const excludedOptionalSkillSections: SkillId[] = supportingSkills
+      .slice(1)
+      .map((s) => s.skillId);
+
+    return {
+      block,
+      requiredChars,
+      renderedChars,
+      allocatedChars: renderedChars,
+      maxChars,
+      wasTruncated,
+      excludedOptionalSkillSections,
+    };
   }
 
   const sections: string[] = [
@@ -528,11 +552,25 @@ function buildCompactGuidanceBlock(params: {
     sections.push(`Conflict Resolution: ${params.conflictsResolved[0]}`);
   }
 
-  let block = sections.join('\n');
-  if (block.length > maxChars) {
-    block = `${block.slice(0, Math.max(120, maxChars - 3))}...`;
-  }
-  return { block, allocatedChars: block.length };
+  const fullBlock = sections.join('\n');
+  const requiredChars = fullBlock.length;
+  const wasTruncated = requiredChars > maxChars;
+  const block = wasTruncated
+    ? maxChars <= 3
+      ? fullBlock.slice(0, Math.max(0, maxChars))
+      : `${fullBlock.slice(0, maxChars - 3)}...`
+    : fullBlock;
+  const renderedChars = block.length;
+
+  return {
+    block,
+    requiredChars,
+    renderedChars,
+    allocatedChars: renderedChars,
+    maxChars,
+    wasTruncated,
+    excludedOptionalSkillSections: [],
+  };
 }
 
 export function planSkillsForRequest(input: SkillRoutingInput): SkillExecutionPlan {
@@ -685,15 +723,18 @@ export function planSkillsForRequest(input: SkillRoutingInput): SkillExecutionPl
     const exceedsSoftCap = totalCount > softMaxActivated;
     const exceedsHardCap = hardMaxSkills !== undefined && totalCount > hardMaxSkills;
 
-    const { allocatedChars } = buildCompactGuidanceBlock({
+    const combinedSupporting = combinedRes.ordered.filter(
+      (s) => s.skillId !== primarySkill.skillId && s.skillId !== auditorSkill?.skillId
+    );
+    const guidance = buildCompactGuidanceBlock({
       primarySkill,
-      supportingSkills: candidateSupporting,
+      supportingSkills: combinedSupporting,
       auditorSkill,
       actionFastPath,
       maxChars: maxSkillPromptChars,
       conflictsResolved: [],
     });
-    const exceedsPromptBudget = allocatedChars > maxSkillPromptChars;
+    const exceedsPromptBudget = guidance.requiredChars > maxSkillPromptChars;
 
     if (!exceedsSoftCap && !exceedsHardCap && !exceedsPromptBudget) {
       break;
@@ -707,7 +748,7 @@ export function planSkillsForRequest(input: SkillRoutingInput): SkillExecutionPl
     const pruneReason = exceedsHardCap
       ? `Pruned optional supporting skill "${toPrune.name}" to satisfy strict budget limit (${hardMaxSkills})`
       : exceedsPromptBudget
-        ? `Pruned optional supporting skill "${toPrune.name}" to respect token budget (${maxSkillPromptChars} chars)`
+        ? `Pruned optional supporting skill "${toPrune.name}" to respect character budget (${maxSkillPromptChars} chars, required ${guidance.requiredChars} chars)`
         : `Pruned lowest-scoring optional supporting skill "${toPrune.name}" to fit active skill capacity limit (${softMaxActivated})`;
     prunedOptionalSkills.push({ skillId: toPrune.skillId, reason: pruneReason });
   }
@@ -737,19 +778,22 @@ export function planSkillsForRequest(input: SkillRoutingInput): SkillExecutionPl
   }
 
   // Check if minimal mandatory guidance exceeds prompt budget
-  if (planStatus !== 'error' && maxSkillPromptChars < 120) {
+  if (planStatus !== 'error') {
+    const minMandatorySupporting = mandatoryRes.ordered.filter(
+      (s) => s.skillId !== primarySkill.skillId && s.skillId !== auditorSkill?.skillId
+    );
     const minMandatoryGuidance = buildCompactGuidanceBlock({
       primarySkill,
-      supportingSkills: [],
+      supportingSkills: minMandatorySupporting,
       auditorSkill,
       actionFastPath,
       maxChars: maxSkillPromptChars,
       conflictsResolved: [],
     });
-    if (minMandatoryGuidance.allocatedChars > maxSkillPromptChars) {
+    if (minMandatoryGuidance.requiredChars > maxSkillPromptChars) {
       planStatus = 'error';
       unsatisfiableBudget = true;
-      planningError = `Unsatisfiable prompt token budget: minimal mandatory skill guidance exceeds ${maxSkillPromptChars} characters.`;
+      planningError = `Unsatisfiable character budget: mandatory skill guidance (${minMandatoryGuidance.requiredChars} chars) exceeds configured limit (${maxSkillPromptChars} chars).`;
     }
   }
 
@@ -807,7 +851,7 @@ export function planSkillsForRequest(input: SkillRoutingInput): SkillExecutionPl
     normNotes.push('Compound explain+action turn coordinated');
   }
 
-  const { block: promptGuidanceBlock, allocatedChars } = buildCompactGuidanceBlock({
+  const finalGuidance = buildCompactGuidanceBlock({
     primarySkill,
     supportingSkills: finalSupporting,
     auditorSkill,
@@ -816,6 +860,8 @@ export function planSkillsForRequest(input: SkillRoutingInput): SkillExecutionPl
     normalizationSummary: normNotes.join('; ') || undefined,
     conflictsResolved: conflictRes.conflictsResolved,
   });
+
+  const promptGuidanceBlock = finalGuidance.block;
 
   const routingReason = `Primary: ${primarySkill.name}${
     finalSupporting.length > 0
@@ -842,7 +888,16 @@ export function planSkillsForRequest(input: SkillRoutingInput): SkillExecutionPl
     tokenBudget: {
       actionFastPath,
       maxSkillPromptChars,
-      allocatedChars,
+      allocatedChars: finalGuidance.renderedChars,
+      requiredChars: finalGuidance.requiredChars,
+      renderedChars: finalGuidance.renderedChars,
+      wasTruncated: finalGuidance.wasTruncated,
+      excludedOptionalSkillSections: Array.from(
+        new Set([
+          ...finalGuidance.excludedOptionalSkillSections,
+          ...prunedOptionalSkills.map((p) => p.skillId),
+        ])
+      ),
     },
     conflictsResolved: conflictRes.conflictsResolved,
     deduplicatedSkillIds,
@@ -868,6 +923,10 @@ export function summarizeSkillPlan(plan: SkillExecutionPlan): CompactSkillPlanSu
     resolvedKnowledgeDomains: plan.resolvedKnowledgeDomains,
     actionFastPath: plan.tokenBudget.actionFastPath,
     allocatedChars: plan.tokenBudget.allocatedChars,
+    requiredChars: plan.tokenBudget.requiredChars,
+    renderedChars: plan.tokenBudget.renderedChars,
+    wasTruncated: plan.tokenBudget.wasTruncated,
+    excludedOptionalSkillSections: plan.tokenBudget.excludedOptionalSkillSections,
     routingReason: plan.routingReason,
     ...(plan.normalization.isVoiceTranscript ? { isVoiceNormalized: true } : {}),
     ...(plan.normalization.selfCorrection.detected ? { selfCorrectionApplied: true } : {}),

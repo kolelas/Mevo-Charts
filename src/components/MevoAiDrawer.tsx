@@ -19,6 +19,7 @@ import {
 import {
   type ActionExecutionAdapters,
   type ActionExecutionItem,
+  type ActionExecutionOrigin,
   executeValidatedActionBatch,
   type OverlayStateSnapshot,
 } from '../engine/ai/actionExecutor';
@@ -793,6 +794,7 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
         silent?: boolean;
         authorizationContext?: AiActionAuthorizationContext | null;
         enforceAuthorization?: boolean;
+        origin?: ActionExecutionOrigin;
       }
     ) => {
       if (!items.length) return null;
@@ -969,6 +971,7 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
           approvedIds: opts?.approvedIds,
           authorizationContext: opts?.authorizationContext,
           enforceAuthorization: opts?.enforceAuthorization,
+          origin: opts?.origin ?? (opts?.enforceAuthorization || opts?.authorizationContext ? 'ai_model' : undefined),
         },
         adapters
       );
@@ -1028,6 +1031,7 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
         silent,
         authorizationContext,
         enforceAuthorization: true,
+        origin: 'ai_model',
       });
     },
     [runActionBatchVerified]
@@ -1049,6 +1053,7 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
           silent: false,
           authorizationContext,
           enforceAuthorization: true,
+          origin: 'ai_model',
         }
       );
     },
@@ -1065,6 +1070,7 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
         silent: false,
         authorizationContext: targetMsg?.actionAuthorization,
         enforceAuthorization: true,
+        origin: 'user_confirmed',
       });
       if (!batch) return;
       setConversations((prev) =>
@@ -1371,11 +1377,30 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
       pendingClarificationRef.current = null;
     }
 
+    // Prepare originating authorization context for the resolved clarification
+    let resolvedAuthCtx: AiActionAuthorizationContext | null = resolution.actionAuthorization ?? null;
+    if (resolution.fromPendingClarification && resolvedAuthCtx) {
+      resolvedAuthCtx = {
+        ...resolvedAuthCtx,
+        isResolvedClarification: true,
+        requiresClarification: false,
+        isClarificationTurn: false,
+      };
+    }
+
+    const isPendingClarificationResolution = Boolean(resolution.fromPendingClarification);
     const startedAtMs = Date.now();
+    // Do NOT automatically approve!
+    // Destructive actions MUST require explicit user confirmation.
+    // Pending clarifications fail closed under AI authorization; deterministic local user corrections
+    // ("Actually, make it 50", "Change it back") run as trusted_app while still honoring destructive gates.
     const batch = runActionBatchVerified([actionItem], {
       autoApplyMode: autoApply,
-      approvedIds: new Set([actionItem.id]),
+      approvedIds: new Set<string>(), // Clean: empty set ensures destructive operations pause for approval
       silent: false,
+      authorizationContext: isPendingClarificationResolution ? resolvedAuthCtx : undefined,
+      enforceAuthorization: isPendingClarificationResolution,
+      origin: isPendingClarificationResolution ? 'ai_model' : 'trusted_app',
     });
     const results = batch?.results || [];
     const appliedCount = batch?.appliedCount ?? 0;
@@ -1418,6 +1443,7 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
       chartUpdated: appliedCount > 0,
       actionResults: results,
       actionLedger: ledger,
+      actionAuthorization: resolvedAuthCtx,
       workedMs: Math.max(0, Date.now() - startedAtMs),
       processNotes: [resolution.note],
     };
@@ -2315,9 +2341,9 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
                             actionResultsByKey,
                             onToast,
                             onExecuteAction: (action, key, approved) =>
-                              executeChatAction(action, key, approved !== false, false),
+                              executeChatAction(action, key, approved !== false, false, m.actionAuthorization),
                             onExecuteAllActions: (items, approved) =>
-                              executeAllChatActions(items, Boolean(approved)),
+                              executeAllChatActions(items, Boolean(approved), m.actionAuthorization),
                           })}
                         </div>
                       </>
