@@ -19,8 +19,9 @@ import type {
   PendingClarification,
   PendingClarificationCandidate,
 } from '../../types/mevo';
+import { type LocalFollowUpToken, mintLocalFollowUpToken } from './actionExecutor';
 import { type AiConversationRefs, resolveClarificationSelection } from './chatActions';
-import { CLARIFICATION_TTL_MS } from './skills/permissions';
+import { CLARIFICATION_TTL_MS, hasExplicitModificationParameters } from './skills/permissions';
 
 const STORAGE_KEY = 'mevo_ai_convs';
 
@@ -208,7 +209,8 @@ export function reconcileChartRefsAgainstChart(
   if (
     nextClarification &&
     (nextClarification.operation === 'remove_indicator' ||
-      nextClarification.operation === 'modify_indicator')
+      nextClarification.operation === 'modify_indicator' ||
+      nextClarification.operation === 'toggle_indicator')
   ) {
     const validCandidates = nextClarification.candidates.filter((cand) => {
       if (cand.uid) {
@@ -339,6 +341,7 @@ export type FollowUpResolution =
       pendingClarification?: PendingClarification;
       selectedCandidate?: PendingClarificationCandidate;
       fromPendingClarification?: boolean;
+      localFollowUpToken?: LocalFollowUpToken | null;
     }
   | {
       kind: 'clarification';
@@ -436,7 +439,19 @@ export function resolveFollowUpWithMemory(
       };
     }
 
-    const chosen = resolveClarificationSelection(q, pending.candidates);
+    const inlineParamsForMatch = extractModifiedParamsFromPrompt(q);
+    const hasInlineModParams = hasExplicitModificationParameters(inlineParamsForMatch);
+    let chosen = resolveClarificationSelection(q, pending.candidates);
+    // When a previous modify_indicator clarification already narrowed to one exact candidate
+    // and asked for missing parameters, allow direct parameter replies ("21", "make it red", "hide it").
+    if (
+      !chosen &&
+      pending.operation === 'modify_indicator' &&
+      pending.candidates.length === 1 &&
+      hasInlineModParams
+    ) {
+      chosen = pending.candidates[0];
+    }
     if (!chosen) {
       // The user reply was ambiguous or did not match any candidate.
       // Do not silently select an arbitrary candidate; ask again with explicit numbered options.
@@ -451,7 +466,12 @@ export function resolveFollowUpWithMemory(
     }
 
     // Verify chosen candidate is still present on the live chart (detect stale object references)
-    if (chosen.uid && (pending.operation === 'remove_indicator' || pending.operation === 'modify_indicator')) {
+    if (
+      chosen.uid &&
+      (pending.operation === 'remove_indicator' ||
+        pending.operation === 'modify_indicator' ||
+        pending.operation === 'toggle_indicator')
+    ) {
       const stillExists = chart.indicators.some((i) => i.uid === chosen.uid);
       if (!stillExists) {
         return {
@@ -504,35 +524,63 @@ export function resolveFollowUpWithMemory(
         swingPair: wantsLow ? 'latest_two_swing_lows' : 'latest_two_swing_highs',
         label: wantsLow ? 'Trendline (swing lows)' : 'Trendline (swing highs)',
       };
+    } else if (pending.operation === 'toggle_indicator') {
+      const inlineParams = extractModifiedParamsFromPrompt(q);
+      const mergedParams = {
+        ...(pending.pendingParameters || {}),
+        ...inlineParams,
+      };
+      rawAction = {
+        type: 'toggle_indicator',
+        indicatorId: chosen.id || chosen.name,
+        uid: chosen.uid,
+        ...(typeof mergedParams.visible === 'boolean' ? { visible: mergedParams.visible } : {}),
+        label: `Toggle ${chosen.name}`,
+      };
     } else if (pending.operation === 'modify_indicator') {
       const inlineParams = extractModifiedParamsFromPrompt(q);
       const mergedParams = {
         ...(pending.pendingParameters || {}),
         ...inlineParams,
       };
-      const hasModificationParams =
-        mergedParams.period !== undefined ||
-        mergedParams.color !== undefined ||
-        mergedParams.width !== undefined ||
-        mergedParams.visible !== undefined;
+      const hasModificationParams = hasExplicitModificationParameters(mergedParams);
 
-      rawAction = hasModificationParams
-        ? {
-            type: 'modify_indicator',
-            indicatorId: chosen.id || chosen.name,
-            uid: chosen.uid,
-            ...(mergedParams.period !== undefined ? { period: mergedParams.period } : {}),
-            ...(mergedParams.color !== undefined ? { color: mergedParams.color } : {}),
-            ...(mergedParams.width !== undefined ? { width: mergedParams.width } : {}),
-            ...(mergedParams.visible !== undefined ? { visible: mergedParams.visible } : {}),
-            label: `Update ${chosen.name}`,
-          }
-        : {
-            type: 'toggle_indicator',
-            indicatorId: chosen.id || chosen.name,
-            uid: chosen.uid,
-            label: `Toggle ${chosen.name}`,
-          };
+      if (!hasModificationParams) {
+        // NEVER silently convert modify_indicator into toggle_indicator when parameters are missing.
+        // Preserve the selected indicator & original authorization grant, and ask what change is intended.
+        const followUpClarification: PendingClarification = {
+          ...rawPending,
+          operation: 'modify_indicator',
+          candidates: [chosen],
+          question: `What change should I make to ${chosen.name} (for example, period, color, line width, or visibility)?`,
+        };
+        return {
+          kind: 'clarification',
+          clarification: followUpClarification,
+          nextMemory: {
+            ...memory,
+            pendingClarification: followUpClarification,
+            chartRefs: {
+              ...memory.chartRefs,
+              ...(chosen.uid ? { lastIndicatorUid: chosen.uid } : {}),
+              ...(chosen.id ? { lastIndicatorId: chosen.id } : {}),
+              lastReferencedObjectLabel: chosen.name,
+            },
+            updatedAtMs: Date.now(),
+          },
+        };
+      }
+
+      rawAction = {
+        type: 'modify_indicator',
+        indicatorId: chosen.id || chosen.name,
+        uid: chosen.uid,
+        ...(mergedParams.period !== undefined ? { period: mergedParams.period } : {}),
+        ...(mergedParams.color !== undefined ? { color: mergedParams.color } : {}),
+        ...(mergedParams.width !== undefined ? { width: mergedParams.width } : {}),
+        ...(mergedParams.visible !== undefined ? { visible: mergedParams.visible } : {}),
+        label: `Update ${chosen.name}`,
+      };
     }
 
     if (rawAction) {
@@ -586,18 +634,20 @@ export function resolveFollowUpWithMemory(
         ? chart.indicators.find((i) => i.uid === lastCorr.targetObjectUid)
         : undefined;
       if (liveInd && lastCorr.updatedParameters) {
+        const revertAction: Record<string, unknown> = {
+          type: 'modify_indicator',
+          uid: liveInd.uid,
+          indicatorId: liveInd.id,
+          ...lastCorr.updatedParameters,
+          label: `Revert ${liveInd.id.toUpperCase()}`,
+        };
         return {
           kind: 'action',
-          action: {
-            type: 'modify_indicator',
-            uid: liveInd.uid,
-            indicatorId: liveInd.id,
-            ...lastCorr.updatedParameters,
-            label: `Revert ${liveInd.id.toUpperCase()}`,
-          },
+          action: revertAction,
           resolvedLabel: `${liveInd.id.toUpperCase()} (${liveInd.uid})`,
           note: `Reverted recent change on ${liveInd.id.toUpperCase()}`,
           clearPendingClarification: false,
+          localFollowUpToken: mintLocalFollowUpToken(revertAction),
           nextMemory: memory,
         };
       }
@@ -615,18 +665,20 @@ export function resolveFollowUpWithMemory(
           width: liveByUid.width,
           visible: liveByUid.visible,
         };
+        const corrAction: Record<string, unknown> = {
+          type: 'modify_indicator',
+          uid: liveByUid.uid,
+          indicatorId: liveByUid.id,
+          ...params,
+          label: `Update ${liveByUid.id.toUpperCase()}`,
+        };
         return {
           kind: 'action',
-          action: {
-            type: 'modify_indicator',
-            uid: liveByUid.uid,
-            indicatorId: liveByUid.id,
-            ...params,
-            label: `Update ${liveByUid.id.toUpperCase()}`,
-          },
+          action: corrAction,
           resolvedLabel: liveByUid.scriptName || liveByUid.id.toUpperCase(),
           note: `Follow-up adjustment applied to ${liveByUid.id.toUpperCase()}`,
           clearPendingClarification: false,
+          localFollowUpToken: mintLocalFollowUpToken(corrAction),
           nextMemory: {
             ...memory,
             previousCorrections: [
@@ -656,18 +708,20 @@ export function resolveFollowUpWithMemory(
             width: ind.width,
             visible: ind.visible,
           };
+          const corrAction: Record<string, unknown> = {
+            type: 'modify_indicator',
+            uid: ind.uid,
+            indicatorId: ind.id,
+            ...params,
+            label: `Update ${ind.id.toUpperCase()}`,
+          };
           return {
             kind: 'action',
-            action: {
-              type: 'modify_indicator',
-              uid: ind.uid,
-              indicatorId: ind.id,
-              ...params,
-              label: `Update ${ind.id.toUpperCase()}`,
-            },
+            action: corrAction,
             resolvedLabel: ind.scriptName || ind.id.toUpperCase(),
             note: `Follow-up adjustment applied to ${ind.id.toUpperCase()}`,
             clearPendingClarification: false,
+            localFollowUpToken: mintLocalFollowUpToken(corrAction),
             nextMemory: {
               ...memory,
               chartRefs: {

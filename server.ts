@@ -6,6 +6,10 @@ import { fileURLToPath } from 'url';
 import { GoogleGenAI } from '@google/genai';
 import { createAiChatHandler } from './server/aiChatHandler.ts';
 import {
+  createClarificationVerifyHandler,
+  InMemoryClarificationReplayStore,
+} from './server/clarificationGrant.ts';
+import {
   classifyGeminiError,
   createModelDiscoveryCache,
   type ConnectedAiModel,
@@ -117,6 +121,13 @@ async function startServer() {
     message: 'Calendar request rate limit exceeded. Retry shortly.',
   });
   const aiChatConcurrency = new ConcurrencyGuard(8, 2);
+  const clarificationVerifyLimiter = createRateLimitMiddleware({
+    name: 'ai-clarification-verify',
+    windowMs: 60_000,
+    maxRequests: 30,
+    message: 'Too many clarification verification attempts. Please retry shortly.',
+  });
+  const clarificationReplayStore = new InMemoryClarificationReplayStore();
 
   app.get('/api/ai/models', aiModelsLimiter, async (req: Request, res: Response) => {
     const force = req.query.refresh === '1';
@@ -527,6 +538,14 @@ async function startServer() {
       discoverConnectedModels,
       concurrencyGuard: aiChatConcurrency,
       formatErrorMessage,
+    })
+  );
+
+  app.post(
+    '/api/ai/clarification/verify',
+    clarificationVerifyLimiter,
+    createClarificationVerifyHandler({
+      replayStore: clarificationReplayStore,
     })
   );
 

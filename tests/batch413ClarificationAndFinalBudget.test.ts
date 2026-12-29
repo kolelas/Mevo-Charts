@@ -2,6 +2,10 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { createAiChatHandler } from '../server/aiChatHandler';
 import { type ConnectedAiModel, SUPPORTED_GEMINI_MODELS } from '../server/aiModels';
+import {
+  InMemoryClarificationReplayStore,
+  verifyAndExchangeClarificationGrant,
+} from '../server/clarificationGrant';
 import { ConcurrencyGuard } from '../server/requestProtection';
 import {
   type ActionExecutionAdapters,
@@ -393,11 +397,14 @@ describe('MEVO CHARTS — Batch 4.1.3 A: Actual Clarification Permission Restora
       },
     };
 
+    const testSecret = 'b413_test_only_signing_secret_32bytes_min';
+    const replayStore = new InMemoryClarificationReplayStore();
     const handler = createAiChatHandler({
       concurrencyGuard: new ConcurrencyGuard(2, 1),
       discoverConnectedModels: async () => ({ models: TEST_CONNECTED_MODELS, error: null }),
       formatErrorMessage: (err) => ({ status: 500, message: (err as Error).message }),
       createGeminiClient: () => fakeClient as never,
+      clarificationSigningSecret: testSecret,
     });
 
     const turn = await runIterativeAiTurn({
@@ -424,6 +431,8 @@ describe('MEVO CHARTS — Batch 4.1.3 A: Actual Clarification Permission Restora
     // Real server clarification context captured
     const pending = turn.pendingClarification;
     assert.ok(pending, 'Expected server turn to emit pendingClarification');
+    assert.ok(pending.serverGrantToken, 'Expected server-signed grant token on pendingClarification');
+    assert.equal(pending.grantStatus, 'signed');
     assert.ok(pending.actionAuthorization, 'Expected actionAuthorization on pendingClarification');
     assert.equal(pending.actionAuthorization.toolMode, 'clarification_tools');
     assert.deepEqual(pending.actionAuthorization.permittedExecutionToolNames, [
@@ -451,6 +460,28 @@ describe('MEVO CHARTS — Batch 4.1.3 A: Actual Clarification Permission Restora
     assert.equal(resolution.kind, 'action');
     if (resolution.kind !== 'action') return;
 
+    const exchanged = await verifyAndExchangeClarificationGrant({
+      secret: testSecret,
+      replayStore,
+      input: {
+        clarificationGrantToken: pending.serverGrantToken!,
+        conversationId: 'conv_e2e_clar',
+        pendingClarificationId: pending.id,
+        originatingRequestId: 'req_e2e_clar_iter0',
+        originatingMessageId: 'amsg_e2e_clar',
+        activeChart: {
+          symbol: harness.getChart().symbol,
+          timeframe: harness.getChart().tf,
+          indicators: harness.getChart().indicators.map((i) => ({ uid: i.uid, id: i.id })),
+          drawings: harness.getChart().drawings.map((d) => ({ id: d.id, tool: d.tool })),
+        },
+        selectedCandidate: resolution.selectedCandidate ?? null,
+        action: resolution.action,
+      },
+    });
+    assert.equal(exchanged.ok, true);
+    if (!exchanged.ok) return;
+
     const grant = deriveClarificationResolutionAuthorization({
       pendingClarification: resolution.pendingClarification,
       action: resolution.action,
@@ -460,6 +491,13 @@ describe('MEVO CHARTS — Batch 4.1.3 A: Actual Clarification Permission Restora
       expectedPendingClarificationId: pending.id,
       expectedOriginatingRequestId: 'req_e2e_clar_iter0',
       expectedOriginatingMessageId: 'amsg_e2e_clar',
+      serverProvenance: {
+        verified: true,
+        grantId: exchanged.grantId,
+        actionDigest: exchanged.actionDigest,
+        executionGrantToken: exchanged.executionGrantToken,
+        replayScope: exchanged.replayScope,
+      },
     });
     assert.equal(grant.ok, true);
     if (!grant.ok) return;
@@ -467,6 +505,7 @@ describe('MEVO CHARTS — Batch 4.1.3 A: Actual Clarification Permission Restora
     // Narrow single-operation grant
     assert.deepEqual(grant.authorizationContext.permittedExecutionToolNames, ['modify_indicator']);
     assert.equal(grant.authorizationContext.resolvedOperation, 'modify_indicator');
+    assert.equal(grant.authorizationContext.serverProvenanceVerified, true);
 
     // Intended modification executes
     const batch = harness.runActionBatch([{ id: 'act_mod_1', raw: resolution.action }], {
@@ -744,6 +783,13 @@ describe('MEVO CHARTS — Batch 4.1.3 D: Destructive Approval Separation', () =>
       selectedCandidate: pending.candidates[0],
       activeConversationId: 'conv_b413',
       activeChart: harness.getChart(),
+      serverProvenance: {
+        verified: true,
+        grantId: 'test_grant_destr_01',
+        actionDigest: 'test_digest_destr_01',
+        executionGrantToken: 'test_exec_destr_01',
+        replayScope: 'single-instance-memory',
+      },
     });
     assert.equal(grant.ok, true);
     if (!grant.ok) return;

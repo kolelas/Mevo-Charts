@@ -419,7 +419,13 @@ export async function runIterativeAiTurn(
 
   const buildClarificationFromPayload = (
     id: string,
-    payload: Record<string, unknown>
+    payload: Record<string, unknown>,
+    grantMeta?: {
+      clarificationGrantToken?: string;
+      grantId?: string;
+      grantStatus?: 'signed' | 'unconfigured_secret' | 'not_applicable';
+      expiresAtMs?: number;
+    }
   ): PendingClarification => {
     const liveChart = params.getChart();
     const opRaw = String(payload.operation || 'general');
@@ -427,6 +433,7 @@ export async function runIterativeAiTurn(
       opRaw === 'remove_indicator' ||
       opRaw === 'add_drawing' ||
       opRaw === 'modify_indicator' ||
+      opRaw === 'toggle_indicator' ||
       opRaw === 'remove_drawing'
         ? opRaw
         : 'general';
@@ -443,7 +450,12 @@ export async function runIterativeAiTurn(
           }))
       : [];
 
-    if (candidates.length === 0 && (operation === 'remove_indicator' || operation === 'modify_indicator')) {
+    if (
+      candidates.length === 0 &&
+      (operation === 'remove_indicator' ||
+        operation === 'modify_indicator' ||
+        operation === 'toggle_indicator')
+    ) {
       candidates = liveChart.indicators.map((ind) => ({
         uid: ind.uid,
         id: ind.id,
@@ -498,11 +510,19 @@ export async function runIterativeAiTurn(
       candidates,
       pendingParameters,
       createdAtMs: nowCreatedAtMs,
-      expiresAtMs: nowCreatedAtMs + CLARIFICATION_TTL_MS,
+      expiresAtMs:
+        typeof grantMeta?.expiresAtMs === 'number' && Number.isFinite(grantMeta.expiresAtMs)
+          ? grantMeta.expiresAtMs
+          : nowCreatedAtMs + CLARIFICATION_TTL_MS,
       chartContext: { symbol: liveChart.symbol, timeframe: liveChart.tf },
       originatingRequestId: actionAuthorizationMeta?.originatingRequestId ?? currentIterRequestId,
       originatingMessageId: actionAuthorizationMeta?.originatingMessageId ?? params.aMsgId,
       actionAuthorization: actionAuthorizationMeta,
+      ...(typeof grantMeta?.clarificationGrantToken === 'string'
+        ? { serverGrantToken: grantMeta.clarificationGrantToken }
+        : {}),
+      ...(typeof grantMeta?.grantId === 'string' ? { grantId: grantMeta.grantId } : {}),
+      ...(grantMeta?.grantStatus ? { grantStatus: grantMeta.grantStatus } : {}),
     };
   };
 
@@ -621,6 +641,10 @@ export async function runIterativeAiTurn(
           methodologyNote?: string;
           recorded?: boolean;
           errorKind?: string;
+          clarificationGrantToken?: string;
+          grantId?: string;
+          grantStatus?: 'signed' | 'unconfigured_secret' | 'not_applicable';
+          expiresAtMs?: number;
         };
 
         if (evt.type === 'meta') {
@@ -1049,7 +1073,12 @@ export async function runIterativeAiTurn(
         } else if (evt.type === 'clarification_request' && evt.payload) {
           roundClarificationRequests++;
           const clarId = evt.id || `${params.aMsgId}_clarify`;
-          const clarObj = buildClarificationFromPayload(clarId, evt.payload);
+          const clarObj = buildClarificationFromPayload(clarId, evt.payload, {
+            clarificationGrantToken: evt.clarificationGrantToken,
+            grantId: evt.grantId,
+            grantStatus: evt.grantStatus,
+            expiresAtMs: evt.expiresAtMs,
+          });
           livePendingClarification = clarObj;
           workingMemory = {
             ...workingMemory,

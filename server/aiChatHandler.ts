@@ -55,6 +55,7 @@ import {
   synthesizeSpecialistEvidence,
   type ActionAuthorizationContext,
 } from '../src/engine/ai/skills/index.ts';
+import { issueClarificationIntentGrant } from './clarificationGrant.ts';
 
 export { validateCallResultPairing, formatPairingErrorSummary };
 export type { CallResultPairingReport, InteractionStepPayload };
@@ -127,6 +128,7 @@ export interface AiChatHandlerDeps {
   interpretTimeoutMs?: number;
   maxFailovers?: number;
   interpretPrompt?: typeof interpretWithGeminiStructured;
+  clarificationSigningSecret?: string | null;
 }
 
 interface PendingFunctionCall {
@@ -1288,12 +1290,39 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
           }
 
           if (mapped.kind === 'clarification') {
+            const clarAuthCtx = buildCurrentActionAuthorizationContext();
+            const issued = issueClarificationIntentGrant({
+              secret: deps.clarificationSigningSecret,
+              authContext: clarAuthCtx,
+              pendingClarificationId: call.id,
+              operation: mapped.payload.operation,
+              candidates: mapped.payload.candidates,
+              pendingParameters: mapped.payload.pendingParameters,
+              conversationId,
+              originatingRequestId: requestId,
+              originatingMessageId: assistantMessageId,
+              chartSymbol: activeSymbol,
+              chartTimeframe: activeTimeframe,
+            });
             sendEvent({
               type: 'clarification_request',
               id: call.id,
               toolName: call.name,
               payload: mapped.payload,
               modelUsed: activeModel.id,
+              ...(issued.ok
+                ? {
+                    clarificationGrantToken: issued.token,
+                    grantId: issued.grantId,
+                    grantStatus: 'signed',
+                    expiresAtMs: issued.expiresAtMs,
+                  }
+                : {
+                    grantStatus:
+                      issued.reason === 'unconfigured_secret'
+                        ? 'unconfigured_secret'
+                        : 'not_applicable',
+                  }),
             });
             return;
           }

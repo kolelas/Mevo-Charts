@@ -5,6 +5,7 @@ import {
   type ActionExecutionItem,
   type ActionExecutionOrigin,
   executeValidatedActionBatch,
+  type LocalFollowUpToken,
   type OverlayStateSnapshot,
 } from '../src/engine/ai/actionExecutor';
 import {
@@ -165,6 +166,7 @@ function makeChartHarness() {
       authorizationContext?: ActionAuthorizationContext | null;
       enforceAuthorization?: boolean;
       origin?: ActionExecutionOrigin;
+      localFollowUpToken?: LocalFollowUpToken | null;
     }
   ) =>
     executeValidatedActionBatch(
@@ -178,6 +180,9 @@ function makeChartHarness() {
         authorizationContext: opts?.authorizationContext,
         enforceAuthorization: opts?.enforceAuthorization,
         origin: opts?.origin,
+        ...(opts && 'localFollowUpToken' in opts
+          ? { localFollowUpToken: opts.localFollowUpToken }
+          : {}),
       },
       adapters
     );
@@ -269,6 +274,13 @@ describe('MEVO CHARTS — Batch 4.1.2: Clarification Execution Authorization', (
       selectedCandidate: resolution.selectedCandidate,
       activeConversationId: 'conv_01',
       activeChart: harness.getChart(),
+      serverProvenance: {
+        verified: true,
+        grantId: 'test_grant_01',
+        actionDigest: 'test_digest_01',
+        executionGrantToken: 'test_exec_tok_01',
+        replayScope: 'single-instance-memory',
+      },
     });
     assert.equal(grant.ok, true);
     if (!grant.ok) return;
@@ -426,7 +438,7 @@ describe('MEVO CHARTS — Batch 4.1.2: Clarification Execution Authorization', (
     }
   });
 
-  it('B4.1.2-06: deterministic conversational follow-up correction continues to work under trusted_app origin', () => {
+  it('B4.1.2-06: deterministic conversational follow-up correction continues to work under unforgeable localFollowUpToken', () => {
     const harness = makeChartHarness();
     harness.adapters.addIndicator?.('ema', { uid: 'ema_20', period: 20 });
 
@@ -451,11 +463,12 @@ describe('MEVO CHARTS — Batch 4.1.2: Clarification Execution Authorization', (
 
     assert.equal(resolution.fromPendingClarification, undefined);
     assert.equal(resolution.clearPendingClarification, false);
+    assert.ok(resolution.localFollowUpToken, 'Expected deterministic follow-up to mint localFollowUpToken');
 
     const batch = harness.runActionBatch([{ id: 'fu_1', raw: resolution.action }], {
       autoApplyMode: true,
       approvedIds: new Set<string>(),
-      origin: 'trusted_app',
+      localFollowUpToken: resolution.localFollowUpToken,
     });
 
     assert.equal(batch.appliedCount, 1);
@@ -484,6 +497,10 @@ describe('MEVO CHARTS — Batch 4.1.2: Destructive Approval Integrity', () => {
         isResolvedClarification: true,
         isClarificationTurn: false,
         requiresClarification: false,
+        serverProvenanceVerified: true,
+        serverGrantId: 'test_grant_clear_01',
+        serverActionDigest: 'test_digest_clear_01',
+        executionGrantToken: 'test_exec_clear_01',
       },
       enforceAuthorization: true,
       origin: 'ai_model',
@@ -651,6 +668,10 @@ describe('MEVO CHARTS — Batch 4.1.2: Execution Path Parity', () => {
       isResolvedClarification: true,
       isClarificationTurn: false,
       requiresClarification: false,
+      serverProvenanceVerified: true,
+      serverGrantId: 'test_grant_add_01',
+      serverActionDigest: 'test_digest_add_01',
+      executionGrantToken: 'test_exec_add_01',
     };
     assert.equal(
       authorizeChartActionExecution({ type: 'add_indicator', indicatorId: 'rsi', period: 14 }, clarGrantCtx).allowed,
@@ -705,19 +726,19 @@ describe('MEVO CHARTS — Batch 4.1.2: Execution Path Parity', () => {
     assert.equal(afterSnapshot, beforeSnapshot);
   });
 
-  it('B4.1.2-16: trusted_app origin continues to function for local non-AI actions', () => {
+  it('B4.1.2-16: string trusted_app origin cannot bypass authorization without a minted localFollowUpToken', () => {
     const harness = makeChartHarness();
     const batch = harness.runActionBatch(
       [{ id: 'app_1', raw: { type: 'add_indicator', indicatorId: 'ema', period: 20 } }],
       {
         autoApplyMode: true,
-        origin: 'trusted_app',
+        origin: 'trusted_app' as unknown as ActionExecutionOrigin,
       }
     );
 
-    assert.equal(batch.appliedCount, 1);
-    assert.equal(batch.results[0].status, 'applied');
-    assert.equal(harness.getChart().indicators.length, 1);
+    assert.equal(batch.appliedCount, 0);
+    assert.equal(batch.results[0].status, 'failed');
+    assert.equal(harness.getChart().indicators.length, 0);
   });
 });
 

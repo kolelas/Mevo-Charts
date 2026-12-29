@@ -572,7 +572,14 @@ export const MEVO_CHART_TOOLS: GeminiFunctionDeclaration[] = [
         },
         operation: {
           type: 'string',
-          enum: ['remove_indicator', 'modify_indicator', 'remove_drawing', 'add_drawing', 'general'],
+          enum: [
+            'remove_indicator',
+            'modify_indicator',
+            'toggle_indicator',
+            'remove_drawing',
+            'add_drawing',
+            'general',
+          ],
           description: 'The target chart operation.',
         },
         candidates: {

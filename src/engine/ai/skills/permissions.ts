@@ -448,6 +448,103 @@ export function createActionAuthorizationContext(params: {
   };
 }
 
+export interface CanonicalActionScope {
+  canonicalTool: string | null;
+  canonicalKey: string;
+  targetUid?: string;
+  drawingId?: number;
+  indicatorId?: string;
+  parameters: Record<string, unknown>;
+}
+
+/**
+ * Deterministic, pure-TS canonical representation of an action's intended scope:
+ * canonical operation, exact target identity, and relevant mutation parameters.
+ * Used consistently by both server-side HMAC signing and client-side pre-execution checks.
+ */
+export function canonicalizeActionScope(actionOrRaw: unknown): CanonicalActionScope {
+  const mapping = mapChatActionToCanonicalTool(actionOrRaw);
+  const obj =
+    actionOrRaw && typeof actionOrRaw === 'object' && !Array.isArray(actionOrRaw)
+      ? (actionOrRaw as Record<string, unknown>)
+      : {};
+
+  const targetUid =
+    typeof obj.uid === 'string' && obj.uid.trim() ? obj.uid.trim() : undefined;
+  const drawingId =
+    typeof obj.drawingId === 'number' && Number.isFinite(obj.drawingId)
+      ? obj.drawingId
+      : undefined;
+  const indicatorId =
+    typeof obj.indicatorId === 'string' && obj.indicatorId.trim()
+      ? obj.indicatorId.trim().toLowerCase()
+      : undefined;
+
+  const parameters: Record<string, unknown> = {};
+  const paramKeys = [
+    'period',
+    'color',
+    'width',
+    'visible',
+    'tool',
+    'swingPair',
+    'levelMode',
+    'overlay',
+    'enabled',
+    'symbol',
+    'timeframe',
+    'chartType',
+    'command',
+    'module',
+    'allowDuplicate',
+  ] as const;
+
+  for (const key of paramKeys) {
+    const val = obj[key];
+    if (val === undefined) continue;
+    if (typeof val === 'string') parameters[key] = key === 'color' ? val.toLowerCase() : val.trim();
+    else if (typeof val === 'number' && Number.isFinite(val)) parameters[key] = val;
+    else if (typeof val === 'boolean') parameters[key] = val;
+  }
+
+  const sortedParams = Object.keys(parameters)
+    .sort()
+    .reduce<Record<string, unknown>>((acc, k) => {
+      acc[k] = parameters[k];
+      return acc;
+    }, {});
+
+  const canonicalKey = JSON.stringify({
+    op: mapping.canonicalTool,
+    ...(targetUid !== undefined ? { uid: targetUid } : {}),
+    ...(drawingId !== undefined ? { drawingId } : {}),
+    ...(indicatorId !== undefined ? { indicatorId } : {}),
+    params: sortedParams,
+  });
+
+  return {
+    canonicalTool: mapping.canonicalTool,
+    canonicalKey,
+    ...(targetUid !== undefined ? { targetUid } : {}),
+    ...(drawingId !== undefined ? { drawingId } : {}),
+    ...(indicatorId !== undefined ? { indicatorId } : {}),
+    parameters: sortedParams,
+  };
+}
+
+export function hasExplicitModificationParameters(actionOrParams: unknown): boolean {
+  if (!actionOrParams || typeof actionOrParams !== 'object' || Array.isArray(actionOrParams)) {
+    return false;
+  }
+  const obj = actionOrParams as Record<string, unknown>;
+  return (
+    (typeof obj.period === 'number' && Number.isFinite(obj.period)) ||
+    (typeof obj.color === 'string' && obj.color.trim().length > 0) ||
+    (typeof obj.width === 'number' && Number.isFinite(obj.width)) ||
+    typeof obj.visible === 'boolean'
+  );
+}
+
 export type ClarificationResolutionGrant =
   | {
       ok: true;
@@ -464,6 +561,8 @@ export type ClarificationResolutionGrant =
         | 'expired_clarification'
         | 'invalid_candidate'
         | 'operation_mismatch'
+        | 'invalid_parameters'
+        | 'missing_provenance'
         | 'unsupported_tool'
         | 'skill_permission_denied';
       reason: string;
@@ -474,6 +573,11 @@ export type ClarificationResolutionGrant =
  * pending clarification. Never expands permissions beyond the exact canonical operation
  * requested in `pendingClarification.operation` AND permitted by the original validated
  * skill plan (`originatingPermittedToolNames`).
+ *
+ * NOTE: Client-side consistency checks alone do NOT establish independent server provenance.
+ * Production clarification execution MUST exchange the server-signed grant token via
+ * `POST /api/ai/clarification/verify` so `serverProvenanceVerified: true` is attested by
+ * the server before `authorizeChartActionExecution` permits execution.
  */
 export function deriveClarificationResolutionAuthorization(params: {
   pendingClarification: PendingClarification | null | undefined;
@@ -485,6 +589,13 @@ export function deriveClarificationResolutionAuthorization(params: {
   expectedOriginatingRequestId?: string;
   expectedOriginatingMessageId?: string;
   nowMs?: number;
+  serverProvenance?: {
+    verified: true;
+    grantId: string;
+    actionDigest: string;
+    executionGrantToken: string;
+    replayScope: 'single-instance-memory' | 'shared-external';
+  };
 }): ClarificationResolutionGrant {
   const {
     pendingClarification: pending,
@@ -496,6 +607,7 @@ export function deriveClarificationResolutionAuthorization(params: {
     expectedOriginatingRequestId,
     expectedOriginatingMessageId,
     nowMs = Date.now(),
+    serverProvenance,
   } = params;
 
   if (!pending || typeof pending !== 'object') {
@@ -649,6 +761,16 @@ export function deriveClarificationResolutionAuthorization(params: {
 
   const canonicalOp = actionMapping.canonicalTool;
 
+  // Empty modify_indicator is never valid and must never silently toggle visibility
+  if (canonicalOp === 'modify_indicator' && !hasExplicitModificationParameters(action)) {
+    return {
+      ok: false,
+      errorKind: 'invalid_parameters',
+      reason:
+        'modify_indicator clarification requires at least one explicit modification parameter (period, color, width, or visible).',
+    };
+  }
+
   // Verify the original validated skill plan permitted this canonical operation
   const origPermitted = Array.isArray(origAuth.originatingPermittedToolNames)
     ? origAuth.originatingPermittedToolNames
@@ -660,6 +782,8 @@ export function deriveClarificationResolutionAuthorization(params: {
       reason: `Operation "${canonicalOp}" was not permitted by the original validated skill plan [${origAuth.activatedSkillIds.join(', ')}].`,
     };
   }
+
+  const scope = canonicalizeActionScope(action);
 
   // Validate selected candidate against pending candidate list and live chart objects
   if (selectedCandidate) {
@@ -680,30 +804,45 @@ export function deriveClarificationResolutionAuthorization(params: {
     }
 
     if (
-      (canonicalOp === 'remove_indicator' || canonicalOp === 'modify_indicator') &&
-      selectedCandidate.uid &&
-      !activeChart.indicators.some((ind) => ind.uid === selectedCandidate.uid)
+      (canonicalOp === 'remove_indicator' ||
+        canonicalOp === 'modify_indicator' ||
+        canonicalOp === 'toggle_indicator') &&
+      selectedCandidate.uid
     ) {
-      return {
-        ok: false,
-        errorKind: 'invalid_candidate',
-        reason: `Selected indicator "${selectedCandidate.name}" is no longer on the active chart.`,
-      };
+      if (!activeChart.indicators.some((ind) => ind.uid === selectedCandidate.uid)) {
+        return {
+          ok: false,
+          errorKind: 'invalid_candidate',
+          reason: `Selected indicator "${selectedCandidate.name}" is no longer on the active chart.`,
+        };
+      }
+      if (scope.targetUid && scope.targetUid !== selectedCandidate.uid) {
+        return {
+          ok: false,
+          errorKind: 'context_mismatch',
+          reason: 'Action target indicator UID does not match the selected clarification candidate.',
+        };
+      }
     }
-    if (
-      canonicalOp === 'remove_drawing' &&
-      selectedCandidate.drawingId !== undefined &&
-      !activeChart.drawings.some((d) => d.id === selectedCandidate.drawingId)
-    ) {
-      return {
-        ok: false,
-        errorKind: 'invalid_candidate',
-        reason: `Selected drawing "${selectedCandidate.name}" is no longer on the active chart.`,
-      };
+    if (canonicalOp === 'remove_drawing' && selectedCandidate.drawingId !== undefined) {
+      if (!activeChart.drawings.some((d) => d.id === selectedCandidate.drawingId)) {
+        return {
+          ok: false,
+          errorKind: 'invalid_candidate',
+          reason: `Selected drawing "${selectedCandidate.name}" is no longer on the active chart.`,
+        };
+      }
+      if (scope.drawingId !== undefined && scope.drawingId !== selectedCandidate.drawingId) {
+        return {
+          ok: false,
+          errorKind: 'context_mismatch',
+          reason: 'Action target drawing ID does not match the selected clarification candidate.',
+        };
+      }
     }
   }
 
-  // Return a narrowly scoped single-operation grant (never re-exposing the full skill tool set)
+  // Return a narrowly scoped single-operation grant bound to exact target & parameters
   return {
     ok: true,
     canonicalOperation: canonicalOp,
@@ -721,6 +860,21 @@ export function deriveClarificationResolutionAuthorization(params: {
       conversationId: activeConversationId,
       originatingChartSymbol: activeChart.symbol,
       originatingChartTimeframe: activeChart.tf,
+      boundActionCanonical: scope.canonicalKey,
+      ...(scope.targetUid !== undefined ? { boundTargetUid: scope.targetUid } : {}),
+      ...(scope.drawingId !== undefined ? { boundDrawingId: scope.drawingId } : {}),
+      ...(scope.indicatorId !== undefined ? { boundIndicatorId: scope.indicatorId } : {}),
+      ...(serverProvenance
+        ? {
+            serverProvenanceVerified: true,
+            serverGrantId: serverProvenance.grantId,
+            serverActionDigest: serverProvenance.actionDigest,
+            executionGrantToken: serverProvenance.executionGrantToken,
+            replayScope: serverProvenance.replayScope,
+          }
+        : {
+            serverProvenanceVerified: false,
+          }),
     },
   };
 }
@@ -736,7 +890,8 @@ export function deriveClarificationResolutionAuthorization(params: {
  *   - Ignores any model-supplied permission claims, `autoApply`, or `bypassAuth` flags on actions.
  *   - Unknown operations are always denied.
  *   - Missing or invalid active skill plans fail closed for mutations while keeping valid read-only ops working.
- *   - Resolved clarifications preserve originating plan tool permissions and read-only restrictions.
+ *   - Resolved clarifications require verified server provenance (`serverProvenanceVerified === true`),
+ *     preserve originating plan tool permissions and read-only restrictions, and bind exact target/params.
  */
 export function authorizeChartActionExecution(
   actionOrRaw: unknown,
@@ -829,9 +984,23 @@ export function authorizeChartActionExecution(
     return { allowed: true, canonicalTool };
   }
 
-  // Resolved clarification grants are strictly scoped to the single canonical operation
-  // verified from the original validated skill plan.
+  // Resolved clarification grants MUST carry server-verified provenance and are strictly
+  // bound to the single canonical operation, target identity, and parameters.
   if (authContext.isResolvedClarification) {
+    if (
+      authContext.serverProvenanceVerified !== true ||
+      !authContext.serverGrantId ||
+      !authContext.serverActionDigest ||
+      !authContext.executionGrantToken
+    ) {
+      return {
+        allowed: false,
+        canonicalTool,
+        errorKind: 'skill_permission_denied',
+        reason: `Action "${canonicalTool}" rejected: clarification grant lacks independently verified server provenance.`,
+      };
+    }
+
     const origPermitted = Array.isArray(authContext.originatingPermittedToolNames)
       ? authContext.originatingPermittedToolNames
       : [];
@@ -848,6 +1017,19 @@ export function authorizeChartActionExecution(
         reason: `Action "${canonicalTool}" rejected: outside the narrowly scoped clarification-resolution grant (permitted=${authContext.resolvedOperation || 'none'}).`,
       };
     }
+
+    if (authContext.boundActionCanonical) {
+      const actualScope = canonicalizeActionScope(actionOrRaw);
+      if (actualScope.canonicalKey !== authContext.boundActionCanonical) {
+        return {
+          allowed: false,
+          canonicalTool,
+          errorKind: 'skill_permission_denied',
+          reason: `Action "${canonicalTool}" rejected: target or parameters do not match the server-verified clarification grant.`,
+        };
+      }
+    }
+
     return { allowed: true, canonicalTool };
   }
 

@@ -1040,7 +1040,13 @@ export interface PendingClarification {
   conversationId?: string;
   originalInstruction: string;
   question: string;
-  operation: 'remove_indicator' | 'add_drawing' | 'modify_indicator' | 'remove_drawing' | 'general';
+  operation:
+    | 'remove_indicator'
+    | 'add_drawing'
+    | 'modify_indicator'
+    | 'toggle_indicator'
+    | 'remove_drawing'
+    | 'general';
   candidates: PendingClarificationCandidate[];
   pendingParameters?: Record<string, unknown>;
   createdAtMs?: number;
@@ -1052,6 +1058,9 @@ export interface PendingClarification {
   originatingRequestId?: string;
   originatingMessageId?: string;
   actionAuthorization?: AiActionAuthorizationContext | null;
+  serverGrantToken?: string;
+  grantId?: string;
+  grantStatus?: 'signed' | 'unconfigured_secret' | 'not_applicable';
 }
 
 export type ActionLedgerStatus =
@@ -1204,6 +1213,15 @@ export interface AiActionAuthorizationContext {
   resolvedFromPendingClarificationId?: string;
   resolvedAtMs?: number;
   isResolvedClarification?: boolean;
+  serverProvenanceVerified?: boolean;
+  serverGrantId?: string;
+  serverActionDigest?: string;
+  boundActionCanonical?: string;
+  boundTargetUid?: string;
+  boundDrawingId?: number;
+  boundIndicatorId?: string;
+  executionGrantToken?: string;
+  replayScope?: 'single-instance-memory' | 'shared-external';
 }
 
 export interface AiAuditorChallengeSummary {

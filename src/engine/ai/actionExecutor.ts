@@ -27,6 +27,7 @@ import {
 } from './chatActions';
 import {
   authorizeChartActionExecution,
+  canonicalizeActionScope,
   type ActionAuthorizationContext,
 } from './skills/permissions';
 import type {
@@ -74,7 +75,59 @@ export interface ActionExecutionAdapters {
   openModule?: (module: ChatModuleTarget) => void;
 }
 
-export type ActionExecutionOrigin = 'ai_model' | 'user_confirmed' | 'trusted_app';
+export type ActionExecutionOrigin = 'ai_model' | 'user_confirmed';
+
+/**
+ * Unforgeable, non-serializable in-memory capability token minted exclusively by
+ * deterministic local user follow-up correction logic (`conversationMemory.ts`).
+ * Cannot be constructed from JSON, model output, tool-call arguments, or persisted memory.
+ */
+export interface LocalFollowUpToken {
+  readonly __mevoLocalFollowUpCapability: unique symbol;
+}
+
+interface MintedTokenEntry {
+  canonicalActionKey: string;
+  used: boolean;
+}
+
+const mintedLocalFollowUpTokens = new WeakMap<object, MintedTokenEntry>();
+
+/**
+ * Mints a single-use capability token strictly for deterministic local `modify_indicator`
+ * follow-up corrections initiated directly by user text ("Actually, make it 50", "Change it back").
+ * Never call this for Gemini responses, structured fallbacks, or pending clarification resolutions.
+ */
+export function mintLocalFollowUpToken(action: Record<string, unknown>): LocalFollowUpToken | null {
+  const scope = canonicalizeActionScope(action);
+  if (scope.canonicalTool !== 'modify_indicator' || !scope.targetUid) {
+    return null;
+  }
+  const token = Object.freeze({}) as LocalFollowUpToken;
+  mintedLocalFollowUpTokens.set(token, {
+    canonicalActionKey: scope.canonicalKey,
+    used: false,
+  });
+  return token;
+}
+
+function consumeValidLocalFollowUpToken(
+  token: unknown,
+  rawCandidate: unknown
+): boolean {
+  if (!token || typeof token !== 'object') return false;
+  const entry = mintedLocalFollowUpTokens.get(token);
+  if (!entry || entry.used) return false;
+  const actualScope = canonicalizeActionScope(rawCandidate);
+  if (
+    actualScope.canonicalTool !== 'modify_indicator' ||
+    actualScope.canonicalKey !== entry.canonicalActionKey
+  ) {
+    return false;
+  }
+  entry.used = true;
+  return true;
+}
 
 export interface ActionExecutionContext {
   getChart: () => ChartConfig | null;
@@ -86,6 +139,7 @@ export interface ActionExecutionContext {
   authorizationContext?: ActionAuthorizationContext | null;
   enforceAuthorization?: boolean;
   origin?: ActionExecutionOrigin;
+  localFollowUpToken?: LocalFollowUpToken | null;
 }
 
 export interface ExecutedActionBatchResult {
@@ -219,12 +273,31 @@ export function executeValidatedActionBatch(
   const updatedRefs: AiConversationRefs = { ...(ctx.recentRefs || {}) };
   const results: AiActionResultRecord[] = [];
   const approvedIds = ctx.approvedIds ?? new Set<string>();
-  const isTrustedApp = ctx.origin === 'trusted_app';
+  // String-based `origin: 'trusted_app'` is NEVER accepted to bypass authorization.
+  // Only a single-use, WeakMap-verified `localFollowUpToken` bound to the exact
+  // `modify_indicator` action (and not carrying an AI/user_confirmed origin) qualifies.
+  const hasExplicitTokenField = Object.prototype.hasOwnProperty.call(ctx, 'localFollowUpToken');
+  const rawOriginStr = typeof (ctx as { origin?: unknown }).origin === 'string'
+    ? (ctx as { origin?: string }).origin
+    : undefined;
+  const isUntrustedClaimedOrigin = rawOriginStr === 'trusted_app';
+  const canUseLocalFollowUpToken =
+    hasExplicitTokenField &&
+    ctx.localFollowUpToken != null &&
+    items.length === 1 &&
+    !ctx.enforceAuthorization &&
+    ctx.origin !== 'ai_model' &&
+    ctx.origin !== 'user_confirmed' &&
+    !isUntrustedClaimedOrigin &&
+    consumeValidLocalFollowUpToken(ctx.localFollowUpToken, items[0].raw ?? items[0].action);
+
   const shouldEnforceAuth =
-    !isTrustedApp &&
+    !canUseLocalFollowUpToken &&
     (Boolean(ctx.enforceAuthorization) ||
       ctx.origin === 'ai_model' ||
       ctx.origin === 'user_confirmed' ||
+      isUntrustedClaimedOrigin ||
+      hasExplicitTokenField ||
       Object.prototype.hasOwnProperty.call(ctx, 'authorizationContext'));
 
   for (const item of items) {

@@ -21,6 +21,7 @@ import {
   type ActionExecutionItem,
   type ActionExecutionOrigin,
   executeValidatedActionBatch,
+  type LocalFollowUpToken,
   type OverlayStateSnapshot,
 } from '../engine/ai/actionExecutor';
 import {
@@ -34,6 +35,7 @@ import {
   resolveFollowUpWithMemory,
   saveConversationsToStorage,
 } from '../engine/ai/conversationMemory';
+import { verifyClarificationGrantWithServer } from '../engine/ai/clarificationClient';
 import { runIterativeAiTurn } from '../engine/ai/iterativeOrchestrator';
 import { deriveClarificationResolutionAuthorization } from '../engine/ai/skills/permissions';
 import {
@@ -796,6 +798,7 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
         authorizationContext?: AiActionAuthorizationContext | null;
         enforceAuthorization?: boolean;
         origin?: ActionExecutionOrigin;
+        localFollowUpToken?: LocalFollowUpToken | null;
       }
     ) => {
       if (!items.length) return null;
@@ -972,7 +975,12 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
           approvedIds: opts?.approvedIds,
           authorizationContext: opts?.authorizationContext,
           enforceAuthorization: opts?.enforceAuthorization,
-          origin: opts?.origin ?? (opts?.enforceAuthorization || opts?.authorizationContext ? 'ai_model' : undefined),
+          origin:
+            opts?.origin ??
+            (opts?.enforceAuthorization || opts?.authorizationContext ? 'ai_model' : undefined),
+          ...(opts?.localFollowUpToken !== undefined
+            ? { localFollowUpToken: opts.localFollowUpToken }
+            : {}),
         },
         adapters
       );
@@ -1270,11 +1278,11 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
     return { report, telemetry };
   };
 
-  const resolvePendingClarificationOrFollowUp = (
+  const resolvePendingClarificationOrFollowUp = async (
     q: string,
     targetConv: AiConversation,
     ts: string
-  ): boolean => {
+  ): Promise<boolean> => {
     const targetConvId = targetConv.id;
     const baseMemory = getConversationMemorySnapshot(targetConv);
     const resolution = resolveFollowUpWithMemory(q, baseMemory, liveChartRef.current);
@@ -1383,7 +1391,7 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
     let resolvedAuthCtx: AiActionAuthorizationContext | null = null;
 
     if (isPendingClarificationResolution) {
-      const grant = deriveClarificationResolutionAuthorization({
+      const preflight = deriveClarificationResolutionAuthorization({
         pendingClarification: resolution.pendingClarification,
         action: resolution.action,
         selectedCandidate: resolution.selectedCandidate,
@@ -1394,11 +1402,11 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
         expectedOriginatingMessageId: resolution.originatingMessageId,
       });
 
-      if (!grant.ok) {
+      const recordDenied = (reason: string, errorKind: string) => {
         const deniedMsg: AiMessage = {
           id: aMsgId,
           role: 'assistant',
-          text: grant.reason,
+          text: reason,
           timestamp: ts,
           status: 'complete',
           chartUpdated: false,
@@ -1407,12 +1415,12 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
               id: actionItem.id,
               label: resolution.resolvedLabel || 'Clarified action',
               status: 'failed',
-              message: grant.reason,
+              message: reason,
               rawAction: resolution.action,
             },
           ],
           workedMs: Math.max(0, Date.now() - startedAtMs),
-          processNotes: [resolution.note, `Clarification authorization denied: ${grant.errorKind}`],
+          processNotes: [resolution.note, `Clarification authorization denied: ${errorKind}`],
         };
         setConversations((prev) =>
           prev.map((c) =>
@@ -1426,25 +1434,53 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
               : c
           )
         );
+      };
+
+      if (!preflight.ok) {
+        recordDenied(preflight.reason, preflight.errorKind);
         return true;
       }
 
-      resolvedAuthCtx = grant.authorizationContext;
+      // Exchange server-signed Phase 1 grant token for a server-verified Phase 2 execution grant
+      const serverCheck = await verifyClarificationGrantWithServer({
+        pendingClarification: resolution.pendingClarification,
+        action: resolution.action,
+        selectedCandidate: resolution.selectedCandidate,
+        activeConversationId: targetConvId,
+        activeChart: liveChartRef.current,
+      });
+
+      if (!serverCheck.ok) {
+        recordDenied(serverCheck.reason, serverCheck.errorKind);
+        return true;
+      }
+
+      resolvedAuthCtx = serverCheck.authorizationContext;
     }
 
     // Do NOT automatically approve!
     // Destructive actions MUST require explicit user confirmation.
-    // Pending clarifications fail closed under the narrowly scoped single-operation AI grant;
+    // Pending clarifications fail closed under the server-verified single-operation AI grant;
     // deterministic local user corrections ("Actually, make it 50", "Change it back") run
-    // as trusted_app while still honoring destructive confirmation gates.
-    const batch = runActionBatchVerified([actionItem], {
-      autoApplyMode: autoApply,
-      approvedIds: new Set<string>(), // Clean: empty set ensures destructive operations pause for approval
-      silent: false,
-      authorizationContext: isPendingClarificationResolution ? resolvedAuthCtx : undefined,
-      enforceAuthorization: isPendingClarificationResolution,
-      origin: isPendingClarificationResolution ? 'ai_model' : 'trusted_app',
-    });
+    // strictly under the unforgeable single-use WeakMap-backed LocalFollowUpToken.
+    const batch = runActionBatchVerified(
+      [actionItem],
+      isPendingClarificationResolution
+        ? {
+            autoApplyMode: autoApply,
+            approvedIds: new Set<string>(), // Clean: empty set ensures destructive operations pause for approval
+            silent: false,
+            authorizationContext: resolvedAuthCtx,
+            enforceAuthorization: true,
+            origin: 'ai_model',
+          }
+        : {
+            autoApplyMode: autoApply,
+            approvedIds: new Set<string>(),
+            silent: false,
+            localFollowUpToken: resolution.localFollowUpToken ?? null,
+          }
+    );
     const results = batch?.results || [];
     const appliedCount = batch?.appliedCount ?? 0;
     const replyText =
@@ -1516,7 +1552,7 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
     voiceUsedForInputRef.current = false;
 
     // Resolve active pending clarification or follow-up correction deterministically using conversation memory
-    if (resolvePendingClarificationOrFollowUp(q, activeConv, ts)) {
+    if (await resolvePendingClarificationOrFollowUp(q, activeConv, ts)) {
       setAttachment(null);
       setInputVal('');
       if (textareaRef.current) textareaRef.current.style.height = '7rem';
