@@ -1,4 +1,10 @@
 import { classifyUserIntent, isActionIntent } from './aiTools.ts';
+import {
+  type GeminiAuthDiagnostics,
+  GEMINI_AUTH_FAILURE_MESSAGE,
+  MISSING_GEMINI_CREDENTIAL_MESSAGE,
+  sanitizeGeminiDiagnosticText,
+} from './geminiAuth.ts';
 
 export interface ConnectedAiModel {
   id: string;
@@ -83,6 +89,7 @@ export interface ModelDiscoveryResult {
   models: ConnectedAiModel[];
   error: string | null;
   aborted?: boolean;
+  diagnostics?: GeminiAuthDiagnostics;
 }
 
 function isAbortLikeError(err: unknown): boolean {
@@ -100,20 +107,34 @@ function isAbortLikeError(err: unknown): boolean {
 export async function probeSupportedGeminiModels(
   client: ModelListClient | null,
   maxInspect = 120,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  authDiagnostics?: Omit<GeminiAuthDiagnostics, 'modelDiscoveryOk'>
 ): Promise<ModelDiscoveryResult> {
   if (!client) {
     return {
       models: [],
-      error: 'GEMINI_API_KEY is not configured in Settings > Secrets.',
+      error: MISSING_GEMINI_CREDENTIAL_MESSAGE,
+      diagnostics: {
+        credentialDetected: authDiagnostics?.credentialDetected ?? false,
+        credentialSource: authDiagnostics?.credentialSource ?? null,
+        clientInitialized: false,
+        modelDiscoveryOk: false,
+      },
     };
   }
+
+  const baseDiagnostics: Omit<GeminiAuthDiagnostics, 'modelDiscoveryOk'> = {
+    credentialDetected: authDiagnostics?.credentialDetected ?? true,
+    credentialSource: authDiagnostics?.credentialSource ?? null,
+    clientInitialized: authDiagnostics?.clientInitialized ?? true,
+  };
 
   if (signal?.aborted) {
     return {
       models: [],
       error: 'Model discovery aborted.',
       aborted: true,
+      diagnostics: { ...baseDiagnostics, modelDiscoveryOk: false },
     };
   }
 
@@ -126,13 +147,23 @@ export async function probeSupportedGeminiModels(
       },
     });
     if (signal?.aborted) {
-      return { models: [], error: 'Model discovery aborted.', aborted: true };
+      return {
+        models: [],
+        error: 'Model discovery aborted.',
+        aborted: true,
+        diagnostics: { ...baseDiagnostics, modelDiscoveryOk: false },
+      };
     }
 
     let count = 0;
     for await (const m of pager) {
       if (signal?.aborted) {
-        return { models: [], error: 'Model discovery aborted.', aborted: true };
+        return {
+          models: [],
+          error: 'Model discovery aborted.',
+          aborted: true,
+          diagnostics: { ...baseDiagnostics, modelDiscoveryOk: false },
+        };
       }
       const rawName = (m.name || '').replace(/^models\//, '').trim();
       if (rawName && !BLOCKED_OR_DEPRECATED.has(rawName)) {
@@ -142,13 +173,19 @@ export async function probeSupportedGeminiModels(
     }
 
     if (signal?.aborted) {
-      return { models: [], error: 'Model discovery aborted.', aborted: true };
+      return {
+        models: [],
+        error: 'Model discovery aborted.',
+        aborted: true,
+        diagnostics: { ...baseDiagnostics, modelDiscoveryOk: false },
+      };
     }
 
     if (discoveredIds.size === 0) {
       return {
         models: [],
-        error: 'Gemini model list returned no active models for the configured API key.',
+        error: 'Gemini model list returned no active models for the configured server credential.',
+        diagnostics: { ...baseDiagnostics, modelDiscoveryOk: false },
       };
     }
 
@@ -166,21 +203,40 @@ export async function probeSupportedGeminiModels(
       return {
         models: [],
         error: `None of the supported MEVO models (${SUPPORTED_GEMINI_MODELS.map((m) => m.id).join(', ')}) were reported as available by the Gemini endpoint.`,
+        diagnostics: { ...baseDiagnostics, modelDiscoveryOk: false },
       };
     }
 
-    return { models: verified, error: null };
+    return {
+      models: verified,
+      error: null,
+      diagnostics: { ...baseDiagnostics, modelDiscoveryOk: true },
+    };
   } catch (err) {
-    const msg = err instanceof Error ? err.message : 'Unable to query connected AI models.';
+    const rawMsg = err instanceof Error ? err.message : 'Unable to query connected AI models.';
+    const msg = sanitizeGeminiDiagnosticText(rawMsg);
     if (signal?.aborted || isAbortLikeError(err)) {
-      return { models: [], error: msg, aborted: true };
+      return {
+        models: [],
+        error: msg,
+        aborted: true,
+        diagnostics: { ...baseDiagnostics, modelDiscoveryOk: false },
+      };
     }
-    return { models: [], error: msg };
+    return {
+      models: [],
+      error: msg,
+      diagnostics: { ...baseDiagnostics, modelDiscoveryOk: false },
+    };
   }
 }
 
 export interface ModelDiscoveryCacheOptions {
   createClient: () => ModelListClient | null;
+  createClientWithDiagnostics?: () => {
+    client: ModelListClient | null;
+    diagnostics: Omit<GeminiAuthDiagnostics, 'modelDiscoveryOk'>;
+  };
   ttlMs?: number;
   maxInspect?: number;
   now?: () => number;
@@ -188,7 +244,12 @@ export interface ModelDiscoveryCacheOptions {
 
 export interface ModelDiscoveryCache {
   discover: (force?: boolean, signal?: AbortSignal) => Promise<ModelDiscoveryResult>;
-  getSnapshot: () => { ts: number; models: ConnectedAiModel[]; error: string | null } | null;
+  getSnapshot: () => {
+    ts: number;
+    models: ConnectedAiModel[];
+    error: string | null;
+    diagnostics?: GeminiAuthDiagnostics;
+  } | null;
 }
 
 /**
@@ -199,7 +260,12 @@ export function createModelDiscoveryCache(options: ModelDiscoveryCacheOptions): 
   const ttlMs = options.ttlMs ?? 45_000;
   const maxInspect = options.maxInspect ?? 120;
   const nowFn = options.now ?? (() => Date.now());
-  let cached: { ts: number; models: ConnectedAiModel[]; error: string | null } | null = null;
+  let cached: {
+    ts: number;
+    models: ConnectedAiModel[];
+    error: string | null;
+    diagnostics?: GeminiAuthDiagnostics;
+  } | null = null;
 
   return {
     async discover(force = false, signal?: AbortSignal): Promise<ModelDiscoveryResult> {
@@ -207,21 +273,40 @@ export function createModelDiscoveryCache(options: ModelDiscoveryCacheOptions): 
         return { models: [], error: 'Model discovery aborted.', aborted: true };
       }
       if (!force && cached && nowFn() - cached.ts < ttlMs) {
-        return { models: cached.models, error: cached.error };
+        return { models: cached.models, error: cached.error, diagnostics: cached.diagnostics };
       }
 
-      const client = options.createClient();
-      const result = await probeSupportedGeminiModels(client, maxInspect, signal);
+      const resolved = options.createClientWithDiagnostics
+        ? options.createClientWithDiagnostics()
+        : { client: options.createClient(), diagnostics: undefined };
+      const result = await probeSupportedGeminiModels(
+        resolved.client,
+        maxInspect,
+        signal,
+        resolved.diagnostics
+      );
 
       // Only cache real upstream probe results (never poison cache when aborted or when key is missing).
-      if (client && !result.aborted && !signal?.aborted) {
-        cached = { ts: nowFn(), models: result.models, error: result.error };
+      if (resolved.client && !result.aborted && !signal?.aborted) {
+        cached = {
+          ts: nowFn(),
+          models: result.models,
+          error: result.error,
+          diagnostics: result.diagnostics,
+        };
       }
 
       return result;
     },
     getSnapshot() {
-      return cached ? { ts: cached.ts, models: [...cached.models], error: cached.error } : null;
+      return cached
+        ? {
+            ts: cached.ts,
+            models: [...cached.models],
+            error: cached.error,
+            ...(cached.diagnostics ? { diagnostics: { ...cached.diagnostics } } : {}),
+          }
+        : null;
     },
   };
 }
@@ -247,7 +332,9 @@ export interface ClassifiedGeminiError {
 }
 
 export function classifyGeminiError(err: unknown): ClassifiedGeminiError {
-  const raw = err instanceof Error ? err.message : String(err || 'Unknown AI service error');
+  const raw = sanitizeGeminiDiagnosticText(
+    err instanceof Error ? err.message : String(err || 'Unknown AI service error')
+  );
   const lower = raw.toLowerCase();
   const status = (err && typeof err === 'object' ? (err as { status?: number }).status : undefined) ?? 0;
 
@@ -261,7 +348,7 @@ export function classifyGeminiError(err: unknown): ClassifiedGeminiError {
       retryable: false,
       failoverEligible: false,
       statusHint: 403,
-      summary: 'Gemini API authentication failed. Verify GEMINI_API_KEY in Settings > Secrets.',
+      summary: GEMINI_AUTH_FAILURE_MESSAGE,
     };
   }
 

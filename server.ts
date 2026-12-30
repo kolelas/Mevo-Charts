@@ -3,7 +3,7 @@ import express, { type NextFunction, type Request, type Response } from 'express
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { GoogleGenAI } from '@google/genai';
+import type { GoogleGenAI } from '@google/genai';
 import { createAiChatHandler } from './server/aiChatHandler.ts';
 import {
   createClarificationVerifyHandler,
@@ -18,6 +18,11 @@ import {
   type ConnectedAiModel,
   type ModelDiscoveryResult,
 } from './server/aiModels.ts';
+import {
+  createSharedGeminiClient,
+  sanitizeGeminiDiagnosticText,
+  type SharedGeminiClientResult,
+} from './server/geminiAuth.ts';
 import { createBinanceRouter } from './server/binanceProxy.ts';
 import { createMarketDataSubsystem } from './server/marketData/router.ts';
 import {
@@ -33,17 +38,27 @@ const __dirname = path.dirname(__filename);
 
 const PROBE_TTL_MS = 45_000;
 
+function getRuntimeGeminiEnv(): {
+  GEMINI_API_KEY: string | undefined;
+  GOOGLE_API_KEY: string | undefined;
+} {
+  return {
+    GEMINI_API_KEY: process.env.GEMINI_API_KEY,
+    GOOGLE_API_KEY: process.env.GOOGLE_API_KEY,
+  };
+}
+
+function getSharedGeminiClientWithDiagnostics(): SharedGeminiClientResult {
+  return createSharedGeminiClient(getRuntimeGeminiEnv());
+}
+
 function createGeminiClient(): GoogleGenAI | null {
-  const apiKey = process.env.GEMINI_API_KEY?.trim();
-  if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') return null;
-  return new GoogleGenAI({
-    apiKey,
-    httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
-  });
+  return getSharedGeminiClientWithDiagnostics().client;
 }
 
 const modelDiscoveryCache = createModelDiscoveryCache({
   createClient: createGeminiClient,
+  createClientWithDiagnostics: getSharedGeminiClientWithDiagnostics,
   ttlMs: PROBE_TTL_MS,
 });
 
@@ -56,15 +71,19 @@ async function discoverConnectedModels(
 
 function formatErrorMessage(err: unknown): { status: number; message: string } {
   const classified = classifyGeminiError(err);
+  const envSnapshot = getRuntimeGeminiEnv();
   if (classified.category === 'quota_exhausted' || classified.category === 'rate_limit') {
     return {
       status: 429,
-      message: `${classified.summary} Automatic failover applies only across available free-tier Gemini models; otherwise requests pause cleanly with your conversation state preserved.`,
+      message: sanitizeGeminiDiagnosticText(
+        `${classified.summary} Automatic failover applies only across available free-tier Gemini models; otherwise requests pause cleanly with your conversation state preserved.`,
+        envSnapshot
+      ),
     };
   }
   return {
     status: classified.statusHint,
-    message: classified.summary,
+    message: sanitizeGeminiDiagnosticText(classified.summary, envSnapshot),
   };
 }
 
@@ -146,7 +165,10 @@ async function startServer() {
     const controller = new AbortController();
     const unbind = bindClientDisconnect(res, controller);
     try {
-      const { models, error, aborted } = await discoverConnectedModels(force, controller.signal);
+      const { models, error, aborted, diagnostics } = await discoverConnectedModels(
+        force,
+        controller.signal
+      );
       if (aborted || controller.signal.aborted || res.writableEnded) {
         return;
       }
@@ -154,6 +176,7 @@ async function startServer() {
         autoSupported: true,
         models,
         error,
+        ...(diagnostics ? { diagnostics } : {}),
       });
     } finally {
       unbind();
@@ -547,6 +570,7 @@ async function startServer() {
     aiChatLimiter,
     createAiChatHandler({
       createGeminiClient,
+      createGeminiClientWithDiagnostics: getSharedGeminiClientWithDiagnostics,
       discoverConnectedModels,
       concurrencyGuard: aiChatConcurrency,
       formatErrorMessage,
@@ -591,8 +615,12 @@ async function startServer() {
   }
 
   const port = Number(process.env.PORT) || 3000;
+  const startupAuth = getSharedGeminiClientWithDiagnostics().diagnostics;
   const httpServer = app.listen(port, '0.0.0.0', () => {
     console.log(`MEVO server listening on http://0.0.0.0:${port}`);
+    console.log(
+      `[MEVO AI Auth] credentialDetected=${startupAuth.credentialDetected} source=${startupAuth.credentialSource ?? 'none'} clientInitialized=${startupAuth.clientInitialized}`
+    );
   });
 
   const handleShutdown = (signal: string) => {

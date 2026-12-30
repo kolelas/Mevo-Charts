@@ -9,6 +9,10 @@ import {
   type ConnectedAiModel,
 } from './aiModels.ts';
 import {
+  type GeminiAuthDiagnostics,
+  MISSING_GEMINI_CREDENTIAL_MESSAGE,
+} from './geminiAuth.ts';
+import {
   enforcePromptSafetyOnInterpretation,
   formatConversationMemoryContext,
   interpretUserPromptDeterministic,
@@ -116,10 +120,19 @@ export interface GeminiInteractionsClientLike {
 
 export interface AiChatHandlerDeps {
   createGeminiClient: () => GoogleGenAI | GeminiInteractionsClientLike | null;
+  createGeminiClientWithDiagnostics?: () => {
+    client: GoogleGenAI | GeminiInteractionsClientLike | null;
+    diagnostics: Omit<GeminiAuthDiagnostics, 'modelDiscoveryOk'>;
+  };
   discoverConnectedModels: (
     force?: boolean,
     signal?: AbortSignal
-  ) => Promise<{ models: ConnectedAiModel[]; error: string | null; aborted?: boolean }>;
+  ) => Promise<{
+    models: ConnectedAiModel[];
+    error: string | null;
+    aborted?: boolean;
+    diagnostics?: GeminiAuthDiagnostics;
+  }>;
   concurrencyGuard: ConcurrencyGuard;
   formatErrorMessage: (err: unknown) => { status: number; message: string };
   circuitBreaker?: ModelCircuitBreaker;
@@ -420,10 +433,22 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
         return;
       }
 
-      const ai = deps.createGeminiClient();
+      const resolvedAuth = deps.createGeminiClientWithDiagnostics
+        ? deps.createGeminiClientWithDiagnostics()
+        : {
+            client: deps.createGeminiClient(),
+            diagnostics: undefined,
+          };
+      const ai = resolvedAuth.client;
       if (!ai) {
         res.status(503).json({
-          error: 'GEMINI_API_KEY is not configured in Settings > Secrets.',
+          error: MISSING_GEMINI_CREDENTIAL_MESSAGE,
+          diagnostics: {
+            credentialDetected: resolvedAuth.diagnostics?.credentialDetected ?? false,
+            credentialSource: resolvedAuth.diagnostics?.credentialSource ?? null,
+            clientInitialized: false,
+            modelDiscoveryOk: false,
+          },
         });
         return;
       }
@@ -445,6 +470,7 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
       if (!verifiedModels.length) {
         res.status(503).json({
           error: probeError || 'No supported AI models are currently verified as available.',
+          ...(discovery.diagnostics ? { diagnostics: discovery.diagnostics } : {}),
         });
         return;
       }
