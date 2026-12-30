@@ -1,5 +1,10 @@
 import type { Bar, ContinuousContractType, SeriesType, Timeframe } from '../types/mevo';
 import type { BinanceMarket } from './binanceAdapters';
+import {
+  recordBinanceDirectSeriesProvenance,
+  recordResampledSeriesProvenance,
+  resolveTrustedSeriesProvenance,
+} from './marketDataProvenance';
 import { getBaseSourceTimeframe, resampleBars } from './timeframes';
 
 export interface BinanceWsKlineRaw {
@@ -196,7 +201,8 @@ export function applyLiveBarUpdate(
   existingBaseBars: Bar[],
   liveBar: Bar,
   targetTf: Timeframe,
-  marketType: BinanceMarket
+  marketType: BinanceMarket,
+  opts?: { symbol?: string; fromTrustedWsClient?: boolean }
 ): { baseBars: Bar[]; displayBars: Bar[] } {
   const baseTf = getBaseSourceTimeframe(targetTf, marketType);
   const nextBase = existingBaseBars.slice();
@@ -212,8 +218,46 @@ export function applyLiveBarUpdate(
     nextBase.sort((a, b) => a.t - b.t);
   }
 
+  const existingProv = existingBaseBars.length > 0 ? resolveTrustedSeriesProvenance(existingBaseBars) : null;
+  if (existingBaseBars.length > 0 && existingProv?.registered && existingProv.valid && existingProv.record) {
+    const rec = existingProv.record;
+    if (
+      rec.verificationStatus === 'verified' &&
+      rec.marketType === marketType &&
+      rec.timeframe === baseTf
+    ) {
+      recordBinanceDirectSeriesProvenance({
+        bars: nextBase,
+        marketType,
+        symbol: opts?.symbol || rec.symbol,
+        timeframe: baseTf,
+        previousParents: [existingBaseBars],
+      });
+    }
+  } else if (
+    existingBaseBars.length === 0 &&
+    opts?.fromTrustedWsClient &&
+    opts.symbol &&
+    liveBar.sourceLayer === 'ws'
+  ) {
+    recordBinanceDirectSeriesProvenance({
+      bars: nextBase,
+      marketType,
+      symbol: opts.symbol,
+      timeframe: baseTf,
+    });
+  }
+
   const displayBars =
     targetTf === baseTf ? nextBase : resampleBars(nextBase, targetTf, baseTf, Date.now());
+  if (targetTf !== baseTf && displayBars.length > 0) {
+    recordResampledSeriesProvenance({
+      parentBars: nextBase,
+      derivedBars: displayBars,
+      baseTimeframe: baseTf,
+      targetTimeframe: targetTf,
+    });
+  }
   return { baseBars: nextBase, displayBars };
 }
 

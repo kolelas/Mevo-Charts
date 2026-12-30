@@ -9,6 +9,10 @@ import type {
   Ticker24h,
   Timeframe,
 } from '../types/mevo';
+import {
+  recordBinanceDirectSeriesProvenance,
+  recordResampledSeriesProvenance,
+} from './marketDataProvenance';
 import { getBaseSourceTimeframe, resampleBars, TF_MS } from './timeframes';
 
 export type BinanceMarket = 'spot' | 'usdm' | 'coinm';
@@ -504,11 +508,28 @@ abstract class BaseBinanceAdapter implements IBinanceMarketAdapter {
         layersUsed.push(req.seriesType === 'continuous' ? 'rest-continuous' : 'rest-klines');
       }
 
+      if (baseBars.length > 0) {
+        recordBinanceDirectSeriesProvenance({
+          bars: baseBars,
+          marketType: this.marketType,
+          symbol: req.symbol,
+          timeframe: baseInterval,
+        });
+      }
+
       // If resampled target requires more history cleanly, compute resampled bars
       const bars =
         req.interval === baseInterval
           ? baseBars
           : resampleBars(baseBars, req.interval, baseInterval, Date.now());
+      if (req.interval !== baseInterval && bars.length > 0) {
+        recordResampledSeriesProvenance({
+          parentBars: baseBars,
+          derivedBars: bars,
+          baseTimeframe: baseInterval,
+          targetTimeframe: req.interval,
+        });
+      }
 
       return {
         bars,
@@ -564,10 +585,28 @@ abstract class BaseBinanceAdapter implements IBinanceMarketAdapter {
       const addedOlderCount = combined.filter((b) => b.t < earliestBefore).length;
       const hasMore = addedOlderCount > 0 || restOlder.bars.length >= 2 || earliestAfter > targetEnd - stepMs * 500;
 
+      if (combined.length > 0) {
+        recordBinanceDirectSeriesProvenance({
+          bars: combined,
+          marketType: this.marketType,
+          symbol: req.symbol,
+          timeframe: baseInterval,
+          previousParents: existingBaseBars.length > 0 ? [existingBaseBars] : undefined,
+        });
+      }
+
       const bars =
         req.interval === baseInterval
           ? combined
           : resampleBars(combined, req.interval, baseInterval, Date.now());
+      if (req.interval !== baseInterval && bars.length > 0) {
+        recordResampledSeriesProvenance({
+          parentBars: combined,
+          derivedBars: bars,
+          baseTimeframe: baseInterval,
+          targetTimeframe: req.interval,
+        });
+      }
 
       return {
         bars,

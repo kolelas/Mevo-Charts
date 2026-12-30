@@ -4,7 +4,7 @@
 
 | Sub-Batch | Scope | Status |
 |---|---|---|
-| **Batch 4.5A** | Deterministic Structured Chart Evidence Snapshot (initial implementation + **4.5A.1** integrity hardening + **4.5A.2** HTF provenance, freshness identity & provider verification) | **Correction complete — pending review & acceptance** |
+| **Batch 4.5A** | Deterministic Structured Chart Evidence Snapshot (**4.5A.1** integrity hardening + **4.5A.2** HTF provenance, freshness identity & provider verification + **4.5A.3** trusted market-data provenance & volume evidence verification) | **Correction complete — pending review & acceptance** |
 | Batch 4.5B | Claim-to-Evidence Verification | Not started (pending next instruction) |
 | Batch 4.5C | Specialist Evidence Coordination | Not started (pending next instruction) |
 | Batch 4.5D | Stale Evidence & Chart-Change Protection | Not started (pending next instruction) |
@@ -14,30 +14,57 @@
 
 ## Repository Baseline & Git Status
 
-- **Latest verified remote GitHub HEAD (`main`):** `bb37e123745ff10cd62dac240c2d2fa44925a94f` (Batch 4.5A.1)
-- **Local workspace `.git` metadata:** Absent in this container (`/app/applet` has no `.git` directory). Local `git commit` (`fix(ai): tighten evidence provenance and freshness identity`) and `git push` to `main` cannot be performed from inside this container. Remote GitHub history (`bb37e123745ff10cd62dac240c2d2fa44925a94f`) exists externally on GitHub; no new local commit SHA was created here.
+- **Latest verified remote GitHub HEAD (`main`):** `729a811cb85a2d70cc4812eeaa4e1e1dd4109bbb` (Batch 4.5A.2)
+- **Local workspace `.git` metadata:** Absent in this container (`/app/applet` has no `.git` directory). Local `git commit` (`fix(ai): bind chart evidence to trusted market data provenance`) and `git push` to `main` cannot be performed from inside this container. Remote GitHub history (`729a811cb85a2d70cc4812eeaa4e1e1dd4109bbb`) exists externally on GitHub; no new local commit SHA was created here.
 
 ---
 
-## Pre-Implementation Audit Summary
-
-Existing components inspected: `src/engine/ai/chartEvidenceSnapshot.ts`, `src/engine/quant/structure.ts`, `src/engine/quant/agents.ts`, `src/engine/quant/marketIntelligence.ts`, `src/engine/timeframes.ts`, `src/engine/marketData.ts`, `src/engine/binanceAdapters.ts`, `src/engine/indicators.ts`, `src/types/mevo.ts`, `tests/batch45AChartEvidence.test.ts`, `server/geminiAuth.ts`, `server.ts`, `server/aiModels.ts`, `server/aiChatHandler.ts`, and `tests/geminiAuthAndRouting.test.ts`.
-
-### Completed Sub-Batch History
+## Sub-Batch History
 
 #### Batch 4.5A — Initial Snapshot Engine
 - Added deterministic structured chart evidence snapshot module (`src/engine/ai/chartEvidenceSnapshot.ts`) and 10 initial regression tests (`tests/batch45AChartEvidence.test.ts`).
 
-#### Batch 4.5A.1 — Integrity Hardening (on remote HEAD `bb37e123745ff10cd62dac240c2d2fa44925a94f`)
+#### Batch 4.5A.1 — Integrity Hardening
 1. **Forming candle isolation:** Separated `completedBars` from forming/incomplete candles for confirmed structure, swings, BOS/CHoCH, FVGs, order blocks, zones, volume profile, CVD, and completed-bar indicator values; exposed `formingBarValue` separately.
-2. **Strict higher-timeframe verification:** Replaced permissive bare-array checks with structured `HigherTimeframeEvidenceInput` validation (symbol, marketType, exchange, provider, provenance, strict TF ordering, finite OHLCV & ascending timestamps, trailing incomplete exclusion, `>= 11` completed HTF bars).
-3. **Complete canonical SHA-256 fingerprinting & comparison:** Replaced 32-bit FNV-1a with recursive canonical JSON serialization hashed via synchronous FIPS 180-4 SHA-256 (`sha256Hex`) across all material fields plus full-series digests, `dataQuality`, and an `'evidence'` fallback dimension.
-4. **Conservative volume units & provenance:** Enforced strict hierarchy from unavailable / synthetic / imported / forex disclosures through adapter metadata, verified provider mappings, uniform bar `volumeClass`, and conservative unverified fallback (`provider_reported_units_unverified`).
+2. **Strict higher-timeframe verification:** Replaced permissive bare-array checks with structured `HigherTimeframeEvidenceInput` validation.
+3. **Complete canonical SHA-256 fingerprinting & comparison:** Replaced 32-bit FNV-1a with recursive canonical JSON serialization hashed via synchronous FIPS 180-4 SHA-256 (`sha256Hex`) across all material fields.
+4. **Conservative volume units & provenance:** Enforced strict hierarchy from unavailable / synthetic / imported / forex disclosures through provider verification and conservative unverified fallback.
 
-#### Batch 4.5A.2 — HTF Provenance, Freshness Identity & Provider Verification (this pass)
-1. **Fix A — Strict HTF source provenance:** Replaced trusted source-layer list with `DIRECT_VERIFIED_BAR_SOURCE_LAYERS` (`'archive'`, `'rest'`, `'ws'` only). Explicitly rejected CSV/imported data (`activeMarketType === 'csv'`, `exchange === 'user-file'`, imported provider/source/status/volumeUnit/`layersLoaded`, bar-level `sourceLayer === 'csv'`, `volumeClass === 'IMPORTED_FILE'`, `deltaProvenance === 'IMPORTED_TAKER_BASE'`, `marketType === 'csv'`) and synthetic data even when adapter metadata looks trusted. Resampled HTF data (`sourceLayer === 'resampled'`, `isResampled === true`, or `meta.layersLoaded` containing `resampled`) no longer auto-qualifies; it now requires a complete matching `resamplingOrigin` provenance chain (`originalSymbol`, `originalMarketType`, `originalExchange`, `originalProvider`, `originalSource`, `originalSourceLayer` in `archive|rest|ws`, `originalTimeframe < htf.timeframe`, `hasImportedOrSyntheticOrigin !== true`).
-2. **Fix B — Deterministic freshness band in snapshot identity & comparison:** Added `freshnessBand` (`'within_expected_interval'` for `lag <= 1 * TF_MS[tf]`, `'one_to_three_intervals_old'` for `lag <= 3 * TF_MS[tf]`, `'older_than_three_intervals'` for `lag > 3 * TF_MS[tf]`, `'unavailable'` when empty or non-finite) and `freshnessReference` (`'forming_bar'`, `'latest_completed_bar'`, `'unavailable'`) using `auditMarketDataIntegrity().freshnessLagMs` and `TF_MS[tf]`. Included `freshnessBand` and `freshnessReference` in canonical snapshot identity while keeping exact volatile `freshnessLagMs` and `capturedAtMs` excluded. Added `'freshness'` changed dimension in `compareChartEvidenceSnapshots()` and ensured valid forming candles are not falsely classified stale.
-3. **Fix C — Exact Binance exchange + provider pair verification:** Required simultaneous exact normalized `exchange`, exact normalized `provider` (normalized via `normalizeIdentityToken()` to avoid Unicode circled-S `Ⓢ`/`ⓢ` case-folding mismatch), and matching `marketType` for Binance Spot (`binance-spot` + `Binance Spot Public Market Data`), USD-M (`binance-usdm` + `Binance USDⓈ-M Futures Public Data`), and COIN-M (`binance-coinm` + `Binance COIN-M Futures Public Data`). Rejected partial matches, conflicting `meta.marketType`, conflicting bar `marketType`, conflicting `meta.volumeUnit`, mixed imported bars, and mixed synthetic bars. Preserved verified adapter volume metadata from other legitimate providers and kept CVD verification independent.
+#### Batch 4.5A.2 — HTF Provenance, Freshness Identity & Provider Verification (on remote HEAD `729a811cb85a2d70cc4812eeaa4e1e1dd4109bbb`)
+1. Strict HTF source-layer filtering (`archive`, `rest`, `ws`), CSV/imported and synthetic rejection, and initial resampling checks.
+2. Deterministic `freshnessBand` and `freshnessReference` included in canonical `snapshotId` and `'freshness'` diff dimension.
+3. Exact Binance exchange + provider + `marketType` pair verification (with Unicode normalization for `Binance USDⓈ-M Futures Public Data`).
+
+#### Batch 4.5A.3 — Trusted Market-Data Provenance & Volume Evidence Verification (this pass)
+1. **Internal trusted series provenance registry (`src/engine/marketDataProvenance.ts`):**
+   - Module-private `WeakMap` (`SERIES_PROVENANCE_REGISTRY`) linking exact bar-array identities produced by internal market-data adapters to deeply frozen, SHA-256 content-digested provenance records (`PROVENANCE_RECORD_VERSION = '4.5a.3'`).
+   - Acyclic module importing only `src/types/mevo.ts` and `src/engine/timeframes.ts`.
+   - `resolveTrustedSeriesProvenance()` recomputes the live SHA-256 digest of the series array on every read and fails closed if unregistered, shallow-copied, or mutated in place.
+   - No public user-facing attestation API exists for arbitrary caller objects.
+2. **Pipeline wiring across adapters, live updates, multi-asset, CSV, and synthetic generators:**
+   - `src/engine/binanceAdapters.ts`: registers direct and resampled series in `loadBars()` and `loadMoreHistory()` (propagating `previousParents` to catch mixed or unverified ancestry).
+   - `src/engine/binanceWs.ts`: `applyLiveBarUpdate()` propagates/invalidates provenance from registered parents (or registers first live tick when `fromTrustedWsClient && opts.symbol && liveBar.sourceLayer === 'ws'`) and registers derived display bars when `targetTf !== baseTf`.
+   - `src/engine/multiAssetAdapter.ts`: registers fetched multi-asset arrays via `recordMultiAssetSeriesProvenance()` as `unverified` (`verifiedVolumeSemantics: null`), never trusting `evidenceEligible: true` or plain `volumeUnit` strings.
+   - `src/engine/marketData.ts`: wires provenance registration across `getBars()` (CSV copy), `ensureSeriesLoaded()`, `loadMoreHistory()`, `ensureWsSubscribed()` (`onBar` & `onReconnectNeedGapFill`), all 4 `importCsvOrJson()` return paths, and `generateSyntheticBars()`.
+3. **Resampling lineage tied to actual parent base series:**
+   - `recordResampledSeriesProvenance()` requires a valid, verified, non-imported, non-synthetic parent array already in the registry, matching `baseTimeframe`, strict `TF_MS[targetTf] > TF_MS[baseTf]`, and stores `parentSeriesDigest`, `resamplingRelation`, and a private `DERIVED_PARENT_ARRAY_REFS` link so in-place mutation of either the parent array or derived array invalidates lineage.
+   - Caller-supplied `HigherTimeframeEvidenceInput.resamplingOrigin` is marked deprecated and can never independently establish trust.
+4. **Volume metadata verification & snapshot identity:**
+   - `chartEvidenceSnapshot.ts` (`CHART_EVIDENCE_SCHEMA_VERSION = '4.5a.3'`) reuses `sha256Hex`, `canonicalizeJson`, `computeBarsSeriesDigest`, `BINANCE_PROVIDER_SPECS`, and `resolveTrustedSeriesProvenance` from `marketDataProvenance.ts`.
+   - Added `SeriesProvenanceEvidence` on `marketData.provenance` and lineage fields (`providerId`, `sourceTier`, `lineageKind`, `parentSeriesDigest`, `baseTimeframe`) on `higherTimeframeConfluence` — all hashed into canonical `snapshotId` and excluded from raw prompt leakage in `formatChartEvidenceForPrompt()`.
+   - CVD verification remains independently gated; verified OHLCV volume never implies verified taker delta or CVD.
+
+### Provider Verification Status Matrix
+
+| Provider / Source | Provenance Status | Volume Unit Verification |
+|---|---|---|
+| Registered Binance Spot (`BINANCE-SPOT` / `Binance Spot Public Market Data`) | **Verified** (direct `archive`/`rest`/`ws`/`hybrid` & valid `derived`) | **Verified** (`base_asset`, `binance_spot_spec`) |
+| Registered Binance USD-M (`BINANCE-USDM` / `Binance USDⓈ-M Futures Public Data`) | **Verified** (direct `archive`/`rest`/`ws`/`hybrid` & valid `derived`) | **Verified** (`base_asset`, `binance_usdm_spec`) |
+| Registered Binance COIN-M (`BINANCE-COINM` / `Binance COIN-M Futures Public Data`) | **Verified** (direct `archive`/`rest`/`ws`/`hybrid` & valid `derived`) | **Verified** (`contracts`, `binance_coinm_spec`) |
+| Multi-asset backend feed (`fetchMultiAssetBars` — broker/mevo/demo) | **Unverified** | **Unverified** (ignores `evidenceEligible: true` & plain `volumeUnit`) |
+| Imported CSV / JSON (`importCsvOrJson`) | **Unverified** (`imported_csv`) | **Unverified** |
+| Synthetic demo (`generateSyntheticBars`) | **Unverified** (`synthetic_demo`) | **Unverified** |
+| Unregistered / copied / mutated / unknown providers | **Unverified** (`unregistered` or invalid digest) | **Unverified** (ignores arbitrary `AdapterMeta.volumeUnit` & bar `volumeClass`) |
 
 ---
 
@@ -45,30 +72,33 @@ Existing components inspected: `src/engine/ai/chartEvidenceSnapshot.ts`, `src/en
 
 The repository retains the AI Studio-managed Gemini authentication compatibility layer untouched:
 
-- `server/geminiAuth.ts` — shared credential resolver (`resolveGeminiCredential`, `createSharedGeminiClient`, `isPlaceholderGeminiCredential`, `buildGeminiAuthDiagnostics`, `sanitizeGeminiDiagnosticText`) supporting `GEMINI_API_KEY` (preferred) and `GOOGLE_API_KEY` (fallback), with safe non-secret diagnostics.
-- `server/aiModels.ts`, `server/aiChatHandler.ts`, `server.ts`, `.env.example` — wired to use the shared resolver and emit neutral missing-credential/auth-failure messages without exposing keys.
-- `tests/geminiAuthAndRouting.test.ts` — 11 unit/integration tests covering credential priority, fallback, placeholder rejection, shared resolver usage, secret redaction, model discovery diagnostics, routing priorities (`gemini-4-hydrogen`, `gemini-helium`, `gemini-flash-latest`), failover, HTTP 429 quota handling, and HTTP 503 missing-credential diagnostics.
-- **Important distinction — local/mocked tests vs. live runtime:** Passing local/mocked authentication and routing tests confirms the server-side resolver and error-handling logic works as designed, **not** that live Google AI Studio Gemini calls succeed. In the preview runtime, live credential injection (`GEMINI_API_KEY` / `GOOGLE_API_KEY`) remains unresolved / not yet verified.
+- `server/geminiAuth.ts`, `server/aiModels.ts`, `server/aiChatHandler.ts`, `server.ts`, `.env.example`, and `tests/geminiAuthAndRouting.test.ts` (11/11 passing locally).
+- **Important distinction — local/mocked tests vs. live runtime:** Passing local/mocked tests confirms credential resolution, redaction, routing priorities (`gemini-4-hydrogen`, `gemini-helium`, `gemini-flash-latest`), failover, and error diagnostics, **not** live Google AI Studio Gemini connectivity. Live `GEMINI_API_KEY` / `GOOGLE_API_KEY` provisioning remains unresolved / unverified in this preview container.
 
 ---
 
-## Verification Results (Batch 4.5A.2)
+## Verification Results (Batch 4.5A.3)
 
-- **Targeted evidence tests (`npx tsx --test tests/batch45AChartEvidence.test.ts`):** **28 / 28 passed** (8 suites, 0 failures, 0 cancelled, 0 skipped)
+- **Targeted evidence tests (`npx tsx --test tests/batch45AChartEvidence.test.ts`):** **39 / 39 passed** (12 suites, 0 failures, 0 cancelled, 0 skipped)
 - **Gemini auth & routing tests (`npx tsx --test tests/geminiAuthAndRouting.test.ts`):** **11 / 11 passed** (1 suite, 0 failures, 0 cancelled, 0 skipped)
-- **Full test suite (`npm test`):** **505 / 505 passed** (137 suites, 0 failures, 0 cancelled, 0 skipped)
+- **Full test suite (`npm test`):** **516 / 516 passed** (141 suites, 0 failures, 0 cancelled, 0 skipped)
 - **TypeScript (`npm run typecheck`):** 0 errors (exit code 0)
-- **Biome lint (`lint_applet`):** 0 errors, **673 warnings** (exact match to 673 baseline), **65 infos** across 283 files
-- **Production build (`npm run build` / `compile_applet`):** Succeeded (`vite build` in 1.64s)
+- **Biome lint (`lint_applet`):** 0 errors, **673 warnings** (exact match to 673 baseline), **65 infos** across 284 files
+- **Production build (`npm run build` / `compile_applet`):** Succeeded (`vite build` in 1.50s)
 - **Live Gemini runtime verification:** **Not performed / blocked** (no `GEMINI_API_KEY` or `GOOGLE_API_KEY` injected into the running preview container).
 
 ---
 
-## Files Changed in Batch 4.5A.2
+## Files Changed in Batch 4.5A.3
 
-- `src/engine/ai/chartEvidenceSnapshot.ts` — Fixes A, B, and C (including Unicode normalization for `Binance USDⓈ-M Futures Public Data` via `normalizeIdentityToken()`).
-- `tests/batch45AChartEvidence.test.ts` — Expanded from 19 to 28 deterministic tests covering strict HTF provenance, freshness bands/diffing, and exact Binance exchange+provider+marketType pairs.
-- `BATCH_4_5_PROGRESS.md` — Updated Batch 4.5A.2 summary, corrected baseline HEAD (`bb37e123745ff10cd62dac240c2d2fa44925a94f`), clarified missing local `.git` metadata vs remote GitHub history, and recorded exact verification results.
+- `src/engine/marketDataProvenance.ts` *(new)* — Module-private `WeakMap` trusted series provenance registry with SHA-256 live digest verification, parent-series linkage for resampled data, and immutable frozen records.
+- `src/engine/binanceAdapters.ts` — Registered direct and resampled Binance series in `loadBars()` and `loadMoreHistory()`.
+- `src/engine/binanceWs.ts` — Propagated/invalidated provenance and derived lineage inside `applyLiveBarUpdate()`.
+- `src/engine/multiAssetAdapter.ts` — Registered multi-asset series as unverified volume provenance.
+- `src/engine/marketData.ts` — Wired provenance registration through `getBars()`, `ensureSeriesLoaded()`, `loadMoreHistory()`, `ensureWsSubscribed()`, `importCsvOrJson()`, and `generateSyntheticBars()`.
+- `src/engine/ai/chartEvidenceSnapshot.ts` — Bound active/HTF provenance and volume verification to the trusted registry, reused shared SHA-256 helpers, deprecated caller `resamplingOrigin`, bumped schema version to `'4.5a.3'`, and removed duplicate `type` modifier inside `import type` (TS2206).
+- `tests/batch45AChartEvidence.test.ts` — Updated legacy pre-4.5A.3 assertions (aligned `1d->2d` test fixture to exact 2-day epoch boundary) and added dedicated Batch 4.5A.3 suites A, B, C, and D (39 total tests).
+- `BATCH_4_5_PROGRESS.md` — Corrected remote baseline HEAD to `729a811cb85a2d70cc4812eeaa4e1e1dd4109bbb`, recorded Batch 4.5A.3 details, provider verification matrix, exact verification counts, missing `.git` disclosure, and Batch 4.5B status.
 
 ### Strictly Preserved
 
@@ -79,6 +109,6 @@ The repository retains the AI Studio-managed Gemini authentication compatibility
 
 ## Known Limitations
 
-- **No local `.git` directory:** Local `git commit` (`fix(ai): tighten evidence provenance and freshness identity`) and `git push` to `main` cannot be run inside this container; latest verified remote GitHub HEAD remains `bb37e123745ff10cd62dac240c2d2fa44925a94f` until committed/pushed externally.
+- **No local `.git` directory:** Local `git commit` (`fix(ai): bind chart evidence to trusted market data provenance`) and `git push` to `main` cannot be run inside this container; latest verified remote GitHub HEAD remains `729a811cb85a2d70cc4812eeaa4e1e1dd4109bbb` until committed/pushed externally.
 - **Unresolved live credential provisioning:** Local/mocked Gemini auth tests pass (11/11), but live Google AI Studio credential injection is not yet verified in the preview runtime.
 - **Scope boundary:** `chartEvidenceSnapshot.ts` remains intentionally standalone until Batch 4.5B–4.5E are authorized. Batch 4.5B has not been started.

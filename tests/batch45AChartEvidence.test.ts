@@ -9,9 +9,139 @@ import {
   sha256Hex,
   type HigherTimeframeEvidenceInput,
 } from '../src/engine/ai/chartEvidenceSnapshot.ts';
-import { analyzeMarketStructure } from '../src/engine/quant/structure.ts';
+import {
+  BinanceCoinmAdapter,
+  BinanceSpotAdapter,
+  BinanceUsdmAdapter,
+  type BinanceMarket,
+  type KlineRawTuple,
+} from '../src/engine/binanceAdapters.ts';
+import { applyLiveBarUpdate, normalizeWsKline } from '../src/engine/binanceWs.ts';
 import { calcVolumeProfile } from '../src/engine/indicators.ts';
-import type { AdapterMeta, Bar, ChartConfig, QuantAnalysisReport } from '../src/types/mevo.ts';
+import { MarketDataAdapter } from '../src/engine/marketData.ts';
+import { resolveTrustedSeriesProvenance } from '../src/engine/marketDataProvenance.ts';
+import { fetchMultiAssetBars } from '../src/engine/multiAssetAdapter.ts';
+import { analyzeMarketStructure } from '../src/engine/quant/structure.ts';
+import type { AdapterMeta, Bar, ChartConfig, QuantAnalysisReport, Timeframe } from '../src/types/mevo.ts';
+
+function makeBinanceKlineTuples(
+  count: number,
+  opts?: {
+    startMs?: number;
+    stepMs?: number;
+    basePrice?: number;
+    openLast?: boolean;
+    omitTakerBuy?: boolean;
+  }
+): KlineRawTuple[] {
+  const startMs = opts?.startMs ?? BASE_TIME;
+  const stepMs = opts?.stepMs ?? HOUR_MS;
+  const basePrice = opts?.basePrice ?? 100_000;
+  const rows: KlineRawTuple[] = [];
+  for (let i = 0; i < count; i++) {
+    const wave = Math.sin(i * 0.45) * 800 + i * 25;
+    const o = basePrice + wave - 50;
+    const c = basePrice + wave + (i % 2 === 0 ? 120 : -80);
+    const h = Math.max(o, c) + 180;
+    const l = Math.min(o, c) - 160;
+    const v = 100 + (i % 7) * 15;
+    const tb = opts?.omitTakerBuy ? '' : String(v * 0.58);
+    const openT = startMs + i * stepMs;
+    const isOpenLast = Boolean(opts?.openLast && i === count - 1);
+    const closeT = isOpenLast ? Date.now() + stepMs : openT + stepMs - 1;
+    rows.push([
+      openT,
+      String(o),
+      String(h),
+      String(l),
+      String(c),
+      String(v),
+      closeT,
+      String(v * c),
+      500 + i,
+      tb,
+      opts?.omitTakerBuy ? '' : String(v * 0.58 * c),
+      '0',
+    ]);
+  }
+  return rows;
+}
+
+function tuplesToCsv(rows: KlineRawTuple[]): string {
+  return rows.map((r) => r.join(',')).join('\n');
+}
+
+async function withMockFetch<T>(
+  handler: (url: string) => Response | Promise<Response>,
+  fn: () => Promise<T>
+): Promise<T> {
+  const prevFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: string | URL | Request) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+    return handler(url);
+  }) as typeof fetch;
+  try {
+    return await fn();
+  } finally {
+    globalThis.fetch = prevFetch;
+  }
+}
+
+async function loadTrustedBinanceBars(params: {
+  market?: BinanceMarket;
+  symbol?: string;
+  interval: Timeframe;
+  rows?: KlineRawTuple[];
+  archiveRows?: KlineRawTuple[];
+  includeArchive?: boolean;
+  count?: number;
+  stepMs?: number;
+  openLast?: boolean;
+  omitTakerBuy?: boolean;
+  startMs?: number;
+}): Promise<{ bars: Bar[]; baseBars: Bar[]; baseInterval: Timeframe }> {
+  const market = params.market ?? 'spot';
+  const symbol = params.symbol ?? (market === 'coinm' ? 'BTCUSD_PERP' : 'BTCUSDT');
+  const adapter =
+    market === 'usdm'
+      ? new BinanceUsdmAdapter()
+      : market === 'coinm'
+        ? new BinanceCoinmAdapter()
+        : new BinanceSpotAdapter();
+  const restRows =
+    params.rows ??
+    makeBinanceKlineTuples(params.count ?? 40, {
+      startMs: params.startMs,
+      stepMs: params.stepMs ?? HOUR_MS,
+      openLast: params.openLast,
+      omitTakerBuy: params.omitTakerBuy,
+    });
+  const res = await withMockFetch(
+    (url) => {
+      if (url.includes('/api/binance/archive')) {
+        if (params.archiveRows && params.archiveRows.length > 0) {
+          return new Response(JSON.stringify({ csvText: tuplesToCsv(params.archiveRows) }), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          });
+        }
+        return new Response(JSON.stringify({ error: 'no archive' }), { status: 404 });
+      }
+      return new Response(JSON.stringify({ klines: restRows }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    },
+    () =>
+      adapter.loadBars({
+        symbol,
+        interval: params.interval,
+        limit: restRows.length,
+        includeArchive: Boolean(params.includeArchive || params.archiveRows?.length),
+      })
+  );
+  return { bars: res.bars, baseBars: res.baseBars, baseInterval: res.baseInterval };
+}
 
 const BASE_TIME = Date.UTC(2026, 5, 1, 0, 0, 0);
 const HOUR_MS = 3_600_000;
@@ -605,15 +735,24 @@ describe('Batch 4.5A.1 — Fix B: Strict higher-timeframe verification', () => {
   const baseChart = makeChart({ tf: '1h' });
   const baseMeta = makeMeta();
 
-  it('B1: verifies confluence only when symbol, marketType, provider, exchange, provenance, cadence, and completed bars match', () => {
+  it('B1: verifies confluence only when symbol, marketType, provider, exchange, registered provenance, cadence, and completed bars match', async () => {
+    const htfLoaded = await loadTrustedBinanceBars({
+      market: 'spot',
+      symbol: 'BTCUSDT',
+      interval: '4h',
+      count: 40,
+      stepMs: FOUR_HOURS_MS,
+    });
     const snap = buildChartEvidenceSnapshot({
       chart: baseChart,
       bars: baseBars,
       meta: baseMeta,
-      higherTfData: makeVerifiedHtfData(),
+      higherTfData: makeVerifiedHtfData({ bars: htfLoaded.bars, source: 'Binance Spot 4h REST' }),
     });
     assert.equal(snap.structure.higherTimeframeConfluence.verified, true);
     assert.equal(snap.structure.higherTimeframeConfluence.timeframe, '4h');
+    assert.equal(snap.structure.higherTimeframeConfluence.providerId, 'binance-spot');
+    assert.equal(snap.structure.higherTimeframeConfluence.lineageKind, 'direct');
     assert.equal(snap.structure.higherTimeframeConfluence.completedBarCount, 40);
     assert.equal(snap.structure.higherTimeframeConfluence.excludedIncompleteBars, 0);
     assert.ok(snap.structure.higherTimeframeConfluence.status);
@@ -644,40 +783,64 @@ describe('Batch 4.5A.1 — Fix B: Strict higher-timeframe verification', () => {
     }
   });
 
-  it('B7-B8: enforces minimum completed HTF bars and excludes incomplete trailing HTF candle', () => {
+  it('B7-B8: enforces minimum completed HTF bars and excludes incomplete trailing HTF candle', async () => {
     // 10 completed + 1 forming = 11 total -> MUST be rejected after excluding forming bar!
+    const shortLoaded = await loadTrustedBinanceBars({
+      market: 'spot',
+      symbol: 'BTCUSDT',
+      interval: '4h',
+      count: 11,
+      stepMs: FOUR_HOURS_MS,
+      openLast: true,
+    });
     const tooFewCompleted = buildChartEvidenceSnapshot({
       chart: baseChart,
       bars: baseBars,
       meta: baseMeta,
-      higherTfData: makeVerifiedHtfData({
-        bars: makeBars(11, { lastOpen: true, stepMs: FOUR_HOURS_MS, sourceLayer: 'archive', marketType: 'spot' }),
-      }),
+      higherTfData: makeVerifiedHtfData({ bars: shortLoaded.bars }),
     });
     assert.equal(tooFewCompleted.structure.higherTimeframeConfluence.verified, false);
     assert.equal(tooFewCompleted.structure.higherTimeframeConfluence.status, null);
 
     // 25 completed + 1 extreme forming -> verified, with forming bar excluded and identical status to 25 completed!
-    const htfCompleted = makeBars(25, { stepMs: FOUR_HOURS_MS, sourceLayer: 'archive', marketType: 'spot' });
-    const htfExtremeForming: Bar = {
-      ...htfCompleted[24],
-      t: htfCompleted[24].t + FOUR_HOURS_MS,
-      h: htfCompleted[24].h + 50_000,
-      c: htfCompleted[24].c + 45_000,
-      isClosed: false,
-      isIncomplete: true,
-    };
+    const completedRows = makeBinanceKlineTuples(25, { stepMs: FOUR_HOURS_MS });
+    const extremeFormingRow: KlineRawTuple = [
+      Number(completedRows[24][0]) + FOUR_HOURS_MS,
+      String(Number(completedRows[24][4])),
+      String(Number(completedRows[24][2]) + 50_000),
+      String(Number(completedRows[24][3])),
+      String(Number(completedRows[24][4]) + 45_000),
+      '200',
+      Date.now() + FOUR_HOURS_MS,
+      '20000000',
+      100,
+      '100',
+      '10000000',
+      '0',
+    ];
+    const cleanLoaded = await loadTrustedBinanceBars({
+      market: 'spot',
+      symbol: 'BTCUSDT',
+      interval: '4h',
+      rows: completedRows,
+    });
+    const formingLoaded = await loadTrustedBinanceBars({
+      market: 'spot',
+      symbol: 'BTCUSDT',
+      interval: '4h',
+      rows: [...completedRows, extremeFormingRow],
+    });
     const withClean = buildChartEvidenceSnapshot({
       chart: baseChart,
       bars: baseBars,
       meta: baseMeta,
-      higherTfData: makeVerifiedHtfData({ bars: htfCompleted }),
+      higherTfData: makeVerifiedHtfData({ bars: cleanLoaded.bars }),
     });
     const withForming = buildChartEvidenceSnapshot({
       chart: baseChart,
       bars: baseBars,
       meta: baseMeta,
-      higherTfData: makeVerifiedHtfData({ bars: [...htfCompleted, htfExtremeForming] }),
+      higherTfData: makeVerifiedHtfData({ bars: formingLoaded.bars }),
     });
     assert.equal(withForming.structure.higherTimeframeConfluence.verified, true);
     assert.equal(withForming.structure.higherTimeframeConfluence.completedBarCount, 25);
@@ -842,10 +1005,24 @@ describe('Batch 4.5A.1 — Fix C: Complete canonical SHA-256 fingerprinting & di
 });
 
 describe('Batch 4.5A.1 — Fix D: Conservative volume units & provenance', () => {
-  it('follows verified adapter metadata -> verified provider mapping -> bar metadata -> unverified fallback', () => {
+  it('requires trusted registered provenance for verified volume and keeps unknown/unregistered metadata unverified', async () => {
     const cleanBars = makeBars(20, { omitVolumeClass: true, verifiedTaker: false });
+    const registeredSpot = await loadTrustedBinanceBars({
+      market: 'spot',
+      symbol: 'BTCUSDT',
+      interval: '1h',
+      count: 20,
+      omitTakerBuy: true,
+    });
+    const registeredCoinm = await loadTrustedBinanceBars({
+      market: 'coinm',
+      symbol: 'BTCUSD_PERP',
+      interval: '1h',
+      count: 20,
+      omitTakerBuy: true,
+    });
 
-    // 1. Verified adapter metadata
+    // 1. Unknown provider declaring "Base Asset" MUST remain unverified (Batch 4.5A.3)
     const sAdapter = buildChartEvidenceSnapshot({
       chart: makeChart({ marketType: 'equity' }),
       bars: cleanBars,
@@ -856,14 +1033,14 @@ describe('Batch 4.5A.1 — Fix D: Conservative volume units & provenance', () =>
         volumeUnit: 'Base Asset (Quote vol separate)',
       }),
     });
-    assert.equal(sAdapter.marketData.volumeUnit, 'base_asset');
+    assert.equal(sAdapter.marketData.volumeUnit, 'Base Asset (Quote vol separate)');
     assert.equal(sAdapter.marketData.volumeUnitSource, 'adapter_metadata');
-    assert.equal(sAdapter.marketData.volumeUnitVerified, true);
+    assert.equal(sAdapter.marketData.volumeUnitVerified, false);
 
-    // 2. Verified provider-specific mapping (Binance Spot)
+    // 2. Registered Binance Spot series -> verified base-asset volume
     const sBinanceSpot = buildChartEvidenceSnapshot({
       chart: makeChart({ marketType: 'spot' }),
-      bars: cleanBars,
+      bars: registeredSpot.bars,
       meta: makeMeta({ volumeUnit: undefined }),
     });
     assert.equal(sBinanceSpot.marketData.volumeUnit, 'base_asset');
@@ -930,10 +1107,10 @@ describe('Batch 4.5A.1 — Fix D: Conservative volume units & provenance', () =>
     assert.equal(sCsv.marketData.volumeUnitVerified, false);
     assert.match(sCsv.dataQuality.volumeProvenance, /unverified/i);
 
-    // 7. COIN-M verified contract volume
+    // 7. Registered Binance COIN-M -> verified contract volume
     const sCoinm = buildChartEvidenceSnapshot({
       chart: makeChart({ marketType: 'coinm', symbol: 'BTCUSD_PERP' }),
-      bars: makeBars(20, { marketType: 'coinm', volumeClass: 'ACTUAL_EXCHANGE_CONTRACT' }),
+      bars: registeredCoinm.bars,
       meta: makeMeta({
         marketType: 'coinm',
         provider: 'Binance COIN-M Futures Public Data',
@@ -967,18 +1144,64 @@ describe('Batch 4.5A.2 — Fix A: Strict HTF source provenance (CSV & resampled 
   const baseChart = makeChart({ tf: '1h' });
   const baseMeta = makeMeta();
 
-  it('A1-A3: accepts verified archive, rest, and ws direct exchange sources', () => {
-    for (const layer of ['archive', 'rest', 'ws'] as const) {
+  it('A1-A3: accepts verified archive, rest, and ws direct exchange sources registered by the Binance adapter pipeline', async () => {
+    const archiveRows = makeBinanceKlineTuples(30, { stepMs: FOUR_HOURS_MS });
+    const restRows = makeBinanceKlineTuples(30, { stepMs: FOUR_HOURS_MS });
+    const archiveLoaded = await loadTrustedBinanceBars({
+      market: 'spot',
+      symbol: 'BTCUSDT',
+      interval: '4h',
+      rows: [],
+      archiveRows,
+      includeArchive: true,
+    });
+    const restLoaded = await loadTrustedBinanceBars({
+      market: 'spot',
+      symbol: 'BTCUSDT',
+      interval: '4h',
+      rows: restRows,
+    });
+    const wsTick = normalizeWsKline(
+      {
+        e: 'kline',
+        s: 'BTCUSDT',
+        k: {
+          t: Number(restRows[restRows.length - 1][0]) + FOUR_HOURS_MS,
+          T: Number(restRows[restRows.length - 1][6]) + FOUR_HOURS_MS,
+          s: 'BTCUSDT',
+          i: '4h',
+          o: '101000',
+          h: '101200',
+          l: '100900',
+          c: '101100',
+          v: '125',
+          n: 400,
+          x: true,
+          q: '12637500',
+          V: '70',
+          Q: '7077000',
+        },
+      },
+      'spot'
+    );
+    assert.ok(wsTick);
+    const wsUpdated = applyLiveBarUpdate(restLoaded.baseBars, wsTick, '4h', 'spot');
+
+    for (const [label, loaded] of [
+      ['archive', archiveLoaded.bars],
+      ['rest', restLoaded.bars],
+      ['ws', wsUpdated.displayBars],
+    ] as const) {
       const snap = buildChartEvidenceSnapshot({
         chart: baseChart,
         bars: baseBars,
         meta: baseMeta,
         higherTfData: makeVerifiedHtfData({
-          bars: makeBars(30, { stepMs: FOUR_HOURS_MS, sourceLayer: layer, marketType: 'spot' }),
-          source: `Binance Spot 4h ${layer}`,
+          bars: loaded,
+          source: `Binance Spot 4h ${label}`,
         }),
       });
-      assert.equal(snap.structure.higherTimeframeConfluence.verified, true, `Expected pass for ${layer}`);
+      assert.equal(snap.structure.higherTimeframeConfluence.verified, true, `Expected pass for ${label}`);
       assert.equal(snap.structure.higherTimeframeConfluence.timeframe, '4h');
       assert.ok(snap.structure.higherTimeframeConfluence.status);
     }
@@ -1027,7 +1250,7 @@ describe('Batch 4.5A.2 — Fix A: Strict HTF source provenance (CSV & resampled 
     }
   });
 
-  it('A9-A10: rejects resampled HTF without resamplingOrigin and verifies only with a complete matching exchange chain', () => {
+  it('A9-A10: rejects caller-supplied resamplingOrigin and verifies resampled HTF only through actual registered adapter lineage', async () => {
     const resampledBars = makeBars(30, {
       stepMs: FOUR_HOURS_MS,
       sourceLayer: 'resampled',
@@ -1043,10 +1266,9 @@ describe('Batch 4.5A.2 — Fix A: Strict HTF source provenance (CSV & resampled 
     });
     assert.equal(missingOrigin.structure.higherTimeframeConfluence.verified, false);
     assert.equal(missingOrigin.structure.higherTimeframeConfluence.status, null);
-    assert.ok(missingOrigin.structure.higherTimeframeConfluence.reason);
 
-    // Valid matching resamplingOrigin -> passes
-    const validOrigin = buildChartEvidenceSnapshot({
+    // Caller-supplied plausible resamplingOrigin on unregistered array -> MUST STILL FAIL CLOSED (Batch 4.5A.3)
+    const callerOrigin = buildChartEvidenceSnapshot({
       chart: baseChart,
       bars: baseBars,
       meta: baseMeta,
@@ -1064,30 +1286,35 @@ describe('Batch 4.5A.2 — Fix A: Strict HTF source provenance (CSV & resampled 
         },
       }),
     });
-    assert.equal(validOrigin.structure.higherTimeframeConfluence.verified, true);
-    assert.equal(validOrigin.structure.higherTimeframeConfluence.timeframe, '4h');
-    assert.ok(validOrigin.structure.higherTimeframeConfluence.status);
+    assert.equal(callerOrigin.structure.higherTimeframeConfluence.verified, false);
+    assert.equal(callerOrigin.structure.higherTimeframeConfluence.status, null);
+    assert.ok(callerOrigin.structure.higherTimeframeConfluence.reason);
 
-    // Invalid origins -> fail closed
-    const badOrigins: Array<[string, NonNullable<HigherTimeframeEvidenceInput['resamplingOrigin']>]> = [
-      ['wrong symbol', { originalSymbol: 'ETHUSDT', originalMarketType: 'spot', originalExchange: 'BINANCE-SPOT', originalProvider: 'Binance Spot Public Market Data', originalTimeframe: '1h', originalSource: 'Binance Spot 1h', originalSourceLayer: 'rest' }],
-      ['wrong exchange', { originalSymbol: 'BTCUSDT', originalMarketType: 'spot', originalExchange: 'OTHER', originalProvider: 'Binance Spot Public Market Data', originalTimeframe: '1h', originalSource: 'Binance Spot 1h', originalSourceLayer: 'rest' }],
-      ['wrong marketType', { originalSymbol: 'BTCUSDT', originalMarketType: 'usdm', originalExchange: 'BINANCE-SPOT', originalProvider: 'Binance Spot Public Market Data', originalTimeframe: '1h', originalSource: 'Binance Spot 1h', originalSourceLayer: 'rest' }],
-      ['non-lower timeframe', { originalSymbol: 'BTCUSDT', originalMarketType: 'spot', originalExchange: 'BINANCE-SPOT', originalProvider: 'Binance Spot Public Market Data', originalTimeframe: '4h', originalSource: 'Binance Spot 4h', originalSourceLayer: 'rest' }],
-      ['imported origin flag', { originalSymbol: 'BTCUSDT', originalMarketType: 'spot', originalExchange: 'BINANCE-SPOT', originalProvider: 'Binance Spot Public Market Data', originalTimeframe: '1h', originalSource: 'Binance Spot 1h', originalSourceLayer: 'rest', hasImportedOrSyntheticOrigin: true }],
-      ['csv originalSource', { originalSymbol: 'BTCUSDT', originalMarketType: 'spot', originalExchange: 'BINANCE-SPOT', originalProvider: 'Binance Spot Public Market Data', originalTimeframe: '1h', originalSource: 'Local CSV upload', originalSourceLayer: 'rest' }],
-    ];
-    for (const [label, origin] of badOrigins) {
-      const snap = buildChartEvidenceSnapshot({
-        chart: baseChart,
-        bars: baseBars,
-        meta: baseMeta,
-        higherTfData: makeVerifiedHtfData({ bars: resampledBars, resamplingOrigin: origin }),
-      });
-      assert.equal(snap.structure.higherTimeframeConfluence.verified, false, `Expected reject: ${label}`);
-      assert.equal(snap.structure.higherTimeframeConfluence.status, null, `Expected null status: ${label}`);
-      assert.ok(snap.structure.higherTimeframeConfluence.reason, `Expected reason: ${label}`);
-    }
+    // Real adapter-resampled Binance series (1d -> 2d, since 2d is a custom resampled TF in Binance Spot) -> PASSES
+    const twoDayStartMs = Math.floor(BASE_TIME / (2 * 86_400_000)) * (2 * 86_400_000);
+    const twoDayLoaded = await loadTrustedBinanceBars({
+      market: 'spot',
+      symbol: 'BTCUSDT',
+      interval: '2d',
+      count: 40,
+      startMs: twoDayStartMs,
+      stepMs: 86_400_000,
+    });
+    const realResampled = buildChartEvidenceSnapshot({
+      chart: baseChart,
+      bars: baseBars,
+      meta: baseMeta,
+      higherTfData: makeVerifiedHtfData({
+        timeframe: '2d',
+        bars: twoDayLoaded.bars,
+        meta: makeMeta({ resolution: '2d' }),
+      }),
+    });
+    assert.equal(realResampled.structure.higherTimeframeConfluence.verified, true);
+    assert.equal(realResampled.structure.higherTimeframeConfluence.lineageKind, 'derived');
+    assert.equal(realResampled.structure.higherTimeframeConfluence.baseTimeframe, '1d');
+    assert.ok(realResampled.structure.higherTimeframeConfluence.parentSeriesDigest);
+    assert.ok(realResampled.structure.higherTimeframeConfluence.status);
   });
 });
 
@@ -1149,10 +1376,32 @@ describe('Batch 4.5A.2 — Fix B: Deterministic freshness band in snapshot ident
 describe('Batch 4.5A.2 — Fix C: Exact Binance exchange+provider pair requirement', () => {
   const cleanBars = makeBars(20, { omitVolumeClass: true, verifiedTaker: false });
 
-  it('C1: verifies all three exact Binance exchange+provider+marketType pairs', () => {
+  it('C1: verifies all three exact Binance exchange+provider+marketType pairs when registered by trusted adapters', async () => {
+    const spotLoaded = await loadTrustedBinanceBars({
+      market: 'spot',
+      symbol: 'BTCUSDT',
+      interval: '1h',
+      count: 20,
+      omitTakerBuy: true,
+    });
+    const usdmLoaded = await loadTrustedBinanceBars({
+      market: 'usdm',
+      symbol: 'BTCUSDT',
+      interval: '1h',
+      count: 20,
+      omitTakerBuy: true,
+    });
+    const coinmLoaded = await loadTrustedBinanceBars({
+      market: 'coinm',
+      symbol: 'BTCUSD_PERP',
+      interval: '1h',
+      count: 20,
+      omitTakerBuy: true,
+    });
+
     const spot = buildChartEvidenceSnapshot({
       chart: makeChart({ marketType: 'spot' }),
-      bars: cleanBars,
+      bars: spotLoaded.bars,
       meta: makeMeta({
         marketType: 'spot',
         exchange: 'BINANCE-SPOT',
@@ -1162,7 +1411,7 @@ describe('Batch 4.5A.2 — Fix C: Exact Binance exchange+provider pair requireme
     });
     const usdm = buildChartEvidenceSnapshot({
       chart: makeChart({ marketType: 'usdm' }),
-      bars: cleanBars,
+      bars: usdmLoaded.bars,
       meta: makeMeta({
         marketType: 'usdm',
         exchange: 'BINANCE-USDM',
@@ -1172,7 +1421,7 @@ describe('Batch 4.5A.2 — Fix C: Exact Binance exchange+provider pair requireme
     });
     const coinm = buildChartEvidenceSnapshot({
       chart: makeChart({ marketType: 'coinm', symbol: 'BTCUSD_PERP' }),
-      bars: cleanBars,
+      bars: coinmLoaded.bars,
       meta: makeMeta({
         marketType: 'coinm',
         exchange: 'BINANCE-COINM',
@@ -1217,8 +1466,8 @@ describe('Batch 4.5A.2 — Fix C: Exact Binance exchange+provider pair requireme
     }
   });
 
-  it('C9: preserves verified adapter volume metadata from another legitimate provider while keeping CVD independent', () => {
-    const otherVerified = buildChartEvidenceSnapshot({
+  it('C9: keeps unregistered external provider volume metadata unverified while preserving reported label and independent CVD gating', () => {
+    const otherProvider = buildChartEvidenceSnapshot({
       chart: makeChart({ marketType: 'equity', symbol: 'AAPL' }),
       bars: cleanBars,
       meta: makeMeta({
@@ -1228,11 +1477,607 @@ describe('Batch 4.5A.2 — Fix C: Exact Binance exchange+provider pair requireme
         volumeUnit: 'Base Asset (Quote vol separate)',
       }),
     });
-    assert.equal(otherVerified.marketData.volumeUnit, 'base_asset');
-    assert.equal(otherVerified.marketData.volumeUnitSource, 'adapter_metadata');
-    assert.equal(otherVerified.marketData.volumeUnitVerified, true);
-    assert.equal(otherVerified.orderFlow.cvdAvailable, false);
-    assert.equal(otherVerified.orderFlow.cvd, null);
+    assert.equal(otherProvider.marketData.volumeUnit, 'Base Asset (Quote vol separate)');
+    assert.equal(otherProvider.marketData.volumeUnitSource, 'adapter_metadata');
+    assert.equal(otherProvider.marketData.volumeUnitVerified, false);
+    assert.match(otherProvider.dataQuality.volumeProvenance, /not independently verified/i);
+    assert.equal(otherProvider.orderFlow.cvdAvailable, false);
+    assert.equal(otherProvider.orderFlow.cvd, null);
   });
 });
 
+describe('Batch 4.5A.3 — A: Trusted direct series provenance registry', () => {
+  it('A1-A3: records verified direct archive, rest, and ws Binance provenance with exact sourceTier and frozen records', async () => {
+    const archiveRows = makeBinanceKlineTuples(25, { stepMs: FOUR_HOURS_MS });
+    const restRows = makeBinanceKlineTuples(25, { stepMs: FOUR_HOURS_MS });
+    const archiveLoaded = await loadTrustedBinanceBars({
+      market: 'spot',
+      symbol: 'BTCUSDT',
+      interval: '4h',
+      rows: [],
+      archiveRows,
+      includeArchive: true,
+    });
+    const restLoaded = await loadTrustedBinanceBars({
+      market: 'spot',
+      symbol: 'BTCUSDT',
+      interval: '4h',
+      rows: restRows,
+    });
+    const wsTick = normalizeWsKline(
+      {
+        e: 'kline',
+        s: 'BTCUSDT',
+        k: {
+          t: Number(restRows[0][0]),
+          T: Number(restRows[0][6]),
+          s: 'BTCUSDT',
+          i: '4h',
+          o: '100000',
+          h: '100200',
+          l: '99900',
+          c: '100100',
+          v: '50',
+          n: 120,
+          x: true,
+          q: '5005000',
+          V: '28',
+          Q: '2802800',
+        },
+      },
+      'spot'
+    );
+    assert.ok(wsTick);
+    const wsOnly = applyLiveBarUpdate([], wsTick, '4h', 'spot', {
+      symbol: 'BTCUSDT',
+      fromTrustedWsClient: true,
+    });
+
+    const pArch = resolveTrustedSeriesProvenance(archiveLoaded.bars);
+    const pRest = resolveTrustedSeriesProvenance(restLoaded.bars);
+    const pWs = resolveTrustedSeriesProvenance(wsOnly.baseBars);
+
+    assert.equal(pArch.valid, true);
+    assert.equal(pArch.record?.sourceTier, 'binance_archive');
+    assert.equal(pArch.record?.lineageKind, 'direct');
+    assert.equal(pArch.record?.verificationStatus, 'verified');
+    assert.equal(Object.isFrozen(pArch.record), true);
+    assert.equal(Object.isFrozen(pArch.record?.sourceLayers), true);
+
+    assert.equal(pRest.valid, true);
+    assert.equal(pRest.record?.sourceTier, 'binance_rest');
+    assert.equal(pRest.record?.verificationStatus, 'verified');
+
+    assert.equal(pWs.valid, true);
+    assert.equal(pWs.record?.sourceTier, 'binance_ws');
+    assert.equal(pWs.record?.verificationStatus, 'verified');
+  });
+
+  it('A4-A6: rejects unknown provider claiming archive, spoofed Binance strings, and unregistered fabricated metadata', () => {
+    const forgedArchive = makeBars(30, {
+      stepMs: FOUR_HOURS_MS,
+      sourceLayer: 'archive',
+      marketType: 'spot',
+      volumeClass: 'ACTUAL_EXCHANGE_BASE',
+    });
+    const cases: Array<[string, HigherTimeframeEvidenceInput, AdapterMeta]> = [
+      [
+        'unknown provider with archive sourceLayer',
+        makeVerifiedHtfData({
+          bars: forgedArchive,
+          exchange: 'UNTRUSTED-EX',
+          provider: 'Unknown Archive Vendor',
+          meta: makeMeta({ resolution: '4h', exchange: 'UNTRUSTED-EX', provider: 'Unknown Archive Vendor' }),
+        }),
+        makeMeta({ exchange: 'UNTRUSTED-EX', provider: 'Unknown Archive Vendor' }),
+      ],
+      [
+        'spoofed Binance exchange & provider on unregistered array',
+        makeVerifiedHtfData({
+          bars: forgedArchive,
+          exchange: 'BINANCE-SPOT',
+          provider: 'Binance Spot Public Market Data',
+          meta: makeMeta({ resolution: '4h' }),
+        }),
+        makeMeta(),
+      ],
+      [
+        'fabricated metadata with layersLoaded archive/rest',
+        makeVerifiedHtfData({
+          bars: forgedArchive,
+          meta: makeMeta({ resolution: '4h', layersLoaded: ['archive', 'rest'] }),
+        }),
+        makeMeta({ layersLoaded: ['archive', 'rest'] }),
+      ],
+    ];
+
+    for (const [label, htf, meta] of cases) {
+      const snap = buildChartEvidenceSnapshot({
+        chart: makeChart({ tf: '1h' }),
+        bars: forgedArchive,
+        meta,
+        higherTfData: htf,
+      });
+      assert.equal(snap.marketData.provenance.verified, false, `Active must be unverified: ${label}`);
+      assert.equal(snap.marketData.provenance.sourceTier, 'unregistered', `Active must be unregistered: ${label}`);
+      assert.equal(snap.marketData.volumeUnitVerified, false, `Volume must be unverified: ${label}`);
+      assert.equal(snap.structure.higherTimeframeConfluence.verified, false, `HTF must be unverified: ${label}`);
+    }
+  });
+
+  it('A7-A8: invalidates provenance when a registered array is shallow-copied or mutated in place', async () => {
+    const loaded = await loadTrustedBinanceBars({
+      market: 'spot',
+      symbol: 'BTCUSDT',
+      interval: '4h',
+      count: 25,
+      stepMs: FOUR_HOURS_MS,
+    });
+    assert.equal(resolveTrustedSeriesProvenance(loaded.bars).valid, true);
+
+    // Copying creates a new array identity -> unregistered
+    const copied = loaded.bars.slice();
+    const copiedCheck = resolveTrustedSeriesProvenance(copied);
+    assert.equal(copiedCheck.registered, false);
+    assert.equal(copiedCheck.valid, false);
+    const copiedSnap = buildChartEvidenceSnapshot({
+      chart: makeChart({ tf: '4h' }),
+      bars: copied,
+      meta: makeMeta({ resolution: '4h' }),
+    });
+    assert.equal(copiedSnap.marketData.provenance.verified, false);
+    assert.equal(copiedSnap.marketData.volumeUnitVerified, false);
+
+    // In-place mutation breaks live SHA-256 content digest -> invalid
+    loaded.bars[3] = { ...loaded.bars[3], c: loaded.bars[3].c + 12.5 };
+    const mutatedCheck = resolveTrustedSeriesProvenance(loaded.bars);
+    assert.equal(mutatedCheck.registered, true);
+    assert.equal(mutatedCheck.valid, false);
+    assert.match(mutatedCheck.reason ?? '', /digest/i);
+    const mutatedSnap = buildChartEvidenceSnapshot({
+      chart: makeChart({ tf: '4h' }),
+      bars: loaded.bars,
+      meta: makeMeta({ resolution: '4h' }),
+    });
+    assert.equal(mutatedSnap.marketData.provenance.verified, false);
+    assert.equal(mutatedSnap.marketData.volumeUnitVerified, false);
+  });
+
+  it('A9-A10: rejects mixed trusted+imported layers and synthetic series with Binance-looking metadata', async () => {
+    const loaded = await loadTrustedBinanceBars({
+      market: 'spot',
+      symbol: 'BTCUSDT',
+      interval: '4h',
+      count: 20,
+      stepMs: FOUR_HOURS_MS,
+    });
+    const importedBar = makeBars(1, { stepMs: FOUR_HOURS_MS, sourceLayer: 'csv', marketType: 'spot' })[0];
+    const mixed = applyLiveBarUpdate(
+      loaded.baseBars,
+      { ...importedBar, t: loaded.baseBars[loaded.baseBars.length - 1].t + FOUR_HOURS_MS },
+      '4h',
+      'spot',
+      { symbol: 'BTCUSDT' }
+    );
+    const mixedProv = resolveTrustedSeriesProvenance(mixed.baseBars);
+    assert.equal(mixedProv.valid, true);
+    assert.equal(mixedProv.record?.verificationStatus, 'unverified');
+    assert.equal(mixedProv.record?.hasImportedOrSynthetic, true);
+    assert.equal(mixedProv.record?.verifiedVolumeSemantics, null);
+
+    const adapter = new MarketDataAdapter('synthetic');
+    const synBars = adapter.getBars('BTCUSDT', '1h', 40);
+    const synProv = resolveTrustedSeriesProvenance(synBars);
+    assert.equal(synProv.valid, true);
+    assert.equal(synProv.record?.sourceTier, 'synthetic_demo');
+    assert.equal(synProv.record?.verificationStatus, 'unverified');
+    const synSpoofedSnap = buildChartEvidenceSnapshot({
+      chart: makeChart({ marketType: 'spot' }),
+      bars: synBars,
+      meta: makeMeta({
+        marketType: 'spot',
+        exchange: 'BINANCE-SPOT',
+        provider: 'Binance Spot Public Market Data',
+      }),
+    });
+    assert.equal(synSpoofedSnap.marketData.provenance.verified, false);
+    assert.equal(synSpoofedSnap.marketData.volumeUnitVerified, false);
+  });
+});
+
+describe('Batch 4.5A.3 — B: Resampled lineage tied to actual base series', () => {
+  it('B1-B2: verifies real adapter-resampled 1d->2d series with matching baseTimeframe, targetTimeframe, and parent digest', async () => {
+    const loaded = await loadTrustedBinanceBars({
+      market: 'spot',
+      symbol: 'BTCUSDT',
+      interval: '2d',
+      count: 44,
+      stepMs: 86_400_000,
+    });
+    const baseProv = resolveTrustedSeriesProvenance(loaded.baseBars);
+    const derivedProv = resolveTrustedSeriesProvenance(loaded.bars);
+    assert.equal(baseProv.valid, true);
+    assert.equal(derivedProv.valid, true);
+    assert.equal(derivedProv.record?.sourceTier, 'resampled_derived');
+    assert.equal(derivedProv.record?.lineageKind, 'derived');
+    assert.equal(derivedProv.record?.resamplingRelation?.baseTimeframe, '1d');
+    assert.equal(derivedProv.record?.resamplingRelation?.targetTimeframe, '2d');
+    assert.equal(derivedProv.record?.parentSeriesDigest, baseProv.record?.seriesDigest);
+
+    const snap = buildChartEvidenceSnapshot({
+      chart: makeChart({ tf: '2d' }),
+      bars: loaded.bars,
+      meta: makeMeta({ resolution: '2d' }),
+    });
+    assert.equal(snap.marketData.provenance.verified, true);
+    assert.equal(snap.marketData.provenance.lineageKind, 'derived');
+    assert.equal(snap.marketData.provenance.baseTimeframe, '1d');
+    assert.equal(snap.marketData.provenance.targetTimeframe, '2d');
+    assert.equal(snap.marketData.provenance.parentSeriesDigest, baseProv.record?.seriesDigest);
+    assert.equal(snap.marketData.volumeUnitVerified, true);
+  });
+
+  it('B3-B4: rejects unregistered resampled arrays and ignores caller-supplied resamplingOrigin even with clean flags', () => {
+    const fakeResampled = makeBars(30, { stepMs: FOUR_HOURS_MS, sourceLayer: 'resampled', marketType: 'spot' }).map(
+      (b) => ({ ...b, isResampled: true })
+    );
+    const htfNoOrigin = buildChartEvidenceSnapshot({
+      chart: makeChart({ tf: '1h' }),
+      bars: makeBars(60),
+      meta: makeMeta(),
+      higherTfData: makeVerifiedHtfData({ bars: fakeResampled }),
+    });
+    const htfWithSpoofOrigin = buildChartEvidenceSnapshot({
+      chart: makeChart({ tf: '1h' }),
+      bars: makeBars(60),
+      meta: makeMeta(),
+      higherTfData: makeVerifiedHtfData({
+        bars: fakeResampled,
+        resamplingOrigin: {
+          originalSymbol: 'BTCUSDT',
+          originalMarketType: 'spot',
+          originalExchange: 'BINANCE-SPOT',
+          originalProvider: 'Binance Spot Public Market Data',
+          originalTimeframe: '1h',
+          originalSource: 'Binance Spot 1h REST klines',
+          originalSourceLayer: 'rest',
+          hasImportedOrSyntheticOrigin: false,
+        },
+      }),
+    });
+    assert.equal(htfNoOrigin.structure.higherTimeframeConfluence.verified, false);
+    assert.equal(htfWithSpoofOrigin.structure.higherTimeframeConfluence.verified, false);
+    assert.equal(htfWithSpoofOrigin.structure.higherTimeframeConfluence.status, null);
+  });
+
+  it('B5-B6: invalidates derived resampled provenance when either the parent base array OR the resampled array is mutated', async () => {
+    const loadedParentMut = await loadTrustedBinanceBars({
+      market: 'spot',
+      symbol: 'BTCUSDT',
+      interval: '2d',
+      count: 44,
+      stepMs: 86_400_000,
+    });
+    loadedParentMut.baseBars[0] = { ...loadedParentMut.baseBars[0], v: loadedParentMut.baseBars[0].v + 99 };
+    const parentMutCheck = resolveTrustedSeriesProvenance(loadedParentMut.bars);
+    assert.equal(parentMutCheck.valid, false);
+    assert.match(parentMutCheck.reason ?? '', /parent base series/i);
+
+    const snapParentMut = buildChartEvidenceSnapshot({
+      chart: makeChart({ tf: '2d' }),
+      bars: loadedParentMut.bars,
+      meta: makeMeta({ resolution: '2d' }),
+    });
+    assert.equal(snapParentMut.marketData.provenance.verified, false);
+    assert.equal(snapParentMut.marketData.volumeUnitVerified, false);
+
+    const loadedDerivedMut = await loadTrustedBinanceBars({
+      market: 'spot',
+      symbol: 'BTCUSDT',
+      interval: '2d',
+      count: 44,
+      stepMs: 86_400_000,
+    });
+    loadedDerivedMut.bars[2] = { ...loadedDerivedMut.bars[2], h: loadedDerivedMut.bars[2].h + 50 };
+    const derivedMutCheck = resolveTrustedSeriesProvenance(loadedDerivedMut.bars);
+    assert.equal(derivedMutCheck.valid, false);
+    assert.match(derivedMutCheck.reason ?? '', /digest/i);
+  });
+
+  it('B7-B11: rejects wrong symbol, wrong provider/exchange, wrong timeframe, imported CSV, and synthetic ancestry for derived HTF', async () => {
+    const realDerived = await loadTrustedBinanceBars({
+      market: 'spot',
+      symbol: 'BTCUSDT',
+      interval: '2d',
+      count: 44,
+      stepMs: 86_400_000,
+    });
+    const wrongSymbolSnap = buildChartEvidenceSnapshot({
+      chart: makeChart({ symbol: 'ETHUSDT', tf: '1h' }),
+      bars: makeBars(40),
+      meta: makeMeta(),
+      higherTfData: makeVerifiedHtfData({ symbol: 'ETHUSDT', timeframe: '2d', bars: realDerived.bars, meta: makeMeta({ resolution: '2d' }) }),
+    });
+    assert.equal(wrongSymbolSnap.structure.higherTimeframeConfluence.verified, false);
+
+    const wrongProviderSnap = buildChartEvidenceSnapshot({
+      chart: makeChart({ tf: '1h' }),
+      bars: makeBars(40),
+      meta: makeMeta({ exchange: 'BINANCE-USDM', provider: 'Binance USDⓈ-M Futures Public Data', marketType: 'usdm' }),
+      higherTfData: makeVerifiedHtfData({
+        timeframe: '2d',
+        marketType: 'usdm',
+        exchange: 'BINANCE-USDM',
+        provider: 'Binance USDⓈ-M Futures Public Data',
+        bars: realDerived.bars,
+        meta: makeMeta({ marketType: 'usdm', exchange: 'BINANCE-USDM', provider: 'Binance USDⓈ-M Futures Public Data', resolution: '2d' }),
+      }),
+    });
+    assert.equal(wrongProviderSnap.structure.higherTimeframeConfluence.verified, false);
+
+    const wrongTfSnap = buildChartEvidenceSnapshot({
+      chart: makeChart({ tf: '1h' }),
+      bars: makeBars(40),
+      meta: makeMeta(),
+      higherTfData: makeVerifiedHtfData({ timeframe: '4h', bars: realDerived.bars, meta: makeMeta({ resolution: '4h' }) }),
+    });
+    assert.equal(wrongTfSnap.structure.higherTimeframeConfluence.verified, false);
+
+    const mdAdapter = new MarketDataAdapter('binance-spot');
+    const csvBars = mdAdapter.importCsvOrJson(tuplesToCsv(makeBinanceKlineTuples(30, { stepMs: 86_400_000 })), 'BTCUSDT', 'spot');
+    const csvCheck = resolveTrustedSeriesProvenance(csvBars);
+    assert.equal(csvCheck.record?.verificationStatus, 'unverified');
+    assert.equal(csvCheck.record?.hasImportedOrSynthetic, true);
+
+    const csvDerived = applyLiveBarUpdate(csvBars, csvBars[csvBars.length - 1], '2d', 'spot', { symbol: 'BTCUSDT' });
+    assert.equal(resolveTrustedSeriesProvenance(csvDerived.displayBars).valid, false);
+
+    const synAdapter = new MarketDataAdapter('synthetic');
+    const synBase = synAdapter.getBars('BTCUSDT', '1h', 30);
+    const synDerived = applyLiveBarUpdate(synBase, synBase[synBase.length - 1], '2d', 'spot', { symbol: 'BTCUSDT' });
+    assert.equal(resolveTrustedSeriesProvenance(synDerived.displayBars).valid, false);
+  });
+
+  it('B12-B15: preserves mixed direct ancestry, fails closed on stale copied parent, and retains lineage through loadMoreHistory & applyLiveBarUpdate', async () => {
+    const dayMs = 86_400_000;
+    const olderRows = makeBinanceKlineTuples(20, { startMs: BASE_TIME - 20 * dayMs, stepMs: dayMs });
+    const recentRows = makeBinanceKlineTuples(24, { startMs: BASE_TIME, stepMs: dayMs });
+
+    const adapter = new BinanceSpotAdapter();
+    const initial = await withMockFetch(
+      (url) => {
+        if (url.includes('/api/binance/archive')) {
+          return new Response(JSON.stringify({ csvText: tuplesToCsv(olderRows) }), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          });
+        }
+        return new Response(JSON.stringify({ klines: recentRows }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      },
+      () => adapter.loadBars({ symbol: 'BTCUSDT', interval: '2d', limit: 24, includeArchive: true })
+    );
+    const initialProv = resolveTrustedSeriesProvenance(initial.bars);
+    assert.equal(initialProv.valid, true);
+    assert.equal(initialProv.record?.lineageKind, 'derived');
+    assert.equal(initialProv.record?.hasMixedSourceLayers, true);
+    assert.deepEqual(initialProv.record?.sourceLayers, ['archive', 'rest']);
+
+    // Stale/copied parent breaks registration for live derived updates
+    const copiedBase = initial.baseBars.slice();
+    const wsTick = normalizeWsKline(
+      {
+        e: 'kline',
+        s: 'BTCUSDT',
+        k: {
+          t: Number(recentRows[recentRows.length - 1][0]) + dayMs,
+          T: Number(recentRows[recentRows.length - 1][6]) + dayMs,
+          s: 'BTCUSDT',
+          i: '1d',
+          o: '101000',
+          h: '101300',
+          l: '100800',
+          c: '101200',
+          v: '250',
+          n: 900,
+          x: true,
+          q: '25300000',
+          V: '140',
+          Q: '14168000',
+        },
+      },
+      'spot'
+    );
+    assert.ok(wsTick);
+    const fromCopied = applyLiveBarUpdate(copiedBase, wsTick, '2d', 'spot', { symbol: 'BTCUSDT' });
+    assert.equal(resolveTrustedSeriesProvenance(fromCopied.displayBars).valid, false);
+
+    // Real loadMoreHistory retains verified derived lineage
+    const evenOlder = makeBinanceKlineTuples(16, { startMs: BASE_TIME - 36 * dayMs, stepMs: dayMs });
+    const more = await withMockFetch(
+      (url) => {
+        if (url.includes('/api/binance/archive')) {
+          return new Response(JSON.stringify({ error: 'no archive' }), { status: 404 });
+        }
+        return new Response(JSON.stringify({ klines: evenOlder }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      },
+      () =>
+        adapter.loadMoreHistory(initial.baseBars, {
+          symbol: 'BTCUSDT',
+          interval: '2d',
+          beforeTimestamp: initial.baseBars[0].t,
+          limit: 16,
+        })
+    );
+    const moreProv = resolveTrustedSeriesProvenance(more.bars);
+    assert.equal(moreProv.valid, true);
+    assert.equal(moreProv.record?.lineageKind, 'derived');
+    assert.equal(moreProv.record?.resamplingRelation?.baseTimeframe, '1d');
+    assert.equal(moreProv.record?.resamplingRelation?.targetTimeframe, '2d');
+    assert.equal(moreProv.record?.parentSeriesDigest, resolveTrustedSeriesProvenance(more.baseBars).record?.seriesDigest);
+
+    // Real applyLiveBarUpdate retains verified derived lineage & extends sourceLayers with 'ws'
+    const liveUpdated = applyLiveBarUpdate(more.baseBars, wsTick, '2d', 'spot', { symbol: 'BTCUSDT' });
+    const liveProv = resolveTrustedSeriesProvenance(liveUpdated.displayBars);
+    assert.equal(liveProv.valid, true);
+    assert.equal(liveProv.record?.lineageKind, 'derived');
+    assert.equal(liveProv.record?.hasMixedSourceLayers, true);
+    assert.ok(liveProv.record?.sourceLayers.includes('ws'));
+    assert.equal(
+      liveProv.record?.parentSeriesDigest,
+      resolveTrustedSeriesProvenance(liveUpdated.baseBars).record?.seriesDigest
+    );
+  });
+});
+
+describe('Batch 4.5A.3 — C: Trusted volume metadata verification', () => {
+  it('C1-C10: trusts registered Binance volume specs only; rejects arbitrary unit strings, volumeClass, and multi-asset evidenceEligible', async () => {
+    const spotLoaded = await loadTrustedBinanceBars({ market: 'spot', symbol: 'BTCUSDT', interval: '1h', count: 25, omitTakerBuy: true });
+    const usdmLoaded = await loadTrustedBinanceBars({ market: 'usdm', symbol: 'BTCUSDT', interval: '1h', count: 25, omitTakerBuy: true });
+    const coinmLoaded = await loadTrustedBinanceBars({ market: 'coinm', symbol: 'BTCUSD_PERP', interval: '1h', count: 25, omitTakerBuy: true });
+
+    const sSpot = buildChartEvidenceSnapshot({
+      chart: makeChart({ marketType: 'spot' }),
+      bars: spotLoaded.bars,
+      meta: makeMeta({ marketType: 'spot', exchange: 'BINANCE-SPOT', provider: 'Binance Spot Public Market Data' }),
+    });
+    const sUsdm = buildChartEvidenceSnapshot({
+      chart: makeChart({ marketType: 'usdm' }),
+      bars: usdmLoaded.bars,
+      meta: makeMeta({ marketType: 'usdm', exchange: 'BINANCE-USDM', provider: 'Binance USDⓈ-M Futures Public Data' }),
+    });
+    const sCoinm = buildChartEvidenceSnapshot({
+      chart: makeChart({ marketType: 'coinm', symbol: 'BTCUSD_PERP' }),
+      bars: coinmLoaded.bars,
+      meta: makeMeta({ marketType: 'coinm', exchange: 'BINANCE-COINM', provider: 'Binance COIN-M Futures Public Data' }),
+    });
+
+    assert.equal(sSpot.marketData.volumeUnitVerified, true);
+    assert.equal(sSpot.marketData.volumeUnit, 'base_asset');
+    assert.equal(sSpot.marketData.provenance.volumeVerificationMethod, 'binance_spot_spec');
+    // Independent CVD gating: verified OHLCV volume does NOT imply verified CVD
+    assert.equal(sSpot.orderFlow.cvdAvailable, false);
+    assert.equal(sSpot.orderFlow.takerVolumeVerified, false);
+
+    assert.equal(sUsdm.marketData.volumeUnitVerified, true);
+    assert.equal(sUsdm.marketData.volumeUnit, 'base_asset');
+    assert.equal(sUsdm.marketData.provenance.volumeVerificationMethod, 'binance_usdm_spec');
+
+    assert.equal(sCoinm.marketData.volumeUnitVerified, true);
+    assert.equal(sCoinm.marketData.volumeUnit, 'contracts');
+    assert.equal(sCoinm.marketData.provenance.volumeVerificationMethod, 'binance_coinm_spec');
+
+    // Unknown provider declaring Base Asset or Contracts -> unverified
+    const unregisteredBase = makeBars(20, { volumeClass: 'ACTUAL_EXCHANGE_BASE', verifiedTaker: true });
+    const unregisteredContract = makeBars(20, { volumeClass: 'ACTUAL_EXCHANGE_CONTRACT', marketType: 'coinm' });
+    for (const [label, bars, meta, marketType] of [
+      ['unknown Base Asset', unregisteredBase, makeMeta({ exchange: 'MYSTERY', provider: 'Mystery Feed', volumeUnit: 'Base Asset' }), 'spot'],
+      ['unknown Contracts', unregisteredContract, makeMeta({ marketType: 'coinm', exchange: 'MYSTERY', provider: 'Mystery Feed', volumeUnit: 'Contracts' }), 'coinm'],
+      ['unregistered ACTUAL_EXCHANGE_BASE', unregisteredBase, makeMeta({ volumeUnit: undefined }), 'spot'],
+      ['unregistered ACTUAL_EXCHANGE_CONTRACT', unregisteredContract, makeMeta({ marketType: 'coinm', exchange: 'BINANCE-COINM', provider: 'Binance COIN-M Futures Public Data', volumeUnit: undefined }), 'coinm'],
+      ['mismatched registered exchange/provider', spotLoaded.bars, makeMeta({ marketType: 'spot', exchange: 'BINANCE-USDM', provider: 'Binance Spot Public Market Data' }), 'spot'],
+      ['conflicting marketType', spotLoaded.bars, makeMeta({ marketType: 'usdm', exchange: 'BINANCE-SPOT', provider: 'Binance Spot Public Market Data' }), 'spot'],
+      ['conflicting volumeUnit', spotLoaded.bars, makeMeta({ marketType: 'spot', exchange: 'BINANCE-SPOT', provider: 'Binance Spot Public Market Data', volumeUnit: 'contracts' }), 'spot'],
+    ] as const) {
+      const snap = buildChartEvidenceSnapshot({ chart: makeChart({ marketType }), bars, meta });
+      assert.equal(snap.marketData.volumeUnitVerified, false, `Expected unverified volume: ${label}`);
+    }
+
+    // Multi-asset feed with evidenceEligible: true and volumeUnit: 'shares' MUST stay unverified
+    const multiAsset = await withMockFetch(
+      () =>
+        new Response(
+          JSON.stringify({
+            canonicalId: 'AAPL',
+            symbol: 'AAPL',
+            name: 'Apple Inc.',
+            assetClass: 'equity',
+            exchangeLabel: 'NASDAQ',
+            currency: 'USD',
+            timeframe: '1h',
+            adjusted: true,
+            sourceTier: 'broker',
+            freshnessLabel: 'delayed',
+            priceKind: 'trade',
+            volumeUnit: 'shares',
+            isReferenceRateOnly: false,
+            sourceLabel: 'Broker Feed',
+            note: null,
+            evidenceEligible: true,
+            lastUpdatedAtMs: BASE_TIME + 10 * HOUR_MS,
+            earliestTimestampMs: BASE_TIME,
+            latestTimestampMs: BASE_TIME + 10 * HOUR_MS,
+            totalAvailableBars: 10,
+            bars: Array.from({ length: 10 }, (_, i) => ({
+              t: BASE_TIME + i * HOUR_MS,
+              o: 200,
+              h: 202,
+              l: 199,
+              c: 201,
+              v: 100000,
+              volumeUnit: 'shares',
+              priceKind: 'trade',
+              isClosed: true,
+            })),
+            corporateActions: [],
+            sessionInfo: { timezone: 'America/New_York', marketOpenNow: true, sessionLabel: 'Regular' },
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        ),
+      () => fetchMultiAssetBars({ instrumentId: 'AAPL', timeframe: '1h', limit: 10 })
+    );
+    const maProv = resolveTrustedSeriesProvenance(multiAsset.bars);
+    assert.equal(maProv.valid, true);
+    assert.equal(maProv.record?.verificationStatus, 'unverified');
+    assert.equal(maProv.record?.verifiedVolumeSemantics, null);
+    const maSnap = buildChartEvidenceSnapshot({
+      chart: makeChart({ marketType: 'equity', symbol: 'AAPL' }),
+      bars: multiAsset.bars,
+      meta: makeMeta({
+        marketType: 'equity',
+        exchange: 'NASDAQ',
+        provider: 'MEVO Market Data',
+        volumeUnit: 'shares',
+      }),
+    });
+    assert.equal(maSnap.marketData.volumeUnitVerified, false);
+    assert.equal(maSnap.marketData.volumeUnit, 'shares');
+    assert.equal(maSnap.orderFlow.cvdAvailable, false);
+  });
+});
+
+describe('Batch 4.5A.3 — D: Snapshot identity & prompt hygiene for provenance', () => {
+  it('changes snapshotId and reports diff when material provenance fields change without leaking internals in prompt', async () => {
+    const loaded = await loadTrustedBinanceBars({
+      market: 'spot',
+      symbol: 'BTCUSDT',
+      interval: '2d',
+      count: 44,
+      stepMs: 86_400_000,
+    });
+    const baseSnap = buildChartEvidenceSnapshot({
+      chart: makeChart({ tf: '2d' }),
+      bars: loaded.bars,
+      meta: makeMeta({ resolution: '2d' }),
+    });
+    const copiedSnap = buildChartEvidenceSnapshot({
+      chart: makeChart({ tf: '2d' }),
+      bars: loaded.bars.slice(),
+      meta: makeMeta({ resolution: '2d' }),
+    });
+    assert.notEqual(baseSnap.snapshotId, copiedSnap.snapshotId);
+    const cmp = compareChartEvidenceSnapshots(baseSnap, copiedSnap);
+    assert.equal(cmp.sameState, false);
+    assert.ok(cmp.changedDimensions.includes('bars'));
+
+    const prompt = formatChartEvidenceForPrompt(baseSnap, { maxChars: 1800 });
+    assert.equal(prompt.includes(baseSnap.snapshotId), false);
+    assert.equal(prompt.includes(baseSnap.marketData.provenance.parentSeriesDigest ?? '__none__'), false);
+    assert.equal(prompt.includes('WeakMap'), false);
+  });
+});

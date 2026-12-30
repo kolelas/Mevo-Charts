@@ -34,6 +34,13 @@ import {
   type IBinanceMarketAdapter,
 } from './binanceAdapters';
 import { applyLiveBarUpdate, BinanceWsStreamClient } from './binanceWs';
+import {
+  recordBinanceDirectSeriesProvenance,
+  recordImportedCsvSeriesProvenance,
+  recordMultiAssetSeriesProvenance,
+  recordResampledSeriesProvenance,
+  recordSyntheticSeriesProvenance,
+} from './marketDataProvenance';
 import { BinanceOrderBookEngine, computeDomAnalytics } from './orderflow/domEngine';
 import { LiquidityHistoryStore } from './orderflow/liquidityCapture';
 import {
@@ -601,7 +608,9 @@ export class MarketDataAdapter {
     const tf = normalizeTimeframe(tfRaw);
     const custom = this.customSeries[symbol];
     if (custom && custom.length) {
-      return custom.slice();
+      const copy = custom.slice();
+      recordImportedCsvSeriesProvenance({ bars: copy, symbol, timeframe: tf });
+      return copy;
     }
     if (this.mode === 'disconnected') return [];
 
@@ -673,6 +682,18 @@ export class MarketDataAdapter {
             allowDemo: true,
           });
           this.multiAssetMetaMap.set(key, meta);
+          if (bars.length > 0) {
+            recordMultiAssetSeriesProvenance({
+              bars,
+              symbol: meta.canonicalId || params.symbol,
+              marketType: market,
+              exchangeLabel: meta.exchangeLabel,
+              timeframe: tf,
+              sourceTier: meta.sourceTier,
+              isDerivedTimeframe: meta.isDerivedTimeframe,
+              derivedFrom: meta.derivedFrom ? normalizeTimeframe(meta.derivedFrom) : null,
+            });
+          }
           const updated: SeriesStoreEntry = {
             ...baseEntry,
             baseBars: bars,
@@ -756,8 +777,33 @@ export class MarketDataAdapter {
 
         const latestBeforeSave = this.seriesStore.get(key) || baseEntry;
         const mergedBase = mergeAndSortBars(latestBeforeSave.baseBars, res.baseBars);
+        if (mergedBase.length > 0) {
+          const parents =
+            latestBeforeSave.baseBars.length > 0
+              ? res.baseBars.length > 0
+                ? [latestBeforeSave.baseBars, res.baseBars]
+                : [latestBeforeSave.baseBars]
+              : res.baseBars.length > 0
+                ? [res.baseBars]
+                : undefined;
+          recordBinanceDirectSeriesProvenance({
+            bars: mergedBase,
+            marketType: bMarket,
+            symbol: params.symbol,
+            timeframe: res.baseInterval,
+            previousParents: parents,
+          });
+        }
         const displayBars =
           tf === res.baseInterval ? mergedBase : resampleBars(mergedBase, tf, res.baseInterval, Date.now());
+        if (tf !== res.baseInterval && displayBars.length > 0) {
+          recordResampledSeriesProvenance({
+            parentBars: mergedBase,
+            derivedBars: displayBars,
+            baseTimeframe: res.baseInterval,
+            targetTimeframe: tf,
+          });
+        }
 
         const updated: SeriesStoreEntry = {
           ...latestBeforeSave,
@@ -847,8 +893,26 @@ export class MarketDataAdapter {
       });
 
       const mergedBase = mergeAndSortBars(entry.baseBars, res.baseBars);
+      if (mergedBase.length > 0) {
+        const parents = res.baseBars.length > 0 ? [entry.baseBars, res.baseBars] : [entry.baseBars];
+        recordBinanceDirectSeriesProvenance({
+          bars: mergedBase,
+          marketType: bMarket,
+          symbol: params.symbol,
+          timeframe: res.baseInterval,
+          previousParents: parents,
+        });
+      }
       const displayBars =
         tf === res.baseInterval ? mergedBase : resampleBars(mergedBase, tf, res.baseInterval, Date.now());
+      if (tf !== res.baseInterval && displayBars.length > 0) {
+        recordResampledSeriesProvenance({
+          parentBars: mergedBase,
+          derivedBars: displayBars,
+          baseTimeframe: res.baseInterval,
+          targetTimeframe: tf,
+        });
+      }
       const addedDisplayBars = Math.max(0, displayBars.length - prevLen);
 
       this.seriesStore.set(key, {
@@ -900,7 +964,10 @@ export class MarketDataAdapter {
         if (this.wsClients.get(key) !== client) return;
         const cur = this.seriesStore.get(key);
         if (!cur) return;
-        const next = applyLiveBarUpdate(cur.baseBars, liveBar, tf, market);
+        const next = applyLiveBarUpdate(cur.baseBars, liveBar, tf, market, {
+          symbol,
+          fromTrustedWsClient: true,
+        });
         this.seriesStore.set(key, {
           ...cur,
           baseBars: next.baseBars,
@@ -943,8 +1010,33 @@ export class MarketDataAdapter {
             const latest = this.seriesStore.get(key);
             if (!latest) return;
             const merged = mergeAndSortBars(latest.baseBars, res.baseBars);
+            if (merged.length > 0) {
+              const parents =
+                latest.baseBars.length > 0
+                  ? res.baseBars.length > 0
+                    ? [latest.baseBars, res.baseBars]
+                    : [latest.baseBars]
+                  : res.baseBars.length > 0
+                    ? [res.baseBars]
+                    : undefined;
+              recordBinanceDirectSeriesProvenance({
+                bars: merged,
+                marketType: market,
+                symbol,
+                timeframe: res.baseInterval,
+                previousParents: parents,
+              });
+            }
             const display =
               tf === res.baseInterval ? merged : resampleBars(merged, tf, res.baseInterval, Date.now());
+            if (tf !== res.baseInterval && display.length > 0) {
+              recordResampledSeriesProvenance({
+                parentBars: merged,
+                derivedBars: display,
+                baseTimeframe: res.baseInterval,
+                targetTimeframe: tf,
+              });
+            }
             this.seriesStore.set(key, {
               ...latest,
               baseBars: merged,
@@ -1523,8 +1615,10 @@ export class MarketDataAdapter {
           })
           .filter((x): x is Bar => Boolean(x));
         if (!rows.length) throw new Error('No valid Binance kline tuples found');
-        this.customSeries[targetSymbol] = mergeAndSortBars([], rows);
-        return this.customSeries[targetSymbol];
+        const imported = mergeAndSortBars([], rows);
+        recordImportedCsvSeriesProvenance({ bars: imported, symbol: targetSymbol, timeframe: '1h' });
+        this.customSeries[targetSymbol] = imported;
+        return imported;
       }
 
       const objs: Bar[] = [];
@@ -1580,8 +1674,10 @@ export class MarketDataAdapter {
       }
 
       if (!objs.length) throw new Error('No valid OHLC JSON objects found');
-      this.customSeries[targetSymbol] = mergeAndSortBars([], objs);
-      return this.customSeries[targetSymbol];
+      const imported = mergeAndSortBars([], objs);
+      recordImportedCsvSeriesProvenance({ bars: imported, symbol: targetSymbol, timeframe: '1h' });
+      this.customSeries[targetSymbol] = imported;
+      return imported;
     }
 
     // Check first non-empty line column count for Binance 11/12-column format vs 6-column OHLCV
@@ -1592,6 +1688,7 @@ export class MarketDataAdapter {
     if (firstCols.length >= 11) {
       const binanceParsed = parseBinanceCsvContent(trimmed, marketHint, 'csv');
       if (!binanceParsed.length) throw new Error('Invalid 12-column Binance CSV rows');
+      recordImportedCsvSeriesProvenance({ bars: binanceParsed, symbol: targetSymbol, timeframe: '1h' });
       this.customSeries[targetSymbol] = binanceParsed;
       return binanceParsed;
     }
@@ -1635,8 +1732,10 @@ export class MarketDataAdapter {
       });
     }
     if (!rows.length) throw new Error('No valid OHLC rows found in CSV');
-    this.customSeries[targetSymbol] = mergeAndSortBars([], rows);
-    return this.customSeries[targetSymbol];
+    const imported = mergeAndSortBars([], rows);
+    recordImportedCsvSeriesProvenance({ bars: imported, symbol: targetSymbol, timeframe: '1h' });
+    this.customSeries[targetSymbol] = imported;
+    return imported;
   }
 
   private generateSyntheticBars(symbol: string, tf: Timeframe, count = 300): Bar[] {
@@ -1686,6 +1785,12 @@ export class MarketDataAdapter {
       });
       price = c;
     }
+    recordSyntheticSeriesProvenance({
+      bars,
+      symbol,
+      exchange: inst.exchange,
+      timeframe: tf,
+    });
     return bars;
   }
 

@@ -1,4 +1,6 @@
 import type { Bar, MarketType, SymbolMetadata, Timeframe } from '../types/mevo';
+import { recordMultiAssetSeriesProvenance } from './marketDataProvenance';
+import { normalizeTimeframe } from './timeframes';
 
 export type MultiAssetMarketType = 'forex' | 'equity' | 'etf' | 'index' | 'commodity';
 
@@ -232,5 +234,17 @@ export async function fetchMultiAssetBars(params: {
     deltaProvenance: isDemo ? 'SYNTHETIC' : 'UNAVAILABLE',
     sourceLayer: isDemo ? 'synthetic' : 'rest',
   }));
+  if (bars.length > 0) {
+    recordMultiAssetSeriesProvenance({
+      bars,
+      symbol: data.canonicalId || params.instrumentId,
+      marketType,
+      exchangeLabel: data.exchangeLabel,
+      timeframe: normalizeTimeframe(data.timeframe || params.timeframe),
+      sourceTier: data.sourceTier,
+      isDerivedTimeframe: data.isDerivedTimeframe,
+      derivedFrom: data.derivedFrom ? normalizeTimeframe(data.derivedFrom) : null,
+    });
+  }
   return { meta: data, bars };
 }
