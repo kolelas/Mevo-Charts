@@ -60,7 +60,7 @@ describe('MEVO Batch 4.3 — Enriched 11-Skill Definitions & Capability Readines
   it('attaches stable specialistId, analyticalProcedures, failureConditions, and competencyTestIds to all 11 skills', () => {
     const audit = validateSkillRegistryIntegrity();
     assert.equal(audit.ok, true, `Registry audit failed: ${audit.errors.join('; ')}`);
-    assert.equal(MEVO_AI_SKILLS.length, 11);
+    assert.equal(MEVO_AI_SKILLS.length, 17);
 
     for (const id of REQUIRED_SKILL_IDS) {
       const skill = getSkillById(id);
@@ -84,7 +84,7 @@ describe('MEVO Batch 4.3 — Enriched 11-Skill Definitions & Capability Readines
       chartSummary: { symbol: 'BTCUSDT', timeframe: '1h', barCount: 120 },
     });
     const snapshot = buildCapabilityReadinessSnapshot(plan, synthesis);
-    assert.equal(snapshot.entries.length, 11);
+    assert.equal(snapshot.entries.length, 17);
     assert.equal(/\d+\s*%/.test(snapshot.summaryNote), false, 'must never fabricate readiness percentages');
 
     const stratEntry = snapshot.entries.find((e) => e.skillId === 'strategy_research');

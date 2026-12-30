@@ -21,10 +21,14 @@ export const CLARIFICATION_TTL_MS = 15 * 60 * 1000;
 export type CanonicalToolCategory =
   | 'readonly_infra'
   | 'readonly_research'
+  | 'readonly_terminal'
   | 'clarification'
   | 'proposal'
   | 'indicator_mutation'
   | 'drawing_mutation'
+  | 'alert_mutation'
+  | 'journal_mutation'
+  | 'workspace_mutation'
   | 'chart_config'
   | 'playback'
   | 'navigation';
@@ -47,17 +51,31 @@ export const CANONICAL_MEVO_TOOL_SPECS: readonly CanonicalToolSpec[] = [
   { name: 'search_historical_analogues', category: 'readonly_research', mutatesChart: false, readOnlySafe: true },
   { name: 'evaluate_signal_history', category: 'readonly_research', mutatesChart: false, readOnlySafe: true },
   { name: 'build_strategy_research', category: 'readonly_research', mutatesChart: false, readOnlySafe: true },
+  { name: 'inspect_alerts', category: 'readonly_terminal', mutatesChart: false, readOnlySafe: true },
+  { name: 'inspect_scanner_state', category: 'readonly_terminal', mutatesChart: false, readOnlySafe: true },
+  { name: 'run_market_scanner', category: 'readonly_terminal', mutatesChart: false, readOnlySafe: true },
+  { name: 'discover_instruments', category: 'readonly_terminal', mutatesChart: false, readOnlySafe: true },
+  { name: 'query_journal', category: 'readonly_terminal', mutatesChart: false, readOnlySafe: true },
+  { name: 'query_calendar_funding', category: 'readonly_terminal', mutatesChart: false, readOnlySafe: true },
+  { name: 'query_fundamentals', category: 'readonly_terminal', mutatesChart: false, readOnlySafe: true },
+  { name: 'inspect_orderflow_state', category: 'readonly_terminal', mutatesChart: false, readOnlySafe: true },
+  { name: 'inspect_intelligence_hub', category: 'readonly_terminal', mutatesChart: false, readOnlySafe: true },
+  { name: 'inspect_workspace_settings', category: 'readonly_terminal', mutatesChart: false, readOnlySafe: true },
   { name: 'add_indicator', category: 'indicator_mutation', mutatesChart: true, readOnlySafe: false },
   { name: 'modify_indicator', category: 'indicator_mutation', mutatesChart: true, readOnlySafe: false },
   { name: 'toggle_indicator', category: 'indicator_mutation', mutatesChart: true, readOnlySafe: false },
   { name: 'remove_indicator', category: 'indicator_mutation', mutatesChart: true, readOnlySafe: false },
   { name: 'add_drawing', category: 'drawing_mutation', mutatesChart: true, readOnlySafe: false },
+  { name: 'modify_drawing', category: 'drawing_mutation', mutatesChart: true, readOnlySafe: false },
   { name: 'remove_drawing', category: 'drawing_mutation', mutatesChart: true, readOnlySafe: false },
   { name: 'clear_drawings', category: 'drawing_mutation', mutatesChart: true, readOnlySafe: false },
   { name: 'set_overlay', category: 'chart_config', mutatesChart: true, readOnlySafe: false },
   { name: 'set_chart', category: 'chart_config', mutatesChart: true, readOnlySafe: false },
   { name: 'control_replay', category: 'playback', mutatesChart: false, readOnlySafe: false },
   { name: 'create_alert', category: 'proposal', mutatesChart: false, readOnlySafe: false },
+  { name: 'manage_alert', category: 'alert_mutation', mutatesChart: false, readOnlySafe: false },
+  { name: 'log_journal_entry', category: 'journal_mutation', mutatesChart: false, readOnlySafe: false },
+  { name: 'manage_workspace_settings', category: 'workspace_mutation', mutatesChart: false, readOnlySafe: false },
   { name: 'open_module', category: 'navigation', mutatesChart: false, readOnlySafe: false },
   { name: 'ask_clarification', category: 'clarification', mutatesChart: false, readOnlySafe: false },
 ] as const;
@@ -497,6 +515,12 @@ export function canonicalizeActionScope(actionOrRaw: unknown): CanonicalActionSc
     'command',
     'module',
     'allowDuplicate',
+    'operation',
+    'alertId',
+    'workspaceId',
+    'templateId',
+    'dockModule',
+    'dockLocation',
   ] as const;
 
   for (const key of paramKeys) {

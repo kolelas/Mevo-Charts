@@ -39,7 +39,7 @@ export const KNOWLEDGE_DOMAINS: KnowledgeDomainMeta[] = [
     label: 'Drawing Tools & Geometry',
     shortLabel: 'Drawings',
     description:
-      'Placement geometry across 58 implemented MEVO tools, linear vs logarithmic slope invariance, Fib/OTE templates, Pitchforks, and AI swing-pair anchoring.',
+      'Placement geometry across 82 implemented MEVO tools (89 toolbox entries incl. 7 general controls), linear vs logarithmic slope invariance, Fib/OTE templates, Pitchforks, and AI swing-pair anchoring.',
   },
   {
     id: 'volume_order_flow',
@@ -72,6 +72,14 @@ export const KNOWLEDGE_DOMAINS: KnowledgeDomainMeta[] = [
     shortLabel: 'Strategy',
     description:
       'Next-bar-open causal execution, realistic fee/slippage/spread/funding friction, chronological TimeSeriesSplit walk-forward OOS validation, and overfitting diagnostics.',
+  },
+  {
+    id: 'terminal_architecture',
+    code: 'J',
+    label: 'Terminal Architecture & Engineering',
+    shortLabel: 'Architecture',
+    description:
+      'Verified MEVO Charts tech stack (TS 7, React 19, Node 22, Express 4, Vite 8, Biome 2.6, node:test, custom Canvas 2D), module APIs, AI tool/security lifecycle, and MEVO Script v1.0 engineering rules.',
   },
 ];
 
@@ -274,7 +282,7 @@ export const KNOWLEDGE_SOURCES: KnowledgeSource[] = [
     verificationStatus: 'verified_mevo_source',
     lastVerifiedDate: '2026-12-27',
     reliabilityNotes:
-      'Authoritative registry of all 58 implemented `DRAWING_TOOL_CATALOG` tools, `BUILTIN_FIB_TEMPLATES` (`fib_std`, `fib_ote`, `fib_ext_std`), and `swingPair` / `levelMode` resolution.',
+      'Authoritative registry of all 82 implemented `DRAWING_TOOL_CATALOG` tools (89 `DRAWING_TOOLBOX_ENTRIES` including 7 general controls), `BUILTIN_FIB_TEMPLATES` (`fib_std`, `fib_ote`, `fib_ext_std`), and `swingPair` / `levelMode` resolution.',
     usagePolicyNote: 'Verified directly against `src/engine/drawings/catalog.ts` and `src/engine/ai/chatActions.ts`.',
   },
   {
@@ -393,6 +401,110 @@ export const KNOWLEDGE_SOURCES: KnowledgeSource[] = [
     reliabilityNotes:
       'Official exchange trading calendar defining Regular Trading Hours (09:30–16:00 ET), early closes, holidays, and overnight closing-auction gap mechanics.',
     usagePolicyNote: 'Authoritative exchange schedule reference paired with DST-safe session overlays.',
+  },
+  {
+    id: 'src_mevo_architecture',
+    title: 'MEVO Source Specification — Full-Terminal Architecture, AI Security & Module Interfaces',
+    publisherOrAuthor: 'MEVO Charts Repository',
+    sourceUrl: 'file:///package.json',
+    domainIds: ['terminal_architecture', 'indicators', 'drawings'],
+    category: 'mevo_codebase',
+    verificationStatus: 'verified_mevo_source',
+    lastVerifiedDate: '2026-12-30',
+    reliabilityNotes:
+      'Verified directly against `package.json`, `biome.json`, `server.ts`, `server/aiTools.ts`, `server/aiChatHandler.ts`, `src/engine/ai/skills/*`, `src/engine/alerts/*`, `src/engine/scanner/*`, `src/engine/journal/*`, `src/engine/calendar/*`, `src/engine/fundamentals/*`, `src/engine/intelligence/*`, `src/engine/drawings/catalog.ts` (82 tools), `src/engine/chartTypes.ts` (15 types), and `src/engine/mevoscript/*`.',
+    usagePolicyNote: 'Live repository source always supersedes supplementary external docs.',
+  },
+  {
+    id: 'src_typescript_docs',
+    title: 'TypeScript Official Documentation',
+    publisherOrAuthor: 'Microsoft TypeScript Team',
+    sourceUrl: 'https://www.typescriptlang.org/docs/',
+    domainIds: ['terminal_architecture'],
+    category: 'platform_doc',
+    verificationStatus: 'curated_textbook_reference',
+    lastVerifiedDate: '2026-12-30',
+    reliabilityNotes:
+      'Official TypeScript language & compiler handbook reference. Supplementary to repository `tsconfig.json` and TypeScript 7 strictness rules.',
+    usagePolicyNote: 'Reference link only; external page content was not fetched in this session.',
+  },
+  {
+    id: 'src_react_docs',
+    title: 'React Official Documentation (Hooks, Rendering & State)',
+    publisherOrAuthor: 'Meta / React Team',
+    sourceUrl: 'https://react.dev/learn',
+    domainIds: ['terminal_architecture'],
+    category: 'platform_doc',
+    verificationStatus: 'curated_textbook_reference',
+    lastVerifiedDate: '2026-12-30',
+    reliabilityNotes:
+      'Official React 19 documentation covering component purity, hooks, refs, and state management. Supplementary to MEVO `src/components/*`.',
+    usagePolicyNote: 'Reference link only; external page content was not fetched in this session.',
+  },
+  {
+    id: 'src_nodejs_v22_docs',
+    title: 'Node.js v22 API Documentation (including node:test)',
+    publisherOrAuthor: 'OpenJS Foundation / Node.js',
+    sourceUrl: 'https://nodejs.org/docs/latest-v22.x/api/',
+    domainIds: ['terminal_architecture'],
+    category: 'platform_doc',
+    verificationStatus: 'curated_textbook_reference',
+    lastVerifiedDate: '2026-12-30',
+    reliabilityNotes:
+      'Official Node 22 runtime API including native `node:test`, `node:assert/strict`, `node:crypto`, and ESM resolution used by MEVO server and test suite (not Vitest).',
+    usagePolicyNote: 'Reference link only; external page content was not fetched in this session.',
+  },
+  {
+    id: 'src_mdn_web_docs',
+    title: 'MDN Web Docs (HTML5 Canvas 2D, Web APIs & JavaScript)',
+    publisherOrAuthor: 'Mozilla MDN',
+    sourceUrl: 'https://developer.mozilla.org/',
+    domainIds: ['terminal_architecture'],
+    category: 'platform_doc',
+    verificationStatus: 'curated_textbook_reference',
+    lastVerifiedDate: '2026-12-30',
+    reliabilityNotes:
+      'Authoritative reference for HTML5 Canvas 2D API, `devicePixelRatio`, `localStorage`, Fetch, and AbortController powering MEVO custom chart rendering.',
+    usagePolicyNote: 'Reference link only; external page content was not fetched in this session.',
+  },
+  {
+    id: 'src_vite_docs',
+    title: 'Vite Official Guide (Dev Server, Middleware & Production Build)',
+    publisherOrAuthor: 'Vite Team',
+    sourceUrl: 'https://vite.dev/guide/',
+    domainIds: ['terminal_architecture'],
+    category: 'platform_doc',
+    verificationStatus: 'curated_textbook_reference',
+    lastVerifiedDate: '2026-12-30',
+    reliabilityNotes:
+      'Official Vite guide covering Express middleware mode (`vite.middlewares`) and Rollup/Rolldown production bundling used in `server.ts`.',
+    usagePolicyNote: 'Reference link only; external page content was not fetched in this session.',
+  },
+  {
+    id: 'src_biome_docs',
+    title: 'Biome Official Guides (Linting & Formatting)',
+    publisherOrAuthor: 'Biome Project',
+    sourceUrl: 'https://biomejs.dev/guides/',
+    domainIds: ['terminal_architecture'],
+    category: 'platform_doc',
+    verificationStatus: 'curated_textbook_reference',
+    lastVerifiedDate: '2026-12-30',
+    reliabilityNotes:
+      'Official Biome 2.6 documentation governing MEVO\'s primary lint configuration (`biome.json`), replacing ESLint/Prettier assumptions.',
+    usagePolicyNote: 'Reference link only; external page content was not fetched in this session.',
+  },
+  {
+    id: 'src_binance_api_docs',
+    title: 'Binance Developers Documentation (Spot & USD-M Futures REST/WS)',
+    publisherOrAuthor: 'Binance Developers',
+    sourceUrl: 'https://developers.binance.com/docs/',
+    domainIds: ['terminal_architecture', 'volume_order_flow'],
+    category: 'exchange_spec',
+    verificationStatus: 'curated_textbook_reference',
+    lastVerifiedDate: '2026-12-30',
+    reliabilityNotes:
+      'Official Binance developer portal covering klines, taker volume, aggTrades, USD-M funding rates, and L2 order-book depth synchronization.',
+    usagePolicyNote: 'Reference link only; external page content was not fetched in this session.',
   },
 ];
 

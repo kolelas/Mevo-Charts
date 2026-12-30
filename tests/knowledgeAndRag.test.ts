@@ -217,7 +217,7 @@ async function withLiveServer(
 describe('MEVO Batch 3 — Knowledge Centre Corpus Integrity & Coverage', () => {
   it('covers all 9 required domains, 50+ entries, 15+ verified sources, and every built-in IND_CATALOG indicator', () => {
     const stats = getKnowledgeStats();
-    assert.equal(stats.totalDomains, 9, 'must cover domains A through I');
+    assert.equal(stats.totalDomains, 10, 'must cover domains A through J');
     assert.ok(stats.totalEntries >= 50, `expected >= 50 knowledge entries, got ${stats.totalEntries}`);
     assert.ok(stats.totalSources >= 15, `expected >= 15 verified sources, got ${stats.totalSources}`);
 

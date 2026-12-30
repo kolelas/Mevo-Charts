@@ -31,6 +31,10 @@ import {
 import type { ForwardHorizon } from '../research/outcomeResearch.ts';
 import { evaluateCausalSignalPerformance } from '../research/signalEvaluation.ts';
 import { buildAndEvaluateNaturalLanguageStrategy } from '../research/strategyBuilder.ts';
+import {
+  executeTerminalReadOnlyToolCall,
+  isReadOnlyTerminalTool,
+} from './terminalToolExecutor.ts';
 
 export interface ResearchToolExecutionResult {
   toolName: string;
@@ -165,6 +169,10 @@ export async function executeResearchToolCall(params: {
   const store = params.store ?? sharedHistoricalDataStore;
 
   try {
+    if (isReadOnlyTerminalTool(toolName)) {
+      return await executeTerminalReadOnlyToolCall({ toolName, args, chart, bars });
+    }
+
     if (toolName === 'query_historical_datasets') {
       const symbol = typeof args.symbol === 'string' && args.symbol.trim() ? args.symbol.trim().toUpperCase() : undefined;
       const marketType =

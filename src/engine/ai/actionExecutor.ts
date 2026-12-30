@@ -20,12 +20,21 @@ import {
   type ChatOverlayKey,
   doesActionRequireApproval,
   isDestructiveAction,
+  type LogJournalEntryAction,
+  type ManageAlertAction,
+  type ManageWorkspaceSettingsAction,
   type MevoChatAction,
   type ReplayCommand,
   resolveDrawingFromActionStrict,
   summarizeActionLabel,
   validateMevoChatAction,
 } from './chatActions';
+import {
+  executeLogJournalEntryAction,
+  executeManageAlertAction,
+  executeManageWorkspaceSettingsAction,
+} from './terminalToolExecutor';
+import type { DockLocation, DockableModuleId } from '../docking/dockingManager';
 import {
   consumeVerifiedExecutionCapability,
   type VerifiedExecutionCapability,
@@ -70,6 +79,7 @@ export interface ActionExecutionAdapters {
   removeIndicator?: (indicatorIdOrUid: string) => void;
   setOverlay?: (overlay: ChatOverlayKey, enabled?: boolean) => void;
   addDrawing?: (drawing: DrawingObject) => void;
+  modifyDrawing?: (drawingId: number, patch: Partial<DrawingObject>) => boolean | void;
   removeDrawing?: (target: { drawingId?: number; tool?: DrawingTool; name?: string }) => boolean | void;
   deleteLastDrawing?: (tool?: DrawingTool) => void;
   clearDrawings?: (tool?: DrawingTool) => void;
@@ -78,6 +88,9 @@ export interface ActionExecutionAdapters {
   changeChartType?: (type: ChartType) => void;
   controlReplay?: (command: ReplayCommand) => boolean | void;
   openModule?: (module: ChatModuleTarget) => void;
+  manageAlert?: (action: ManageAlertAction) => { ok: boolean; message: string };
+  logJournalEntry?: (action: LogJournalEntryAction) => { ok: boolean; message: string };
+  manageWorkspaceSettings?: (action: ManageWorkspaceSettingsAction) => { ok: boolean; message: string };
 }
 
 export type ActionExecutionOrigin = 'ai_model' | 'user_confirmed';
@@ -381,6 +394,19 @@ export function executeValidatedActionBatch(
           rawAction: action as unknown as Record<string, unknown>,
           destructive: false,
         });
+      } else if (
+        action.type === 'manage_alert' ||
+        action.type === 'log_journal_entry' ||
+        action.type === 'manage_workspace_settings'
+      ) {
+        results.push({
+          id: item.id,
+          label,
+          status: 'awaiting_approval',
+          message: `Explicit confirmation required before executing ${action.type.replace(/_/g, ' ')}.`,
+          rawAction: action as unknown as Record<string, unknown>,
+          destructive: action.type === 'manage_alert' && action.operation === 'delete',
+        });
       } else {
         const chartNow = ctx.getChart();
         const targetCount =
@@ -403,7 +429,13 @@ export function executeValidatedActionBatch(
     }
 
     const chartBefore = ctx.getChart();
-    if (!chartBefore && action.type !== 'open_module') {
+    if (
+      !chartBefore &&
+      action.type !== 'open_module' &&
+      action.type !== 'manage_alert' &&
+      action.type !== 'log_journal_entry' &&
+      action.type !== 'manage_workspace_settings'
+    ) {
       results.push({
         id: item.id,
         label,
@@ -1029,6 +1061,112 @@ export function executeValidatedActionBatch(
           break;
         }
 
+        case 'modify_drawing': {
+          const chart = chartBefore as ChartConfig;
+          if (!adapters.modifyDrawing) {
+            results.push({
+              id: item.id,
+              label,
+              status: 'failed',
+              message: 'Modify drawing adapter is not connected.',
+              rawAction: action as unknown as Record<string, unknown>,
+            });
+            break;
+          }
+          let target: DrawingObject | undefined;
+          if (action.drawingId !== undefined) {
+            target = chart.drawings.find((d) => d.id === action.drawingId);
+          } else if (action.tool) {
+            target = [...chart.drawings].reverse().find((d) => d.tool === action.tool);
+          } else if (updatedRefs.lastDrawingId !== undefined) {
+            target =
+              chart.drawings.find((d) => d.id === updatedRefs.lastDrawingId) ||
+              chart.drawings[chart.drawings.length - 1];
+          } else {
+            target = chart.drawings[chart.drawings.length - 1];
+          }
+          if (!target) {
+            results.push({
+              id: item.id,
+              label,
+              status: 'failed',
+              message:
+                action.drawingId !== undefined
+                  ? `Drawing #${action.drawingId} was not found on the active chart.`
+                  : 'No matching drawing found on the active chart to modify.',
+              rawAction: action as unknown as Record<string, unknown>,
+            });
+            break;
+          }
+          const patch: Partial<DrawingObject> = {};
+          if (action.color !== undefined) patch.color = action.color;
+          if (action.fillColor !== undefined) patch.fillColor = action.fillColor;
+          if (action.fillOpacity !== undefined) patch.fillOpacity = action.fillOpacity;
+          if (action.lineWidth !== undefined) patch.lineWidth = action.lineWidth;
+          if (action.lineStyle !== undefined) patch.lineStyle = action.lineStyle;
+          if (action.text !== undefined) {
+            patch.text = action.text;
+            patch.showLabel = true;
+          }
+          if (action.name !== undefined) patch.name = action.name;
+          if (action.visible !== undefined) patch.visible = action.visible;
+          if (action.locked !== undefined) patch.locked = action.locked;
+          if (action.extendLeft !== undefined) patch.extendLeft = action.extendLeft;
+          if (action.extendRight !== undefined) patch.extendRight = action.extendRight;
+          adapters.modifyDrawing(target.id, patch);
+          const after = ctx.getChart();
+          const updated = after?.drawings.find((d) => d.id === target?.id);
+          const verified =
+            Boolean(updated) &&
+            (patch.color === undefined || updated?.color === patch.color) &&
+            (patch.lineWidth === undefined || updated?.lineWidth === patch.lineWidth) &&
+            (patch.lineStyle === undefined || updated?.lineStyle === patch.lineStyle) &&
+            (patch.visible === undefined || updated?.visible === patch.visible) &&
+            (patch.locked === undefined || updated?.locked === patch.locked) &&
+            (patch.text === undefined || updated?.text === patch.text) &&
+            (patch.name === undefined || updated?.name === patch.name);
+          if (verified && updated) {
+            updatedRefs.lastDrawingId = updated.id;
+            updatedRefs.lastDrawingTool = updated.tool;
+            results.push({
+              id: item.id,
+              label,
+              status: 'applied',
+              message: `Modified drawing ${updated.name || updated.tool} (#${updated.id}).`,
+              rawAction: action as unknown as Record<string, unknown>,
+              verifiedState: {
+                kind: 'drawing',
+                drawing: {
+                  id: updated.id,
+                  tool: updated.tool,
+                  name: updated.name || updated.text || undefined,
+                  color: updated.color,
+                  lineWidth: updated.lineWidth,
+                  lineStyle: updated.lineStyle,
+                  anchors: {
+                    i1: updated.i1,
+                    p1: updated.p1,
+                    t1: updated.t1,
+                    i2: updated.i2,
+                    p2: updated.p2,
+                    t2: updated.t2,
+                    ...(updated.points ? { points: updated.points } : {}),
+                  },
+                },
+              },
+            });
+          } else {
+            results.push({
+              id: item.id,
+              label,
+              status: 'failed',
+              message: `Tried to modify drawing #${target.id}, but chart state did not confirm the change.`,
+              rawAction: action as unknown as Record<string, unknown>,
+            });
+          }
+          break;
+        }
+
         case 'remove_drawing':
         case 'delete_last_drawing': {
           const chart = chartBefore as ChartConfig;
@@ -1293,6 +1431,71 @@ export function executeValidatedActionBatch(
             label,
             status: 'applied',
             message: `Opened ${action.module.replace(/_/g, ' ')}.`,
+            rawAction: action as unknown as Record<string, unknown>,
+          });
+          break;
+        }
+
+        case 'manage_alert': {
+          const fallbackChart = chartBefore
+            ? { symbol: chartBefore.symbol, tf: chartBefore.tf, marketType: chartBefore.marketType }
+            : { symbol: 'BTCUSDT', tf: '1h' as Timeframe, marketType: 'spot' as const };
+          const out = adapters.manageAlert
+            ? adapters.manageAlert(action)
+            : executeManageAlertAction(action, fallbackChart);
+          results.push({
+            id: item.id,
+            label,
+            status: out.ok ? 'applied' : 'failed',
+            message: out.message,
+            rawAction: action as unknown as Record<string, unknown>,
+          });
+          break;
+        }
+
+        case 'log_journal_entry': {
+          const fallbackChart = chartBefore
+            ? { symbol: chartBefore.symbol, tf: chartBefore.tf, marketType: chartBefore.marketType }
+            : { symbol: 'BTCUSDT', tf: '1h' as Timeframe, marketType: 'spot' as const };
+          const out = adapters.logJournalEntry
+            ? adapters.logJournalEntry(action)
+            : executeLogJournalEntryAction(
+                {
+                  ...action,
+                  direction:
+                    action.direction === 'SHORT'
+                      ? 'short'
+                      : action.direction === 'LONG'
+                        ? 'long'
+                        : undefined,
+                },
+                fallbackChart
+              );
+          results.push({
+            id: item.id,
+            label,
+            status: out.ok ? 'applied' : 'failed',
+            message: out.message,
+            rawAction: action as unknown as Record<string, unknown>,
+          });
+          break;
+        }
+
+        case 'manage_workspace_settings': {
+          const out = adapters.manageWorkspaceSettings
+            ? adapters.manageWorkspaceSettings(action)
+            : executeManageWorkspaceSettingsAction({
+                operation: action.operation,
+                dockModule: action.dockModule as DockableModuleId | undefined,
+                dockLocation: action.dockLocation as DockLocation | undefined,
+                workspaceId: action.workspaceId,
+                templateId: action.templateId,
+              });
+          results.push({
+            id: item.id,
+            label,
+            status: out.ok ? 'applied' : 'failed',
+            message: out.message,
             rawAction: action as unknown as Record<string, unknown>,
           });
           break;

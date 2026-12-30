@@ -100,7 +100,22 @@ const OPEN_MODULE_CUE_RE =
 
 const REPLAY_CUE_RE = /\b(replay|playback|step\s+forward|step\s+back)\b/i;
 
-const ALERT_CUE_RE = /\b(alert|notify|notification|reminder)\b/i;
+const ALERT_CUE_RE = /\b(alert|alerts|notify|notification|notifications|reminder|pause\s+alert|resume\s+alert|delete\s+alert|trigger\s+history)\b/i;
+
+const SCANNER_DISCOVERY_RE =
+  /\b(scanner|screener|market\s+scan|run\s+(?:a\s+)?scan|watchlists?|scan\s+template|ranking\s+profile|instrument\s+discovery|discover\s+instruments|available\s+instruments|supported\s+(?:tickers|symbols|assets)|provider\s+coverage|catalog\s+search)\b/i;
+
+const JOURNAL_HUB_RE =
+  /\b(trading\s+journal|journal\s+(?:entr(?:y|ies)|trades?|notes?|stats?|analytics?)|my\s+trades|trade\s+log|r-?multiples?|attribution|log\s+(?:a\s+)?trade|record\s+(?:a\s+)?trade|intelligence\s+hub|research\s+packages?|saved\s+(?:research|packages?))\b/i;
+
+const MACRO_CALENDAR_FUNDAMENTALS_RE =
+  /\b(economic\s+calendar|calendar\s+(?:events?|health)|upcoming\s+events?|cpi|nfp|fomc|news\s+event|event\s+impact|funding\s+rate|funding\s+countdown|perpetual\s+funding|fundamentals?|valuation|p\/e|market\s+cap|fdv|supply\s+overhang|token\s+unlock|yield\s+spread|real\s+policy\s+rate|baseline\s+snapshot)\b/i;
+
+const WORKSPACE_SETTINGS_RE =
+  /\b(workspace|workspaces|save\s+workspace|load\s+workspace|chart\s+template|apply\s+template|settings|preferences|docking|dock\s+panel|undock|float\s+panel|popout|right\s+dock|bottom\s+dock)\b/i;
+
+const SOFTWARE_ENGINEERING_RE =
+  /\b(typescript|tsconfig|react\s*19?|vite\s*8?|biome|node:test|node\s+test|express\s*4?|canvas\s*2d|chartrenderer|lightweight\s+charts|vitest|eslint|prettier|stack\s*trace|type\s*error|debug|codebase|architecture|api\s+endpoint|unit\s+test|approval\s*lifecycle|hmac|mevo\s*script\s+(?:ast|compiler|lexer|parser|runtime|limits))\b/i;
 
 const CASUAL_GREETING_RE =
   /^\s*(?:hi|hello|hey|yo|sup|good\s+(?:morning|afternoon|evening)|thanks?|thank\s+you|ok(?:ay)?|cool|got\s+it|bye)\b[\s!.,?]*$/i;
@@ -212,10 +227,27 @@ function scoreSkills(
   if (
     SET_CHART_CUE_RE.test(normText) ||
     OPEN_MODULE_CUE_RE.test(normText) ||
-    REPLAY_CUE_RE.test(normText) ||
-    ALERT_CUE_RE.test(normText)
+    REPLAY_CUE_RE.test(normText)
   ) {
     bump('chart_intelligence', 3.6, 'chart_control_navigation_alert');
+  }
+  if (ALERT_CUE_RE.test(normText)) {
+    bump('alerts_monitoring', 5.2, 'alerts_monitoring_pattern');
+  }
+  if (SCANNER_DISCOVERY_RE.test(normText)) {
+    bump('market_scanner_discovery', 5.2, 'scanner_discovery_pattern');
+  }
+  if (JOURNAL_HUB_RE.test(normText)) {
+    bump('journal_research_attribution', 5.4, 'journal_hub_pattern');
+  }
+  if (MACRO_CALENDAR_FUNDAMENTALS_RE.test(normText)) {
+    bump('macro_calendar_fundamentals', 5.4, 'macro_fundamentals_pattern');
+  }
+  if (WORKSPACE_SETTINGS_RE.test(normText)) {
+    bump('workspace_settings_docking', 5.0, 'workspace_settings_pattern');
+  }
+  if (SOFTWARE_ENGINEERING_RE.test(normText)) {
+    bump('mevo_software_engineering', 5.8, 'software_engineering_pattern');
   }
 
   // Contextual chart boosts
@@ -440,6 +472,9 @@ function shouldAttachQualityAuditor(params: {
     'volume_order_flow',
     'multi_timeframe_sessions',
     'multi_asset_market_intelligence',
+    'macro_calendar_fundamentals',
+    'market_scanner_discovery',
+    'journal_research_attribution',
   ];
 
   return auditorWorthyPrimaryOrSupport.some((id) => allSelectedIds.has(id));

@@ -6,6 +6,7 @@ import { PRICE_ACTION_ENTRIES } from './domains/priceAction.ts';
 import { QUANTITATIVE_RESEARCH_ENTRIES } from './domains/quantitativeResearch.ts';
 import { STRATEGY_RESEARCH_ENTRIES } from './domains/strategyResearch.ts';
 import { TECHNICAL_ANALYSIS_ENTRIES } from './domains/technicalAnalysis.ts';
+import { TERMINAL_ARCHITECTURE_ENTRIES } from './domains/terminalArchitecture.ts';
 import { VOLUME_ORDER_FLOW_ENTRIES } from './domains/volumeOrderFlow.ts';
 import { KnowledgeRetriever, type RetrievalOptions } from './retrieval.ts';
 import { KNOWLEDGE_DOMAINS, KNOWLEDGE_SOURCES, KNOWLEDGE_SOURCE_MAP } from './sources.ts';
@@ -27,6 +28,7 @@ export const KNOWLEDGE_BASE: KnowledgeEntry[] = [
   ...QUANTITATIVE_RESEARCH_ENTRIES,
   ...MULTI_TIMEFRAME_ENTRIES,
   ...STRATEGY_RESEARCH_ENTRIES,
+  ...TERMINAL_ARCHITECTURE_ENTRIES,
 ];
 
 export const KNOWLEDGE_ENTRY_MAP: Record<string, KnowledgeEntry> = Object.fromEntries(

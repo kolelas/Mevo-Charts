@@ -65,6 +65,12 @@ const ENGINE_PRIMARY_OWNER_SKILL: Readonly<Record<SpecialistEngineId, SkillId>> 
   quantitative_math_engine: 'quantitative_mathematics',
   chart_rendering_engine: 'chart_visualization_rendering',
   validation_quality_auditor_engine: 'validation_quality_auditor',
+  alerts_monitoring_engine: 'alerts_monitoring',
+  scanner_discovery_engine: 'market_scanner_discovery',
+  journal_attribution_engine: 'journal_research_attribution',
+  macro_fundamentals_engine: 'macro_calendar_fundamentals',
+  workspace_settings_engine: 'workspace_settings_docking',
+  terminal_engineering_engine: 'mevo_software_engineering',
 };
 
 export interface AuditorChallengeDisplayInfo {

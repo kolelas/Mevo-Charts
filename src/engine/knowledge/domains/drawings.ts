@@ -5,27 +5,27 @@ export const DRAWING_ENTRIES: KnowledgeEntry[] = [
     id: 'draw-catalog-families-overview',
     domain: 'drawings',
     specialistRoles: ['drawing_annotation_specialist'],
-    title: 'MEVO Drawing Catalog Architecture (58 Implemented Tools Across 8 Families)',
+    title: 'MEVO Drawing Catalog Architecture (82 Implemented Tools Across 8 Families)',
     summary:
-      'MEVO Charts implements 58 interactive drawing primitives across Lines, Channels, Pitchforks/Gann, Fibonacci, Shapes, Patterns/Waves, Annotations/Rulers, and Volume/Risk Position tools.',
+      'MEVO Charts implements 82 interactive drawing primitives across Lines, Channels, Pitchforks/Gann, Fibonacci, Shapes, Patterns/Waves, Annotations/Rulers, and Volume/Risk Position tools (89 toolbox entries including 7 general controls).',
     conceptExplanation:
-      'Every drawing primitive in `src/engine/drawings/catalog.ts` carries an exact coordinate anchor count, coordinate geometry model, interactive hit-testing, and serialization format. Tools span 1-anchor markers (`hline`, `vline`, `text`, `callout`), 2-anchor directional vectors (`trendline`, `ray`, `fib`, `anchvp`, `anchvwap`, `measure`, `date_price_range`), and 3+ anchor multi-point structures (`parallel_channel`, `pitchfork`, `fib_ext`, `head_shoulders`, `elliott_impulse`, `xabcd`).',
+      'Every drawing primitive in `src/engine/drawings/catalog.ts` carries an exact coordinate anchor count, coordinate geometry model, interactive hit-testing, and serialization format. Tools span 1-anchor markers (`hline`, `vline`, `text`, `callout`, `anchored_vwap`, `anchored_vp`), 2-anchor directional vectors (`trend`, `ray`, `fib`, `fixed_range_vp`, `measure`), and 3+ anchor multi-point structures (`parallel_channel`, `pitchfork`, `fib_proj`, `head_shoulders`, `elliott_impulse`, `xabcd_pattern`).',
     aliases: ['drawing tools', 'drawing catalog', 'annotations', 'chart drawings'],
-    keywords: ['drawing', 'catalog', '58', 'trendline', 'channel', 'fib', 'pitchfork', 'pattern', 'risk reward', 'anchvp'],
+    keywords: ['drawing', 'catalog', '82', 'trendline', 'channel', 'fib', 'pitchfork', 'pattern', 'risk reward', 'anchored_vp', 'fixed_range_vp'],
     mevoImplementationNotes:
-      'Verified in `src/engine/drawings/catalog.ts`: all 58 tools expose `implemented: true` plus 7 general toolbox controls (`cursor`, `crosshair`, `magnet`, `lock_drawings`, `hide_drawings`, `trash_menu`, `favorites_toggle`). Do not invent unimplemented drawing primitives outside `DRAWING_TOOL_CATALOG`.',
+      'Verified in `src/engine/drawings/catalog.ts`, `geometry.ts`, and `renderer.ts`: all 82 catalog tools are implemented (80 geometry/rendering drawing & measure tools + `cursor` and `eraser` mode tools), plus 7 general toolbox controls (`DRAWING_TOOLBOX_ENTRIES` = 89). Do not invent unimplemented drawing primitives outside `DRAWING_TOOL_CATALOG`.',
     competingConventions:
-      'Terminal layouts group Gann/Fibonacci together; TradingView separates Elliott/Harmonics—MEVO unifies all 58 under canonical tool IDs accessible both in the Left Drawing Rail and AI tool calls.',
+      'Terminal layouts group Gann/Fibonacci together; TradingView separates Elliott/Harmonics—MEVO unifies all 82 under canonical tool IDs accessible both in the Left Drawing Rail and AI tool calls.',
     commonMisinterpretations: [
-      'Confusing static drawing overlays (`anchvp`, `anchvwap`) with live indicator study series in `IND_CATALOG`.',
+      'Confusing static drawing overlays (`fixed_range_vp`, `anchored_vp`, `anchored_vwap`) with live indicator study series in `IND_CATALOG`.',
     ],
     limitations: [
       'AI programmatic `add_drawing` requires explicit time/price anchors or structural `swingPair` / `levelMode` inference resolved causally against loaded chart bars.',
     ],
     relatedEntryIds: ['draw-lines-channels-geometry', 'draw-fibonacci-ote-extensions', 'draw-ai-swing-pair-anchoring'],
-    relatedDrawingTools: ['trend', 'trendline', 'ray', 'hline', 'parallel_channel', 'fib', 'pitchfork', 'long_pos', 'short_pos'],
+    relatedDrawingTools: ['trend', 'ray', 'hline', 'parallel_channel', 'fib', 'pitchfork', 'long_pos', 'short_pos', 'anchored_vwap', 'fixed_range_vp'],
     sourceIds: ['src_mevo_drawings', 'src_investopedia_ta'],
-    lastUpdated: '2026-12-27',
+    lastUpdated: '2026-12-30',
   },
   {
     id: 'draw-lines-channels-geometry',

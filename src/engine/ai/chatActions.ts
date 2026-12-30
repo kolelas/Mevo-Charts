@@ -156,6 +156,7 @@ export interface AddDrawingAction {
   anchor1?: DrawingAnchorSpec;
   anchor2?: DrawingAnchorSpec;
   anchor3?: DrawingAnchorSpec;
+  points?: DrawingAnchorSpec[];
   swingPair?: SwingPairMode;
   levelMode?: HorizontalLevelMode;
   color?: string;
@@ -169,6 +170,62 @@ export interface AddDrawingAction {
   targetPrice?: number;
   extendLeft?: boolean;
   extendRight?: boolean;
+  label?: string;
+}
+
+export interface ModifyDrawingAction {
+  type: 'modify_drawing';
+  drawingId?: number;
+  tool?: DrawingTool;
+  name?: string;
+  color?: string;
+  fillColor?: string;
+  fillOpacity?: number;
+  lineWidth?: number;
+  lineStyle?: DrawingLineStyle;
+  text?: string;
+  visible?: boolean;
+  locked?: boolean;
+  extendLeft?: boolean;
+  extendRight?: boolean;
+  label?: string;
+}
+
+export interface ManageAlertAction {
+  type: 'manage_alert';
+  operation: 'create' | 'pause' | 'resume' | 'delete';
+  alertId?: string;
+  name?: string;
+  symbol?: string;
+  timeframe?: Timeframe;
+  conditionId?: string;
+  price?: number;
+  note?: string;
+  label?: string;
+}
+
+export interface LogJournalEntryAction {
+  type: 'log_journal_entry';
+  operation: 'create_trade' | 'create_note';
+  symbol?: string;
+  direction?: 'LONG' | 'SHORT';
+  entryPrice?: number;
+  positionSize?: number;
+  classification?: 'actual_imported' | 'manual_historical' | 'hypothetical_replay' | 'research_observation';
+  strategyName?: string;
+  title?: string;
+  body?: string;
+  tags?: string[];
+  label?: string;
+}
+
+export interface ManageWorkspaceSettingsAction {
+  type: 'manage_workspace_settings';
+  operation: 'set_dock_location' | 'switch_workspace' | 'apply_template';
+  dockModule?: string;
+  dockLocation?: 'docked' | 'floating' | 'popout';
+  workspaceId?: string;
+  templateId?: string;
   label?: string;
 }
 
@@ -220,12 +277,16 @@ export type MevoChatAction =
   | RemoveIndicatorAction
   | SetOverlayAction
   | AddDrawingAction
+  | ModifyDrawingAction
   | RemoveDrawingAction
   | DeleteLastDrawingAction
   | ClearDrawingsAction
   | SetChartAction
   | ControlReplayAction
-  | OpenModuleAction;
+  | OpenModuleAction
+  | ManageAlertAction
+  | LogJournalEntryAction
+  | ManageWorkspaceSettingsAction;
 
 export interface ExtractedScriptBlock {
   id: string;
@@ -265,7 +326,8 @@ const VALID_TIMEFRAMES = new Set<Timeframe>([
   '1s', '1m', '2m', '3m', '5m', '10m', '15m', '30m', '45m', '1h', '90m', '2h', '4h', '6h', '8h', '12h', '1d', '3d', '1w',
 ]);
 const VALID_CHART_TYPES = new Set<ChartType>([
-  'candle', 'hollow', 'ohlc', 'line', 'area', 'baseline', 'heikin', 'renko', 'range',
+  'candle', 'hollow', 'ohlc', 'hl', 'line', 'line-markers', 'step', 'area',
+  'baseline', 'heikin', 'renko', 'range', 'linebreak', 'kagi', 'pnf',
 ]);
 const VALID_MODULES = new Set<ChatModuleTarget>([
   'script_studio',
@@ -414,6 +476,13 @@ export function doesActionRequireApproval(
     return false;
   }
   if (isDestructiveAction(action)) return true;
+  if (
+    action.type === 'manage_alert' ||
+    action.type === 'log_journal_entry' ||
+    action.type === 'manage_workspace_settings'
+  ) {
+    return true;
+  }
   if (action.type === 'open_module' && Boolean(opts?.autoApply)) return true;
   return false;
 }
@@ -641,20 +710,29 @@ export function validateMevoChatAction(raw: unknown): {
           ? (obj.levelMode as HorizontalLevelMode)
           : undefined;
 
+      const parsedPoints = Array.isArray(obj.points)
+        ? obj.points
+            .map(parseAnchorSpec)
+            .filter((p): p is DrawingAnchorSpec => p !== null)
+            .slice(0, 7)
+        : undefined;
+      const points = parsedPoints && parsedPoints.length > 0 ? parsedPoints : undefined;
+
       const anchor1 =
         parseAnchorSpec(obj.anchor1 ?? obj.start ?? obj.p1) ||
+        points?.[0] ||
         (typeof obj.price === 'number' && Number.isFinite(obj.price)
           ? { barOffset: -20, price: obj.price }
           : undefined);
-      const anchor2 = parseAnchorSpec(obj.anchor2 ?? obj.end ?? obj.p2) || undefined;
-      const anchor3 = parseAnchorSpec(obj.anchor3 ?? obj.p3) || undefined;
+      const anchor2 = parseAnchorSpec(obj.anchor2 ?? obj.end ?? obj.p2) || points?.[1] || undefined;
+      const anchor3 = parseAnchorSpec(obj.anchor3 ?? obj.p3) || points?.[2] || undefined;
 
-      const noAnchorsProvided = !anchor1 && !anchor2 && !swingPair && !levelMode;
+      const noAnchorsProvided = !anchor1 && !anchor2 && !points && !swingPair && !levelMode;
       const autoSwingAllowed = noAnchorsProvided && (tool === 'trend' || tool === 'ray' || tool === 'ext_trend');
       if (!anchor1 && !swingPair && !levelMode && !autoSwingAllowed) {
         return {
           ok: false,
-          error: `Drawing "${tool}" is missing a valid anchor1, swingPair, or levelMode.`,
+          error: `Drawing "${tool}" is missing a valid anchor1, points, swingPair, or levelMode.`,
         };
       }
       if (
@@ -667,7 +745,7 @@ export function validateMevoChatAction(raw: unknown): {
       ) {
         return {
           ok: false,
-          error: `Drawing "${tool}" requires anchor1 and anchor2 (or swingPair).`,
+          error: `Drawing "${tool}" requires anchor1 and anchor2 (or swingPair / points).`,
         };
       }
       const lineStyle =
@@ -690,6 +768,7 @@ export function validateMevoChatAction(raw: unknown): {
           anchor1,
           anchor2,
           anchor3,
+          points,
           swingPair,
           levelMode,
           color: sanitizeColor(obj.color),
@@ -705,6 +784,73 @@ export function validateMevoChatAction(raw: unknown): {
             typeof obj.targetPrice === 'number' && Number.isFinite(obj.targetPrice) ? obj.targetPrice : undefined,
           extendLeft: typeof obj.extendLeft === 'boolean' ? obj.extendLeft : undefined,
           extendRight: typeof obj.extendRight === 'boolean' ? obj.extendRight : undefined,
+          label,
+        },
+      };
+    }
+
+    case 'modify_drawing': {
+      const drawingId =
+        typeof obj.drawingId === 'number' && Number.isFinite(obj.drawingId)
+          ? obj.drawingId
+          : undefined;
+      const tool = obj.tool ? normalizeDrawingTool(obj.tool) ?? undefined : undefined;
+      const color = sanitizeColor(obj.color);
+      const fillColor = sanitizeColor(obj.fillColor);
+      const fillOpacity =
+        typeof obj.fillOpacity === 'number' && Number.isFinite(obj.fillOpacity)
+          ? Math.max(0, Math.min(1, obj.fillOpacity))
+          : undefined;
+      const lineWidth =
+        typeof obj.lineWidth === 'number' && Number.isFinite(obj.lineWidth)
+          ? Math.max(0.5, Math.min(6, Number(obj.lineWidth.toFixed(1))))
+          : undefined;
+      const lineStyle =
+        typeof obj.lineStyle === 'string' && VALID_LINE_STYLES.has(obj.lineStyle as DrawingLineStyle)
+          ? (obj.lineStyle as DrawingLineStyle)
+          : undefined;
+      const text = typeof obj.text === 'string' ? obj.text.slice(0, 140) : undefined;
+      const name = typeof obj.name === 'string' && obj.name.trim() ? obj.name.trim().slice(0, 60) : undefined;
+      const visible = typeof obj.visible === 'boolean' ? obj.visible : undefined;
+      const locked = typeof obj.locked === 'boolean' ? obj.locked : undefined;
+      const extendLeft = typeof obj.extendLeft === 'boolean' ? obj.extendLeft : undefined;
+      const extendRight = typeof obj.extendRight === 'boolean' ? obj.extendRight : undefined;
+
+      if (
+        color === undefined &&
+        fillColor === undefined &&
+        fillOpacity === undefined &&
+        lineWidth === undefined &&
+        lineStyle === undefined &&
+        text === undefined &&
+        name === undefined &&
+        visible === undefined &&
+        locked === undefined &&
+        extendLeft === undefined &&
+        extendRight === undefined
+      ) {
+        return {
+          ok: false,
+          error: 'modify_drawing requires at least one visual or metadata change.',
+        };
+      }
+      return {
+        ok: true,
+        action: {
+          type: 'modify_drawing',
+          drawingId,
+          tool,
+          name,
+          color,
+          fillColor,
+          fillOpacity,
+          lineWidth,
+          lineStyle,
+          text,
+          visible,
+          locked,
+          extendLeft,
+          extendRight,
           label,
         },
       };
@@ -764,6 +910,93 @@ export function validateMevoChatAction(raw: unknown): {
           type: 'open_module',
           module: mod,
           reason: typeof obj.reason === 'string' ? obj.reason.slice(0, 120) : undefined,
+          label,
+        },
+      };
+    }
+
+    case 'manage_alert': {
+      const op = typeof obj.operation === 'string' ? obj.operation.trim().toLowerCase() : '';
+      if (op !== 'create' && op !== 'pause' && op !== 'resume' && op !== 'delete') {
+        return { ok: false, error: `Invalid manage_alert operation "${op}".` };
+      }
+      const rawTf = typeof obj.timeframe === 'string' ? obj.timeframe.trim().toLowerCase() : '';
+      const timeframe = rawTf && VALID_TIMEFRAMES.has(rawTf as Timeframe) ? (rawTf as Timeframe) : undefined;
+      return {
+        ok: true,
+        action: {
+          type: 'manage_alert',
+          operation: op,
+          alertId: typeof obj.alertId === 'string' && obj.alertId.trim() ? obj.alertId.trim() : undefined,
+          name: typeof obj.name === 'string' ? obj.name.trim().slice(0, 80) : undefined,
+          symbol: typeof obj.symbol === 'string' && obj.symbol.trim() ? obj.symbol.trim().toUpperCase().slice(0, 20) : undefined,
+          timeframe,
+          conditionId: typeof obj.conditionId === 'string' && obj.conditionId.trim() ? obj.conditionId.trim() : undefined,
+          price: typeof obj.price === 'number' && Number.isFinite(obj.price) && obj.price > 0 ? obj.price : undefined,
+          note: typeof obj.note === 'string' ? obj.note.slice(0, 240) : undefined,
+          label,
+        },
+      };
+    }
+
+    case 'log_journal_entry': {
+      const op = typeof obj.operation === 'string' ? obj.operation.trim().toLowerCase() : '';
+      if (op !== 'create_trade' && op !== 'create_note') {
+        return { ok: false, error: `Invalid log_journal_entry operation "${op}".` };
+      }
+      const dir = obj.direction === 'SHORT' ? 'SHORT' : obj.direction === 'LONG' ? 'LONG' : undefined;
+      const cls =
+        obj.classification === 'actual_imported' ||
+        obj.classification === 'manual_historical' ||
+        obj.classification === 'hypothetical_replay' ||
+        obj.classification === 'research_observation'
+          ? obj.classification
+          : undefined;
+      return {
+        ok: true,
+        action: {
+          type: 'log_journal_entry',
+          operation: op,
+          symbol: typeof obj.symbol === 'string' && obj.symbol.trim() ? obj.symbol.trim().toUpperCase().slice(0, 20) : undefined,
+          direction: dir,
+          entryPrice:
+            typeof obj.entryPrice === 'number' && Number.isFinite(obj.entryPrice) && obj.entryPrice > 0
+              ? obj.entryPrice
+              : undefined,
+          positionSize:
+            typeof obj.positionSize === 'number' && Number.isFinite(obj.positionSize) && obj.positionSize > 0
+              ? obj.positionSize
+              : undefined,
+          classification: cls,
+          strategyName: typeof obj.strategyName === 'string' ? obj.strategyName.trim().slice(0, 80) : undefined,
+          title: typeof obj.title === 'string' ? obj.title.trim().slice(0, 120) : undefined,
+          body: typeof obj.body === 'string' ? obj.body.slice(0, 4000) : undefined,
+          tags: Array.isArray(obj.tags)
+            ? obj.tags.filter((t): t is string => typeof t === 'string').slice(0, 10)
+            : undefined,
+          label,
+        },
+      };
+    }
+
+    case 'manage_workspace_settings': {
+      const op = typeof obj.operation === 'string' ? obj.operation.trim().toLowerCase() : '';
+      if (op !== 'set_dock_location' && op !== 'switch_workspace' && op !== 'apply_template') {
+        return { ok: false, error: `Invalid manage_workspace_settings operation "${op}".` };
+      }
+      const dockLocation =
+        obj.dockLocation === 'docked' || obj.dockLocation === 'floating' || obj.dockLocation === 'popout'
+          ? obj.dockLocation
+          : undefined;
+      return {
+        ok: true,
+        action: {
+          type: 'manage_workspace_settings',
+          operation: op,
+          dockModule: typeof obj.dockModule === 'string' && obj.dockModule.trim() ? obj.dockModule.trim() : undefined,
+          dockLocation,
+          workspaceId: typeof obj.workspaceId === 'string' && obj.workspaceId.trim() ? obj.workspaceId.trim() : undefined,
+          templateId: typeof obj.templateId === 'string' && obj.templateId.trim() ? obj.templateId.trim() : undefined,
           label,
         },
       };
@@ -1183,7 +1416,14 @@ function buildDrawingObject(
     locked: false,
   };
 
-  if (action.anchor3) {
+  if (action.points && action.points.length >= 3) {
+    const resolvedPts = action.points.slice(0, 7).map((spec, idx) => {
+      if (idx === 0) return a1;
+      if (idx === 1) return a2;
+      return resolveAnchorCoordinate(spec, bars, Math.min(lastIdx + 10, a2.i + (idx - 1) * 8));
+    });
+    drawing.points = resolvedPts.map((pt) => ({ i: pt.i, p: pt.p, t: pt.t }));
+  } else if (action.anchor3) {
     const a3 = resolveAnchorCoordinate(action.anchor3, bars, Math.min(lastIdx + 10, a2.i + 10));
     drawing.points = [
       { i: a1.i, p: a1.p, t: a1.t },
@@ -1683,6 +1923,17 @@ export function summarizeActionLabel(action: MevoChatAction): string {
               : '';
       return `Draw ${meta?.shortName || action.tool}${suffix}`;
     }
+    case 'modify_drawing': {
+      const target = action.drawingId !== undefined ? `drawing #${action.drawingId}` : action.tool || 'drawing';
+      const changes: string[] = [];
+      if (action.color) changes.push(action.color);
+      if (action.lineWidth !== undefined) changes.push(`w=${action.lineWidth}`);
+      if (action.lineStyle) changes.push(action.lineStyle);
+      if (action.text) changes.push(`"${action.text.slice(0, 18)}"`);
+      if (action.visible !== undefined) changes.push(action.visible ? 'show' : 'hide');
+      if (action.locked !== undefined) changes.push(action.locked ? 'lock' : 'unlock');
+      return `Modify ${target}${changes.length ? ` (${changes.join(', ')})` : ''}`;
+    }
     case 'remove_drawing':
       return action.drawingId !== undefined
         ? `Remove drawing #${action.drawingId}`
@@ -1706,6 +1957,12 @@ export function summarizeActionLabel(action: MevoChatAction): string {
       return `Replay: ${action.command.replace(/_/g, ' ')}`;
     case 'open_module':
       return `Open ${action.module.replace(/_/g, ' ')}`;
+    case 'manage_alert':
+      return `Alert (${action.operation})${action.symbol ? ` · ${action.symbol}` : ''}${action.price ? ` @ ${action.price}` : ''}`;
+    case 'log_journal_entry':
+      return `Journal (${action.operation.replace(/_/g, ' ')})${action.symbol ? ` · ${action.symbol}` : ''}`;
+    case 'manage_workspace_settings':
+      return `Workspace (${action.operation.replace(/_/g, ' ')})`;
   }
 }
 

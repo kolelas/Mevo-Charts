@@ -35,7 +35,8 @@ const VALID_TIMEFRAME_ENUM = [
 ] as const;
 
 const VALID_CHART_TYPE_ENUM = [
-  'candle', 'hollow', 'ohlc', 'line', 'area', 'baseline', 'heikin', 'renko', 'range',
+  'candle', 'hollow', 'ohlc', 'hl', 'line', 'line-markers', 'step', 'area',
+  'baseline', 'heikin', 'renko', 'range', 'linebreak', 'kagi', 'pnf',
 ] as const;
 
 const VALID_OVERLAY_ENUM = [
@@ -94,13 +95,13 @@ export const MEVO_CHART_TOOLS: GeminiFunctionDeclaration[] = [
     type: 'function',
     name: 'query_knowledge_centre',
     description:
-      'Read-only tool that searches MEVO Charts Knowledge Centre (9 technical/quant/market-structure/order-flow/strategy domains and verified MEVO indicator/drawing formulas) for definitions, formulas, parameter nuances, and authoritative citations.',
+      'Read-only tool that searches MEVO Charts Knowledge Centre (10 domains including terminal_architecture and verified MEVO indicator/drawing formulas) for definitions, formulas, architecture specs, and authoritative citations.',
     parameters: {
       type: 'object',
       properties: {
         query: {
           type: 'string',
-          description: 'Technical question, indicator name, formula, or structure concept to look up.',
+          description: 'Technical question, indicator name, formula, architecture detail, or structure concept to look up.',
         },
         domains: {
           type: 'array',
@@ -116,6 +117,7 @@ export const MEVO_CHART_TOOLS: GeminiFunctionDeclaration[] = [
               'quantitative_research',
               'multi_timeframe',
               'strategy_research',
+              'terminal_architecture',
             ],
           },
           description: 'Optional domain filter.',
@@ -379,18 +381,24 @@ export const MEVO_CHART_TOOLS: GeminiFunctionDeclaration[] = [
     type: 'function',
     name: 'add_drawing',
     description:
-      'Draw an annotation or geometric object on the active chart using REAL observed bar data. NEVER create an alert instead of a drawing. For swing trendlines/fibs prefer swingPair; for support/resistance horizontal lines prefer levelMode.',
+      'Draw any of the 82 implemented MEVO drawing tools (DRAWING_TOOL_CATALOG) on the active chart using REAL observed bar data — including trend, ray, hline, vline, parallel_channel, fib, fib_proj, fib_ext, gann_fan, gann_box, pitchfork, schiff_pitchfork, mod_schiff_pitchfork, elliott_impulse, elliott_correction, xabcd_pattern, head_shoulders, anchored_vwap, fixed_range_vp, anchored_vp, rect, table, text, note, callout, arrow, long_pos, short_pos. NEVER create an alert instead of a drawing.',
     parameters: {
       type: 'object',
       properties: {
         tool: {
           type: 'string',
           description:
-            'Drawing tool: trend, hline, vline, ray, hray, ext_trend, parallel_channel, fib, fib_ext, rect, text, note, callout, arrow, long_pos, short_pos.',
+            'Canonical drawing tool ID from the 82 implemented MEVO DRAWING_TOOL_CATALOG tools.',
         },
         anchor1: ANCHOR_SCHEMA,
         anchor2: ANCHOR_SCHEMA,
         anchor3: ANCHOR_SCHEMA,
+        points: {
+          type: 'array',
+          items: ANCHOR_SCHEMA,
+          description:
+            'Optional ordered anchor array (up to 7 points) for multi-anchor tools such as pitchfork, fib_proj, triangle, elliott_impulse, xabcd_pattern, head_shoulders, and three_drives_pattern.',
+        },
         swingPair: {
           type: 'string',
           enum: ['latest_two_swing_lows', 'latest_two_swing_highs', 'latest_swing_range'],
@@ -603,7 +611,227 @@ export const MEVO_CHART_TOOLS: GeminiFunctionDeclaration[] = [
           description: 'Preserved parameters (e.g. period, color, width) to apply once the user selects a candidate.',
         },
       },
-      required: ['question'],
+    required: ['question'],
+    },
+  },
+  // ---- Batch 4.4A Full-Terminal Read-Only Tools ----
+  {
+    type: 'function',
+    name: 'inspect_alerts',
+    description:
+      'Read-only tool inspecting saved alerts, trigger history, unread notifications, and all 53 supported ALERT_CONDITION_CATALOG condition IDs.',
+    parameters: {
+      type: 'object',
+      properties: {
+        status: { type: 'string', description: 'Optional alert status filter (active, paused, triggered, expired, cancelled).' },
+        symbol: { type: 'string', description: 'Optional symbol filter.' },
+        conditionQuery: { type: 'string', description: 'Optional filter over the 53 supported condition types.' },
+      },
+    },
+  },
+  {
+    type: 'function',
+    name: 'inspect_scanner_state',
+    description:
+      'Read-only tool inspecting Market Scanner built-in templates (10), saved scans, ranking profiles, watchlists, recent scan history, and METRIC_CATALOG fields.',
+    parameters: {
+      type: 'object',
+      properties: {
+        category: { type: 'string', description: 'Optional METRIC_CATALOG category filter.' },
+      },
+    },
+  },
+  {
+    type: 'function',
+    name: 'run_market_scanner',
+    description:
+      'Read-only bounded scan execution (max 40 symbols) evaluating a built-in or saved scan template against available real bars; reports unresolved symbols honestly without fabricating prices.',
+    parameters: {
+      type: 'object',
+      properties: {
+        templateId: { type: 'string', description: 'Optional scan template ID.' },
+        symbols: { type: 'array', items: { type: 'string' }, description: 'Optional symbol list (capped at 40).' },
+        maxSymbols: { type: 'number', description: 'Maximum symbols to evaluate (1-40).' },
+      },
+    },
+  },
+  {
+    type: 'function',
+    name: 'discover_instruments',
+    description:
+      'Read-only instrument discovery across MEVO Market Data catalog returning asset class, exchange, currency, supported timeframes, freshness, and source tier.',
+    parameters: {
+      type: 'object',
+      properties: {
+        query: { type: 'string', description: 'Ticker or name search query.' },
+        assetClass: { type: 'string', description: 'Optional asset class filter (crypto, forex, equity, commodity).' },
+        limit: { type: 'number', description: 'Max instruments to return (1-40).' },
+      },
+    },
+  },
+  {
+    type: 'function',
+    name: 'query_journal',
+    description:
+      'Read-only Trading Journal query returning trades, standalone notes, and computed analytics (win rate, profit factor, expectancy, R-multiples, drawdown), separating hypothetical replay from actual/manual trades.',
+    parameters: {
+      type: 'object',
+      properties: {
+        symbol: { type: 'string' },
+        strategy: { type: 'string' },
+        includeHypothetical: { type: 'boolean' },
+      },
+    },
+  },
+  {
+    type: 'function',
+    name: 'query_calendar_funding',
+    description:
+      'Read-only Economic Calendar and live funding health query returning feed status, cached/stale/unavailable states, filtered macro events, and active symbol funding state.',
+    parameters: {
+      type: 'object',
+      properties: {
+        importance: { type: 'string', enum: ['high', 'medium', 'low', 'none'] },
+        currency: { type: 'string' },
+        category: { type: 'string' },
+      },
+    },
+  },
+  {
+    type: 'function',
+    name: 'query_fundamentals',
+    description:
+      'Read-only Fundamentals query returning baseline macro/crypto/equity/commodity records and computed derived metrics, explicitly flagging 2024-12-20 baseline_snapshot records as non-live.',
+    parameters: {
+      type: 'object',
+      properties: {
+        symbol: { type: 'string' },
+      },
+    },
+  },
+  {
+    type: 'function',
+    name: 'inspect_orderflow_state',
+    description:
+      'Read-only order-flow inspection on active chart bars (Volume Profile, TPO Market Profile, volume provenance). Explicitly reports UNAVAILABLE for CVD/taker delta/Footprint/L2 DOM on FX, equities, synthetic, or missing taker-volume feeds.',
+    parameters: {
+      type: 'object',
+      properties: {
+        includeProfiles: { type: 'boolean' },
+      },
+    },
+  },
+  {
+    type: 'function',
+    name: 'inspect_intelligence_hub',
+    description:
+      'Read-only Intelligence Hub query summarizing persisted research packages, evidence block counts, sources, and quality limitations.',
+    parameters: {
+      type: 'object',
+      properties: {
+        symbol: { type: 'string' },
+      },
+    },
+  },
+  {
+    type: 'function',
+    name: 'inspect_workspace_settings',
+    description:
+      'Read-only inspection of saved Workspaces, Chart Templates, Settings, and Docking module locations.',
+    parameters: {
+      type: 'object',
+      properties: {},
+    },
+  },
+  // ---- Batch 4.4A Confirmation-Gated Mutation Tools ----
+  {
+    type: 'function',
+    name: 'modify_drawing',
+    description:
+      'Modify an existing drawing on the active chart (color, fillColor, fillOpacity, lineWidth, lineStyle, text, name, visible, locked, extendLeft, extendRight). Confirmation-gated when Auto-Apply is off.',
+    parameters: {
+      type: 'object',
+      properties: {
+        drawingId: { type: 'number', description: 'Exact numeric drawing ID from inspect_chart_state.' },
+        tool: { type: 'string', description: 'Optional tool filter when targeting most recent matching drawing.' },
+        name: { type: 'string', description: 'Optional new or matching drawing name.' },
+        color: { type: 'string' },
+        fillColor: { type: 'string' },
+        fillOpacity: { type: 'number' },
+        lineWidth: { type: 'number' },
+        lineStyle: { type: 'string', enum: ['solid', 'dashed', 'dotted'] },
+        text: { type: 'string' },
+        visible: { type: 'boolean' },
+        locked: { type: 'boolean' },
+        extendLeft: { type: 'boolean' },
+        extendRight: { type: 'boolean' },
+        label: { type: 'string' },
+      },
+    },
+  },
+  {
+    type: 'function',
+    name: 'manage_alert',
+    description:
+      'Confirmation-gated alert mutation (create, pause, resume, delete) using validated ALERT_CONDITION_CATALOG definitions. Always requires explicit user confirmation.',
+    parameters: {
+      type: 'object',
+      properties: {
+        operation: { type: 'string', enum: ['create', 'pause', 'resume', 'delete'] },
+        alertId: { type: 'string' },
+        name: { type: 'string' },
+        symbol: { type: 'string' },
+        timeframe: { type: 'string', enum: [...VALID_TIMEFRAME_ENUM] },
+        conditionId: { type: 'string' },
+        price: { type: 'number' },
+        note: { type: 'string' },
+        label: { type: 'string' },
+      },
+      required: ['operation'],
+    },
+  },
+  {
+    type: 'function',
+    name: 'log_journal_entry',
+    description:
+      'Confirmation-gated Trading Journal mutation (create_trade or create_note). Requires explicit user-supplied prices/sizes for trades and always requires user confirmation.',
+    parameters: {
+      type: 'object',
+      properties: {
+        operation: { type: 'string', enum: ['create_trade', 'create_note'] },
+        symbol: { type: 'string' },
+        direction: { type: 'string', enum: ['LONG', 'SHORT'] },
+        entryPrice: { type: 'number' },
+        positionSize: { type: 'number' },
+        classification: {
+          type: 'string',
+          enum: ['actual_imported', 'manual_historical', 'hypothetical_replay', 'research_observation'],
+        },
+        strategyName: { type: 'string' },
+        title: { type: 'string' },
+        body: { type: 'string' },
+        tags: { type: 'array', items: { type: 'string' } },
+        label: { type: 'string' },
+      },
+      required: ['operation'],
+    },
+  },
+  {
+    type: 'function',
+    name: 'manage_workspace_settings',
+    description:
+      'Confirmation-gated workspace/docking/template mutation (set_dock_location, switch_workspace, apply_template). Always requires explicit user confirmation.',
+    parameters: {
+      type: 'object',
+      properties: {
+        operation: { type: 'string', enum: ['set_dock_location', 'switch_workspace', 'apply_template'] },
+        dockModule: { type: 'string' },
+        dockLocation: { type: 'string', enum: ['docked', 'floating', 'popout'] },
+        workspaceId: { type: 'string' },
+        templateId: { type: 'string' },
+        label: { type: 'string' },
+      },
+      required: ['operation'],
     },
   },
 ];
@@ -619,15 +847,33 @@ export const READONLY_RESEARCH_TOOL_NAMES = new Set<string>([
   'build_strategy_research',
 ]);
 
+export const READONLY_TERMINAL_TOOL_NAMES = new Set<string>([
+  'inspect_alerts',
+  'inspect_scanner_state',
+  'run_market_scanner',
+  'discover_instruments',
+  'query_journal',
+  'query_calendar_funding',
+  'query_fundamentals',
+  'inspect_orderflow_state',
+  'inspect_intelligence_hub',
+  'inspect_workspace_settings',
+]);
+
 export function isReadOnlyResearchTool(name: string): boolean {
   return READONLY_RESEARCH_TOOL_NAMES.has(name);
+}
+
+export function isReadOnlyTerminalTool(name: string): boolean {
+  return READONLY_TERMINAL_TOOL_NAMES.has(name);
 }
 
 export const MEVO_READONLY_TOOLS: GeminiFunctionDeclaration[] = MEVO_CHART_TOOLS.filter(
   (t) =>
     t.name === 'inspect_chart_state' ||
     t.name === 'query_knowledge_centre' ||
-    READONLY_RESEARCH_TOOL_NAMES.has(t.name)
+    READONLY_RESEARCH_TOOL_NAMES.has(t.name) ||
+    READONLY_TERMINAL_TOOL_NAMES.has(t.name)
 );
 
 export const MEVO_CLARIFICATION_TOOLS: GeminiFunctionDeclaration[] = MEVO_CHART_TOOLS.filter(
@@ -673,7 +919,7 @@ export function mapToolCallToActionPayload(
   if (name === 'query_knowledge_centre') {
     return { kind: 'knowledge', payload: { ...args, type: 'query_knowledge_centre' } };
   }
-  if (READONLY_RESEARCH_TOOL_NAMES.has(name)) {
+  if (READONLY_RESEARCH_TOOL_NAMES.has(name) || READONLY_TERMINAL_TOOL_NAMES.has(name)) {
     return { kind: 'research', payload: { ...args, type: name } };
   }
   if (name === 'create_alert') {

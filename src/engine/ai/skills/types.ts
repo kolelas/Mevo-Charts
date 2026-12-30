@@ -20,7 +20,13 @@ export type SkillId =
   | 'strategy_research'
   | 'multi_asset_market_intelligence'
   | 'chart_visualization_rendering'
-  | 'validation_quality_auditor';
+  | 'validation_quality_auditor'
+  | 'alerts_monitoring'
+  | 'market_scanner_discovery'
+  | 'journal_research_attribution'
+  | 'macro_calendar_fundamentals'
+  | 'workspace_settings_docking'
+  | 'mevo_software_engineering';
 
 export type SkillCategory =
   | 'chart_analysis'
@@ -29,7 +35,10 @@ export type SkillCategory =
   | 'quant_and_strategy'
   | 'multi_asset_and_sessions'
   | 'visualization'
-  | 'auditor';
+  | 'auditor'
+  | 'terminal_operations'
+  | 'research_operations'
+  | 'engineering_and_workspace';
 
 export type SkillExecutionPhase =
   | 'context_acquisition'
@@ -46,7 +55,13 @@ export type SpecialistEngineId =
   | 'strategy_research_engine'
   | 'quantitative_math_engine'
   | 'chart_rendering_engine'
-  | 'validation_quality_auditor_engine';
+  | 'validation_quality_auditor_engine'
+  | 'alerts_monitoring_engine'
+  | 'scanner_discovery_engine'
+  | 'journal_attribution_engine'
+  | 'macro_fundamentals_engine'
+  | 'workspace_settings_engine'
+  | 'terminal_engineering_engine';
 
 export interface MevoSkillDefinition {
   skillId: SkillId;

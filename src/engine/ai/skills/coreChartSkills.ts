@@ -355,6 +355,7 @@ export const CORE_CHART_SKILLS: MevoSkillDefinition[] = [
     requiredAnalyticalTools: ['inspect_chart_state', 'query_knowledge_centre'],
     permittedToolOperations: [
       'inspect_chart_state',
+      'inspect_orderflow_state',
       'query_knowledge_centre',
       'add_indicator',
       'set_overlay',
@@ -411,7 +412,7 @@ export const CORE_CHART_SKILLS: MevoSkillDefinition[] = [
     specialistId: 'chart_rendering_engine',
     specialistAgentName: 'Chart Rendering Agent',
     description:
-      'Translates analytical intents into clean visual chart layers, scale configurations (linear vs log), sub-pane allocations, and properly anchored drawing objects from the 58-tool catalog.',
+      'Translates analytical intents into clean visual chart layers, scale configurations (linear vs log), sub-pane allocations, and properly anchored drawing objects from the 82-tool catalog.',
     supportedTasks: [
       'Draw trendlines, rays, channels, horizontal levels, Fibonacci retracements/extensions/OTE, boxes, Long/Short position tools, and Anchored VWAP/VP using observed swing anchors',
       'Configure visual overlays (Volume Profile, Sessions, Footprint, Events, Drawings), linear/log scales, autoScale, and chart modes',
@@ -459,6 +460,7 @@ export const CORE_CHART_SKILLS: MevoSkillDefinition[] = [
       'query_knowledge_centre',
       'inspect_market_structure',
       'add_drawing',
+      'modify_drawing',
       'remove_drawing',
       'clear_drawings',
       'set_overlay',
@@ -474,7 +476,7 @@ export const CORE_CHART_SKILLS: MevoSkillDefinition[] = [
     ],
     evidenceRequirements: [
       'Anchor drawings strictly using real observed swing prices/barOffsets or `swingPair` — never invent prices',
-      'Only invoke implemented tools from the 58-tool `DRAWING_TOOL_CATALOG`',
+      'Only invoke implemented tools from the 82-tool `DRAWING_TOOL_CATALOG`',
     ],
     qualityValidationRules: [
       'Clarify via `ask_clarification` when "draw a trendline" omits swing high vs swing low preference',
@@ -489,7 +491,7 @@ export const CORE_CHART_SKILLS: MevoSkillDefinition[] = [
     ],
     failureConditions: [
       'Inventing arbitrary price coordinates absent from chart telemetry',
-      'Invoking drawing tool IDs outside the 58-tool DRAWING_TOOL_CATALOG',
+      'Invoking drawing tool IDs outside the 82-tool DRAWING_TOOL_CATALOG',
     ],
     competencyTestIds: ['eval_compound_explain_and_draw', 'b43_explain_then_mark_chart'],
     dependencies: ['chart_intelligence'],

@@ -14,7 +14,8 @@ export type KnowledgeDomainId =
   | 'volume_order_flow'
   | 'quantitative_research'
   | 'multi_timeframe'
-  | 'strategy_research';
+  | 'strategy_research'
+  | 'terminal_architecture';
 
 export interface KnowledgeDomainMeta {
   id: KnowledgeDomainId;
@@ -34,7 +35,8 @@ export type SpecialistRoleId =
   | 'quantitative_research_specialist'
   | 'statistics_hypothesis_specialist'
   | 'multi_timeframe_specialist'
-  | 'strategy_research_specialist';
+  | 'strategy_research_specialist'
+  | 'software_engineering_specialist';
 
 export interface SpecialistRoleMeta {
   id: SpecialistRoleId;

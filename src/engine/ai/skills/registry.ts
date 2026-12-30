@@ -10,9 +10,10 @@ import { KNOWLEDGE_SOURCE_MAP } from '../../knowledge/sources.ts';
 import { CORE_CHART_SKILLS } from './coreChartSkills.ts';
 import { isKnownCanonicalTool } from './permissions.ts';
 import { QUANT_RESEARCH_SKILLS } from './quantResearchSkills.ts';
+import { TERMINAL_SKILLS } from './terminalSkills.ts';
 import type { MevoSkillDefinition, SkillCategory, SkillId } from './types.ts';
 
-export const MEVO_SKILL_REGISTRY_VERSION = '4.0.0';
+export const MEVO_SKILL_REGISTRY_VERSION = '4.4.0';
 
 export const REQUIRED_SKILL_IDS: readonly SkillId[] = [
   'chart_intelligence',
@@ -31,6 +32,7 @@ export const REQUIRED_SKILL_IDS: readonly SkillId[] = [
 export const MEVO_AI_SKILLS: readonly MevoSkillDefinition[] = [
   ...CORE_CHART_SKILLS,
   ...QUANT_RESEARCH_SKILLS,
+  ...TERMINAL_SKILLS,
 ].sort((a, b) => a.priorityOrder - b.priorityOrder);
 
 export const MEVO_AI_SKILL_MAP: Readonly<Record<SkillId, MevoSkillDefinition>> = Object.fromEntries(
@@ -228,7 +230,10 @@ export function validateSkillRegistryIntegrity(
   }
 
   return {
-    ok: errors.length === 0 && skillsInput.length === REQUIRED_SKILL_IDS.length,
+    ok:
+      errors.length === 0 &&
+      missingRequiredSkills.length === 0 &&
+      skillsInput.length >= REQUIRED_SKILL_IDS.length,
     totalSkills: skillsInput.length,
     missingRequiredSkills,
     duplicateSkillIds,

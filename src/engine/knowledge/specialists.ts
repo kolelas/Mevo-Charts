@@ -66,7 +66,7 @@ export const SPECIALIST_ROLES: SpecialistRoleMeta[] = [
     ],
     requiredSafeguards: [
       'Clarify ambiguous targets (highs vs lows) rather than guessing silently.',
-      'Never reference unimplemented drawing primitives outside the 58-tool catalog.',
+      'Never reference unimplemented drawing primitives outside the 82-tool catalog.',
     ],
   },
   {
@@ -124,6 +124,19 @@ export const SPECIALIST_ROLES: SpecialistRoleMeta[] = [
     ],
     requiredSafeguards: [
       'Enforce strict offline research boundary (no personalized investment advice or live trading claims).',
+    ],
+  },
+  {
+    id: 'software_engineering_specialist',
+    title: 'MEVO Software Engineering Specialist',
+    primaryDomains: ['terminal_architecture'],
+    responsibilities: [
+      'Ground TypeScript 7, React 19, Node 22, Express 4, Vite 8, Biome 2.6, node:test, Canvas 2D, and MEVO Script v1.0 answers in actual MEVO source contracts.',
+      'Diagnose user-provided error messages and trace affected MEVO subsystems accurately.',
+    ],
+    requiredSafeguards: [
+      'Never claim MEVO uses Lightweight Charts, Vitest, ESLint, or full Pine Script v5/v6.',
+      'Never claim to have run shell commands, tsc, biome, or tests without an actual tool outcome.',
     ],
   },
 ];
@@ -210,10 +223,17 @@ const ROUTE_SIGNAL_RULES: RouteSignalRule[] = [
       /\b(strategy|backtest|walk.?forward|oos|out of sample|in sample|timeseriessplit|next.?bar.?open|intrabar|slippage|fee|spread|funding|position sizing|kelly|drawdown|risk of ruin|quant lab)\b/i,
     weight: 3.2,
   },
+  {
+    roleId: 'software_engineering_specialist',
+    domains: ['terminal_architecture'],
+    pattern:
+      /\b(typescript|tsconfig|react|hook|vite|biome|node:test|express|canvas\s*2d|lightweight.?charts|vitest|eslint|stack\s*trace|type\s*error|compile|architecture|module|mevo.?script\s*ast|chartrenderer|actionexecutor|approval\s*lifecycle|hmac|endpoint|workspace\s*storage)\b/i,
+    weight: 3.5,
+  },
 ];
 
 /**
- * Canonical mapping from the 11-skill AI architecture (`SkillId`) to Knowledge Centre
+ * Canonical mapping from the MEVO AI skill architecture (`SkillId`) to Knowledge Centre
  * specialist role IDs (`SpecialistRoleId`). Ensures the Knowledge Centre specialist router
  * coordinates directly with the Skill Router instead of producing mismatched labels
  * (e.g., Strategy Research Skill paired with Indicator Intelligence Specialist).
@@ -230,6 +250,12 @@ export const SKILL_TO_SPECIALIST_ROLE_MAP: Readonly<Record<string, SpecialistRol
   multi_asset_market_intelligence: 'multi_timeframe_specialist',
   chart_visualization_rendering: 'drawing_annotation_specialist',
   validation_quality_auditor: 'statistics_hypothesis_specialist',
+  alerts_monitoring: 'technical_analysis_specialist',
+  market_scanner_discovery: 'technical_analysis_specialist',
+  journal_research_attribution: 'statistics_hypothesis_specialist',
+  macro_calendar_fundamentals: 'quantitative_research_specialist',
+  workspace_settings_docking: 'software_engineering_specialist',
+  mevo_software_engineering: 'software_engineering_specialist',
 };
 
 export interface RouteSpecialistOptions {
