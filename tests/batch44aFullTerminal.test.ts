@@ -222,8 +222,9 @@ describe('Batch 4.4A — Read-Only vs Confirmation-Gated Permission Separation',
     assert.equal(badTrade.ok, false);
     const badAlert = executeManageAlertAction({ operation: 'create', symbol: 'BTCUSDT' }, { symbol: 'BTCUSDT', tf: '1h' });
     assert.equal(badAlert.ok, false);
-    const badDock = executeManageWorkspaceSettingsAction({ operation: 'set_dock_location', dockModule: 'scanner', dockLocation: 'docked' });
-    assert.equal(badDock.ok, true);
+    const disconnectedDock = executeManageWorkspaceSettingsAction({ operation: 'set_dock_location', dockModule: 'scanner', dockLocation: 'docked' });
+    assert.equal(disconnectedDock.ok, false);
+    assert.match(disconnectedDock.message, /application handler is not connected/i);
   });
 });
 
@@ -255,7 +256,7 @@ describe('Batch 4.4A — Real Module Executors & Provenance Honesty', () => {
     assert.equal(fxOfRes.ok, true);
     assert.equal(fxOfRes.data.orderFlowStatus, 'UNAVAILABLE');
     assert.equal(fxOfRes.data.cvdStatus, 'UNAVAILABLE');
-    assert.equal(fxOfRes.data.liveDomStatus, 'UNAVAILABLE');
+    assert.match(String(fxOfRes.data.liveDomStatus), /^UNAVAILABLE/);
 
     const synthOfRes = await executeResearchToolCall({
       toolName: 'inspect_orderflow_state',
@@ -371,5 +372,696 @@ describe('Batch 4.4A — All 15 Chart Types, Multi-Anchor Drawings & modify_draw
     assert.equal(chart.drawings[0].lineWidth, 2.5);
     assert.equal(chart.drawings[0].lineStyle, 'dashed');
     assert.equal(chart.drawings[0].text, 'Key Trendline');
+  });
+});
+
+// ============================================================================
+// BATCH 4.4A CORRECTION PASS — Live Integration & Verification Regression Suite
+// ============================================================================
+
+import {
+  DEFAULT_NOTIFICATION_PREFS,
+  createConditionGroup,
+  createConditionLeaf,
+} from '../src/engine/alerts/catalog.ts';
+import { AlertEngineManager } from '../src/engine/alerts/manager.ts';
+import type { AlertStorageAdapter, InstitutionalAlert } from '../src/engine/alerts/types.ts';
+import {
+  JOURNAL_NOTES_KEY,
+  JOURNAL_TRADES_KEY,
+} from '../src/engine/journal/storage.ts';
+import { JOURNAL_SCHEMA_VERSION, type JournalTradeRecord } from '../src/engine/journal/types.ts';
+import type { MarketDataAdapter } from '../src/engine/marketData.ts';
+import { MarketScannerEngine } from '../src/engine/scanner/scannerEngine.ts';
+import { computeDomAnalytics } from '../src/engine/orderflow/domEngine.ts';
+import type { NormalizedTrade, SymbolMetadata, Ticker24h } from '../src/types/mevo.ts';
+
+function createMemoryAlertStorage(): AlertStorageAdapter {
+  let alerts: InstitutionalAlert[] = [];
+  let history: never[] = [];
+  let notifications: never[] = [];
+  let preferences = { ...DEFAULT_NOTIFICATION_PREFS };
+  return {
+    kind: 'memory',
+    loadAll: () => ({
+      alerts: [...alerts],
+      history: [...history],
+      notifications: [...notifications],
+      preferences,
+      migratedLegacyCount: 0,
+    }),
+    saveAlerts: (next) => {
+      alerts = [...next];
+      return { ok: true };
+    },
+    saveHistory: (next) => {
+      history = [...next] as never[];
+      return { ok: true };
+    },
+    saveNotifications: (next) => {
+      notifications = [...next] as never[];
+      return { ok: true };
+    },
+    savePreferences: (next) => {
+      preferences = { ...next };
+      return { ok: true };
+    },
+  };
+}
+
+function createMemoryLocalStorage(): Storage {
+  const map = new Map<string, string>();
+  return {
+    get length() {
+      return map.size;
+    },
+    clear: () => map.clear(),
+    getItem: (k: string) => map.get(k) ?? null,
+    key: (i: number) => Array.from(map.keys())[i] ?? null,
+    removeItem: (k: string) => {
+      map.delete(k);
+    },
+    setItem: (k: string, v: string) => {
+      map.set(k, v);
+    },
+  };
+}
+
+describe('Batch 4.4A Correction Pass — A. Drawing Verification & Ambiguity Guards', () => {
+  it('verifies all 11 drawing patch fields and fails when handler drops a field', () => {
+    const base: DrawingObject = {
+      id: 101,
+      tool: 'rect',
+      i1: 5,
+      p1: 100,
+      i2: 20,
+      p2: 112,
+      color: '#2563EB',
+      lineWidth: 1,
+      lineStyle: 'solid',
+      visible: true,
+      locked: false,
+    };
+    const chart = makeChart({ drawings: [base] });
+    const fullBatch = executeValidatedActionBatch(
+      [
+        {
+          id: 'd_all',
+          action: {
+            type: 'modify_drawing',
+            drawingId: 101,
+            color: '#EF4444',
+            fillColor: '#10B981',
+            fillOpacity: 0.35,
+            lineWidth: 3,
+            lineStyle: 'dotted',
+            text: 'Supply',
+            name: 'H1 Supply',
+            visible: false,
+            locked: true,
+            extendLeft: true,
+            extendRight: true,
+          },
+        },
+      ],
+      { getChart: () => chart, getBars: () => makeSyntheticBars(30), getOverlays: () => ({}), autoApply: true },
+      {
+        modifyDrawing: (id, patch) => {
+          const d = chart.drawings.find((x) => x.id === id);
+          if (d) Object.assign(d, patch);
+          return true;
+        },
+      }
+    );
+    assert.equal(fullBatch.overallStatus, 'applied');
+    const d = chart.drawings[0];
+    assert.equal(d.fillColor, '#10B981');
+    assert.equal(d.fillOpacity, 0.35);
+    assert.equal(d.extendLeft, true);
+    assert.equal(d.extendRight, true);
+    assert.equal(d.locked, true);
+    assert.equal(d.visible, false);
+
+    // Dropping a single field must report failed rather than falsely applied
+    const partialBatch = executeValidatedActionBatch(
+      [{ id: 'd_drop', action: { type: 'modify_drawing', drawingId: 101, fillOpacity: 0.9, extendRight: false } }],
+      { getChart: () => chart, getBars: () => makeSyntheticBars(30), getOverlays: () => ({}), autoApply: true },
+      {
+        modifyDrawing: (id, patch) => {
+          const found = chart.drawings.find((x) => x.id === id);
+          if (found) found.fillOpacity = patch.fillOpacity; // intentionally drop extendRight
+        },
+      }
+    );
+    assert.equal(partialBatch.overallStatus, 'failed');
+    assert.match(partialBatch.results[0].message, /extendRight/);
+  });
+
+  it('rejects ambiguous tool target instead of silently mutating an unrelated drawing', () => {
+    const chart = makeChart({
+      drawings: [
+        { id: 1, tool: 'trend', i1: 1, p1: 10, i2: 5, p2: 12, color: '#111111' },
+        { id: 2, tool: 'trend', i1: 6, p1: 12, i2: 10, p2: 15, color: '#222222' },
+      ],
+    });
+    let called = false;
+    const res = executeValidatedActionBatch(
+      [{ id: 'ambig', action: { type: 'modify_drawing', tool: 'trend', color: '#F59E0B' } }],
+      { getChart: () => chart, getBars: () => makeSyntheticBars(20), getOverlays: () => ({}), autoApply: true },
+      {
+        modifyDrawing: () => {
+          called = true;
+        },
+      }
+    );
+    assert.equal(res.overallStatus, 'failed');
+    assert.equal(called, false);
+    assert.match(res.results[0].message, /multiple trend drawings/i);
+  });
+});
+
+describe('Batch 4.4A Correction Pass — B. AlertEngineManager CRUD & Nested Condition Modification', () => {
+  it('creates, modifies nested AND/OR tree safely, pauses, resumes, and deletes via live AlertEngineManager', async () => {
+    const mgr = new AlertEngineManager(createMemoryAlertStorage());
+    let emissions = 0;
+    const unsub = mgr.subscribe(() => {
+      emissions++;
+    });
+
+    // Create via manager
+    const created = executeManageAlertAction(
+      { operation: 'create', name: 'BTC Above 95k', symbol: 'BTCUSDT', timeframe: '1h', conditionId: 'price_above', threshold: 95000 },
+      { symbol: 'BTCUSDT', tf: '1h', marketType: 'spot' },
+      mgr
+    );
+    assert.equal(created.ok, true);
+    assert.ok(created.alert);
+    assert.equal(mgr.getSnapshot().alerts.length, 1);
+    assert.ok(emissions >= 1);
+
+    // Seed a nested 2-leaf AND alert to verify non-destructive leaf modification
+    const leafPrice = createConditionLeaf('price_above', '1h', { threshold: 90000 });
+    const leafRsi = createConditionLeaf('rsi_above', '1h', { period: 14, threshold: 70 });
+    const nestedAlert: InstitutionalAlert = {
+      ...created.alert,
+      id: 'alt_nested_1',
+      name: 'BTC Confluence',
+      rootGroup: createConditionGroup('AND', [leafPrice, leafRsi]),
+    };
+    mgr.upsertAlert(nestedAlert);
+
+    // Ambiguous modify without conditionLeafId must fail and preserve both leaves
+    const ambig = executeManageAlertAction(
+      { operation: 'modify', alertId: 'alt_nested_1', threshold: 75 },
+      { symbol: 'BTCUSDT', tf: '1h', marketType: 'spot' },
+      mgr
+    );
+    assert.equal(ambig.ok, false);
+    assert.match(ambig.message, /conditionLeafId/i);
+
+    // Exact conditionLeafId updates ONLY the RSI leaf and preserves the price leaf
+    const modOk = executeManageAlertAction(
+      {
+        operation: 'modify',
+        alertId: 'alt_nested_1',
+        conditionLeafId: leafRsi.id,
+        name: 'BTC Confluence v2',
+        period: 21,
+        threshold: 65,
+      },
+      { symbol: 'BTCUSDT', tf: '1h', marketType: 'spot' },
+      mgr
+    );
+    assert.equal(modOk.ok, true);
+    const liveNested = mgr.getSnapshot().alerts.find((a) => a.id === 'alt_nested_1');
+    assert.ok(liveNested);
+    assert.equal(liveNested.name, 'BTC Confluence v2');
+    assert.equal(liveNested.rootGroup.children.length, 2);
+    const firstLeaf = liveNested.rootGroup.children[0];
+    const secondLeaf = liveNested.rootGroup.children[1];
+    assert.equal(firstLeaf.kind === 'condition' ? firstLeaf.threshold : null, 90000);
+    assert.equal(secondLeaf.kind === 'condition' ? secondLeaf.period : null, 21);
+    assert.equal(secondLeaf.kind === 'condition' ? secondLeaf.threshold : null, 65);
+
+    // Invalid condition parameter rejected by validateAlertDefinition()
+    const badMod = executeManageAlertAction(
+      { operation: 'modify', alertId: 'alt_nested_1', conditionLeafId: leafRsi.id, period: 999 },
+      { symbol: 'BTCUSDT', tf: '1h', marketType: 'spot' },
+      mgr
+    );
+    assert.equal(badMod.ok, false);
+    assert.match(badMod.message, /validation failed/i);
+
+    // inspect_alerts reads live manager immediately
+    const inspect = await executeResearchToolCall({
+      toolName: 'inspect_alerts',
+      args: {},
+      chart: makeChart(),
+      bars: makeSyntheticBars(30),
+      alertManager: mgr,
+    });
+    assert.equal(inspect.ok, true);
+    assert.equal(inspect.data.source, 'live_alert_engine_manager');
+    assert.equal(inspect.data.totalAlerts, 2);
+
+    // Pause, resume, delete
+    assert.equal(executeManageAlertAction({ operation: 'pause', alertId: 'alt_nested_1' }, { symbol: 'BTCUSDT', tf: '1h' }, mgr).ok, true);
+    assert.equal(mgr.getSnapshot().alerts.find((a) => a.id === 'alt_nested_1')?.status, 'paused');
+    assert.equal(executeManageAlertAction({ operation: 'resume', alertId: 'alt_nested_1' }, { symbol: 'BTCUSDT', tf: '1h' }, mgr).ok, true);
+    assert.equal(mgr.getSnapshot().alerts.find((a) => a.id === 'alt_nested_1')?.status, 'active');
+    assert.equal(executeManageAlertAction({ operation: 'delete', alertId: 'alt_nested_1' }, { symbol: 'BTCUSDT', tf: '1h' }, mgr).ok, true);
+    assert.equal(mgr.getSnapshot().alerts.some((a) => a.id === 'alt_nested_1'), false);
+
+    unsub();
+  });
+});
+
+describe('Batch 4.4A Correction Pass — C. Workspace, Template & Docking Connected Handlers', () => {
+  it('fails honestly without handlers and delegates to real handlers when connected', () => {
+    // Without connected handlers, all 3 operations fail honestly
+    assert.equal(executeManageWorkspaceSettingsAction({ operation: 'apply_template', templateId: 'tpl_default' }).ok, false);
+    assert.equal(executeManageWorkspaceSettingsAction({ operation: 'switch_workspace', workspaceId: 'ws_1' }).ok, false);
+    assert.equal(executeManageWorkspaceSettingsAction({ operation: 'set_dock_location', dockModule: 'scanner', dockLocation: 'floating' }).ok, false);
+
+    const calls: string[] = [];
+    const handlers = {
+      applyTemplate: (id: string) => {
+        calls.push(`tpl:${id}`);
+        return { ok: true, message: `Applied ${id}` };
+      },
+      switchWorkspace: (id: string) => {
+        calls.push(`ws:${id}`);
+        return { ok: true, message: `Loaded ${id}` };
+      },
+      setDockLocation: (mod: string, loc: string) => {
+        calls.push(`dock:${mod}:${loc}`);
+        return { ok: true, message: `Set ${mod} to ${loc}` };
+      },
+    };
+    assert.equal(executeManageWorkspaceSettingsAction({ operation: 'apply_template', templateId: 'tpl_default' }, handlers).ok, true);
+    assert.equal(executeManageWorkspaceSettingsAction({ operation: 'switch_workspace', workspaceId: 'ws_alpha' }, handlers).ok, true);
+    assert.equal(executeManageWorkspaceSettingsAction({ operation: 'set_dock_location', dockModule: 'scanner', dockLocation: 'popout' }, handlers).ok, true);
+    assert.deepEqual(calls, ['tpl:tpl_default', 'ws:ws_alpha', 'dock:scanner:popout']);
+  });
+});
+
+describe('Batch 4.4A Correction Pass — D. Real Multi-Symbol MarketScannerEngine Execution', () => {
+  function makeMockScannerAdapter(opts: { delayMs?: number; sparseSymbol?: string } = {}): MarketDataAdapter {
+    const mkMeta = (symbol: string): SymbolMetadata => ({
+      symbol,
+      pair: symbol,
+      name: symbol,
+      marketType: 'spot',
+      baseAsset: symbol.replace('USDT', ''),
+      quoteAsset: 'USDT',
+      contractType: 'SPOT',
+      status: 'TRADING',
+      pricePrecision: 2,
+      quantityPrecision: 4,
+      tickSize: 0.01,
+      exchange: 'Binance',
+    });
+    const catalog = [mkMeta('BTCUSDT'), mkMeta('ETHUSDT'), mkMeta('SOLUSDT')];
+    const tickers: Ticker24h[] = catalog.map((m, idx) => ({
+      symbol: m.symbol,
+      lastPrice: 100 + idx * 50,
+      priceChangePercent: 2.5 + idx,
+      volume: 50000,
+      quoteVolume: 5_000_000,
+      baseVolume: 50000,
+      count: 1000,
+    }));
+    return {
+      mode: 'live',
+      customSeries: {},
+      getSymbolCatalog: () => catalog,
+      resolveSymbolMeta: (sym: string) =>
+        catalog.find((c) => c.symbol === sym.toUpperCase()) ?? null,
+      getTicker24h: (_mkt: string, sym: string) =>
+        tickers.find((t) => t.symbol === sym.toUpperCase()) ?? null,
+      getTickersUpdatedAt: () => Date.now(),
+      loadSymbolCatalog: async () => catalog,
+      loadTickers24h: async () => tickers,
+      getProviderCapabilities: () => ({
+        isLive: true,
+        providerId: 'binance-spot',
+        supportsOrderBook: true,
+        supportsTrades: true,
+      }),
+      getBars: (symbol: string) => {
+        if (opts.delayMs) return [];
+        if (opts.sparseSymbol && symbol === opts.sparseSymbol) {
+          return makeSyntheticBars(3, false);
+        }
+        return makeSyntheticBars(80, false);
+      },
+      ensureSeriesLoaded: async (p: { symbol: string }) => {
+        if (opts.delayMs) {
+          await new Promise((r) => setTimeout(r, opts.delayMs));
+        }
+        const bars =
+          opts.sparseSymbol && p.symbol === opts.sparseSymbol
+            ? makeSyntheticBars(3, false)
+            : makeSyntheticBars(80, false);
+        return { displayBars: bars };
+      },
+      getMeta: () => ({ wsConnected: true }),
+      resolveProvenance: (_bars: unknown[], fallback?: string) => fallback ?? 'exchange-observed',
+      getHistory: async (symbol: string) => {
+        if (opts.delayMs) {
+          await new Promise((r) => setTimeout(r, opts.delayMs));
+        }
+        if (opts.sparseSymbol && symbol === opts.sparseSymbol) {
+          return makeSyntheticBars(3, false); // insufficient historical bars
+        }
+        return makeSyntheticBars(80, false);
+      },
+      getTrades: () => [],
+      getOrderBook: () => null,
+      getTradeDataQuality: () => ({
+        exchange: 'Binance',
+        marketType: 'spot',
+        symbol: 'BTCUSDT',
+        dataSource: 'rest-kline',
+        eventTimeMs: null,
+        receiptTimeMs: null,
+        classification: 'unavailable',
+        aggregationMethod: 'none',
+        completeness: 'unavailable',
+        lastUpdateMs: null,
+        connectionState: 'incomplete',
+        isSynthetic: false,
+        notes: [],
+      }),
+      getLiveOrderBookState: () => null,
+      getTimeAndSales: () => null,
+    } as unknown as MarketDataAdapter;
+  }
+
+  it('executes real multi-symbol scan with 3 resolved, 1 unresolved, sparse bars, concurrency guard, cap, and cancellation', async () => {
+    const engine = new MarketScannerEngine();
+    const adapter = makeMockScannerAdapter({ sparseSymbol: 'SOLUSDT' });
+
+    const res = await executeResearchToolCall({
+      toolName: 'run_market_scanner',
+      args: {
+        symbols: ['BTCUSDT', 'ETHUSDT', 'SOLUSDT', 'NOPEUSDT'],
+        maxSymbols: 40,
+      },
+      chart: makeChart(),
+      bars: makeSyntheticBars(30),
+      adapter,
+      scannerEngine: engine,
+    });
+    assert.equal(res.ok, true);
+    assert.equal(res.data.engine, 'MarketScannerEngine.runScan');
+    assert.equal(res.data.scannedCount, 3);
+    assert.equal(res.data.matchedCount, 2);
+    const unresolved = res.data.unresolvedSymbols as Array<{ symbol: string; marketType: string; reason: string }>;
+    assert.equal(unresolved.length, 1);
+    assert.equal(unresolved[0].symbol, 'NOPEUSDT');
+    assert.equal(unresolved[0].marketType, 'spot');
+    assert.match(unresolved[0].reason, /not found in provider catalog/i);
+    assert.equal((res.data.rows as unknown[]).length, 2);
+    assert.equal(res.data.incomplete, true);
+
+    // 40-symbol AI cap enforced
+    const manySymbols = Array.from({ length: 55 }, (_, i) => `SYM${i}USDT`);
+    const cappedRes = await executeResearchToolCall({
+      toolName: 'run_market_scanner',
+      args: { symbols: manySymbols, maxSymbols: 100 },
+      chart: makeChart(),
+      bars: makeSyntheticBars(30),
+      adapter,
+      scannerEngine: engine,
+    });
+    assert.equal(cappedRes.data.maxSymbolsCap, 40);
+    assert.equal(cappedRes.data.cappedOutRequestedSymbols, 15);
+
+    // Concurrent conflict rejected honestly
+    const slowAdapter = makeMockScannerAdapter({ delayMs: 60 });
+    const ac = new AbortController();
+    const p1 = executeResearchToolCall({
+      toolName: 'run_market_scanner',
+      args: { symbols: ['BTCUSDT', 'ETHUSDT', 'SOLUSDT'] },
+      chart: makeChart(),
+      bars: makeSyntheticBars(30),
+      adapter: slowAdapter,
+      scannerEngine: engine,
+      signal: ac.signal,
+    });
+    await new Promise((r) => setTimeout(r, 15));
+    const concurrent = await executeResearchToolCall({
+      toolName: 'run_market_scanner',
+      args: { symbols: ['BTCUSDT'] },
+      chart: makeChart(),
+      bars: makeSyntheticBars(30),
+      adapter: slowAdapter,
+      scannerEngine: engine,
+    });
+    assert.equal(concurrent.ok, false);
+    assert.equal(concurrent.data.concurrentConflict, true);
+    ac.abort();
+    const cancelledRes = await p1;
+    assert.equal(cancelledRes.data.cancelled, true);
+
+    // Pre-aborted signal never starts a scan
+    const preAborted = new AbortController();
+    preAborted.abort();
+    const abortedStart = await executeResearchToolCall({
+      toolName: 'run_market_scanner',
+      args: { symbols: ['BTCUSDT'] },
+      chart: makeChart(),
+      bars: makeSyntheticBars(30),
+      adapter,
+      scannerEngine: engine,
+      signal: preAborted.signal,
+    });
+    assert.equal(abortedStart.ok, false);
+    assert.equal(abortedStart.data.cancelled, true);
+  });
+});
+
+describe('Batch 4.4A Correction Pass — E. Complete Journal Filtering, Notes & Attribution Separation', () => {
+  it('applies full JournalFilterState, separates replay vs actual analytics, filters notes, rejects invalid enums, and reports malformed records', async () => {
+    const prevWindow = (globalThis as Record<string, unknown>).window;
+    const store = createMemoryLocalStorage();
+    (globalThis as Record<string, unknown>).window = { localStorage: store };
+
+    try {
+      const mkTrade = (over: Partial<JournalTradeRecord>): JournalTradeRecord => ({
+        id: over.id || 't1',
+        schemaVersion: JOURNAL_SCHEMA_VERSION,
+        classification: 'manual_historical',
+        status: 'closed',
+        outcome: 'win',
+        symbol: 'BTCUSDT',
+        exchange: 'manual',
+        marketType: 'spot',
+        direction: 'long',
+        timeframe: '1h',
+        entryTimestampMs: Date.UTC(2025, 0, 10),
+        exitTimestampMs: Date.UTC(2025, 0, 11),
+        entryPrice: 100,
+        exitPrice: 110,
+        positionSize: 1,
+        remainingSize: 0,
+        fees: 0,
+        fundingCost: 0,
+        grossPnl: 10,
+        realizedPnl: 10,
+        strategyName: 'Breakout',
+        setupCategory: 'ORB',
+        marketRegime: 'TREND',
+        tags: ['a-plus'],
+        fills: [],
+        annotations: {
+          preTradeThesis: 'Clean breakout',
+          entryReasoning: '',
+          riskAssessment: '',
+          exitReasoning: '',
+          postTradeReview: '',
+          lessonsLearned: '',
+          mistakesAndRuleViolations: '',
+        },
+        revisionHistory: [],
+        createdAt: '2025-01-10T00:00:00.000Z',
+        updatedAt: '2025-01-11T00:00:00.000Z',
+        ...over,
+      });
+
+      const trades = [
+        mkTrade({ id: 'act_win', entryPrice: 100, exitPrice: 200, grossPnl: 100, realizedPnl: 100, outcome: 'win', strategyName: 'Breakout', setupCategory: 'ORB', marketRegime: 'TREND', tags: ['btc-play'] }),
+        mkTrade({ id: 'act_loss', symbol: 'ETHUSDT', direction: 'short', timeframe: '4h', entryPrice: 200, exitPrice: 250, grossPnl: -50, realizedPnl: -50, outcome: 'loss', strategyName: 'MeanRev', setupCategory: 'Fade', marketRegime: 'RANGE', tags: ['eth-play'] }),
+        mkTrade({ id: 'rep_win', classification: 'hypothetical_replay', entryPrice: 100, exitPrice: 1099, grossPnl: 999, realizedPnl: 999, outcome: 'win', strategyName: 'Breakout', setupCategory: 'ORB', marketRegime: 'TREND', tags: ['replay'] }),
+        { bad: true }, // malformed record
+      ];
+      store.setItem(JOURNAL_TRADES_KEY, JSON.stringify(trades));
+      store.setItem(
+        JOURNAL_NOTES_KEY,
+        JSON.stringify([
+          { id: 'n1', schemaVersion: 1, targetType: 'symbol', targetRef: 'BTCUSDT', title: 'BTC Thesis', body: 'Watch breakout levels', category: 'research', tags: ['btc-play'], createdAt: '2025-01-10T00:00:00.000Z', updatedAt: '2025-01-10T00:00:00.000Z' },
+          { id: 'n2', schemaVersion: 1, targetType: 'symbol', targetRef: 'ETHUSDT', title: 'ETH Postmortem', body: 'Range chop loss', category: 'review', tags: ['eth-play'], createdAt: '2025-01-11T00:00:00.000Z', updatedAt: '2025-01-11T00:00:00.000Z' },
+        ])
+      );
+
+      // Separated actual vs hypothetical replay analytics + malformed warning
+      const allRes = await executeResearchToolCall({
+        toolName: 'query_journal',
+        args: { strategy: 'Breakout', setup: 'ORB', regime: 'TREND' },
+        chart: makeChart(),
+        bars: makeSyntheticBars(20),
+      });
+      assert.equal(allRes.ok, true);
+      assert.equal(allRes.data.matchedTrades, 2);
+      assert.equal(allRes.data.analyticsScope, 'separated_actual_vs_hypothetical_replay');
+      assert.equal((allRes.data.analytics as { netRealizedPnl: number }).netRealizedPnl, 100);
+      assert.equal((allRes.data.hypotheticalReplayAnalytics as { netRealizedPnl: number }).netRealizedPnl, 999);
+      assert.match(String(allRes.data.storageWarning), /malformed/i);
+
+      // Combined multi-filter + note category filter
+      const filteredRes = await executeResearchToolCall({
+        toolName: 'query_journal',
+        args: {
+          symbol: 'ETHUSDT',
+          direction: 'short',
+          outcome: 'loss',
+          timeframe: '4h',
+          tag: 'eth-play',
+          noteCategory: 'review',
+          dateFrom: '2025-01-01',
+          dateTo: '2025-12-31',
+          maxResults: 5,
+        },
+        chart: makeChart(),
+        bars: makeSyntheticBars(20),
+      });
+      assert.equal(filteredRes.ok, true);
+      assert.equal(filteredRes.data.matchedTrades, 1);
+      assert.equal(filteredRes.data.matchedNotes, 1);
+      assert.equal((filteredRes.data.analytics as { netRealizedPnl: number }).netRealizedPnl, -50);
+
+      // Invalid enum fails closed
+      const badEnum = await executeResearchToolCall({
+        toolName: 'query_journal',
+        args: { direction: 'sideways' },
+        chart: makeChart(),
+        bars: makeSyntheticBars(20),
+      });
+      assert.equal(badEnum.ok, false);
+    } finally {
+      if (prevWindow === undefined) {
+        delete (globalThis as Record<string, unknown>).window;
+      } else {
+        (globalThis as Record<string, unknown>).window = prevWindow;
+      }
+    }
+  });
+});
+
+describe('Batch 4.4A Correction Pass — F. Order-Flow Runtime Snapshots & Honesty', () => {
+  it('reads live runtime trades/DOM/tape when available and flags stale snapshots honestly', async () => {
+    const bars = makeSyntheticBars(40, false);
+    const baseTime = bars[bars.length - 1].t;
+    const trades: NormalizedTrade[] = [
+      { id: 1, symbol: 'BTCUSDT', marketType: 'spot', exchange: 'Binance', eventTimeMs: baseTime + 1000, receiptTimeMs: Date.now(), price: 105, qty: 2, quoteValue: 210, buyerIsMaker: false, aggressorSide: 'BUY', source: 'binance-aggtrades-ws', isSynthetic: false },
+      { id: 2, symbol: 'BTCUSDT', marketType: 'spot', exchange: 'Binance', eventTimeMs: baseTime + 2000, receiptTimeMs: Date.now(), price: 104, qty: 1, quoteValue: 104, buyerIsMaker: true, aggressorSide: 'SELL', source: 'binance-aggtrades-ws', isSynthetic: false },
+    ];
+    const nowMs = Date.now();
+    const liveDom = computeDomAnalytics({
+      symbol: 'BTCUSDT',
+      marketType: 'spot',
+      tickSize: 0.5,
+      aggregationStep: 0.5,
+      rawBids: [{ px: 104.5, sz: 10 }, { px: 104.0, sz: 15 }],
+      rawAsks: [{ px: 105.0, sz: 8 }, { px: 105.5, sz: 12 }],
+      depthMode: 'incremental-sync',
+      syncStatus: 'synchronized',
+      firstUpdateId: 1,
+      lastUpdateId: 2,
+      prevFinalUpdateId: 1,
+      eventTimeMs: nowMs - 500,
+      receiptTimeMs: nowMs,
+      resyncCount: 0,
+      gapCount: 0,
+      lastError: null,
+    });
+    const staleDom = computeDomAnalytics({
+      symbol: 'BTCUSDT',
+      marketType: 'spot',
+      tickSize: 0.5,
+      aggregationStep: 0.5,
+      rawBids: [{ px: 104.5, sz: 10 }],
+      rawAsks: [{ px: 105.0, sz: 8 }],
+      depthMode: 'snapshot-only',
+      syncStatus: 'snapshot',
+      firstUpdateId: null,
+      lastUpdateId: 1,
+      prevFinalUpdateId: null,
+      eventTimeMs: nowMs - 120_000,
+      receiptTimeMs: nowMs - 120_000,
+      resyncCount: 0,
+      gapCount: 0,
+      lastError: null,
+    });
+
+    const liveAdapter = {
+      mode: 'live',
+      getTrades: () => trades,
+      getTradeDataQuality: () => ({
+        exchange: 'Binance',
+        marketType: 'spot',
+        symbol: 'BTCUSDT',
+        dataSource: 'ws-aggTrade',
+        eventTimeMs: nowMs - 500,
+        receiptTimeMs: nowMs,
+        classification: 'actual-trade',
+        aggregationMethod: 'exact-buyerIsMaker-aggTrade',
+        completeness: 'partial',
+        lastUpdateMs: nowMs,
+        connectionState: 'live',
+        isSynthetic: false,
+        notes: [],
+      }),
+      getLiveOrderBookState: () => liveDom,
+      getTimeAndSales: () => null,
+    } as unknown as MarketDataAdapter;
+
+    const liveRes = await executeResearchToolCall({
+      toolName: 'inspect_orderflow_state',
+      args: {},
+      chart: makeChart({ marketType: 'spot' }),
+      bars,
+      adapter: liveAdapter,
+    });
+    assert.equal(liveRes.ok, true);
+    assert.equal(liveRes.data.cvdStatus, 'AVAILABLE_FROM_TRADES');
+    assert.equal(liveRes.data.footprintStatus, 'AVAILABLE_FROM_TRADES');
+    assert.equal(liveRes.data.tapeStatus, 'AVAILABLE');
+    assert.equal(liveRes.data.liveDomStatus, 'LIVE');
+
+    // Stale/snapshot-only DOM must be flagged stale honestly
+    const staleAdapter = { ...liveAdapter, getLiveOrderBookState: () => staleDom } as unknown as MarketDataAdapter;
+    const staleRes = await executeResearchToolCall({
+      toolName: 'inspect_orderflow_state',
+      args: {},
+      chart: makeChart({ marketType: 'spot' }),
+      bars,
+      adapter: staleAdapter,
+    });
+    assert.match(String(staleRes.data.liveDomStatus), /^STALE_/);
+    assert.equal((staleRes.data.domSummary as { isStale: boolean }).isStale, true);
+
+    // Disconnected adapter returns UNAVAILABLE_DISCONNECTED
+    const discAdapter = { ...liveAdapter, mode: 'disconnected' } as unknown as MarketDataAdapter;
+    const discRes = await executeResearchToolCall({
+      toolName: 'inspect_orderflow_state',
+      args: {},
+      chart: makeChart({ marketType: 'spot' }),
+      bars,
+      adapter: discAdapter,
+    });
+    assert.equal(discRes.data.liveDomStatus, 'UNAVAILABLE_DISCONNECTED');
+    assert.equal(discRes.data.tapeStatus, 'UNAVAILABLE_DISCONNECTED');
   });
 });

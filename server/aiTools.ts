@@ -645,12 +645,14 @@ export const MEVO_CHART_TOOLS: GeminiFunctionDeclaration[] = [
     type: 'function',
     name: 'run_market_scanner',
     description:
-      'Read-only bounded scan execution (max 40 symbols) evaluating a built-in or saved scan template against available real bars; reports unresolved symbols honestly without fabricating prices.',
+      'Read-only bounded multi-symbol scan execution (max 40 symbols) using the real MarketScannerEngine.runScan() pipeline against the connected MarketDataAdapter, watchlists, and saved/built-in templates. Reports unresolved symbols, data provenance, and cancellation honestly without fabricating prices.',
     parameters: {
       type: 'object',
       properties: {
-        templateId: { type: 'string', description: 'Optional scan template ID.' },
-        symbols: { type: 'array', items: { type: 'string' }, description: 'Optional symbol list (capped at 40).' },
+        templateId: { type: 'string', description: 'Optional built-in or saved scan template ID.' },
+        symbols: { type: 'array', items: { type: 'string' }, description: 'Optional explicit symbol list (capped at 40).' },
+        watchlistId: { type: 'string', description: 'Optional saved watchlist ID to scan.' },
+        timeframe: { type: 'string', enum: [...VALID_TIMEFRAME_ENUM], description: 'Optional timeframe override.' },
         maxSymbols: { type: 'number', description: 'Maximum symbols to evaluate (1-40).' },
       },
     },
@@ -673,13 +675,38 @@ export const MEVO_CHART_TOOLS: GeminiFunctionDeclaration[] = [
     type: 'function',
     name: 'query_journal',
     description:
-      'Read-only Trading Journal query returning trades, standalone notes, and computed analytics (win rate, profit factor, expectancy, R-multiples, drawdown), separating hypothetical replay from actual/manual trades.',
+      'Read-only Trading Journal query backed by JournalFilterState and filterAndSortJournalTrades(). Supports full filtering (search, symbol, strategy, setup, regime, direction, outcome, timeframe, tag, classifications, statuses, dateFrom, dateTo, maxResults) and standalone note filtering. Always separates hypothetical replay analytics from actual/manual entries and computes analytics strictly on filtered records.',
     parameters: {
       type: 'object',
       properties: {
+        search: { type: 'string' },
         symbol: { type: 'string' },
         strategy: { type: 'string' },
+        setup: { type: 'string' },
+        regime: { type: 'string' },
+        direction: { type: 'string', enum: ['ALL', 'long', 'short'] },
+        outcome: { type: 'string', enum: ['ALL', 'win', 'loss', 'break_even', 'open', 'cancelled'] },
+        timeframe: { type: 'string', enum: ['ALL', ...VALID_TIMEFRAME_ENUM] },
+        tag: { type: 'string' },
+        classifications: {
+          type: 'array',
+          items: {
+            type: 'string',
+            enum: ['actual_imported', 'manual_historical', 'hypothetical_replay', 'research_observation'],
+          },
+        },
+        statuses: {
+          type: 'array',
+          items: {
+            type: 'string',
+            enum: ['planned', 'open', 'partially_closed', 'closed', 'cancelled'],
+          },
+        },
         includeHypothetical: { type: 'boolean' },
+        dateFrom: { type: 'string', description: 'ISO date lower bound (YYYY-MM-DD).' },
+        dateTo: { type: 'string', description: 'ISO date upper bound (YYYY-MM-DD).' },
+        noteCategory: { type: 'string' },
+        maxResults: { type: 'number', description: 'Maximum trades/notes to return (1-50).' },
       },
     },
   },
@@ -713,11 +740,13 @@ export const MEVO_CHART_TOOLS: GeminiFunctionDeclaration[] = [
     type: 'function',
     name: 'inspect_orderflow_state',
     description:
-      'Read-only order-flow inspection on active chart bars (Volume Profile, TPO Market Profile, volume provenance). Explicitly reports UNAVAILABLE for CVD/taker delta/Footprint/L2 DOM on FX, equities, synthetic, or missing taker-volume feeds.',
+      'Read-only order-flow runtime inspection reading active MarketDataAdapter snapshots without opening new WebSockets (CVD, verified taker buy/sell delta, trade-derived Footprint, Time & Sales, L2 DOM depth & sync freshness, Volume Profile, TPO/Initial Balance). Explicitly reports UNAVAILABLE or STALE on FX, equities, commodities, synthetic, disconnected, or missing feeds.',
     parameters: {
       type: 'object',
       properties: {
         includeProfiles: { type: 'boolean' },
+        maxTapeEntries: { type: 'number', description: 'Optional max Time & Sales prints to return (1-30).' },
+        maxDomLevels: { type: 'number', description: 'Optional max bid/ask levels per side (1-15).' },
       },
     },
   },
@@ -748,12 +777,12 @@ export const MEVO_CHART_TOOLS: GeminiFunctionDeclaration[] = [
     type: 'function',
     name: 'modify_drawing',
     description:
-      'Modify an existing drawing on the active chart (color, fillColor, fillOpacity, lineWidth, lineStyle, text, name, visible, locked, extendLeft, extendRight). Confirmation-gated when Auto-Apply is off.',
+      'Modify an existing drawing on the active chart (color, fillColor, fillOpacity, lineWidth, lineStyle, text, name, visible, locked, extendLeft, extendRight). Prefers exact numeric drawingId and fails honestly if the target is missing or ambiguous. Follows the application Auto-Apply vs confirmation policy and verifies every patched field post-mutation.',
     parameters: {
       type: 'object',
       properties: {
         drawingId: { type: 'number', description: 'Exact numeric drawing ID from inspect_chart_state.' },
-        tool: { type: 'string', description: 'Optional tool filter when targeting most recent matching drawing.' },
+        tool: { type: 'string', description: 'Optional tool filter; fails if multiple drawings match ambiguously.' },
         name: { type: 'string', description: 'Optional new or matching drawing name.' },
         color: { type: 'string' },
         fillColor: { type: 'string' },
@@ -773,17 +802,25 @@ export const MEVO_CHART_TOOLS: GeminiFunctionDeclaration[] = [
     type: 'function',
     name: 'manage_alert',
     description:
-      'Confirmation-gated alert mutation (create, pause, resume, delete) using validated ALERT_CONDITION_CATALOG definitions. Always requires explicit user confirmation.',
+      'Confirmation-gated alert mutation (create, modify, pause, resume, delete) routed through AlertEngineManager and validated with validateAlertDefinition(). Preserves nested AND/OR/NOT condition trees on modify; use conditionLeafId when modifying a multi-condition alert. Always requires explicit user confirmation.',
     parameters: {
       type: 'object',
       properties: {
-        operation: { type: 'string', enum: ['create', 'pause', 'resume', 'delete'] },
+        operation: { type: 'string', enum: ['create', 'modify', 'pause', 'resume', 'delete'] },
         alertId: { type: 'string' },
         name: { type: 'string' },
         symbol: { type: 'string' },
+        marketType: { type: 'string', enum: ['spot', 'usdm', 'coinm', 'forex', 'equity', 'commodity'] },
         timeframe: { type: 'string', enum: [...VALID_TIMEFRAME_ENUM] },
         conditionId: { type: 'string' },
+        conditionLeafId: { type: 'string', description: 'Exact leaf ID when modifying a condition inside a nested AND/OR/NOT alert.' },
         price: { type: 'number' },
+        threshold: { type: 'number' },
+        period: { type: 'number' },
+        fastPeriod: { type: 'number' },
+        slowPeriod: { type: 'number' },
+        lookback: { type: 'number' },
+        multiplier: { type: 'number' },
         note: { type: 'string' },
         label: { type: 'string' },
       },

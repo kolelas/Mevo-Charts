@@ -193,13 +193,21 @@ export interface ModifyDrawingAction {
 
 export interface ManageAlertAction {
   type: 'manage_alert';
-  operation: 'create' | 'pause' | 'resume' | 'delete';
+  operation: 'create' | 'modify' | 'pause' | 'resume' | 'delete';
   alertId?: string;
   name?: string;
   symbol?: string;
+  marketType?: MarketType;
   timeframe?: Timeframe;
   conditionId?: string;
+  conditionLeafId?: string;
   price?: number;
+  threshold?: number;
+  period?: number;
+  fastPeriod?: number;
+  slowPeriod?: number;
+  lookback?: number;
+  multiplier?: number;
   note?: string;
   label?: string;
 }
@@ -917,11 +925,23 @@ export function validateMevoChatAction(raw: unknown): {
 
     case 'manage_alert': {
       const op = typeof obj.operation === 'string' ? obj.operation.trim().toLowerCase() : '';
-      if (op !== 'create' && op !== 'pause' && op !== 'resume' && op !== 'delete') {
+      if (op !== 'create' && op !== 'modify' && op !== 'pause' && op !== 'resume' && op !== 'delete') {
         return { ok: false, error: `Invalid manage_alert operation "${op}".` };
       }
       const rawTf = typeof obj.timeframe === 'string' ? obj.timeframe.trim().toLowerCase() : '';
       const timeframe = rawTf && VALID_TIMEFRAMES.has(rawTf as Timeframe) ? (rawTf as Timeframe) : undefined;
+      const rawMkt = typeof obj.marketType === 'string' ? obj.marketType.trim().toLowerCase() : '';
+      const marketType =
+        rawMkt === 'spot' ||
+        rawMkt === 'usdm' ||
+        rawMkt === 'coinm' ||
+        rawMkt === 'forex' ||
+        rawMkt === 'equity' ||
+        rawMkt === 'commodity'
+          ? (rawMkt as MarketType)
+          : undefined;
+      const numOpt = (v: unknown): number | undefined =>
+        typeof v === 'number' && Number.isFinite(v) ? v : undefined;
       return {
         ok: true,
         action: {
@@ -929,10 +949,30 @@ export function validateMevoChatAction(raw: unknown): {
           operation: op,
           alertId: typeof obj.alertId === 'string' && obj.alertId.trim() ? obj.alertId.trim() : undefined,
           name: typeof obj.name === 'string' ? obj.name.trim().slice(0, 80) : undefined,
-          symbol: typeof obj.symbol === 'string' && obj.symbol.trim() ? obj.symbol.trim().toUpperCase().slice(0, 20) : undefined,
+          symbol:
+            typeof obj.symbol === 'string' && obj.symbol.trim()
+              ? obj.symbol.trim().toUpperCase().slice(0, 20)
+              : undefined,
+          marketType,
           timeframe,
-          conditionId: typeof obj.conditionId === 'string' && obj.conditionId.trim() ? obj.conditionId.trim() : undefined,
-          price: typeof obj.price === 'number' && Number.isFinite(obj.price) && obj.price > 0 ? obj.price : undefined,
+          conditionId:
+            typeof obj.conditionId === 'string' && obj.conditionId.trim()
+              ? obj.conditionId.trim()
+              : undefined,
+          conditionLeafId:
+            typeof obj.conditionLeafId === 'string' && obj.conditionLeafId.trim()
+              ? obj.conditionLeafId.trim()
+              : undefined,
+          price:
+            typeof obj.price === 'number' && Number.isFinite(obj.price) && obj.price > 0
+              ? obj.price
+              : undefined,
+          threshold: numOpt(obj.threshold),
+          period: numOpt(obj.period),
+          fastPeriod: numOpt(obj.fastPeriod),
+          slowPeriod: numOpt(obj.slowPeriod),
+          lookback: numOpt(obj.lookback),
+          multiplier: numOpt(obj.multiplier),
           note: typeof obj.note === 'string' ? obj.note.slice(0, 240) : undefined,
           label,
         },
@@ -1924,14 +1964,18 @@ export function summarizeActionLabel(action: MevoChatAction): string {
       return `Draw ${meta?.shortName || action.tool}${suffix}`;
     }
     case 'modify_drawing': {
-      const target = action.drawingId !== undefined ? `drawing #${action.drawingId}` : action.tool || 'drawing';
+      const target = action.drawingId !== undefined ? `drawing #${action.drawingId}` : action.name ? `"${action.name}"` : action.tool || 'drawing';
       const changes: string[] = [];
       if (action.color) changes.push(action.color);
+      if (action.fillColor) changes.push(`fill=${action.fillColor}`);
+      if (action.fillOpacity !== undefined) changes.push(`op=${action.fillOpacity}`);
       if (action.lineWidth !== undefined) changes.push(`w=${action.lineWidth}`);
       if (action.lineStyle) changes.push(action.lineStyle);
       if (action.text) changes.push(`"${action.text.slice(0, 18)}"`);
       if (action.visible !== undefined) changes.push(action.visible ? 'show' : 'hide');
       if (action.locked !== undefined) changes.push(action.locked ? 'lock' : 'unlock');
+      if (action.extendLeft !== undefined) changes.push(action.extendLeft ? 'extL:on' : 'extL:off');
+      if (action.extendRight !== undefined) changes.push(action.extendRight ? 'extR:on' : 'extR:off');
       return `Modify ${target}${changes.length ? ` (${changes.join(', ')})` : ''}`;
     }
     case 'remove_drawing':

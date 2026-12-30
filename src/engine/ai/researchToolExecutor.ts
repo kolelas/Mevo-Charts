@@ -31,6 +31,10 @@ import {
 import type { ForwardHorizon } from '../research/outcomeResearch.ts';
 import { evaluateCausalSignalPerformance } from '../research/signalEvaluation.ts';
 import { buildAndEvaluateNaturalLanguageStrategy } from '../research/strategyBuilder.ts';
+import type { AlertEngineManager } from '../alerts/manager.ts';
+import type { MarketDataAdapter } from '../marketData.ts';
+import type { MarketScannerEngine } from '../scanner/scannerEngine.ts';
+import type { WatchlistRecord } from '../scanner/types.ts';
 import {
   executeTerminalReadOnlyToolCall,
   isReadOnlyTerminalTool,
@@ -164,13 +168,30 @@ export async function executeResearchToolCall(params: {
   chart: ChartConfig;
   bars: Bar[];
   store?: HistoricalDataStore;
+  adapter?: MarketDataAdapter;
+  scannerEngine?: MarketScannerEngine;
+  alertManager?: AlertEngineManager | null;
+  watchlists?: WatchlistRecord[];
+  favorites?: string[];
+  signal?: AbortSignal;
 }): Promise<ResearchToolExecutionResult> {
   const { toolName, args, chart, bars } = params;
   const store = params.store ?? sharedHistoricalDataStore;
 
   try {
     if (isReadOnlyTerminalTool(toolName)) {
-      return await executeTerminalReadOnlyToolCall({ toolName, args, chart, bars });
+      return await executeTerminalReadOnlyToolCall({
+        toolName,
+        args,
+        chart,
+        bars,
+        adapter: params.adapter,
+        scannerEngine: params.scannerEngine,
+        alertManager: params.alertManager,
+        watchlists: params.watchlists,
+        favorites: params.favorites,
+        signal: params.signal,
+      });
     }
 
     if (toolName === 'query_historical_datasets') {

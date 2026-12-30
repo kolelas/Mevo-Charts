@@ -19,12 +19,21 @@
 import type { Bar, ChartConfig, MarketType, Timeframe } from '../../types/mevo.ts';
 import {
   ALERT_CONDITION_CATALOG,
+  ALERT_CONDITION_MAP,
+  collectConditionLeafList,
   createConditionGroup,
   createConditionLeaf,
   createQuickPriceAlert,
 } from '../alerts/catalog.ts';
+import { AlertEngineManager } from '../alerts/manager.ts';
 import { LocalAlertStorageAdapter } from '../alerts/storage.ts';
-import type { AlertConditionId, AlertStatus, InstitutionalAlert } from '../alerts/types.ts';
+import type {
+  AlertConditionId,
+  AlertConditionLeaf,
+  AlertConditionNode,
+  AlertStatus,
+  InstitutionalAlert,
+} from '../alerts/types.ts';
 import {
   listSupportedConditionIds,
   validateAlertDefinition,
@@ -37,10 +46,9 @@ import {
 } from '../calendar/storage.ts';
 import {
   DOCKABLE_MODULE_META,
-  loadDockingStates,
-  saveDockingStates,
   type DockLocation,
   type DockableModuleId,
+  loadDockingStates,
 } from '../docking/dockingManager.ts';
 import {
   calculateRealPolicyRate,
@@ -72,14 +80,23 @@ import {
 } from '../journal/storage.ts';
 import {
   JOURNAL_SCHEMA_VERSION,
+  type JournalFilterState,
   type JournalStandaloneNote,
   type JournalTradeRecord,
   type TradeClassification,
   type TradeDirection,
+  type TradeLifecycleStatus,
 } from '../journal/types.ts';
+import type { MarketDataAdapter } from '../marketData.ts';
 import { fetchMultiAssetCatalog } from '../multiAssetAdapter.ts';
-import { METRIC_CATALOG, evaluateFilterGroup } from '../scanner/filters.ts';
-import { computeScannerMetrics } from '../scanner/metrics.ts';
+import { computeOrderFlowAnalytics } from '../orderflow/cvdAndSignals.ts';
+import { aggregateFootprintBars } from '../orderflow/footprint.ts';
+import { filterAndEnrichTape } from '../orderflow/tape.ts';
+import { METRIC_CATALOG } from '../scanner/filters.ts';
+import {
+  type MarketScannerEngine,
+  marketScannerEngine,
+} from '../scanner/scannerEngine.ts';
 import {
   loadScanHistory,
   loadScans,
@@ -89,12 +106,13 @@ import {
   BUILTIN_RANKING_PROFILES,
   BUILTIN_SCAN_TEMPLATES,
 } from '../scanner/templates.ts';
-import type { ScanDefinition } from '../scanner/types.ts';
+import type { ScanDefinition, WatchlistRecord } from '../scanner/types.ts';
 import {
   LocalStorageSettingsRepository,
   LocalStorageWorkspaceRepository,
 } from '../storage.ts';
 import { loadChartTemplates } from '../templates.ts';
+import { TF_MS } from '../timeframes.ts';
 
 export interface TerminalToolExecutionResult {
   toolName: string;
@@ -228,6 +246,23 @@ function detectBarVolumeProvenance(
   };
 }
 
+const VALID_JOURNAL_CLASSIFICATIONS = new Set<TradeClassification>([
+  'actual_imported',
+  'manual_historical',
+  'hypothetical_replay',
+  'research_observation',
+]);
+const VALID_JOURNAL_STATUSES = new Set<TradeLifecycleStatus>([
+  'planned',
+  'open',
+  'partially_closed',
+  'closed',
+  'cancelled',
+]);
+const VALID_JOURNAL_DIRECTIONS = new Set<string>(['ALL', 'long', 'short']);
+const VALID_JOURNAL_OUTCOMES = new Set<string>(['ALL', 'win', 'loss', 'break_even', 'open', 'cancelled']);
+const VALID_TIMEFRAMES_SET = new Set<string>(Object.keys(TF_MS));
+
 /**
  * Executes any of the 10 read-only full-terminal tools against real MEVO modules.
  */
@@ -236,14 +271,31 @@ export async function executeTerminalReadOnlyToolCall(params: {
   args: Record<string, unknown>;
   chart: ChartConfig;
   bars: Bar[];
+  adapter?: MarketDataAdapter;
+  scannerEngine?: MarketScannerEngine;
+  alertManager?: AlertEngineManager | null;
+  watchlists?: WatchlistRecord[];
+  favorites?: string[];
+  signal?: AbortSignal;
 }): Promise<TerminalToolExecutionResult> {
   const { toolName, args, chart, bars } = params;
 
   try {
     switch (toolName) {
       case 'inspect_alerts': {
-        const storage = new LocalAlertStorageAdapter();
-        const loaded = storage.loadAll();
+        const snap = params.alertManager
+          ? params.alertManager.getSnapshot()
+          : (() => {
+              const storage = new LocalAlertStorageAdapter();
+              const loaded = storage.loadAll();
+              return {
+                alerts: loaded.alerts,
+                history: loaded.history,
+                notifications: loaded.notifications,
+                unreadCount: loaded.notifications.filter((n) => !n.read && !n.dismissed).length,
+                lastStorageError: loaded.warning ?? null,
+              };
+            })();
         const statusFilter =
           typeof args.status === 'string' && args.status.trim()
             ? args.status.trim().toLowerCase()
@@ -257,7 +309,7 @@ export async function executeTerminalReadOnlyToolCall(params: {
             ? args.conditionQuery.trim().toLowerCase()
             : undefined;
 
-        const filteredAlerts = loaded.alerts.filter((a) => {
+        const filteredAlerts = snap.alerts.filter((a) => {
           if (statusFilter && a.status.toLowerCase() !== statusFilter) return false;
           if (symbolFilter) {
             const targetSym = (a.target.symbol || '').toUpperCase();
@@ -283,11 +335,12 @@ export async function executeTerminalReadOnlyToolCall(params: {
         return {
           toolName,
           ok: true,
-          summary: `Alerts: ${filteredAlerts.length} matching rule(s) (${loaded.alerts.length} total), ${loaded.history.length} trigger event(s), ${ALERT_CONDITION_CATALOG.length} supported condition types across ${Object.keys(categoryCounts).join('/')}.`,
+          summary: `Alerts (${params.alertManager ? 'live manager' : 'storage'}): ${filteredAlerts.length} matching rule(s) (${snap.alerts.length} total), ${snap.history.length} trigger event(s), ${ALERT_CONDITION_CATALOG.length} supported condition types across ${Object.keys(categoryCounts).join('/')}.`,
           data: {
+            source: params.alertManager ? 'live_alert_engine_manager' : 'local_storage_adapter',
             storageAvailable: getSafeStorageAvailable(),
-            ...(loaded.warning ? { storageWarning: loaded.warning } : {}),
-            totalAlerts: loaded.alerts.length,
+            ...(snap.lastStorageError ? { storageWarning: snap.lastStorageError } : {}),
+            totalAlerts: snap.alerts.length,
             matchingAlertCount: filteredAlerts.length,
             alerts: filteredAlerts.slice(0, 25).map((a) => ({
               id: a.id,
@@ -299,10 +352,21 @@ export async function executeTerminalReadOnlyToolCall(params: {
               mode: a.target.mode,
               frequency: a.frequency,
               triggerCount: a.triggerCount ?? 0,
+              conditionLeaves: collectConditionLeafList(a.rootGroup).map((l) => ({
+                id: l.id,
+                conditionId: l.conditionId,
+                timeframe: l.timeframe,
+                threshold: l.threshold,
+                period: l.period,
+                fastPeriod: l.fastPeriod,
+                slowPeriod: l.slowPeriod,
+                lookback: l.lookback,
+                multiplier: l.multiplier,
+              })),
               updatedAtIso: new Date(a.updatedAtMs).toISOString(),
             })),
-            recentHistoryCount: loaded.history.length,
-            recentHistory: loaded.history.slice(0, 10).map((h) => ({
+            recentHistoryCount: snap.history.length,
+            recentHistory: snap.history.slice(0, 10).map((h) => ({
               id: h.id,
               alertId: h.alertId,
               alertName: h.alertName,
@@ -310,7 +374,7 @@ export async function executeTerminalReadOnlyToolCall(params: {
               timeframe: h.timeframe,
               triggeredAtIso: new Date(h.triggeredAtMs).toISOString(),
             })),
-            unreadNotifications: loaded.notifications.filter((n) => !n.read && !n.dismissed).length,
+            unreadNotifications: snap.unreadCount,
             conditionCatalogTotal: ALERT_CONDITION_CATALOG.length,
             conditionCategories: categoryCounts,
             supportedConditionIdsCount: listSupportedConditionIds().length,
@@ -321,6 +385,8 @@ export async function executeTerminalReadOnlyToolCall(params: {
               needsThreshold: c.needsThreshold,
               needsPeriod: c.needsPeriod,
             })),
+            deliveryDisclosure:
+              'Alert evaluation runs locally in the browser while MEVO is open; remote email/Telegram/webhook delivery is not active without external backend configuration.',
           },
         };
       }
@@ -395,136 +461,207 @@ export async function executeTerminalReadOnlyToolCall(params: {
           typeof args.templateId === 'string' && args.templateId.trim()
             ? args.templateId.trim()
             : undefined;
+        const watchlistIdArg =
+          typeof args.watchlistId === 'string' && args.watchlistId.trim()
+            ? args.watchlistId.trim()
+            : undefined;
+        const tfOverride =
+          typeof args.timeframe === 'string' && VALID_TIMEFRAMES_SET.has(args.timeframe.trim().toLowerCase())
+            ? (args.timeframe.trim().toLowerCase() as Timeframe)
+            : undefined;
         const maxSymbolsRaw = Number(args.maxSymbols);
         const maxSymbols = Number.isFinite(maxSymbolsRaw)
           ? Math.max(1, Math.min(40, Math.round(maxSymbolsRaw)))
           : 20;
-        const requestedSymbols = Array.isArray(args.symbols)
+        const rawRequestedSymbols = Array.isArray(args.symbols)
           ? args.symbols
               .filter((s): s is string => typeof s === 'string' && s.trim().length > 0)
               .map((s) => s.trim().toUpperCase())
-              .slice(0, maxSymbols)
           : [];
+        const uniqueRequestedSymbols = Array.from(new Set(rawRequestedSymbols));
+        const cappedRequestedSymbols = uniqueRequestedSymbols.slice(0, maxSymbols);
+        const cappedOutCount = Math.max(0, uniqueRequestedSymbols.length - cappedRequestedSymbols.length);
 
-        const scanDef: ScanDefinition =
+        const baseScan: ScanDefinition =
           (templateId
             ? BUILTIN_SCAN_TEMPLATES.find((t) => t.id === templateId) ||
               loadScans().find((s) => s.id === templateId)
             : BUILTIN_SCAN_TEMPLATES[0]) ?? BUILTIN_SCAN_TEMPLATES[0];
 
-        // Evaluate deterministically against available active chart bars only when no live multi-symbol
-        // fetch adapter is connected in headless contexts; never fabricate multi-symbol prices.
-        const activeSym = chart.symbol.toUpperCase();
-        const unresolvedSymbols = requestedSymbols.filter((s) => s !== activeSym);
-        const shouldEvalActive =
-          bars.length >= 20 &&
-          (requestedSymbols.length === 0 || requestedSymbols.includes(activeSym));
+        const watchlists = params.watchlists ?? loadWatchlists();
+        const favorites = params.favorites ?? [];
+        const activeMarket = (chart.marketType || 'spot') as MarketType;
 
-        if (!shouldEvalActive) {
+        if (!params.adapter) {
           return {
             toolName,
-            ok: true,
-            summary: `Scan "${scanDef.name}" could not complete on ${unresolvedSymbols.length || 0} uncached symbol(s); only loaded chart bars are available in this local execution pass.`,
+            ok: false,
+            summary: `Multi-symbol scan "${baseScan.name}" could not run because no live MarketDataAdapter is connected in this execution context.`,
             data: {
-              scanId: scanDef.id,
-              scanName: scanDef.name,
-              timeframe: scanDef.timeframe,
+              scanId: baseScan.id,
+              scanName: baseScan.name,
+              timeframe: tfOverride || baseScan.timeframe,
               maxSymbolsCap: maxSymbols,
               evaluatedCount: 0,
               matchedCount: 0,
               matches: [],
-              unresolvedSymbols,
+              unresolvedSymbols: cappedRequestedSymbols,
               incomplete: true,
               limitations: [
-                bars.length < 20
-                  ? `Active chart ${activeSym} has only ${bars.length} loaded bar(s); minimum 20 required for metric evaluation.`
-                  : 'Remote multi-symbol OHLCV scanning requires the Scanner UI live feed; no external prices were fabricated.',
+                'Full multi-symbol MarketScannerEngine.runScan() requires a connected MarketDataAdapter; no prices or scan rows were fabricated.',
               ],
             },
           };
         }
 
-        const isSynthetic =
-          chart.marketType === 'synthetic' ||
-          bars.every((b) => b.sourceLayer === 'synthetic' || b.volumeClass === 'SYNTHETIC_DEMO');
-        const baseAsset = activeSym.replace(/USDT|USDC|USD$/i, '') || activeSym;
-        const quoteAsset = activeSym.endsWith('USDT') ? 'USDT' : 'USD';
-        const metrics = computeScannerMetrics({
-          meta: {
-            symbol: activeSym,
-            pair: activeSym,
-            name: activeSym,
-            baseAsset,
-            quoteAsset,
-            marketType: (chart.marketType || 'spot') as MarketType,
-            contractType: isSynthetic ? 'SYNTHETIC' : 'SPOT',
-            exchange: isSynthetic ? 'synthetic' : 'binance',
-            status: 'TRADING',
-            pricePrecision: 2,
-            quantityPrecision: 4,
-            tickSize: 0.01,
-          },
-          timeframe: chart.tf,
-          higherTimeframe: null,
-          bars,
-          htfBars: [],
-          ticker: null,
-          trades: [],
-          orderBook: null,
-          benchmarkBars: [],
-          lookbackBars: Math.min(bars.length, 200),
-          isLiveFeed: !isSynthetic,
-          providerId: isSynthetic ? 'unknown' : 'binance-spot',
-          provenance: isSynthetic ? 'synthetic-research' : 'exchange-observed',
-        });
-        const matched = evaluateFilterGroup(metrics, scanDef.filterGroup);
-
-        return {
-          toolName,
-          ok: true,
-          summary: `${isSynthetic ? '[DEMO/SAMPLE DATA] ' : ''}Evaluated "${scanDef.name}" on loaded ${activeSym} (${chart.tf}): ${matched ? 'MATCHED' : 'did not match'}${unresolvedSymbols.length ? ` (${unresolvedSymbols.length} symbol(s) unavailable locally)` : ''}.`,
-          data: {
-            scanId: scanDef.id,
-            scanName: scanDef.name,
-            timeframe: chart.tf,
-            maxSymbolsCap: maxSymbols,
-            isSyntheticData: isSynthetic,
-            evaluatedCount: 1,
-            matchedCount: matched ? 1 : 0,
-            matches: matched
-              ? [
-                  {
-                    symbol: activeSym,
-                    price: metrics.price,
-                    change24hPct: metrics.change24hPct,
-                    rsi14: metrics.rsi14,
-                    adx14: metrics.adx14,
-                    relativeVolume: metrics.relativeVolume,
-                    dataStatus: metrics.dataStatus,
-                  },
-                ]
-              : [],
-            evaluatedMetricsSummary: {
-              symbol: activeSym,
-              matched,
-              price: metrics.price,
-              change24hPct: metrics.change24hPct,
-              rsi14: metrics.rsi14,
-              atrPct: metrics.atrPct,
-              adx14: metrics.adx14,
-              relativeVolume: metrics.relativeVolume,
-              dataStatus: metrics.dataStatus,
+        const engine = params.scannerEngine ?? marketScannerEngine;
+        if (engine.isRunning()) {
+          return {
+            toolName,
+            ok: false,
+            summary: 'Another market scan is already running. Wait for it to finish or cancel it before starting a new scan.',
+            data: {
+              scanId: baseScan.id,
+              scanName: baseScan.name,
+              concurrentConflict: true,
+              running: true,
+              matches: [],
             },
-            unresolvedSymbols,
-            incomplete: unresolvedSymbols.length > 0,
-            limitations: [
-              ...(isSynthetic ? ['Active chart uses synthetic/demo data; not real market evidence.'] : []),
-              ...(unresolvedSymbols.length > 0
-                ? [`${unresolvedSymbols.length} requested symbol(s) were not loaded locally and were reported unresolved rather than fabricated.`]
-                : []),
-            ],
-          },
+          };
+        }
+
+        if (params.signal?.aborted) {
+          return {
+            toolName,
+            ok: false,
+            summary: `Scan "${baseScan.name}" was cancelled before starting.`,
+            data: {
+              scanId: baseScan.id,
+              scanName: baseScan.name,
+              cancelled: true,
+              matches: [],
+            },
+          };
+        }
+
+        const effectiveScan: ScanDefinition = {
+          ...baseScan,
+          timeframe: tfOverride || baseScan.timeframe,
+          maxSymbols,
+          loadHistoricalBars: true,
+          ...(cappedRequestedSymbols.length > 0
+            ? {
+                universeMode: 'custom_symbols',
+                customSymbols: cappedRequestedSymbols,
+                marketTypes:
+                  activeMarket === 'usdm' || activeMarket === 'coinm' || activeMarket === 'spot'
+                    ? [activeMarket]
+                    : ['spot'],
+              }
+            : watchlistIdArg
+              ? {
+                  universeMode: 'watchlist',
+                  watchlistId: watchlistIdArg,
+                }
+              : {}),
         };
+
+        const rankingProfile = BUILTIN_RANKING_PROFILES.find(
+          (p) => p.id === effectiveScan.rankingProfileId
+        );
+
+        const onAbort = () => {
+          engine.cancel();
+        };
+        params.signal?.addEventListener('abort', onAbort, { once: true });
+
+        try {
+          const result = await engine.runScan({
+            adapter: params.adapter,
+            scan: effectiveScan,
+            activeMarket:
+              activeMarket === 'usdm' || activeMarket === 'coinm' || activeMarket === 'spot'
+                ? activeMarket
+                : 'spot',
+            rankingProfile,
+            watchlists,
+            favorites,
+          });
+
+          const resolvedRows = result.rows.filter((r) => !r.isUnresolved);
+          const matchedRows = resolvedRows.filter((r) => r.matchedFilters);
+          const boundedRows = (matchedRows.length > 0 ? matchedRows : resolvedRows).slice(0, 20);
+          const syntheticCount = resolvedRows.filter(
+            (r) => r.metrics.provenance === 'synthetic-research'
+          ).length;
+
+          return {
+            toolName,
+            ok: !result.status.cancelled,
+            summary: result.status.cancelled
+              ? `Scan "${effectiveScan.name}" cancelled after ${result.scannedCount} resolved symbol(s).`
+              : `Scanned ${result.scannedCount} resolved symbol(s) using "${effectiveScan.name}" (${effectiveScan.timeframe}, cap=${maxSymbols}): ${matchedRows.length} matched, ${result.unresolvedSymbols.length} unresolved.${syntheticCount > 0 ? ` [${syntheticCount} synthetic/demo row(s) — NOT real-market evidence]` : ''}`,
+            data: {
+              engine: 'MarketScannerEngine.runScan',
+              scanId: effectiveScan.id,
+              scanName: effectiveScan.name,
+              timeframe: effectiveScan.timeframe,
+              universeMode: effectiveScan.universeMode,
+              universeLabel: result.universeLabel,
+              maxSymbolsCap: maxSymbols,
+              cappedOutRequestedSymbols: cappedOutCount,
+              totalCatalogCount: result.totalCatalogCount,
+              eligibleCount: result.eligibleCount,
+              scannedCount: result.scannedCount,
+              matchedCount: matchedRows.length,
+              excludedCount: result.excludedCount,
+              excludedReasons: result.excludedReasons,
+              coveragePct: Number(result.coveragePct.toFixed(1)),
+              cancelled: result.status.cancelled,
+              errorCount: result.status.errorCount,
+              incomplete:
+                result.status.cancelled ||
+                result.unresolvedSymbols.length > 0 ||
+                result.status.errorCount > 0 ||
+                cappedOutCount > 0,
+              rows: boundedRows.map((r) => ({
+                key: r.key,
+                symbol: r.metrics.symbol,
+                marketType: r.metrics.marketType,
+                matchedFilters: r.matchedFilters,
+                matchedFilterReasons: r.matchedFilterReasons,
+                overallScore: Number(r.score.overallScore.toFixed(2)),
+                regime: r.regimeAssessment.regime,
+                price: r.metrics.price,
+                change24hPct: r.metrics.change24hPct,
+                rsi14: r.metrics.rsi14,
+                adx14: r.metrics.adx14,
+                relativeVolume: r.metrics.relativeVolume,
+                providerId: r.metrics.providerId,
+                provenance: r.metrics.provenance,
+                dataStatus: r.metrics.dataStatus,
+                ...(r.error ? { error: r.error } : {}),
+              })),
+              unresolvedSymbols: result.unresolvedSymbols.slice(0, 40),
+              limitations: [
+                ...(cappedOutCount > 0
+                  ? [`${cappedOutCount} requested symbol(s) exceeded the 40-symbol AI scan cap (maxSymbols=${maxSymbols}).`]
+                  : []),
+                ...(result.unresolvedSymbols.length > 0
+                  ? [`${result.unresolvedSymbols.length} symbol(s) could not be resolved by the provider catalog and were excluded from matches.`]
+                  : []),
+                ...(syntheticCount > 0
+                  ? [`${syntheticCount} row(s) came from synthetic/demo data and cannot be treated as real market evidence.`]
+                  : []),
+                ...(result.status.errorCount > 0
+                  ? [`${result.status.errorCount} symbol(s) returned incomplete or errored bar fetches.`]
+                  : []),
+              ],
+            },
+          };
+        } finally {
+          params.signal?.removeEventListener('abort', onAbort);
+        }
       }
 
       case 'discover_instruments': {
@@ -582,82 +719,227 @@ export async function executeTerminalReadOnlyToolCall(params: {
 
       case 'query_journal': {
         const { trades, warning } = loadJournalTrades();
-        const notes = loadJournalNotes();
-        const symbolFilter =
-          typeof args.symbol === 'string' && args.symbol.trim() ? args.symbol.trim() : '';
-        const strategyFilter =
-          typeof args.strategy === 'string' && args.strategy.trim() ? args.strategy.trim() : '';
-        const includeHypothetical =
-          typeof args.includeHypothetical === 'boolean' ? args.includeHypothetical : true;
+        const allNotes = loadJournalNotes();
 
-        const filtered = filterAndSortJournalTrades(trades, {
+        const strOpt = (v: unknown): string => (typeof v === 'string' ? v.trim() : '');
+        const searchFilter = strOpt(args.search);
+        const symbolFilter = strOpt(args.symbol);
+        const strategyFilter = strOpt(args.strategy);
+        const setupFilter = strOpt(args.setup);
+        const regimeFilter = strOpt(args.regime);
+        const tagFilter = strOpt(args.tag);
+        const noteCategoryFilter = strOpt(args.noteCategory).toLowerCase();
+        const dateFrom = strOpt(args.dateFrom) || undefined;
+        const dateTo = strOpt(args.dateTo) || undefined;
+        const maxResultsRaw = Number(args.maxResults);
+        const maxResults = Number.isFinite(maxResultsRaw)
+          ? Math.max(1, Math.min(50, Math.round(maxResultsRaw)))
+          : 20;
+
+        // Validate enumerated filters strictly
+        const rawDir = strOpt(args.direction) || 'ALL';
+        const dirNorm = rawDir.toUpperCase() === 'ALL' ? 'ALL' : rawDir.toLowerCase();
+        if (!VALID_JOURNAL_DIRECTIONS.has(dirNorm)) {
+          return {
+            toolName,
+            ok: false,
+            summary: `Invalid journal direction filter "${rawDir}".`,
+            data: { error: `direction must be one of ALL, long, short.` },
+          };
+        }
+
+        const rawOutcome = strOpt(args.outcome) || 'ALL';
+        const outcomeNorm = rawOutcome.toUpperCase() === 'ALL' ? 'ALL' : rawOutcome.toLowerCase();
+        if (!VALID_JOURNAL_OUTCOMES.has(outcomeNorm)) {
+          return {
+            toolName,
+            ok: false,
+            summary: `Invalid journal outcome filter "${rawOutcome}".`,
+            data: { error: `outcome must be one of ALL, win, loss, break_even, open, cancelled.` },
+          };
+        }
+
+        const rawTf = strOpt(args.timeframe) || 'ALL';
+        const tfNorm = rawTf.toUpperCase() === 'ALL' ? 'ALL' : rawTf.toLowerCase();
+        if (tfNorm !== 'ALL' && !VALID_TIMEFRAMES_SET.has(tfNorm)) {
+          return {
+            toolName,
+            ok: false,
+            summary: `Invalid journal timeframe filter "${rawTf}".`,
+            data: { error: `Unsupported timeframe "${rawTf}".` },
+          };
+        }
+
+        let classifications: TradeClassification[] = DEFAULT_JOURNAL_FILTER.classifications;
+        if (Array.isArray(args.classifications) && args.classifications.length > 0) {
+          const invalid = args.classifications.filter(
+            (c) => typeof c !== 'string' || !VALID_JOURNAL_CLASSIFICATIONS.has(c as TradeClassification)
+          );
+          if (invalid.length > 0) {
+            return {
+              toolName,
+              ok: false,
+              summary: `Invalid journal classification filter value(s): ${invalid.join(', ')}.`,
+              data: { error: 'Invalid classifications enum value.' },
+            };
+          }
+          classifications = args.classifications as TradeClassification[];
+        } else if (args.includeHypothetical === false) {
+          classifications = ['actual_imported', 'manual_historical', 'research_observation'];
+        }
+
+        let statuses: TradeLifecycleStatus[] = DEFAULT_JOURNAL_FILTER.statuses;
+        if (Array.isArray(args.statuses) && args.statuses.length > 0) {
+          const invalid = args.statuses.filter(
+            (s) => typeof s !== 'string' || !VALID_JOURNAL_STATUSES.has(s as TradeLifecycleStatus)
+          );
+          if (invalid.length > 0) {
+            return {
+              toolName,
+              ok: false,
+              summary: `Invalid journal status filter value(s): ${invalid.join(', ')}.`,
+              data: { error: 'Invalid statuses enum value.' },
+            };
+          }
+          statuses = args.statuses as TradeLifecycleStatus[];
+        }
+
+        if (dateFrom && Number.isNaN(Date.parse(dateFrom))) {
+          return {
+            toolName,
+            ok: false,
+            summary: `Invalid dateFrom "${dateFrom}".`,
+            data: { error: 'dateFrom must be a valid ISO date string.' },
+          };
+        }
+        if (dateTo && Number.isNaN(Date.parse(dateTo))) {
+          return {
+            toolName,
+            ok: false,
+            summary: `Invalid dateTo "${dateTo}".`,
+            data: { error: 'dateTo must be a valid ISO date string.' },
+          };
+        }
+
+        const appliedFilter: JournalFilterState = {
           ...DEFAULT_JOURNAL_FILTER,
+          search: searchFilter,
           symbol: symbolFilter,
           strategy: strategyFilter,
-          classifications: includeHypothetical
-            ? DEFAULT_JOURNAL_FILTER.classifications
-            : ['actual_imported', 'manual_historical', 'research_observation'],
-        });
+          setup: setupFilter,
+          regime: regimeFilter,
+          direction: dirNorm as JournalFilterState['direction'],
+          outcome: outcomeNorm as JournalFilterState['outcome'],
+          timeframe: tfNorm as JournalFilterState['timeframe'],
+          tag: tagFilter,
+          classifications,
+          statuses,
+          dateFrom,
+          dateTo,
+        };
 
+        const filtered = filterAndSortJournalTrades(trades, appliedFilter);
+
+        // Strict attribution separation: compute analytics strictly within the filtered dataset
         const actualTrades = filtered.filter(
           (t) => t.classification === 'actual_imported' || t.classification === 'manual_historical'
         );
         const replayTrades = filtered.filter((t) => t.classification === 'hypothetical_replay');
-        const analyticsAll = computeJournalAnalytics(actualTrades.length > 0 ? actualTrades : filtered);
+        const researchObsTrades = filtered.filter((t) => t.classification === 'research_observation');
+
+        const actualAnalytics = actualTrades.length > 0 ? computeJournalAnalytics(actualTrades) : null;
         const replayAnalytics = replayTrades.length > 0 ? computeJournalAnalytics(replayTrades) : null;
+
+        // Filter standalone notes by symbol/targetRef, category, search, and tag
+        const symUpper = symbolFilter.toUpperCase();
+        const searchLower = searchFilter.toLowerCase();
+        const tagLower = tagFilter.toLowerCase();
+        const filteredNotes = allNotes.filter((n) => {
+          if (symUpper && !(n.targetRef || '').toUpperCase().includes(symUpper)) return false;
+          if (noteCategoryFilter && !(n.category || '').toLowerCase().includes(noteCategoryFilter)) return false;
+          if (tagLower && !n.tags.some((tg) => tg.toLowerCase().includes(tagLower))) return false;
+          if (searchLower) {
+            const hay = `${n.title} ${n.body} ${n.targetRef} ${n.category} ${n.tags.join(' ')}`.toLowerCase();
+            if (!hay.includes(searchLower)) return false;
+          }
+          return true;
+        });
+
+        const serializeAnalytics = (rep: ReturnType<typeof computeJournalAnalytics>) => ({
+          sampleSize: rep.sampleSize,
+          closedCount: rep.closedCount,
+          winRatePct: rep.winRatePct,
+          profitFactor: rep.profitFactor,
+          expectancy: rep.expectancy,
+          avgRealizedR: rep.avgRealizedR,
+          netRealizedPnl: rep.netRealizedPnl,
+          maxDrawdown: rep.maxDrawdown,
+        });
 
         return {
           toolName,
           ok: true,
-          summary: `Journal: ${filtered.length} trade(s) (${actualTrades.length} actual/manual, ${replayTrades.length} hypothetical replay), ${notes.length} note(s).`,
+          summary: `Journal: ${filtered.length}/${trades.length} trade(s) matched (${actualTrades.length} actual/manual, ${replayTrades.length} hypothetical replay, ${researchObsTrades.length} research obs), ${filteredNotes.length}/${allNotes.length} note(s) matched.`,
           data: {
             storageAvailable: getSafeStorageAvailable(),
             ...(warning ? { storageWarning: warning } : {}),
+            appliedFilters: {
+              search: searchFilter || null,
+              symbol: symbolFilter || null,
+              strategy: strategyFilter || null,
+              setup: setupFilter || null,
+              regime: regimeFilter || null,
+              direction: appliedFilter.direction,
+              outcome: appliedFilter.outcome,
+              timeframe: appliedFilter.timeframe,
+              tag: tagFilter || null,
+              classifications: appliedFilter.classifications,
+              statuses: appliedFilter.statuses,
+              dateFrom: dateFrom ?? null,
+              dateTo: dateTo ?? null,
+              noteCategory: noteCategoryFilter || null,
+              maxResults,
+            },
             totalTrades: trades.length,
             matchedTrades: filtered.length,
             actualOrManualCount: actualTrades.length,
             hypotheticalReplayCount: replayTrades.length,
-            noteCount: notes.length,
+            researchObservationCount: researchObsTrades.length,
+            totalNotes: allNotes.length,
+            matchedNotes: filteredNotes.length,
             analyticsScope:
-              actualTrades.length > 0
-                ? 'actual_and_manual_only (hypothetical_replay separated)'
-                : 'filtered_records',
-            analytics: {
-              sampleSize: analyticsAll.sampleSize,
-              closedCount: analyticsAll.closedCount,
-              winRatePct: analyticsAll.winRatePct,
-              profitFactor: analyticsAll.profitFactor,
-              expectancy: analyticsAll.expectancy,
-              avgRealizedR: analyticsAll.avgRealizedR,
-              netRealizedPnl: analyticsAll.netRealizedPnl,
-              maxDrawdown: analyticsAll.maxDrawdown,
-            },
-            ...(replayAnalytics
-              ? {
-                  hypotheticalReplayAnalytics: {
-                    sampleSize: replayAnalytics.sampleSize,
-                    closedCount: replayAnalytics.closedCount,
-                    winRatePct: replayAnalytics.winRatePct,
-                    netRealizedPnl: replayAnalytics.netRealizedPnl,
-                  },
-                }
-              : {}),
-            recentTrades: filtered.slice(0, 12).map((t) => ({
+              actualAnalytics && replayAnalytics
+                ? 'separated_actual_vs_hypothetical_replay'
+                : actualAnalytics
+                  ? 'actual_and_manual_only'
+                  : replayAnalytics
+                    ? 'hypothetical_replay_only'
+                    : 'no_closed_actual_or_replay_records',
+            analytics: actualAnalytics ? serializeAnalytics(actualAnalytics) : null,
+            hypotheticalReplayAnalytics: replayAnalytics ? serializeAnalytics(replayAnalytics) : null,
+            recentTrades: filtered.slice(0, maxResults).map((t) => ({
               id: t.id,
               symbol: t.symbol,
               direction: t.direction,
               status: t.status,
+              outcome: t.outcome,
+              timeframe: t.timeframe,
               classification: t.classification,
               entryPrice: t.entryPrice,
               realizedPnl: t.realizedPnl,
               realizedRMultiple: t.realizedRMultiple ?? null,
               strategyName: t.strategyName || null,
+              setupCategory: t.setupCategory || null,
+              marketRegime: t.marketRegime || null,
+              tags: t.tags,
             })),
-            recentNotes: notes.slice(0, 8).map((n) => ({
+            recentNotes: filteredNotes.slice(0, maxResults).map((n) => ({
               id: n.id,
               title: n.title,
+              category: n.category,
               targetType: n.targetType,
               targetRef: n.targetRef,
+              tags: n.tags,
             })),
           },
         };
@@ -838,57 +1120,275 @@ export async function executeTerminalReadOnlyToolCall(params: {
       }
 
       case 'inspect_orderflow_state': {
-        const prov = detectBarVolumeProvenance(bars, chart);
-        const vp = bars.length >= 5 && !prov.isSynthetic ? calcVolumeProfile(bars.slice(-120), 24, 0.7) : null;
-        const tpo = bars.length >= 10 && !prov.isSynthetic ? calcTpoMarketProfile(bars.slice(-120), 24) : null;
+        const includeProfiles = args.includeProfiles !== false;
+        const maxTapeRaw = Number(args.maxTapeEntries);
+        const maxTapeEntries = Number.isFinite(maxTapeRaw)
+          ? Math.max(1, Math.min(30, Math.round(maxTapeRaw)))
+          : 12;
+        const maxDomRaw = Number(args.maxDomLevels);
+        const maxDomLevels = Number.isFinite(maxDomRaw)
+          ? Math.max(1, Math.min(15, Math.round(maxDomRaw)))
+          : 5;
 
-        const cvdStatus = prov.hasVerifiedTakerVolume ? 'AVAILABLE_FROM_BARS' : 'UNAVAILABLE';
-        const footprintStatus = prov.hasVerifiedTakerVolume
-          ? 'BAR_DELTA_ONLY_NO_TICK_FOOTPRINT'
-          : 'UNAVAILABLE';
-        const domStatus = 'UNAVAILABLE'; // L2 DOM requires live browser WebSocket order book snapshots
+        const prov = detectBarVolumeProvenance(bars, chart);
+        const lastBar = bars.length > 0 ? bars[bars.length - 1] : undefined;
+        const stepMs = TF_MS[chart.tf] ?? 60_000;
+        const nowMs = Date.now();
+        const STALE_MS = 30_000;
+
+        // Read ONLY already-active runtime snapshots — never open a second WebSocket.
+        const adapter = params.adapter;
+        const adapterDisconnected = adapter?.mode === 'disconnected';
+        const trades =
+          adapter && !prov.isSynthetic && !prov.isFxOrEquityOrCommodity && !adapterDisconnected
+            ? adapter.getTrades(chart.symbol, prov.marketType).filter((t) => !t.isSynthetic)
+            : [];
+        const tradeQuality = adapter
+          ? adapter.getTradeDataQuality(chart.symbol, prov.marketType)
+          : null;
+        const rawDom =
+          adapter && !prov.isSynthetic && !prov.isFxOrEquityOrCommodity && !adapterDisconnected
+            ? adapter.getLiveOrderBookState(chart.symbol, prov.marketType, undefined, lastBar)
+            : null;
+        const dom = rawDom && rawDom.depthMode !== 'synthetic-demo' ? rawDom : null;
+        const legacyTape =
+          adapter && !prov.isSynthetic && !prov.isFxOrEquityOrCommodity && !adapterDisconnected
+            ? adapter.getTimeAndSales(chart.symbol, lastBar, prov.marketType)
+            : null;
+
+        // Real CVD / taker buy-sell analytics via computeOrderFlowAnalytics
+        const cvdReport =
+          !prov.isSynthetic && !prov.isFxOrEquityOrCommodity && (trades.length > 0 || prov.hasVerifiedTakerVolume)
+            ? computeOrderFlowAnalytics({
+                bars: bars.slice(-120),
+                trades,
+                stepMs,
+                marketType: prov.marketType,
+                symbol: chart.symbol,
+                baseQuality: tradeQuality ?? undefined,
+              })
+            : null;
+
+        // Real trade-derived Footprint (NEVER fabricate from OHLC bar approximations!)
+        const footprintBars =
+          !prov.isSynthetic && !prov.isFxOrEquityOrCommodity && trades.length > 0
+            ? aggregateFootprintBars({
+                bars: bars.slice(-20),
+                trades,
+                stepMs,
+                marketType: prov.marketType,
+                symbol: chart.symbol,
+                baseQuality: tradeQuality ?? undefined,
+              })
+            : [];
+        const latestFp = footprintBars.length > 0 ? footprintBars[footprintBars.length - 1] : null;
+
+        // Real Time & Sales enrichment
+        const tapeRes =
+          !prov.isSynthetic &&
+          !prov.isFxOrEquityOrCommodity &&
+          (trades.length > 0 || (legacyTape && legacyTape.length > 0))
+            ? filterAndEnrichTape({
+                trades,
+                legacyTape,
+                marketType: prov.marketType,
+                symbol: chart.symbol,
+                nowMs,
+              })
+            : null;
+
+        const vp =
+          includeProfiles && bars.length >= 5 && !prov.isSynthetic
+            ? calcVolumeProfile(bars.slice(-120), 24, 0.7)
+            : null;
+        const tpo =
+          includeProfiles && bars.length >= 10 && !prov.isSynthetic
+            ? calcTpoMarketProfile(bars.slice(-120), 24)
+            : null;
+
+        const domAgeMs = dom?.eventTimeMs ? Math.max(0, nowMs - dom.eventTimeMs) : null;
+        const domIsStale =
+          dom != null &&
+          (dom.syncStatus === 'stale' ||
+            dom.syncStatus === 'resyncing' ||
+            dom.syncStatus === 'initializing' ||
+            dom.syncStatus === 'unsupported' ||
+            dom.syncStatus === 'synthetic' ||
+            dom.depthMode === 'snapshot-only' ||
+            (domAgeMs !== null && domAgeMs > STALE_MS));
+        const domStatus: string = !adapter
+          ? 'UNAVAILABLE_NO_ADAPTER'
+          : adapterDisconnected
+            ? 'UNAVAILABLE_DISCONNECTED'
+            : prov.isSynthetic
+              ? 'UNAVAILABLE_SYNTHETIC'
+              : prov.isFxOrEquityOrCommodity
+                ? 'UNAVAILABLE_ASSET_CLASS'
+                : !dom
+                  ? 'UNAVAILABLE_NO_SNAPSHOT'
+                  : domIsStale
+                    ? `STALE_${dom.syncStatus.toUpperCase()}`
+                    : 'LIVE';
+
+        const cvdStatus = !cvdReport
+          ? 'UNAVAILABLE'
+          : trades.length > 0
+            ? 'AVAILABLE_FROM_TRADES'
+            : prov.hasVerifiedTakerVolume
+              ? 'AVAILABLE_FROM_BARS'
+              : 'UNAVAILABLE';
+
+        const footprintStatus = latestFp
+          ? 'AVAILABLE_FROM_TRADES'
+          : prov.hasVerifiedTakerVolume
+            ? 'BAR_DELTA_ONLY_NO_TICK_FOOTPRINT'
+            : 'UNAVAILABLE';
+
+        const tapeStatus = tapeRes && tapeRes.entries.length > 0
+          ? 'AVAILABLE'
+          : adapterDisconnected
+            ? 'UNAVAILABLE_DISCONNECTED'
+            : 'UNAVAILABLE';
+
+        const limitations: string[] = [];
+        if (!adapter) {
+          limitations.push('No runtime MarketDataAdapter connected; live trades, Tape, Footprint, and L2 DOM cannot be inspected.');
+        }
+        if (dom?.depthMode === 'snapshot-only') {
+          limitations.push('L2 DOM is a point-in-time snapshot only (not a live differential WebSocket depth stream).');
+        }
+        if (domIsStale && dom?.depthMode !== 'snapshot-only') {
+          limitations.push(`L2 DOM snapshot is stale or unsynced (syncStatus=${dom?.syncStatus ?? 'unknown'}).`);
+        }
+        if (trades.length === 0 && !prov.isSynthetic && !prov.isFxOrEquityOrCommodity) {
+          limitations.push('No live aggTrades buffered in runtime memory; tick-level Footprint is unavailable.');
+        }
+        if (prov.isSynthetic || prov.isFxOrEquityOrCommodity) {
+          limitations.push(prov.reason);
+        }
 
         return {
           toolName,
           ok: true,
-          summary: `Order-flow check on ${chart.symbol} (${prov.marketType}): overall=${prov.orderFlowStatus}, CVD=${cvdStatus}, Footprint=${footprintStatus}, L2_DOM=${domStatus}.`,
+          summary: `Order-flow check on ${chart.symbol} (${prov.marketType}): overall=${prov.orderFlowStatus}, CVD=${cvdStatus}, Footprint=${footprintStatus}, Tape=${tapeStatus}, L2_DOM=${domStatus}.`,
           data: {
             symbol: chart.symbol,
             timeframe: chart.tf,
             marketType: prov.marketType,
+            adapterConnected: Boolean(adapter),
+            adapterMode: adapter?.mode ?? null,
             isSyntheticData: prov.isSynthetic,
             orderFlowStatus: prov.orderFlowStatus,
             cvdStatus,
-            takerDeltaStatus: prov.hasVerifiedTakerVolume ? 'AVAILABLE' : 'UNAVAILABLE',
+            takerDeltaStatus: cvdReport ? 'AVAILABLE' : 'UNAVAILABLE',
             footprintStatus,
+            tapeStatus,
             liveDomStatus: domStatus,
             reason: prov.reason,
-            ...(vp
+            limitations,
+            tradeQuality: tradeQuality
               ? {
-                  volumeProfile: {
-                    poc: vp.poc,
-                    vah: vp.vah,
-                    val: vp.val,
-                    sourceNote: prov.hasVerifiedTakerVolume
-                      ? 'Computed from real bar buy/sell taker volume.'
-                      : 'Directional coloring is range/close-weighted bar estimate only (not verified taker delta).',
-                  },
+                  exchange: tradeQuality.exchange,
+                  dataSource: tradeQuality.dataSource,
+                  classification: tradeQuality.classification,
+                  completeness: tradeQuality.completeness,
+                  connectionState: tradeQuality.connectionState,
+                  lastUpdateMs: tradeQuality.lastUpdateMs,
+                  notes: tradeQuality.notes,
                 }
-              : { volumeProfile: null }),
-            ...(tpo
+              : null,
+            cvdSummary: cvdReport
               ? {
-                  tpoMarketProfile: {
-                    tpoPoc: tpo.tpoPoc,
-                    tpoVah: tpo.tpoVah,
-                    tpoVal: tpo.tpoVal,
-                    ibHigh: tpo.ibHigh,
-                    ibLow: tpo.ibLow,
-                    rangeExtension: tpo.rangeExtension,
-                    amtState: tpo.amtState,
-                    singlePrintCount: tpo.singlePrintCount,
-                  },
+                  latestBarDelta: cvdReport.latestBarDelta,
+                  latestDeltaPct: cvdReport.latestDeltaPct,
+                  cumulativeCvd: cvdReport.cumulativeCvd,
+                  sessionCvd: cvdReport.sessionCvd,
+                  dailyCvd: cvdReport.dailyCvd,
+                  buyVolumeTotal: cvdReport.buyVolumeTotal,
+                  sellVolumeTotal: cvdReport.sellVolumeTotal,
+                  buySharePct: cvdReport.buySharePct,
+                  divergenceCount: cvdReport.divergences.length,
+                  anomalyCount: cvdReport.anomalyIndices.length,
+                  tradeCountUsed: trades.length,
+                  source: cvdReport.quality.dataSource,
+                  classification: cvdReport.quality.classification,
                 }
-              : { tpoMarketProfile: null }),
+              : null,
+            footprintSummary: latestFp
+              ? {
+                  barTimeMs: latestFp.openTime,
+                  totalDelta: latestFp.totalDelta,
+                  totalBidVol: latestFp.totalBidVol,
+                  totalAskVol: latestFp.totalAskVol,
+                  totalVol: latestFp.totalVol,
+                  pocPrice: latestFp.pocPrice,
+                  stackedBuyZones: latestFp.stackedBuyZones,
+                  stackedSellZones: latestFp.stackedSellZones,
+                  levelCount: latestFp.levels.length,
+                  coverageStatus: latestFp.coverageStatus,
+                  source: 'trade_derived_aggTrades',
+                }
+              : null,
+            timeAndSales: tapeRes
+              ? {
+                  totalBeforeFilter: tapeRes.totalBeforeFilter,
+                  medianValue: tapeRes.medianValue,
+                  largeThresholdValue: tapeRes.largeThresholdValue,
+                  entries: tapeRes.entries.slice(0, maxTapeEntries).map((e) => ({
+                    ts: e.ts,
+                    px: e.px,
+                    sz: e.sz,
+                    side: e.side,
+                    isLargeReportedTrade: e.isLargeReportedTrade,
+                    source: e.source,
+                  })),
+                }
+              : null,
+            domSummary: dom
+              ? {
+                  exchange: dom.exchange,
+                  depthMode: dom.depthMode,
+                  syncStatus: dom.syncStatus,
+                  isStale: domIsStale,
+                  ageMs: domAgeMs,
+                  eventTimeMs: dom.eventTimeMs,
+                  mid: dom.mid,
+                  bestBid: dom.bestBid,
+                  bestAsk: dom.bestAsk,
+                  spread: dom.spread,
+                  spreadBps: dom.spreadBps,
+                  bidDepthTotal: dom.bidDepthTotal,
+                  askDepthTotal: dom.askDepthTotal,
+                  depthImbalancePct: dom.depthImbalancePct,
+                  topBids: dom.bids.slice(0, maxDomLevels),
+                  topAsks: dom.asks.slice(0, maxDomLevels),
+                  resyncCount: dom.resyncCount,
+                  gapCount: dom.gapCount,
+                  quality: dom.quality,
+                }
+              : null,
+            volumeProfile: vp
+              ? {
+                  poc: vp.poc,
+                  vah: vp.vah,
+                  val: vp.val,
+                  sourceNote: prov.hasVerifiedTakerVolume
+                    ? 'Computed from real bar buy/sell taker volume.'
+                    : 'Directional coloring is range/close-weighted bar estimate only (not verified taker delta).',
+                }
+              : null,
+            tpoMarketProfile: tpo
+              ? {
+                  tpoPoc: tpo.tpoPoc,
+                  tpoVah: tpo.tpoVah,
+                  tpoVal: tpo.tpoVal,
+                  ibHigh: tpo.ibHigh,
+                  ibLow: tpo.ibLow,
+                  rangeExtension: tpo.rangeExtension,
+                  amtState: tpo.amtState,
+                  singlePrintCount: tpo.singlePrintCount,
+                }
+              : null,
           },
         };
       }
@@ -997,23 +1497,55 @@ export async function executeTerminalReadOnlyToolCall(params: {
 }
 
 export interface ManageAlertActionInput {
-  operation: 'create' | 'pause' | 'resume' | 'delete';
+  operation: 'create' | 'modify' | 'pause' | 'resume' | 'delete';
   alertId?: string;
   name?: string;
   symbol?: string;
   marketType?: MarketType;
   timeframe?: Timeframe;
   conditionId?: string;
+  conditionLeafId?: string;
   price?: number;
+  threshold?: number;
+  period?: number;
+  fastPeriod?: number;
+  slowPeriod?: number;
+  lookback?: number;
+  multiplier?: number;
   note?: string;
+}
+
+function replaceConditionLeafInTree(
+  node: AlertConditionNode,
+  targetLeafId: string,
+  updater: (leaf: AlertConditionLeaf) => AlertConditionLeaf
+): { node: AlertConditionNode; replaced: boolean } {
+  if (node.kind === 'condition') {
+    if (node.id === targetLeafId) {
+      return { node: updater(node), replaced: true };
+    }
+    return { node, replaced: false };
+  }
+  let replaced = false;
+  const nextChildren = node.children.map((child) => {
+    const res = replaceConditionLeafInTree(child, targetLeafId, updater);
+    if (res.replaced) replaced = true;
+    return res.node;
+  });
+  return {
+    node: replaced ? { ...node, children: nextChildren } : node,
+    replaced,
+  };
 }
 
 export function executeManageAlertAction(
   action: ManageAlertActionInput,
-  fallbackChart: { symbol: string; tf: Timeframe; marketType?: MarketType }
+  fallbackChart: { symbol: string; tf: Timeframe; marketType?: MarketType },
+  alertManager?: AlertEngineManager | null
 ): { ok: boolean; message: string; alert?: InstitutionalAlert } {
-  const storage = new LocalAlertStorageAdapter();
-  const loaded = storage.loadAll();
+  const manager = alertManager ?? new AlertEngineManager(new LocalAlertStorageAdapter());
+  const prevStorageErr = manager.getSnapshot().lastStorageError;
+  const currentAlerts = manager.getSnapshot().alerts;
 
   if (action.operation === 'create') {
     const symbol = (action.symbol || fallbackChart.symbol).trim().toUpperCase();
@@ -1021,9 +1553,23 @@ export function executeManageAlertAction(
     const marketType = action.marketType || fallbackChart.marketType || 'spot';
     let draft: InstitutionalAlert;
     const condId = action.conditionId?.trim() as AlertConditionId | undefined;
-    if (condId && ALERT_CONDITION_CATALOG.some((c) => c.id === condId)) {
+    if (condId) {
+      const meta = ALERT_CONDITION_MAP[condId];
+      if (!meta) {
+        return {
+          ok: false,
+          message: `Unsupported alert conditionId "${condId}".`,
+        };
+      }
+      const thresholdVal =
+        action.threshold !== undefined ? action.threshold : action.price;
       const leaf = createConditionLeaf(condId, timeframe, {
-        ...(action.price !== undefined ? { threshold: action.price } : {}),
+        ...(thresholdVal !== undefined ? { threshold: thresholdVal } : {}),
+        ...(action.period !== undefined ? { period: action.period } : {}),
+        ...(action.fastPeriod !== undefined ? { fastPeriod: action.fastPeriod } : {}),
+        ...(action.slowPeriod !== undefined ? { slowPeriod: action.slowPeriod } : {}),
+        ...(action.lookback !== undefined ? { lookback: action.lookback } : {}),
+        ...(action.multiplier !== undefined ? { multiplier: action.multiplier } : {}),
         evalTiming: 'closed_bar',
       });
       const now = Date.now();
@@ -1032,7 +1578,7 @@ export function executeManageAlertAction(
           symbol,
           marketType,
           timeframe,
-          price: action.price ?? 0,
+          price: thresholdVal ?? 1,
           name: action.name,
           note: action.note,
           sourceOrigin: 'ai_draft',
@@ -1065,39 +1611,178 @@ export function executeManageAlertAction(
       };
     }
 
-    const next = [draft, ...loaded.alerts];
-    const write = storage.saveAlerts(next);
-    if (!write.ok) {
-      return { ok: false, message: write.error || 'Failed to save alert to localStorage.' };
+    manager.upsertAlert(draft);
+    const snap = manager.getSnapshot();
+    const stored = snap.alerts.find((a) => a.id === draft.id);
+    if (!stored) {
+      return { ok: false, message: 'Alert was not visible in AlertEngineManager after create.' };
     }
-    return { ok: true, message: `Created alert "${draft.name}" (${draft.id}).`, alert: draft };
+    if (snap.lastStorageError && snap.lastStorageError !== prevStorageErr) {
+      return {
+        ok: false,
+        message: `Alert created in memory but storage failed: ${snap.lastStorageError}`,
+        alert: stored,
+      };
+    }
+    return { ok: true, message: `Created alert "${stored.name}" (${stored.id}).`, alert: stored };
   }
 
   if (!action.alertId) {
     return { ok: false, message: `Alert operation "${action.operation}" requires an alertId.` };
   }
-  const target = loaded.alerts.find((a) => a.id === action.alertId);
+  const target = currentAlerts.find((a) => a.id === action.alertId);
   if (!target) {
     return { ok: false, message: `Alert "${action.alertId}" was not found.` };
   }
 
   if (action.operation === 'delete') {
-    const next = loaded.alerts.filter((a) => a.id !== action.alertId);
-    const write = storage.saveAlerts(next);
-    if (!write.ok) return { ok: false, message: write.error || 'Failed to delete alert.' };
+    manager.deleteAlerts([action.alertId]);
+    const snap = manager.getSnapshot();
+    if (snap.alerts.some((a) => a.id === action.alertId)) {
+      return { ok: false, message: `Failed to delete alert "${target.name}".` };
+    }
+    if (snap.lastStorageError && snap.lastStorageError !== prevStorageErr) {
+      return { ok: false, message: `Alert removed from memory but storage failed: ${snap.lastStorageError}` };
+    }
     return { ok: true, message: `Deleted alert "${target.name}".` };
   }
 
+  if (action.operation === 'modify') {
+    const hasLeafChange =
+      action.conditionId !== undefined ||
+      action.timeframe !== undefined ||
+      action.price !== undefined ||
+      action.threshold !== undefined ||
+      action.period !== undefined ||
+      action.fastPeriod !== undefined ||
+      action.slowPeriod !== undefined ||
+      action.lookback !== undefined ||
+      action.multiplier !== undefined;
+
+    let nextRootGroup = target.rootGroup;
+    if (hasLeafChange) {
+      const leaves = collectConditionLeafList(target.rootGroup);
+      let targetLeaf: AlertConditionLeaf | undefined;
+      if (action.conditionLeafId) {
+        targetLeaf = leaves.find((l) => l.id === action.conditionLeafId);
+        if (!targetLeaf) {
+          return {
+            ok: false,
+            message: `Condition leaf "${action.conditionLeafId}" was not found in alert "${target.name}".`,
+          };
+        }
+      } else if (leaves.length === 1) {
+        targetLeaf = leaves[0];
+      } else if (action.conditionId) {
+        const matches = leaves.filter((l) => l.conditionId === action.conditionId);
+        if (matches.length === 1) {
+          targetLeaf = matches[0];
+        } else {
+          return {
+            ok: false,
+            message: `Alert "${target.name}" has ${leaves.length} condition leaves. Please specify an exact conditionLeafId so the rest of the AND/OR/NOT tree is preserved safely.`,
+          };
+        }
+      } else {
+        return {
+          ok: false,
+          message: `Alert "${target.name}" has ${leaves.length} condition leaves. Please specify an exact conditionLeafId before modifying condition parameters.`,
+        };
+      }
+
+      const nextCondId = (action.conditionId?.trim() || targetLeaf.conditionId) as AlertConditionId;
+      const condMeta = ALERT_CONDITION_MAP[nextCondId];
+      if (!condMeta) {
+        return {
+          ok: false,
+          message: `Unsupported alert conditionId "${nextCondId}".`,
+        };
+      }
+      const nextThreshold =
+        action.threshold !== undefined
+          ? action.threshold
+          : action.price !== undefined
+            ? action.price
+            : targetLeaf.threshold;
+
+      const updatedTree = replaceConditionLeafInTree(target.rootGroup, targetLeaf.id, (leaf) => ({
+        ...leaf,
+        conditionId: nextCondId,
+        category: condMeta.category,
+        ...(action.timeframe !== undefined ? { timeframe: action.timeframe } : {}),
+        ...(nextThreshold !== undefined ? { threshold: nextThreshold } : {}),
+        ...(action.period !== undefined ? { period: action.period } : {}),
+        ...(action.fastPeriod !== undefined ? { fastPeriod: action.fastPeriod } : {}),
+        ...(action.slowPeriod !== undefined ? { slowPeriod: action.slowPeriod } : {}),
+        ...(action.lookback !== undefined ? { lookback: action.lookback } : {}),
+        ...(action.multiplier !== undefined ? { multiplier: action.multiplier } : {}),
+      }));
+      if (!updatedTree.replaced) {
+        return {
+          ok: false,
+          message: `Failed to locate condition leaf "${targetLeaf.id}" inside alert "${target.name}".`,
+        };
+      }
+      nextRootGroup = updatedTree.node as InstitutionalAlert['rootGroup'];
+    }
+
+    const updatedAlert: InstitutionalAlert = {
+      ...target,
+      ...(action.name !== undefined && action.name.trim() ? { name: action.name.trim() } : {}),
+      ...(action.note !== undefined ? { note: action.note } : {}),
+      target: {
+        ...target.target,
+        ...(action.symbol !== undefined && action.symbol.trim()
+          ? { symbol: action.symbol.trim().toUpperCase() }
+          : {}),
+        ...(action.marketType !== undefined ? { marketType: action.marketType } : {}),
+      },
+      rootGroup: nextRootGroup,
+      updatedAtMs: Date.now(),
+    };
+
+    const validation = validateAlertDefinition(updatedAlert);
+    if (!validation.valid) {
+      return {
+        ok: false,
+        message: `Alert validation failed: ${validation.errors.join(' ')}`,
+      };
+    }
+
+    manager.upsertAlert(updatedAlert);
+    const snap = manager.getSnapshot();
+    const verified = snap.alerts.find((a) => a.id === updatedAlert.id);
+    if (!verified) {
+      return { ok: false, message: `Modified alert "${updatedAlert.id}" was not found in AlertEngineManager.` };
+    }
+    if (snap.lastStorageError && snap.lastStorageError !== prevStorageErr) {
+      return {
+        ok: false,
+        message: `Alert modified in memory but storage failed: ${snap.lastStorageError}`,
+        alert: verified,
+      };
+    }
+    return { ok: true, message: `Modified alert "${verified.name}" (${verified.id}).`, alert: verified };
+  }
+
   const nextStatus: AlertStatus = action.operation === 'pause' ? 'paused' : 'active';
-  const next = loaded.alerts.map((a) =>
-    a.id === action.alertId ? { ...a, status: nextStatus, updatedAtMs: Date.now() } : a
-  );
-  const write = storage.saveAlerts(next);
-  if (!write.ok) return { ok: false, message: write.error || 'Failed to update alert status.' };
+  manager.bulkSetStatus([action.alertId], nextStatus);
+  const snap = manager.getSnapshot();
+  const updated = snap.alerts.find((a) => a.id === action.alertId);
+  if (!updated || updated.status !== nextStatus) {
+    return { ok: false, message: `Failed to update status for alert "${target.name}".` };
+  }
+  if (snap.lastStorageError && snap.lastStorageError !== prevStorageErr) {
+    return {
+      ok: false,
+      message: `Alert status updated in memory but storage failed: ${snap.lastStorageError}`,
+      alert: updated,
+    };
+  }
   return {
     ok: true,
-    message: `${action.operation === 'pause' ? 'Paused' : 'Resumed'} alert "${target.name}".`,
-    alert: next.find((a) => a.id === action.alertId),
+    message: `${action.operation === 'pause' ? 'Paused' : 'Resumed'} alert "${updated.name}".`,
+    alert: updated,
   };
 }
 
@@ -1221,8 +1906,15 @@ export interface ManageWorkspaceSettingsActionInput {
   templateId?: string;
 }
 
+export interface WorkspaceMutationHandlers {
+  setDockLocation?: (moduleId: DockableModuleId, loc: DockLocation) => { ok: boolean; message: string };
+  switchWorkspace?: (workspaceId: string) => { ok: boolean; message: string };
+  applyTemplate?: (templateId: string) => { ok: boolean; message: string };
+}
+
 export function executeManageWorkspaceSettingsAction(
-  action: ManageWorkspaceSettingsActionInput
+  action: ManageWorkspaceSettingsActionInput,
+  handlers?: WorkspaceMutationHandlers
 ): { ok: boolean; message: string } {
   if (action.operation === 'set_dock_location') {
     if (!action.dockModule || !(action.dockModule in DOCKABLE_MODULE_META)) {
@@ -1232,41 +1924,39 @@ export function executeManageWorkspaceSettingsAction(
     if (loc !== 'docked' && loc !== 'floating' && loc !== 'popout') {
       return { ok: false, message: 'dockLocation must be "docked", "floating", or "popout".' };
     }
-    const current = loadDockingStates();
-    saveDockingStates({ ...current, [action.dockModule]: loc });
-    return {
-      ok: true,
-      message: `Set ${DOCKABLE_MODULE_META[action.dockModule].label} dock mode to "${loc}".`,
-    };
+    if (!handlers?.setDockLocation) {
+      return {
+        ok: false,
+        message: 'Workspace operation could not execute because the application handler is not connected.',
+      };
+    }
+    return handlers.setDockLocation(action.dockModule, loc);
   }
 
   if (action.operation === 'switch_workspace') {
     if (!action.workspaceId) {
       return { ok: false, message: 'switch_workspace requires a workspaceId.' };
     }
-    const repo = new LocalStorageWorkspaceRepository();
-    const state = repo.loadState();
-    const exists = state.data?.workspaces.some((w) => w.id === action.workspaceId);
-    if (!state.ok || !state.data || !exists) {
-      return { ok: false, message: `Workspace "${action.workspaceId}" was not found.` };
+    if (!handlers?.switchWorkspace) {
+      return {
+        ok: false,
+        message: 'Workspace operation could not execute because the application handler is not connected.',
+      };
     }
-    const saved = repo.saveState({ ...state.data, activeWorkspaceId: action.workspaceId });
-    if (!saved.ok) return { ok: false, message: saved.error || 'Failed to switch workspace.' };
-    return { ok: true, message: `Switched active workspace to "${action.workspaceId}".` };
+    return handlers.switchWorkspace(action.workspaceId);
   }
 
   if (action.operation === 'apply_template') {
     if (!action.templateId) {
       return { ok: false, message: 'apply_template requires a templateId.' };
     }
-    const tpl = loadChartTemplates().find((t) => t.id === action.templateId);
-    if (!tpl) {
-      return { ok: false, message: `Chart template "${action.templateId}" was not found.` };
+    if (!handlers?.applyTemplate) {
+      return {
+        ok: false,
+        message: 'Workspace operation could not execute because the application handler is not connected.',
+      };
     }
-    return {
-      ok: true,
-      message: `Validated chart template "${tpl.name}" (${tpl.id}) for application.`,
-    };
+    return handlers.applyTemplate(action.templateId);
   }
 
   return { ok: false, message: `Unsupported workspace operation "${String(action.operation)}".` };

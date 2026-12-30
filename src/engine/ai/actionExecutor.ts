@@ -32,9 +32,7 @@ import {
 import {
   executeLogJournalEntryAction,
   executeManageAlertAction,
-  executeManageWorkspaceSettingsAction,
 } from './terminalToolExecutor';
-import type { DockLocation, DockableModuleId } from '../docking/dockingManager';
 import {
   consumeVerifiedExecutionCapability,
   type VerifiedExecutionCapability,
@@ -1074,16 +1072,61 @@ export function executeValidatedActionBatch(
             break;
           }
           let target: DrawingObject | undefined;
+          let ambiguousMessage: string | null = null;
           if (action.drawingId !== undefined) {
             target = chart.drawings.find((d) => d.id === action.drawingId);
           } else if (action.tool) {
-            target = [...chart.drawings].reverse().find((d) => d.tool === action.tool);
+            const toolMatches = chart.drawings.filter((d) => d.tool === action.tool);
+            if (toolMatches.length > 1 && action.name) {
+              const nameQuery = action.name.toLowerCase();
+              const narrowed = toolMatches.filter((d) =>
+                (d.name || d.text || '').toLowerCase() === nameQuery
+              );
+              if (narrowed.length === 1) {
+                target = narrowed[0];
+              } else {
+                ambiguousMessage = `Multiple ${action.tool} drawings (${toolMatches.length}) exist on the active chart. Specify an exact drawingId to avoid modifying the wrong drawing.`;
+              }
+            } else if (toolMatches.length > 1) {
+              ambiguousMessage = `Multiple ${action.tool} drawings (${toolMatches.length}) exist on the active chart. Specify an exact drawingId to avoid modifying the wrong drawing.`;
+            } else {
+              target = toolMatches[0];
+            }
+          } else if (action.name) {
+            const nameQuery = action.name.toLowerCase();
+            const exactNameMatches = chart.drawings.filter(
+              (d) => (d.name || d.text || '').toLowerCase() === nameQuery
+            );
+            if (exactNameMatches.length === 1) {
+              target = exactNameMatches[0];
+            } else if (exactNameMatches.length > 1) {
+              ambiguousMessage = `Multiple drawings match name "${action.name}" (${exactNameMatches.length}). Specify an exact drawingId.`;
+            } else {
+              // No exact name match: only fall back to lastDrawingId/sole drawing if user is renaming it
+              if (updatedRefs.lastDrawingId !== undefined) {
+                target = chart.drawings.find((d) => d.id === updatedRefs.lastDrawingId);
+              } else if (chart.drawings.length === 1) {
+                target = chart.drawings[0];
+              } else if (chart.drawings.length > 1) {
+                ambiguousMessage = `Drawing target is ambiguous (${chart.drawings.length} drawings on chart). Specify an exact drawingId.`;
+              }
+            }
           } else if (updatedRefs.lastDrawingId !== undefined) {
-            target =
-              chart.drawings.find((d) => d.id === updatedRefs.lastDrawingId) ||
-              chart.drawings[chart.drawings.length - 1];
-          } else {
-            target = chart.drawings[chart.drawings.length - 1];
+            target = chart.drawings.find((d) => d.id === updatedRefs.lastDrawingId);
+          } else if (chart.drawings.length === 1) {
+            target = chart.drawings[0];
+          } else if (chart.drawings.length > 1) {
+            ambiguousMessage = `Drawing target is ambiguous (${chart.drawings.length} drawings on chart). Specify an exact drawingId.`;
+          }
+          if (ambiguousMessage) {
+            results.push({
+              id: item.id,
+              label,
+              status: 'failed',
+              message: ambiguousMessage,
+              rawAction: action as unknown as Record<string, unknown>,
+            });
+            break;
           }
           if (!target) {
             results.push({
@@ -1113,18 +1156,37 @@ export function executeValidatedActionBatch(
           if (action.locked !== undefined) patch.locked = action.locked;
           if (action.extendLeft !== undefined) patch.extendLeft = action.extendLeft;
           if (action.extendRight !== undefined) patch.extendRight = action.extendRight;
-          adapters.modifyDrawing(target.id, patch);
+          const adapterOutcome = adapters.modifyDrawing(target.id, patch);
+          if (adapterOutcome === false) {
+            results.push({
+              id: item.id,
+              label,
+              status: 'failed',
+              message: `Drawing modification handler rejected update for #${target.id}.`,
+              rawAction: action as unknown as Record<string, unknown>,
+            });
+            break;
+          }
           const after = ctx.getChart();
           const updated = after?.drawings.find((d) => d.id === target?.id);
-          const verified =
-            Boolean(updated) &&
-            (patch.color === undefined || updated?.color === patch.color) &&
-            (patch.lineWidth === undefined || updated?.lineWidth === patch.lineWidth) &&
-            (patch.lineStyle === undefined || updated?.lineStyle === patch.lineStyle) &&
-            (patch.visible === undefined || updated?.visible === patch.visible) &&
-            (patch.locked === undefined || updated?.locked === patch.locked) &&
-            (patch.text === undefined || updated?.text === patch.text) &&
-            (patch.name === undefined || updated?.name === patch.name);
+          const mismatchedFields: string[] = [];
+          if (!updated) {
+            mismatchedFields.push('drawingMissing');
+          } else {
+            if (patch.color !== undefined && updated.color !== patch.color) mismatchedFields.push('color');
+            if (patch.fillColor !== undefined && updated.fillColor !== patch.fillColor) mismatchedFields.push('fillColor');
+            if (patch.fillOpacity !== undefined && updated.fillOpacity !== patch.fillOpacity) mismatchedFields.push('fillOpacity');
+            if (patch.lineWidth !== undefined && updated.lineWidth !== patch.lineWidth) mismatchedFields.push('lineWidth');
+            if (patch.lineStyle !== undefined && updated.lineStyle !== patch.lineStyle) mismatchedFields.push('lineStyle');
+            if (patch.text !== undefined && updated.text !== patch.text) mismatchedFields.push('text');
+            if (patch.showLabel !== undefined && updated.showLabel !== patch.showLabel) mismatchedFields.push('showLabel');
+            if (patch.name !== undefined && updated.name !== patch.name) mismatchedFields.push('name');
+            if (patch.visible !== undefined && updated.visible !== patch.visible) mismatchedFields.push('visible');
+            if (patch.locked !== undefined && updated.locked !== patch.locked) mismatchedFields.push('locked');
+            if (patch.extendLeft !== undefined && updated.extendLeft !== patch.extendLeft) mismatchedFields.push('extendLeft');
+            if (patch.extendRight !== undefined && updated.extendRight !== patch.extendRight) mismatchedFields.push('extendRight');
+          }
+          const verified = Boolean(updated) && mismatchedFields.length === 0;
           if (verified && updated) {
             updatedRefs.lastDrawingId = updated.id;
             updatedRefs.lastDrawingTool = updated.tool;
@@ -1132,7 +1194,7 @@ export function executeValidatedActionBatch(
               id: item.id,
               label,
               status: 'applied',
-              message: `Modified drawing ${updated.name || updated.tool} (#${updated.id}).`,
+              message: `Modified drawing ${updated.name || updated.tool} (#${updated.id}) and verified ${Object.keys(patch).length} field(s).`,
               rawAction: action as unknown as Record<string, unknown>,
               verifiedState: {
                 kind: 'drawing',
@@ -1160,7 +1222,7 @@ export function executeValidatedActionBatch(
               id: item.id,
               label,
               status: 'failed',
-              message: `Tried to modify drawing #${target.id}, but chart state did not confirm the change.`,
+              message: `Tried to modify drawing #${target.id}, but chart state did not verify: ${mismatchedFields.join(', ') || 'unknown'}.`,
               rawAction: action as unknown as Record<string, unknown>,
             });
           }
@@ -1484,13 +1546,11 @@ export function executeValidatedActionBatch(
         case 'manage_workspace_settings': {
           const out = adapters.manageWorkspaceSettings
             ? adapters.manageWorkspaceSettings(action)
-            : executeManageWorkspaceSettingsAction({
-                operation: action.operation,
-                dockModule: action.dockModule as DockableModuleId | undefined,
-                dockLocation: action.dockLocation as DockLocation | undefined,
-                workspaceId: action.workspaceId,
-                templateId: action.templateId,
-              });
+            : {
+                ok: false,
+                message:
+                  'Workspace operation could not execute because the application handler is not connected.',
+              };
           results.push({
             id: item.id,
             label,

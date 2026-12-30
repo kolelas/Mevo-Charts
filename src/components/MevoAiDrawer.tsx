@@ -7,6 +7,15 @@ import {
   MarketDataAdapter,
 } from '../engine/marketData';
 import { buildAlertDraftProposalFromPrompt, type InstitutionalAlert } from '../engine/alerts';
+import type { AlertEngineManager } from '../engine/alerts/manager';
+import type { DockableModuleId, DockLocation } from '../engine/docking/dockingManager';
+import type { WatchlistRecord } from '../engine/scanner/types';
+import { applyTemplateToChart } from '../engine/templates';
+import type { ChartTemplateRecord } from '../types/mevo';
+import {
+  executeManageAlertAction,
+  executeManageWorkspaceSettingsAction,
+} from '../engine/ai/terminalToolExecutor';
 import { IND_CATALOG } from '../engine/indicators';
 import {
   type AiConversationRefs,
@@ -124,6 +133,7 @@ interface MevoAiDrawerProps {
   onRemoveIndicator?: (indicatorIdOrUid: string) => void;
   onSetOverlay?: (overlay: ChatOverlayKey, enabled?: boolean) => void;
   onAddDrawing?: (drawing: DrawingObject) => void;
+  onUpdateDrawingById?: (drawingId: number, patch: Partial<DrawingObject>) => void;
   onRemoveDrawing?: (target: { drawingId?: number; tool?: DrawingTool; name?: string }) => boolean | void;
   onDeleteLastDrawing?: (tool?: DrawingTool) => void;
   onClearDrawings?: (tool?: DrawingTool) => void;
@@ -131,6 +141,12 @@ interface MevoAiDrawerProps {
   onChangeChartType?: (type: ChartType) => void;
   onControlReplay?: (command: ReplayCommand) => boolean | void;
   onOpenModule?: (module: ChatModuleTarget) => void;
+  getAlertManager?: () => AlertEngineManager | null;
+  onApplyTemplateById?: (templateId: string) => { ok: boolean; message: string; template?: ChartTemplateRecord };
+  onSwitchWorkspaceById?: (workspaceId: string) => { ok: boolean; message: string };
+  onSetDockLocation?: (moduleId: DockableModuleId, loc: DockLocation) => { ok: boolean; message: string };
+  getWatchlists?: () => WatchlistRecord[];
+  getFavorites?: () => string[];
   replayContextSummary?: string;
   journalContextSummary?: string;
   intelligenceContextSummary?: string;
@@ -513,6 +529,7 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
   onRemoveIndicator,
   onSetOverlay,
   onAddDrawing,
+  onUpdateDrawingById,
   onRemoveDrawing,
   onDeleteLastDrawing,
   onClearDrawings,
@@ -520,6 +537,12 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
   onChangeChartType,
   onControlReplay,
   onOpenModule,
+  getAlertManager,
+  onApplyTemplateById,
+  onSwitchWorkspaceById,
+  onSetDockLocation,
+  getWatchlists,
+  getFavorites,
   replayContextSummary,
   journalContextSummary,
   intelligenceContextSummary,
@@ -945,6 +968,19 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
               };
             }
           : undefined,
+        modifyDrawing: onUpdateDrawingById
+          ? (drawingId, patch) => {
+              const cur = liveChartRef.current;
+              const exists = cur.drawings.some((d) => d.id === drawingId);
+              if (!exists) return false;
+              onUpdateDrawingById(drawingId, patch);
+              liveChartRef.current = {
+                ...cur,
+                drawings: cur.drawings.map((d) => (d.id === drawingId ? { ...d, ...patch } : d)),
+              };
+              return true;
+            }
+          : undefined,
         removeDrawing: onRemoveDrawing
           ? (target) => {
               const cur = liveChartRef.current;
@@ -1014,6 +1050,47 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
           : undefined,
         controlReplay: onControlReplay,
         openModule: onOpenModule,
+        manageAlert: (alertAction) => {
+          const curChart = liveChartRef.current;
+          return executeManageAlertAction(
+            alertAction,
+            {
+              symbol: curChart.symbol,
+              tf: curChart.tf,
+              marketType: curChart.marketType,
+            },
+            getAlertManager?.() ?? null
+          );
+        },
+        manageWorkspaceSettings: (wsAction) =>
+          executeManageWorkspaceSettingsAction(
+            {
+              operation: wsAction.operation,
+              dockModule: wsAction.dockModule as DockableModuleId | undefined,
+              dockLocation: wsAction.dockLocation,
+              workspaceId: wsAction.workspaceId,
+              templateId: wsAction.templateId,
+            },
+            {
+              setDockLocation: onSetDockLocation,
+              switchWorkspace: onSwitchWorkspaceById,
+              applyTemplate: onApplyTemplateById
+                ? (templateId) => {
+                    const res = onApplyTemplateById(templateId);
+                    if (res.ok && res.template) {
+                      liveChartRef.current = applyTemplateToChart(liveChartRef.current, res.template);
+                      liveOverlaysRef.current = {
+                        ...liveOverlaysRef.current,
+                        showVP: res.template.showVP,
+                        showSessions: res.template.showSessions,
+                        showDrawings: res.template.showDrawings,
+                      };
+                    }
+                    return { ok: res.ok, message: res.message };
+                  }
+                : undefined,
+            }
+          ),
       };
 
       const batch = executeValidatedActionBatch(
@@ -1062,8 +1139,10 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
       return batch;
     },
     [
+      getAlertManager,
       onAddDrawing,
       onAddIndicator,
+      onApplyTemplateById,
       onChangeChartType,
       onChangeTf,
       onClearDrawings,
@@ -1073,9 +1152,12 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
       onOpenModule,
       onRemoveDrawing,
       onRemoveIndicator,
+      onSetDockLocation,
       onSetOverlay,
+      onSwitchWorkspaceById,
       onToast,
       onToggleIndicator,
+      onUpdateDrawingById,
       onUpdateIndicator,
     ]
   );
@@ -2039,6 +2121,10 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
         getChart: () => liveChartRef.current,
         getBars: () => liveBarsRef.current,
         getOverlays: () => liveOverlaysRef.current,
+        adapter,
+        getAlertManager,
+        getWatchlists,
+        getFavorites,
         runActionBatch: runActionBatchVerified,
         onMeta: (meta) => {
           updateAssistantMsg((m) => ({

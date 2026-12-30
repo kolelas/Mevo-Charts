@@ -60,6 +60,9 @@ import {
   validateCallResultPairing,
   type CallResultPairingReport,
 } from './callResultPairing';
+import type { AlertEngineManager } from '../alerts/manager';
+import type { MarketDataAdapter } from '../marketData';
+import type { WatchlistRecord } from '../scanner/types';
 import { executeResearchToolCall } from './researchToolExecutor';
 
 /**
@@ -291,6 +294,10 @@ export interface RunIterativeAiTurnParams {
   getChart: () => ChartConfig;
   getBars: () => Bar[];
   getOverlays: () => OverlayStateSnapshot;
+  adapter?: MarketDataAdapter;
+  getAlertManager?: () => AlertEngineManager | null;
+  getWatchlists?: () => WatchlistRecord[];
+  getFavorites?: () => string[];
   runActionBatch: (
     items: ActionExecutionItem[],
     opts?: {
@@ -875,6 +882,11 @@ export async function runIterativeAiTurn(
                 args: rawPayload,
                 chart: liveChart,
                 bars: liveBars,
+                adapter: params.adapter,
+                alertManager: params.getAlertManager?.() ?? null,
+                watchlists: params.getWatchlists?.(),
+                favorites: params.getFavorites?.(),
+                signal: params.signal,
               });
               const ledgerEntry = createActionLedgerEntry({
                 requestId: params.requestId,

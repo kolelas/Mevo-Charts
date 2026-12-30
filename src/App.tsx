@@ -192,7 +192,7 @@ import {
   seriesKeyOf,
   SYNTHETIC_INSTRUMENTS,
 } from './engine/marketData';
-import { loadWatchlists } from './engine/scanner/storage';
+import { loadFavorites, loadWatchlists } from './engine/scanner/storage';
 import { evictChartPerformanceState, perfDiagnostics } from './engine/perfCache';
 import { DEFAULT_FOOTPRINT_SETTINGS } from './engine/orderflow/footprint';
 import { marketTypeToProviderId, providerIdToMarketType } from './engine/providers';
@@ -4520,6 +4520,47 @@ export default function App() {
               }}
               onAddDrawing={(drawing) => {
                 handleAddDrawing(safeFocusedIdx, drawing, false);
+              }}
+              onUpdateDrawingById={handleUpdateDrawingById}
+              getAlertManager={() => alertEngineRef.current}
+              getWatchlists={() => loadWatchlists()}
+              getFavorites={() => loadFavorites()}
+              onApplyTemplateById={(templateId) => {
+                const tpl = templates.find((t) => t.id === templateId);
+                if (!tpl) {
+                  return { ok: false, message: `Chart template "${templateId}" was not found.` };
+                }
+                handleApplyTemplate(tpl);
+                return {
+                  ok: true,
+                  message: `Applied chart template "${tpl.name}" (${tpl.id}) to ${activeChart.symbol}.`,
+                  template: tpl,
+                };
+              }}
+              onSwitchWorkspaceById={(workspaceId) => {
+                const ws = savedWorkspaces.find((w) => w.id === workspaceId);
+                if (!ws) {
+                  return { ok: false, message: `Workspace "${workspaceId}" was not found.` };
+                }
+                handleLoadWorkspace(ws);
+                return {
+                  ok: true,
+                  message: `Loaded workspace "${ws.name}" (${ws.id}).`,
+                };
+              }}
+              onSetDockLocation={(moduleId, loc) => {
+                if (!(moduleId in DOCKABLE_MODULE_META)) {
+                  return { ok: false, message: `Unknown dockable module "${moduleId}".` };
+                }
+                if (loc === 'docked') {
+                  handleDockModule(moduleId);
+                } else {
+                  handleUndockModule(moduleId, loc);
+                }
+                return {
+                  ok: true,
+                  message: `Set ${DOCKABLE_MODULE_META[moduleId].label} dock mode to "${loc}".`,
+                };
               }}
               onRemoveDrawing={(target) => {
                 const current = charts[safeFocusedIdx];

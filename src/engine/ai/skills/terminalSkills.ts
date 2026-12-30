@@ -21,9 +21,9 @@ export const TERMINAL_SKILLS: MevoSkillDefinition[] = [
     description:
       'Inspects, validates, creates, modifies, pauses, resumes, and deletes structured alert rules across all 53 supported `ALERT_CONDITION_CATALOG` conditions and reviews trigger history.',
     supportedTasks: [
-      'List active, paused, triggered, and expired alerts with trigger history and unread notifications',
+      'List active, paused, triggered, and expired alerts with trigger history, conditionLeafIds, and unread notifications from the live AlertEngineManager snapshot',
       'Inspect supported alert condition definitions and parameter requirements across price, indicator, structure, and volume categories',
-      'Propose (`create_alert`) or manage structured alert rules (`manage_alert`: create, modify, pause, resume, delete) with explicit user confirmation',
+      'Propose (`create_alert`) or manage structured alert rules (`manage_alert`: create, modify preserving nested AND/OR/NOT trees, pause, resume, delete) through AlertEngineManager with explicit user confirmation',
     ],
     triggerConcepts: [
       'alert',
@@ -97,7 +97,7 @@ export const TERMINAL_SKILLS: MevoSkillDefinition[] = [
       'Executes bounded market scans across built-in/custom templates, inspects watchlists/rankings/metrics, and searches the real multi-asset instrument catalog with honest provider and freshness disclosure.',
     supportedTasks: [
       'Inspect built-in scan templates, filter metrics (`METRIC_CATALOG`), watchlists, ranking profiles, and saved scan snapshots',
-      'Run bounded scans via `run_market_scanner` with resource caps and honest incomplete/unavailable symbol reporting',
+      'Run bounded multi-symbol scans via `run_market_scanner` backed by `MarketScannerEngine.runScan()` (max 40 symbols) with cancellation, provenance, and honest unresolved symbol reporting',
       'Search instruments across supported asset classes, exchanges, currencies, timeframes, and provider source tiers via `discover_instruments`',
     ],
     triggerConcepts: [
@@ -175,8 +175,8 @@ export const TERMINAL_SKILLS: MevoSkillDefinition[] = [
     description:
       'Queries persisted Trading Journal entries and notes, computes real expectancy/R-multiple/win-rate/drawdown attribution, inspects Intelligence Hub saved research packages, and prepares confirmation-gated journal entries from user-supplied details.',
     supportedTasks: [
-      'Filter journal trades and standalone notes by symbol, setup, strategy, tag, direction, outcome, or timeframe',
-      'Compute win rate, expectancy, R-multiples, drawdown, and recurring process/research patterns from real records',
+      'Filter journal trades with full `JournalFilterState` (search, symbol, strategy, setup, regime, direction, outcome, timeframe, tag, classifications, statuses, dateFrom, dateTo, maxResults) and filter standalone notes by symbol, category, search, and tag',
+      'Compute win rate, expectancy, R-multiples, drawdown, and attribution strictly on filtered datasets, separating hypothetical replay from actual/manual entries',
       'Prepare confirmation-gated journal entries strictly from explicit user-supplied values via `log_journal_entry`',
       'Inspect saved Intelligence Hub research packages, evidence blocks, and limitations read-only',
     ],
