@@ -414,15 +414,27 @@ export function validateAiChatRequest(body: unknown): AiValidationResult {
       ? obj.assistantMessageId.trim().slice(0, 120)
       : undefined;
 
+  const stripUnsafeKeysDeep = (val: unknown, depth = 0): unknown => {
+    if (depth > 8 || val === null || typeof val !== 'object') return val;
+    if (Array.isArray(val)) return val.map((item) => stripUnsafeKeysDeep(item, depth + 1));
+    const clean: Record<string, unknown> = {};
+    for (const k of Object.keys(val as Record<string, unknown>)) {
+      if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
+      clean[k] = stripUnsafeKeysDeep((val as Record<string, unknown>)[k], depth + 1);
+    }
+    return clean;
+  };
+
   let conversationMemory: Record<string, unknown> | null = null;
   if (obj.conversationMemory !== undefined && obj.conversationMemory !== null) {
     if (typeof obj.conversationMemory !== 'object' || Array.isArray(obj.conversationMemory)) {
       return { ok: false, status: 400, error: 'conversationMemory must be a JSON object.' };
     }
     try {
-      const encoded = JSON.stringify(obj.conversationMemory);
+      const sanitized = stripUnsafeKeysDeep(obj.conversationMemory) as Record<string, unknown>;
+      const encoded = JSON.stringify(sanitized);
       if (encoded.length <= AI_REQUEST_LIMITS.maxMemoryChars) {
-        conversationMemory = obj.conversationMemory as Record<string, unknown>;
+        conversationMemory = sanitized;
       } else {
         conversationMemory = { summary: encoded.slice(0, AI_REQUEST_LIMITS.maxMemoryChars - 20) };
       }

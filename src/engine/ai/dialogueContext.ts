@@ -26,7 +26,7 @@ import type {
   DialogueOptionItem,
   DialogueResolutionDecision,
 } from '../../types/mevo';
-import { detectStaleChartContext } from './conversationMemory';
+import { detectStaleChartContext, resolveActiveParameterContext } from './conversationMemory';
 import { normalizeConversationalPrompt } from './skills/naturalLanguage';
 
 const DIALOGUE_STATE_TTL_MS = 30 * 60 * 1000;
@@ -1076,6 +1076,12 @@ export function resolveContextualFollowUp(params: {
         nextDialogueState: baseState,
       };
     }
+    const activeParamCtx = resolveActiveParameterContext(params.memory, {
+      conversationId: params.conversation.id,
+      allowCrossSymbol: true,
+      allowCrossTask: true,
+      nowMs,
+    });
     return {
       intent: 'continue_task',
       conversationalIntent: 'chart_mutation',
@@ -1084,7 +1090,7 @@ export function resolveContextualFollowUp(params: {
       requiresExplicitApproval: true,
       canAutoAuthorizeExecution: false,
       shouldRespondLocally: false,
-      inheritedParameters: params.memory?.lastRequestedParameters,
+      inheritedParameters: activeParamCtx?.parameters,
       enrichedPrompt: `Apply the same prior setup ("${priorDesc}") targeting ${targetSymbol}. Check chart symbol context first and pass any chart mutation through standard approval and verification gates.`,
       preservedConstraints: baseState.conversationConstraints,
       reason: `Resolved cross-symbol replay onto ${targetSymbol} using prior action "${priorDesc}".`,
@@ -1167,6 +1173,28 @@ export function resolveContextualFollowUp(params: {
           nextDialogueState: {
             ...baseState,
             taskStatus: 'active',
+            conversationConstraints: mergedConstraints,
+            updatedAtMs: nowMs,
+          },
+        };
+      }
+      if (candidates.length >= 2) {
+        const dList = candidates
+          .map((d) => `#${d.id}: ${d.name || d.text || d.tool} (${d.tool})`)
+          .join('\n');
+        return {
+          intent: 'ambiguous_intent',
+          conversationalIntent: 'clarification',
+          confidence: 'low',
+          authorizationScope: 'destructive_action',
+          requiresExplicitApproval: true,
+          canAutoAuthorizeExecution: false,
+          shouldRespondLocally: true,
+          clarificationMessage: `I will leave "${protectedTarget}" untouched. Which of the remaining drawings should I remove?\n${dList}`,
+          preservedConstraints: mergedConstraints,
+          reason: `Multiple unprotected drawings match removal clause "${removeClause}".`,
+          nextDialogueState: {
+            ...baseState,
             conversationConstraints: mergedConstraints,
             updatedAtMs: nowMs,
           },
@@ -1795,8 +1823,309 @@ export function resolveContextualFollowUp(params: {
     }
   }
 
+  // 4c. Live drawing follow-up resolution ("Move that line.", "Change its colour.", "Make the other line thinner.", "Remove the old one.")
+  const isDrawingActionFollowUp =
+    /\b(?:move|drag|shift|reposition|change|set|make|update|modify|color|colour|thinner|thicker|wider|width|style|dashed|dotted|solid|remove|delete|drop|hide|show|lock|unlock)\b/i.test(
+      normalized
+    );
+  const explicitlyMentionsDrawing = /\b(?:line|trendline|drawing|ray|hline|vline|rectangle|zone)\b/i.test(
+    normalized
+  );
+  const inspectedObj = params.memory?.lastInspectedObject;
+  const inspectedDrawingMatchesChart =
+    inspectedObj?.kind === 'drawing' &&
+    (!inspectedObj.symbol || inspectedObj.symbol.toUpperCase() === params.chart.symbol.toUpperCase()) &&
+    (!inspectedObj.timeframe || inspectedObj.timeframe.toLowerCase() === params.chart.tf.toLowerCase());
+  const usesPronounRef = /\b(?:it|its|that(?:\s+one)?|this(?:\s+one)?)\b/i.test(normalized);
+  const asksOtherLine = /\bthe\s+other\s+(?:line|drawing|trendline|one)\b/i.test(normalized);
+  const asksOldLine = /\bthe\s+(?:old(?:er)?|first|earlier)\s+(?:line|drawing|trendline|one)\b/i.test(normalized);
+  const asksLatestLine = /\bthe\s+(?:new(?:er)?|latest|last)\s+(?:line|drawing|trendline)\b/i.test(normalized);
+
+  if (
+    isDrawingActionFollowUp &&
+    (explicitlyMentionsDrawing || (inspectedDrawingMatchesChart && usesPronounRef))
+  ) {
+    const liveDrawings = [...params.chart.drawings].sort((a, b) => a.id - b.id);
+    const refId =
+      inspectedDrawingMatchesChart && inspectedObj?.drawingId !== undefined
+        ? inspectedObj.drawingId
+        : params.memory?.chartRefs.lastDrawingId;
+    const formatDrawingCandidate = (d: ChartConfig['drawings'][number]) =>
+      `#${d.id}: ${d.name || d.text || d.tool} (${d.tool})`;
+
+    const resolveSingleDrawing = (
+      d: ChartConfig['drawings'][number],
+      reasonText: string
+    ): DialogueResolutionDecision => {
+      const label = d.name || d.text || `${d.tool.toUpperCase()} #${d.id}`;
+      const isDestructive = DESTRUCTIVE_HINT_RE.test(normalized);
+      return {
+        intent: 'select_option',
+        conversationalIntent: 'drawing_operation',
+        confidence: 'high',
+        authorizationScope: isDestructive ? 'destructive_action' : 'chart_modification',
+        requiresExplicitApproval: true,
+        canAutoAuthorizeExecution: false,
+        shouldRespondLocally: false,
+        selectedOption: {
+          index: liveDrawings.findIndex((item) => item.id === d.id),
+          label,
+          objectUid: String(d.id),
+          objectId: d.tool,
+          objectKind: 'drawing',
+        },
+        resolvedChartTarget: {
+          uid: String(d.id),
+          id: d.tool,
+          label,
+          kind: 'drawing',
+        },
+        enrichedPrompt: `Apply user drawing instruction ("${raw}") to live drawing #${d.id} (${label}, tool=${d.tool}) on ${params.chart.symbol} (${params.chart.tf}). Enforce validation and approval gates before mutating.`,
+        preservedConstraints: baseState.conversationConstraints,
+        reason: reasonText,
+        nextDialogueState: {
+          ...baseState,
+          taskStatus: 'active',
+          updatedAtMs: nowMs,
+        },
+      };
+    };
+
+    if (asksOtherLine) {
+      if (refId === undefined) {
+        if (liveDrawings.length === 0) {
+          return {
+            intent: 'ambiguous_intent',
+            conversationalIntent: 'clarification',
+            confidence: 'low',
+            authorizationScope: 'none',
+            requiresExplicitApproval: false,
+            canAutoAuthorizeExecution: false,
+            shouldRespondLocally: true,
+            clarificationMessage: 'There are no drawings on the active chart to modify.',
+            preservedConstraints: baseState.conversationConstraints,
+            reason: 'No drawings exist on the active chart for "the other line".',
+            nextDialogueState: baseState,
+          };
+        }
+        return {
+          intent: 'ambiguous_intent',
+          conversationalIntent: 'clarification',
+          confidence: 'low',
+          authorizationScope: 'none',
+          requiresExplicitApproval: false,
+          canAutoAuthorizeExecution: false,
+          shouldRespondLocally: true,
+          clarificationMessage: `Which drawing did you mean?\n${liveDrawings.map(formatDrawingCandidate).join('\n')}`,
+          preservedConstraints: baseState.conversationConstraints,
+          reason: 'No live reference drawing to exclude for "the other line".',
+          nextDialogueState: baseState,
+        };
+      }
+      const liveRef = liveDrawings.find((d) => d.id === refId);
+      if (!liveRef) {
+        return {
+          intent: 'ambiguous_intent',
+          conversationalIntent: 'clarification',
+          confidence: 'low',
+          authorizationScope: 'none',
+          requiresExplicitApproval: false,
+          canAutoAuthorizeExecution: false,
+          shouldRespondLocally: true,
+          clarificationMessage: `The previously referenced drawing (#${refId}) is no longer on the active chart. Which drawing should I use instead?\n${liveDrawings.map(formatDrawingCandidate).join('\n')}`,
+          preservedConstraints: baseState.conversationConstraints,
+          reason: `Referenced drawing #${refId} no longer exists on live chart.`,
+          nextDialogueState: baseState,
+        };
+      }
+      const others = liveDrawings.filter((d) => d.id !== refId);
+      if (others.length === 1) {
+        return resolveSingleDrawing(
+          others[0],
+          `Resolved "the other line" by excluding live drawing #${refId}.`
+        );
+      }
+      if (others.length === 0) {
+        return {
+          intent: 'ambiguous_intent',
+          conversationalIntent: 'clarification',
+          confidence: 'low',
+          authorizationScope: 'none',
+          requiresExplicitApproval: false,
+          canAutoAuthorizeExecution: false,
+          shouldRespondLocally: true,
+          clarificationMessage: `There is only one drawing on the chart (${formatDrawingCandidate(liveRef)}). Did you mean that one?`,
+          preservedConstraints: baseState.conversationConstraints,
+          reason: 'Only one drawing exists on the active chart.',
+          nextDialogueState: baseState,
+        };
+      }
+      return {
+        intent: 'ambiguous_intent',
+        conversationalIntent: 'clarification',
+        confidence: 'low',
+        authorizationScope: 'none',
+        requiresExplicitApproval: false,
+        canAutoAuthorizeExecution: false,
+        shouldRespondLocally: true,
+        clarificationMessage: `Multiple other drawings exist besides #${refId}. Which one did you mean?\n${others.map(formatDrawingCandidate).join('\n')}`,
+        preservedConstraints: baseState.conversationConstraints,
+        reason: 'Multiple remaining drawings make "the other line" ambiguous.',
+        nextDialogueState: baseState,
+      };
+    }
+
+    if (asksOldLine && liveDrawings.length >= 2) {
+      return resolveSingleDrawing(liveDrawings[0], 'Resolved oldest drawing on the active chart.');
+    }
+    if (asksLatestLine && liveDrawings.length >= 1) {
+      return resolveSingleDrawing(
+        liveDrawings[liveDrawings.length - 1],
+        'Resolved latest drawing on the active chart.'
+      );
+    }
+
+    // Check explicit label collision guard (never infer ID from an ambiguous label alone)
+    if (explicitlyMentionsDrawing && !usesPronounRef && liveDrawings.length >= 2) {
+      const normalizedLower = normalized.toLowerCase();
+      const labelMatches = liveDrawings.filter((d) => {
+        const nm = (d.name || d.text || '').trim().toLowerCase();
+        return nm.length >= 3 && normalizedLower.includes(nm);
+      });
+      if (labelMatches.length >= 2) {
+        return {
+          intent: 'ambiguous_intent',
+          conversationalIntent: 'clarification',
+          confidence: 'low',
+          authorizationScope: 'none',
+          requiresExplicitApproval: false,
+          canAutoAuthorizeExecution: false,
+          shouldRespondLocally: true,
+          clarificationMessage: `Multiple drawings share that label. Which one did you mean?\n${labelMatches.map(formatDrawingCandidate).join('\n')}`,
+          preservedConstraints: baseState.conversationConstraints,
+          reason: 'Ambiguous drawing label matches multiple live drawings.',
+          nextDialogueState: baseState,
+        };
+      }
+      if (labelMatches.length === 1) {
+        return resolveSingleDrawing(
+          labelMatches[0],
+          `Resolved unique live drawing label match (#${labelMatches[0].id}).`
+        );
+      }
+    }
+
+    // Direct pronoun/demonstrative reference to inspected/last drawing
+    if (usesPronounRef || /\bthat\s+(?:line|drawing|trendline)\b/i.test(normalized)) {
+      if (inspectedObj?.kind === 'drawing' && !inspectedDrawingMatchesChart) {
+        return {
+          intent: 'ambiguous_intent',
+          conversationalIntent: 'clarification',
+          confidence: 'low',
+          authorizationScope: 'none',
+          requiresExplicitApproval: false,
+          canAutoAuthorizeExecution: false,
+          shouldRespondLocally: true,
+          clarificationMessage: `That referenced drawing belongs to ${inspectedObj.symbol || 'another chart'} (${inspectedObj.timeframe || ''}), not the active ${params.chart.symbol} (${params.chart.tf}) chart. Which drawing on the current chart should I use?`,
+          preservedConstraints: baseState.conversationConstraints,
+          reason: 'Inspected drawing symbol/timeframe does not match active chart.',
+          nextDialogueState: baseState,
+        };
+      }
+      if (refId !== undefined) {
+        const liveRef = liveDrawings.find((d) => d.id === refId);
+        if (!liveRef) {
+          return {
+            intent: 'ambiguous_intent',
+            conversationalIntent: 'clarification',
+            confidence: 'low',
+            authorizationScope: 'none',
+            requiresExplicitApproval: false,
+            canAutoAuthorizeExecution: false,
+            shouldRespondLocally: true,
+            clarificationMessage:
+              liveDrawings.length > 0
+                ? `That drawing (#${refId}) is no longer on the active chart. Which drawing should I use instead?\n${liveDrawings.map(formatDrawingCandidate).join('\n')}`
+                : `That drawing (#${refId}) is no longer on the active chart, and there are currently no drawings left.`,
+            preservedConstraints: baseState.conversationConstraints,
+            reason: `Stale drawing reference #${refId} no longer exists on live chart.`,
+            nextDialogueState: baseState,
+          };
+        }
+        return resolveSingleDrawing(liveRef, `Resolved live drawing reference #${liveRef.id}.`);
+      }
+      if (explicitlyMentionsDrawing) {
+        return {
+          intent: 'ambiguous_intent',
+          conversationalIntent: 'clarification',
+          confidence: 'low',
+          authorizationScope: 'none',
+          requiresExplicitApproval: false,
+          canAutoAuthorizeExecution: false,
+          shouldRespondLocally: true,
+          clarificationMessage:
+            liveDrawings.length > 0
+              ? `Which drawing did you mean?\n${liveDrawings.map(formatDrawingCandidate).join('\n')}`
+              : 'There are no drawings on the active chart to modify.',
+          preservedConstraints: baseState.conversationConstraints,
+          reason: 'Drawing follow-up lacks a live referenced drawing ID.',
+          nextDialogueState: baseState,
+        };
+      }
+    }
+  }
+
   // 5. Short continuation / confirmation / next-step / same-as-before follow-ups
   if (isContinuation || isResumeInterrupted || isBareAffirmative || isNextStep || isSameOrPrev) {
+    const rawCt = params.memory?.incompleteCompoundTask;
+    const ctMatchesConv =
+      !rawCt?.conversationId || rawCt.conversationId === params.conversation.id;
+    if (rawCt && ctMatchesConv) {
+      if (rawCt.status === 'cancelled') {
+        return {
+          intent: 'ambiguous_intent',
+          conversationalIntent: 'clarification',
+          confidence: 'low',
+          authorizationScope: 'none',
+          requiresExplicitApproval: false,
+          canAutoAuthorizeExecution: false,
+          shouldRespondLocally: true,
+          clarificationMessage:
+            'That earlier multi-step task was cancelled and will not be resumed automatically. What would you like to work on next?',
+          preservedConstraints: [],
+          reason: 'Cancelled compound task cannot be revived by a short continuation.',
+          nextDialogueState: baseState,
+        };
+      }
+      if (typeof rawCt.expiresAtMs === 'number' && Number.isFinite(rawCt.expiresAtMs) && nowMs > rawCt.expiresAtMs) {
+        return {
+          intent: 'ambiguous_intent',
+          conversationalIntent: 'clarification',
+          confidence: 'low',
+          authorizationScope: 'none',
+          requiresExplicitApproval: false,
+          canAutoAuthorizeExecution: false,
+          shouldRespondLocally: true,
+          clarificationMessage:
+            'The earlier multi-step task has expired. Please restate what you would like to run.',
+          preservedConstraints: [],
+          reason: 'Compound task expired past TTL.',
+          nextDialogueState: baseState,
+        };
+      }
+    }
+    const activeCt =
+      rawCt &&
+      ctMatchesConv &&
+      rawCt.status !== 'completed' &&
+      rawCt.status !== 'cancelled' &&
+      (!rawCt.symbol || rawCt.symbol.toUpperCase() === params.chart.symbol.toUpperCase()) &&
+      (!rawCt.timeframe || rawCt.timeframe.toLowerCase() === params.chart.tf.toLowerCase()) &&
+      Array.isArray(rawCt.subtasks) &&
+      rawCt.subtasks.length > 0
+        ? rawCt
+        : null;
+
     // Safety gate: never interpret vague "yes"/"proceed" as approval when multiple chart actions are pending
     if (baseState.pendingActionReferences.length > 1) {
       return {
@@ -1933,10 +2262,11 @@ export function resolveContextualFollowUp(params: {
 
     // No context or already completed task -> ask honestly instead of fabricating context
     if (
-      baseState.taskStatus === 'idle' ||
-      baseState.taskStatus === 'completed' ||
-      baseState.taskStatus === 'cancelled' ||
-      (!baseState.activeTask && !baseState.lastAssistantProposal && !baseState.currentWorkflowStage && !baseState.pendingQuestion)
+      !activeCt &&
+      (baseState.taskStatus === 'idle' ||
+        baseState.taskStatus === 'completed' ||
+        baseState.taskStatus === 'cancelled' ||
+        (!baseState.activeTask && !baseState.lastAssistantProposal && !baseState.currentWorkflowStage && !baseState.pendingQuestion))
     ) {
       const msg =
         baseState.taskStatus === 'completed'
@@ -1960,7 +2290,17 @@ export function resolveContextualFollowUp(params: {
     }
 
     // High-confidence continuation / proposal confirmation / next-step / answer to pending question
+    const ctCompleted = activeCt?.subtasks?.filter((s) => s.status === 'completed') ?? [];
+    const ctNextPending = activeCt?.subtasks?.find(
+      (s) =>
+        s.status === 'pending' ||
+        s.status === 'in_progress' ||
+        s.status === 'awaiting_approval' ||
+        s.status === 'awaiting_clarification' ||
+        s.status === 'failed'
+    );
     const targetProposal =
+      ctNextPending?.action ||
       baseState.lastAssistantProposal ||
       baseState.currentWorkflowStage ||
       baseState.activeTask ||
@@ -1977,13 +2317,21 @@ export function resolveContextualFollowUp(params: {
 
     const promptParts = [
       `User follow-up ("${raw}") resolved as intent=${intent}.`,
-      baseState.activeTask ? `Active task: "${baseState.activeTask}".` : '',
-      baseState.lastCompletedStep
-        ? `Already completed (DO NOT repeat): "${baseState.lastCompletedStep}".`
-        : '',
-      baseState.currentWorkflowStage
-        ? `Resume at next incomplete stage: "${baseState.currentWorkflowStage}".`
-        : '',
+      activeCt
+        ? `Resume active compound task: "${activeCt.taskText}".`
+        : baseState.activeTask
+          ? `Active task: "${baseState.activeTask}".`
+          : '',
+      ctCompleted.length > 0
+        ? `Already completed subtasks (DO NOT repeat): ${ctCompleted.map((s) => s.action).join('; ')}.`
+        : baseState.lastCompletedStep
+          ? `Already completed (DO NOT repeat): "${baseState.lastCompletedStep}".`
+          : '',
+      ctNextPending
+        ? `Next incomplete subtask: "${ctNextPending.action}" (status=${ctNextPending.status}).`
+        : baseState.currentWorkflowStage
+          ? `Resume at next incomplete stage: "${baseState.currentWorkflowStage}".`
+          : '',
       baseState.lastAssistantProposal
         ? `Accepted proposal: "${baseState.lastAssistantProposal}".`
         : '',
@@ -2004,7 +2352,9 @@ export function resolveContextualFollowUp(params: {
       shouldRespondLocally: false,
       enrichedPrompt: promptParts.join(' '),
       preservedConstraints: baseState.conversationConstraints,
-      reason: 'Single clear active task or proposal matched follow-up.',
+      reason: activeCt
+        ? 'Resumed active unexpired compound task at next incomplete subtask.'
+        : 'Single clear active task or proposal matched follow-up.',
       nextDialogueState: {
         ...baseState,
         taskStatus: 'active',

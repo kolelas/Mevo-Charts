@@ -1923,6 +1923,7 @@ export interface AiConversationRefs {
   lastIndicatorId?: string;
   lastDrawingId?: number;
   lastDrawingTool?: DrawingTool;
+  lastDrawingLabel?: string;
 }
 
 export function summarizeActionLabel(action: MevoChatAction): string {

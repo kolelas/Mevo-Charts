@@ -854,7 +854,11 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
         ? `\nReport Size Notice: Optional fields omitted to stay within ${reportBudget} bytes valid JSON (${reduced.omittedFields.join(', ')}).`
         : '';
 
-      const memorySummaryBlock = formatConversationMemoryContext(conversationMemory);
+      const memorySummaryBlock = formatConversationMemoryContext(conversationMemory, {
+        conversationId,
+        symbol: activeSymbol,
+        timeframe: activeTimeframe,
+      });
       const alreadyAppliedNotice =
         completedActionIds && completedActionIds.length > 0
           ? `\nAlreadyCompletedActionIds (DO NOT repeat these): ${completedActionIds.join(', ')}`
@@ -1077,7 +1081,18 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
       }
       if (semanticDeps.length >= 2) {
         understandingParts.push(
-          `orderedDependencies=[${semanticDeps.map((d) => `${d.order}.${d.action}${d.readOnly ? '(read-only)' : ''}`).join(' -> ')}]`
+          `orderedDependencies=[${semanticDeps
+            .map((d) => {
+              const flags = [
+                d.readOnly ? 'read-only' : '',
+                d.approvalRequired ? 'approval-gated' : '',
+                d.status && d.status !== 'pending' ? d.status : '',
+              ]
+                .filter(Boolean)
+                .join(',');
+              return `${d.order}.${d.action}${flags ? `(${flags})` : ''}`;
+            })
+            .join(' -> ')}]`
         );
       }
       const conversationalUnderstandingNote =

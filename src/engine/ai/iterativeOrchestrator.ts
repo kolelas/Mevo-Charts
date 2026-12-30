@@ -23,6 +23,8 @@ import type {
   AiSkillPlanSummary,
   Bar,
   ChartConfig,
+  CompoundSubtaskRecord,
+  CompoundSubtaskStatus,
   ConversationMemoryRecord,
   PendingClarification,
   SemanticInterpretation,
@@ -49,10 +51,16 @@ import type {
 import { extractMevoActionsFromText, summarizeActionLabel } from './chatActions';
 import {
   buildInspectChartStateResult,
+  buildTaskScopedParameterContext,
+  COMPOUND_TASK_TTL_MS,
+  computeTaskFingerprint,
   createActionLedgerEntry,
   extractActionFingerprint as actionFingerprint,
   extractModifiedParamsFromPrompt,
   recordExecutionInMemory,
+  resolveActiveParameterContext,
+  sanitizeCompoundSubtasks,
+  sanitizeRequestedParameters,
 } from './conversationMemory';
 
 import {
@@ -380,6 +388,204 @@ export interface RunIterativeAiTurnResult {
   evaluationRecord: AiEvaluationRecord;
 }
 
+const FOLLOWUP_CORRECTION_RE =
+  /\b(?:actually|instead|keep\s+everything\s+else|leave\s+everything\s+else|same\s+settings\s+otherwise|slower|faster|quicker|use\s+\d+\s+instead|make\s+(?:it|that(?:\s+one)?)\s+\d+|change\s+it\s+back|revert\s+it)\b/i;
+
+const CONTINUATION_RESUME_RE =
+  /^(?:(?:yes|yeah|sure|ok|okay|alright)\s*[,!]?\s*)?(?:proceed|continue|resume|go\s+ahead|carry\s+on|next(?:\s+step)?|pick\s+up\s+where\s+we\s+left\s+off|continue\s+from\s+there)[.!?]*$/i;
+
+function isFollowUpCorrectionPrompt(semantic: SemanticInterpretation | undefined, prompt: string): boolean {
+  if (
+    semantic?.primaryIntent === 'follow_up_correction' ||
+    semantic?.conversationalIntent === 'correction'
+  ) {
+    return true;
+  }
+  return FOLLOWUP_CORRECTION_RE.test(prompt.trim());
+}
+
+function isContinuationResumePrompt(semantic: SemanticInterpretation | undefined, prompt: string): boolean {
+  if (semantic?.conversationalIntent === 'approval') return true;
+  return CONTINUATION_RESUME_RE.test(prompt.trim());
+}
+
+function inferSubtaskKind(action: string, readOnly: boolean, rawKind?: string): string {
+  if (rawKind && rawKind.trim()) return rawKind.trim().slice(0, 32);
+  const lower = action.toLowerCase();
+  if (readOnly) {
+    if (/\b(explain|define|describe|what\s+is|why\s+is|tell\s+me)\b/.test(lower)) return 'explain';
+    if (/\b(recommend|suggest|advise)\b/.test(lower)) return 'recommend';
+    if (/\b(compare|versus|\bvs\b|difference)\b/.test(lower)) return 'compare';
+    if (/\b(inspect|check|list|show\s+what)\b/.test(lower)) return 'inspect';
+    return 'analyze';
+  }
+  if (/\b(draw|mark|plot|trendline|hline|vline|ray|fib|zone|level|line|rectangle)\b/.test(lower)) {
+    return 'draw';
+  }
+  return 'chart_mutation';
+}
+
+function buildCompoundSubtasksFromSemantic(
+  deps: NonNullable<SemanticInterpretation['subtaskDependencies']>
+): CompoundSubtaskRecord[] {
+  return sanitizeCompoundSubtasks(
+    deps.map((d, idx) => {
+      const order = typeof d.order === 'number' && Number.isFinite(d.order) && d.order >= 1 ? Math.round(d.order) : idx + 1;
+      const readOnly = Boolean(d.readOnly);
+      const kind = inferSubtaskKind(d.action, readOnly, d.kind);
+      return {
+        id: d.id || `st_${order}`,
+        order,
+        action: d.action,
+        kind,
+        readOnly,
+        requiresMutation: typeof d.requiresMutation === 'boolean' ? d.requiresMutation : !readOnly,
+        approvalRequired: typeof d.approvalRequired === 'boolean' ? d.approvalRequired : false,
+        dependsOn: Array.isArray(d.dependsOn) ? d.dependsOn : [],
+        status: 'pending' as CompoundSubtaskStatus,
+      };
+    })
+  );
+}
+
+const DRAWING_TOOL_NAMES = new Set([
+  'add_drawing',
+  'remove_drawing',
+  'modify_drawing',
+  'clear_drawings',
+  'draw_trendline',
+  'draw_horizontal_line',
+  'draw_level',
+  'draw_fibonacci',
+]);
+
+function isDrawingToolCall(toolName: string, rawPayload?: Record<string, unknown>): boolean {
+  const lower = toolName.toLowerCase();
+  if (DRAWING_TOOL_NAMES.has(lower) || lower.includes('drawing')) return true;
+  if (rawPayload && typeof rawPayload.type === 'string') {
+    const t = rawPayload.type.toLowerCase();
+    if (DRAWING_TOOL_NAMES.has(t) || t.includes('drawing')) return true;
+  }
+  return false;
+}
+
+const INCOMPLETE_SUBTASK_STATUSES = new Set<CompoundSubtaskStatus>([
+  'pending',
+  'in_progress',
+  'awaiting_approval',
+  'awaiting_clarification',
+  'failed',
+]);
+
+function matchToolCallToSubtask(
+  toolName: string,
+  category: 'read_only' | 'mutation',
+  subtasks: CompoundSubtaskRecord[],
+  rawPayload?: Record<string, unknown>
+): CompoundSubtaskRecord | undefined {
+  const candidates = subtasks.filter((st) => INCOMPLETE_SUBTASK_STATUSES.has(st.status));
+  if (candidates.length === 0) return undefined;
+  const ordered = [...candidates].sort((a, b) => a.order - b.order);
+
+  if (category === 'read_only') {
+    if (toolName === 'inspect_chart_state') {
+      return (
+        ordered.find((s) => s.readOnly && s.kind === 'inspect') ||
+        ordered.find((s) => s.readOnly && (s.kind === 'analyze' || s.kind === 'compare')) ||
+        ordered.find((s) => s.readOnly && s.kind !== 'explain' && s.kind !== 'recommend')
+      );
+    }
+    if (toolName === 'query_knowledge_centre') {
+      return (
+        ordered.find((s) => s.readOnly && (s.kind === 'explain' || s.kind === 'recommend')) ||
+        ordered.find((s) => s.readOnly)
+      );
+    }
+    return (
+      ordered.find((s) => s.readOnly && (s.kind === 'analyze' || s.kind === 'compare' || s.kind === 'inspect')) ||
+      ordered.find((s) => s.readOnly)
+    );
+  }
+
+  const drawingCall = isDrawingToolCall(toolName, rawPayload);
+  if (drawingCall) {
+    return (
+      ordered.find((s) => s.requiresMutation && s.kind === 'draw') ||
+      ordered.find(
+        (s) =>
+          s.requiresMutation &&
+          /\b(draw|mark|plot|line|trendline|fib|zone|level|support|resistance)\b/i.test(s.action)
+      ) ||
+      ordered.find((s) => s.requiresMutation)
+    );
+  }
+  return (
+    ordered.find((s) => s.requiresMutation && s.kind !== 'draw') ||
+    ordered.find((s) => s.requiresMutation)
+  );
+}
+
+function checkSubtaskDependencies(
+  subtask: CompoundSubtaskRecord | undefined,
+  subtasks: CompoundSubtaskRecord[],
+  hasExplanationText: boolean
+): { ok: boolean; pendingDependencies: string[] } {
+  if (!subtask || subtask.dependsOn.length === 0) return { ok: true, pendingDependencies: [] };
+  const pending: string[] = [];
+  for (const depOrder of subtask.dependsOn) {
+    const pred = subtasks.find((s) => s.order === depOrder);
+    if (!pred) {
+      pending.push(`st_${depOrder} (missing)`);
+      continue;
+    }
+    if (pred.status === 'completed') continue;
+    if (
+      pred.readOnly &&
+      (pred.kind === 'explain' || pred.kind === 'recommend') &&
+      hasExplanationText
+    ) {
+      continue;
+    }
+    pending.push(`${pred.id}:${pred.action} (${pred.status})`);
+  }
+  return { ok: pending.length === 0, pendingDependencies: pending };
+}
+
+function formatCompletedSubtaskClause(st: CompoundSubtaskRecord): string {
+  if (st.kind === 'explain' || st.kind === 'recommend') {
+    return `explained: ${st.action}`;
+  }
+  return st.action;
+}
+
+function syncIncompleteCompoundTaskFromSubtasks(
+  prev: NonNullable<ConversationMemoryRecord['incompleteCompoundTask']>,
+  subtasks: CompoundSubtaskRecord[],
+  nowMs: number,
+  forceKeep: boolean
+): ConversationMemoryRecord['incompleteCompoundTask'] {
+  const completedClauses = subtasks
+    .filter((s) => s.status === 'completed')
+    .map(formatCompletedSubtaskClause)
+    .slice(0, 8);
+  const remainingClauses = subtasks
+    .filter((s) => INCOMPLETE_SUBTASK_STATUSES.has(s.status))
+    .map((s) => (s.status === 'pending' ? s.action : `${s.action} (${s.status})`))
+    .slice(0, 8);
+  const hasCancelled = subtasks.some((s) => s.status === 'cancelled');
+  if (remainingClauses.length === 0 && !hasCancelled) {
+    return null;
+  }
+  return {
+    ...prev,
+    status: hasCancelled && remainingClauses.length === 0 ? 'cancelled' : 'in_progress',
+    subtasks: subtasks.map((s) => ({ ...s })),
+    completedClauses,
+    remainingClauses,
+    updatedAtMs: nowMs,
+  };
+}
+
 export async function runIterativeAiTurn(
   params: RunIterativeAiTurnParams
 ): Promise<RunIterativeAiTurnResult> {
@@ -396,6 +602,8 @@ export async function runIterativeAiTurn(
   const streamActionErrors: AiActionResultRecord[] = [];
 
   let workingMemory: ConversationMemoryRecord = params.initialMemory;
+  let activeCompoundSubtasks: CompoundSubtaskRecord[] = [];
+  let compoundTaskInitializedThisTurn = false;
   let livePendingClarification: PendingClarification | null = null;
   let streamIntent = '';
   let semantic: SemanticInterpretation | undefined;
@@ -678,31 +886,116 @@ export async function runIterativeAiTurn(
           if (evt.intent) streamIntent = evt.intent;
           if (evt.semantic) {
             semantic = evt.semantic;
-            if (evt.semantic.requestedParameters && Object.keys(evt.semantic.requestedParameters).length > 0) {
+            const liveChartForMeta = params.getChart();
+            const nowMetaMs = Date.now();
+            const taskId = computeTaskFingerprint({
+              conversationId: params.conversationId,
+              operation: evt.semantic.requestedOperations?.[0] || evt.semantic.primaryIntent,
+              targetObject: evt.semantic.targetObjects?.[0],
+              taskText: params.prompt,
+            });
+            const prevParamCtx = resolveActiveParameterContext(workingMemory, {
+              conversationId: params.conversationId,
+              symbol: liveChartForMeta.symbol,
+              timeframe: liveChartForMeta.tf,
+              allowCrossTask: true,
+              nowMs: nowMetaMs,
+            });
+            const isCorrection = isFollowUpCorrectionPrompt(evt.semantic, params.prompt);
+            const isContinuation = isContinuationResumePrompt(evt.semantic, params.prompt);
+            const isClarifyFollowUp = evt.semantic.primaryIntent === 'follow_up_clarification';
+            const cleanIncomingParams = sanitizeRequestedParameters(
+              evt.semantic.requestedParameters
+            );
+            const hasIncomingParams = Object.keys(cleanIncomingParams).length > 0;
+
+            if (hasIncomingParams) {
+              const shouldMergeWithPrev =
+                Boolean(prevParamCtx) &&
+                (prevParamCtx!.taskId === taskId || isCorrection);
+              const mergedParams = shouldMergeWithPrev
+                ? { ...prevParamCtx!.parameters, ...cleanIncomingParams }
+                : cleanIncomingParams;
+              const nextCtx = buildTaskScopedParameterContext({
+                conversationId: params.conversationId,
+                taskId: shouldMergeWithPrev ? prevParamCtx!.taskId : taskId,
+                operation: evt.semantic.requestedOperations?.[0] || evt.semantic.primaryIntent,
+                targetObject: evt.semantic.targetObjects?.[0],
+                symbol: liveChartForMeta.symbol,
+                timeframe: liveChartForMeta.tf,
+                parameters: mergedParams,
+                createdAtMs: shouldMergeWithPrev ? prevParamCtx!.createdAtMs : nowMetaMs,
+                nowMs: nowMetaMs,
+              });
               workingMemory = {
                 ...workingMemory,
-                lastRequestedParameters: {
-                  ...(workingMemory.lastRequestedParameters || {}),
-                  ...evt.semantic.requestedParameters,
-                },
+                lastRequestedParameterContext: nextCtx,
+                lastRequestedParameters: nextCtx ? { ...nextCtx.parameters } : undefined,
+              };
+            } else if (!isCorrection && !isContinuation && !isClarifyFollowUp) {
+              // Unrelated task without parameters must not leak stale prior task parameters
+              workingMemory = {
+                ...workingMemory,
+                lastRequestedParameterContext: null,
+                lastRequestedParameters: undefined,
               };
             }
-            if (
+
+            const existingCt = workingMemory.incompleteCompoundTask;
+            const existingCtActive =
+              existingCt &&
+              existingCt.status !== 'cancelled' &&
+              existingCt.status !== 'completed' &&
+              (!existingCt.conversationId || existingCt.conversationId === params.conversationId) &&
+              (!existingCt.expiresAtMs || nowMetaMs <= existingCt.expiresAtMs) &&
+              (!existingCt.symbol || existingCt.symbol.toUpperCase() === liveChartForMeta.symbol.toUpperCase()) &&
+              (!existingCt.timeframe || existingCt.timeframe.toLowerCase() === liveChartForMeta.tf.toLowerCase()) &&
+              Array.isArray(existingCt.subtasks) &&
+              existingCt.subtasks.length > 0;
+
+            const isNewCompound =
               evt.semantic.conversationalIntent === 'compound_task' ||
-              (evt.semantic.subtaskDependencies && evt.semantic.subtaskDependencies.length >= 2)
-            ) {
-              const clauses = evt.semantic.subtaskDependencies?.length
-                ? evt.semantic.subtaskDependencies.map((d) => d.action).slice(0, 6)
-                : [params.prompt.trim().slice(0, 140)];
-              workingMemory = {
-                ...workingMemory,
-                incompleteCompoundTask: {
-                  taskText: (evt.semantic.originalPrompt || params.prompt).trim().slice(0, 220),
-                  completedClauses: [],
-                  remainingClauses: clauses,
-                  updatedAtMs: Date.now(),
-                },
-              };
+              (evt.semantic.subtaskDependencies && evt.semantic.subtaskDependencies.length >= 2);
+
+            if (!compoundTaskInitializedThisTurn && iteration === 0) {
+              if (isContinuation && existingCtActive && !isNewCompound) {
+                activeCompoundSubtasks = sanitizeCompoundSubtasks(existingCt.subtasks);
+                compoundTaskInitializedThisTurn = true;
+              } else if (isNewCompound) {
+                const deps =
+                  evt.semantic.subtaskDependencies && evt.semantic.subtaskDependencies.length >= 1
+                    ? evt.semantic.subtaskDependencies
+                    : [
+                        {
+                          id: 'st_1',
+                          order: 1,
+                          action: params.prompt.trim().slice(0, 140),
+                          readOnly: Boolean(evt.semantic.readOnlyIntent),
+                          requiresMutation: !evt.semantic.readOnlyIntent,
+                          approvalRequired: !params.autoApply && !evt.semantic.readOnlyIntent,
+                          dependsOn: [],
+                        },
+                      ];
+                activeCompoundSubtasks = buildCompoundSubtasksFromSemantic(deps);
+                compoundTaskInitializedThisTurn = true;
+                workingMemory = {
+                  ...workingMemory,
+                  incompleteCompoundTask: {
+                    taskId,
+                    conversationId: params.conversationId,
+                    taskText: (evt.semantic.originalPrompt || params.prompt).trim().slice(0, 220),
+                    symbol: liveChartForMeta.symbol,
+                    timeframe: liveChartForMeta.tf,
+                    status: 'in_progress',
+                    subtasks: activeCompoundSubtasks.map((s) => ({ ...s })),
+                    completedClauses: [],
+                    remainingClauses: activeCompoundSubtasks.map((s) => s.action),
+                    createdAtMs: nowMetaMs,
+                    updatedAtMs: nowMetaMs,
+                    expiresAtMs: nowMetaMs + COMPOUND_TASK_TTL_MS,
+                  },
+                };
+              }
             }
           }
           if (evt.interpreterSource) interpreterSource = evt.interpreterSource;
@@ -788,36 +1081,115 @@ export async function runIterativeAiTurn(
             params.getOverlays(),
             evt.payload as { scope?: string; filterName?: string }
           );
+          const scope =
+            typeof evt.payload?.scope === 'string' ? evt.payload.scope.trim().toLowerCase() : 'all';
           const filterHint =
             typeof evt.payload?.filterName === 'string' ? evt.payload.filterName.trim().toLowerCase() : '';
-          const matchedInd = filterHint
-            ? liveChart.indicators.find(
-                (i) =>
-                  i.id.toLowerCase().includes(filterHint) ||
-                  (i.scriptName || '').toLowerCase().includes(filterHint)
-              )
-            : liveChart.indicators.length === 1
-              ? liveChart.indicators[0]
-              : undefined;
-          workingMemory = {
-            ...workingMemory,
-            lastInspectedObject: matchedInd
-              ? {
-                  kind: 'indicator',
-                  uid: matchedInd.uid,
-                  id: matchedInd.id,
-                  label:
-                    matchedInd.scriptName ||
-                    `${matchedInd.id.toUpperCase()}${matchedInd.period ? ` (${matchedInd.period})` : ''}`,
-                  updatedAtMs: Date.now(),
-                }
-              : {
-                  kind: 'chart',
-                  id: `${liveChart.symbol}_${liveChart.tf}`,
-                  label: `${liveChart.symbol} (${liveChart.tf}) chart state`,
+          const normalizedFilterId = filterHint.replace(/^#/, '');
+          const matchedDrawings = liveChart.drawings.filter((d) => {
+            if (!filterHint) return true;
+            return (
+              String(d.id) === normalizedFilterId ||
+              d.tool.toLowerCase().includes(filterHint) ||
+              (d.name || '').toLowerCase().includes(filterHint) ||
+              (d.text || '').toLowerCase().includes(filterHint)
+            );
+          });
+          const matchedIndicators = liveChart.indicators.filter((i) => {
+            if (!filterHint) return true;
+            return (
+              i.id.toLowerCase().includes(filterHint) ||
+              (i.scriptName || '').toLowerCase().includes(filterHint) ||
+              i.uid.toLowerCase() === filterHint
+            );
+          });
+          const isDrawingInspect =
+            scope === 'drawings' ||
+            (scope === 'all' &&
+              filterHint.length > 0 &&
+              matchedDrawings.length > 0 &&
+              matchedIndicators.length === 0);
+
+          if (isDrawingInspect) {
+            if (matchedDrawings.length === 1) {
+              const d = matchedDrawings[0];
+              const dLabel = d.name || d.text || `${d.tool.toUpperCase()} #${d.id}`;
+              workingMemory = {
+                ...workingMemory,
+                // Do not clobber indicator refs when inspecting a drawing
+                chartRefs: {
+                  ...workingMemory.chartRefs,
+                  lastDrawingId: d.id,
+                  lastDrawingTool: d.tool,
+                  lastDrawingLabel: dLabel,
+                },
+                lastInspectedObject: {
+                  kind: 'drawing',
+                  drawingId: d.id,
+                  tool: d.tool,
+                  id: d.tool,
+                  symbol: liveChart.symbol,
+                  timeframe: liveChart.tf,
+                  label: dLabel,
                   updatedAtMs: Date.now(),
                 },
-          };
+              };
+            } else {
+              // 0 or >1 ambiguous drawings: do not guess a drawing ID
+              workingMemory = {
+                ...workingMemory,
+                lastInspectedObject: {
+                  kind: 'chart',
+                  id: `${liveChart.symbol}_${liveChart.tf}`,
+                  symbol: liveChart.symbol,
+                  timeframe: liveChart.tf,
+                  label: `${liveChart.symbol} (${liveChart.tf}) drawings (${matchedDrawings.length})`,
+                  updatedAtMs: Date.now(),
+                },
+              };
+            }
+          } else {
+            const matchedInd = filterHint
+              ? matchedIndicators.length === 1
+                ? matchedIndicators[0]
+                : undefined
+              : liveChart.indicators.length === 1
+                ? liveChart.indicators[0]
+                : undefined;
+            workingMemory = {
+              ...workingMemory,
+              lastInspectedObject: matchedInd
+                ? {
+                    kind: 'indicator',
+                    uid: matchedInd.uid,
+                    id: matchedInd.id,
+                    symbol: liveChart.symbol,
+                    timeframe: liveChart.tf,
+                    label:
+                      matchedInd.scriptName ||
+                      `${matchedInd.id.toUpperCase()}${matchedInd.period ? ` (${matchedInd.period})` : ''}`,
+                    updatedAtMs: Date.now(),
+                  }
+                : {
+                    kind: 'chart',
+                    id: `${liveChart.symbol}_${liveChart.tf}`,
+                    symbol: liveChart.symbol,
+                    timeframe: liveChart.tf,
+                    label: `${liveChart.symbol} (${liveChart.tf}) chart state`,
+                    updatedAtMs: Date.now(),
+                  },
+            };
+          }
+
+          if (activeCompoundSubtasks.length > 0) {
+            const matchedSt = matchToolCallToSubtask('inspect_chart_state', 'read_only', activeCompoundSubtasks);
+            if (matchedSt) {
+              matchedSt.status = 'completed';
+              matchedSt.toolName = 'inspect_chart_state';
+              matchedSt.resultSummary = `Inspected ${liveChart.symbol} (${liveChart.tf})`;
+              matchedSt.updatedAtMs = Date.now();
+            }
+          }
           const ledgerEntry = createActionLedgerEntry({
             requestId: params.requestId,
             conversationId: params.conversationId,
@@ -912,6 +1284,15 @@ export async function runIterativeAiTurn(
               })),
             },
           });
+          if (activeCompoundSubtasks.length > 0) {
+            const matchedSt = matchToolCallToSubtask('query_knowledge_centre', 'read_only', activeCompoundSubtasks);
+            if (matchedSt && matchedSt.kind !== 'analyze' && matchedSt.kind !== 'compare') {
+              matchedSt.status = 'completed';
+              matchedSt.toolName = 'query_knowledge_centre';
+              matchedSt.resultSummary = `Retrieved ${packet.hits.length} knowledge entries`;
+              matchedSt.updatedAtMs = Date.now();
+            }
+          }
           runtimeToolObservations.push({
             toolName: 'query_knowledge_centre',
             kind: 'knowledge',
@@ -961,13 +1342,25 @@ export async function runIterativeAiTurn(
               if (out.ok) {
                 workingMemory = {
                   ...workingMemory,
+                  // Research / order-flow inspections must never be recorded as drawing inspections
                   lastInspectedObject: {
                     kind: toolName.includes('indicator') ? 'indicator' : 'chart',
                     id: toolName,
+                    symbol: liveChart.symbol,
+                    timeframe: liveChart.tf,
                     label: `${toolName.replace(/_/g, ' ')} on ${liveChart.symbol} (${liveChart.tf})`,
                     updatedAtMs: Date.now(),
                   },
                 };
+                if (activeCompoundSubtasks.length > 0) {
+                  const matchedSt = matchToolCallToSubtask(toolName, 'read_only', activeCompoundSubtasks);
+                  if (matchedSt) {
+                    matchedSt.status = 'completed';
+                    matchedSt.toolName = toolName;
+                    matchedSt.resultSummary = out.summary.slice(0, 180);
+                    matchedSt.updatedAtMs = Date.now();
+                  }
+                }
               }
               pushRoundToolResultOnce({
                 callId: resId,
@@ -1061,6 +1454,80 @@ export async function runIterativeAiTurn(
               }
             }
 
+            if (activeCompoundSubtasks.length > 0) {
+              const matchedMutSt = matchToolCallToSubtask(
+                evt.toolName,
+                'mutation',
+                activeCompoundSubtasks,
+                evt.payload
+              );
+              const depCheck = checkSubtaskDependencies(
+                matchedMutSt,
+                activeCompoundSubtasks,
+                roundText.trim().length > 0 || accumulatedAssistantText.trim().length > 0
+              );
+              if (!depCheck.ok) {
+                executedActionIds.add(actId);
+                roundActionErrors++;
+                roundHadBlockedMutation = true;
+                const blockReason = `Blocked "${evt.toolName}" because prerequisite subtask(s) are not yet completed: ${depCheck.pendingDependencies.join(', ')}.`;
+                if (matchedMutSt) {
+                  matchedMutSt.status = 'failed';
+                  matchedMutSt.toolName = evt.toolName;
+                  matchedMutSt.resultSummary = blockReason.slice(0, 180);
+                  matchedMutSt.updatedAtMs = Date.now();
+                }
+                streamActionErrors.push({
+                  id: actId,
+                  label: evt.toolName,
+                  status: 'failed',
+                  message: blockReason,
+                  rawAction: evt.payload,
+                });
+                liveLedger.push(
+                  createActionLedgerEntry({
+                    requestId: params.requestId,
+                    conversationId: params.conversationId,
+                    actionId: actId,
+                    modelUsed: evt.modelUsed || activeModelUsed,
+                    toolName: evt.toolName,
+                    chart: params.getChart(),
+                    rawPayload: evt.payload,
+                    statusOverride: 'rejected',
+                    errorDetails: blockReason,
+                  })
+                );
+                if (evt.id?.trim()) {
+                  pushRoundToolResultOnce({
+                    callId: evt.id.trim(),
+                    name: evt.toolName,
+                    status: 'failed',
+                    ok: false,
+                    summary: blockReason,
+                    result: {
+                      error: blockReason,
+                      dependencyBlocked: true,
+                      blockedSubtaskId: matchedMutSt?.id,
+                      pendingDependencies: depCheck.pendingDependencies,
+                    },
+                  });
+                }
+                runtimeToolObservations.push({
+                  toolName: evt.toolName,
+                  kind: 'action',
+                  status: 'rejected',
+                  ok: false,
+                  timestampMs: Date.now(),
+                });
+                params.onProgressUpdate?.({
+                  actionResults: [...liveActionResults, ...streamActionErrors],
+                  actionLedger: [...liveLedger],
+                  capabilityReadiness: syncCapabilityReadiness(),
+                });
+                return;
+              }
+            }
+
             executedActionIds.add(actId);
 
             if (params.autoApply) {
@@ -1114,6 +1581,27 @@ export async function runIterativeAiTurn(
                     updatedRefs: batch.updatedRefs,
                     chartAfter,
                   });
+                  if (activeCompoundSubtasks.length > 0) {
+                    const matchedMutSt = matchToolCallToSubtask(
+                      evt.toolName,
+                      'mutation',
+                      activeCompoundSubtasks,
+                      evt.payload
+                    );
+                    if (matchedMutSt) {
+                      matchedMutSt.status =
+                        res.status === 'applied'
+                          ? 'completed'
+                          : res.status === 'awaiting_approval'
+                            ? 'awaiting_approval'
+                            : res.status === 'awaiting_clarification'
+                              ? 'awaiting_clarification'
+                              : 'failed';
+                      matchedMutSt.toolName = evt.toolName;
+                      matchedMutSt.resultSummary = res.message.slice(0, 180);
+                      matchedMutSt.updatedAtMs = Date.now();
+                    }
+                  }
                   pushRoundToolResultOnce(toolPayload);
 
                   if (
@@ -1192,6 +1680,20 @@ export async function runIterativeAiTurn(
                 result: pendingRes,
               });
               liveLedger.push(ledgerEntry);
+              if (activeCompoundSubtasks.length > 0) {
+                const matchedMutSt = matchToolCallToSubtask(
+                  evt.toolName,
+                  'mutation',
+                  activeCompoundSubtasks,
+                  evt.payload
+                );
+                if (matchedMutSt) {
+                  matchedMutSt.status = 'awaiting_approval';
+                  matchedMutSt.toolName = evt.toolName;
+                  matchedMutSt.resultSummary = pendingRes.message.slice(0, 180);
+                  matchedMutSt.updatedAtMs = Date.now();
+                }
+              }
               pushRoundToolResultOnce({
                 callId: actId,
                 name: evt.toolName,
@@ -1450,6 +1952,52 @@ export async function runIterativeAiTurn(
           if (!authDecision.allowed) {
             return;
           }
+          if (activeCompoundSubtasks.length > 0) {
+            const matchedMutSt = matchToolCallToSubtask(
+              authDecision.canonicalTool || act.type,
+              'mutation',
+              activeCompoundSubtasks,
+              act as unknown as Record<string, unknown>
+            );
+            const depCheck = checkSubtaskDependencies(
+              matchedMutSt,
+              activeCompoundSubtasks,
+              roundText.trim().length > 0 || accumulatedAssistantText.trim().length > 0
+            );
+            if (!depCheck.ok) {
+              const fbActId = `${params.aMsgId}_act_${blkSeq}_${act.type}_${actIdx}`;
+              const blockReason = `Blocked "${act.type}" because prerequisite subtask(s) are not yet completed: ${depCheck.pendingDependencies.join(', ')}.`;
+              roundActionErrors++;
+              roundHadBlockedMutation = true;
+              if (matchedMutSt) {
+                matchedMutSt.status = 'failed';
+                matchedMutSt.toolName = authDecision.canonicalTool || act.type;
+                matchedMutSt.resultSummary = blockReason.slice(0, 180);
+                matchedMutSt.updatedAtMs = Date.now();
+              }
+              streamActionErrors.push({
+                id: fbActId,
+                label: authDecision.canonicalTool || act.type,
+                status: 'failed',
+                message: blockReason,
+                rawAction: act as unknown as Record<string, unknown>,
+              });
+              liveLedger.push(
+                createActionLedgerEntry({
+                  requestId: params.requestId,
+                  conversationId: params.conversationId,
+                  actionId: fbActId,
+                  modelUsed: activeModelUsed,
+                  toolName: authDecision.canonicalTool || act.type,
+                  chart: params.getChart(),
+                  rawPayload: act as unknown as Record<string, unknown>,
+                  statusOverride: 'rejected',
+                  errorDetails: blockReason,
+                })
+              );
+              return;
+            }
+          }
           const fp = actionFingerprint(act as unknown as Record<string, unknown>);
           if (appliedFingerprints.has(fp)) return;
           fallbackItems.push({
@@ -1505,6 +2053,27 @@ export async function runIterativeAiTurn(
               updatedRefs: batch.updatedRefs,
               chartAfter,
             });
+            if (activeCompoundSubtasks.length > 0) {
+              const matchedMutSt = matchToolCallToSubtask(
+                canonicalFallbackTool,
+                'mutation',
+                activeCompoundSubtasks,
+                r.rawAction as Record<string, unknown> | undefined
+              );
+              if (matchedMutSt) {
+                matchedMutSt.status =
+                  r.status === 'applied'
+                    ? 'completed'
+                    : r.status === 'awaiting_approval'
+                      ? 'awaiting_approval'
+                      : r.status === 'awaiting_clarification'
+                        ? 'awaiting_clarification'
+                        : 'failed';
+                matchedMutSt.toolName = canonicalFallbackTool;
+                matchedMutSt.resultSummary = r.message.slice(0, 180);
+                matchedMutSt.updatedAtMs = Date.now();
+              }
+            }
           }
           params.onProgressUpdate?.({
             chartUpdated: liveActionResults.some((r) => r.status === 'applied'),
@@ -1584,6 +2153,26 @@ export async function runIterativeAiTurn(
               .trimEnd();
           }
           params.onReplaceText?.(accumulatedAssistantText);
+        }
+      }
+    }
+
+    // Only mark explain/recommend subtasks complete from verified non-suppressed explanation text.
+    // Never mark analyze/compare/inspect subtasks complete from text alone.
+    if (
+      activeCompoundSubtasks.length > 0 &&
+      accumulatedAssistantText.trim().length > 0 &&
+      !roundHadBlockedMutation
+    ) {
+      for (const st of activeCompoundSubtasks) {
+        if (
+          st.status === 'pending' &&
+          st.readOnly &&
+          (st.kind === 'explain' || st.kind === 'recommend')
+        ) {
+          st.status = 'completed';
+          st.resultSummary = 'Produced explanation response';
+          st.updatedAtMs = Date.now();
         }
       }
     }
@@ -1671,46 +2260,78 @@ export async function runIterativeAiTurn(
   const finalCapabilityReadiness = syncCapabilityReadiness() ?? capabilityReadinessMeta;
 
   if (workingMemory.incompleteCompoundTask) {
-    const appliedLabels = combinedResults
-      .filter((r) => r.status === 'applied')
-      .map((r) => r.label);
-    const awaitingOrFailedLabels = combinedResults
-      .filter(
-        (r) =>
-          r.status === 'awaiting_approval' ||
-          r.status === 'awaiting_clarification' ||
-          r.status === 'failed'
-      )
-      .map((r) => `${r.label} (${r.status})`);
-    const existingCompleted = workingMemory.incompleteCompoundTask.completedClauses;
-    const completedClauses = Array.from(
-      new Set([
-        ...existingCompleted,
-        ...(accumulatedAssistantText.trim().length > 0 &&
-        semantic?.secondaryIntents?.includes('educational_explanation')
-          ? ['explained requested concept/state']
-          : []),
-        ...appliedLabels,
-      ])
-    ).slice(0, 8);
-    const remainingClauses = awaitingOrFailedLabels.slice(0, 8);
-    workingMemory = {
-      ...workingMemory,
-      incompleteCompoundTask:
-        remainingClauses.length > 0 || hitMaxIterations
-          ? {
-              taskText: workingMemory.incompleteCompoundTask.taskText,
-              completedClauses,
-              remainingClauses:
-                remainingClauses.length > 0
-                  ? remainingClauses
-                  : workingMemory.incompleteCompoundTask.remainingClauses.filter(
-                      (c) => !completedClauses.includes(c)
-                    ),
-              updatedAtMs: Date.now(),
-            }
-          : null,
-    };
+    const nowEndMs = Date.now();
+    if (activeCompoundSubtasks.length > 0) {
+      // Only mark explain/recommend complete from non-empty final explanation text (never analyze/compare/inspect)
+      if (accumulatedAssistantText.trim().length > 0) {
+        for (const st of activeCompoundSubtasks) {
+          if (
+            st.status === 'pending' &&
+            st.readOnly &&
+            (st.kind === 'explain' || st.kind === 'recommend')
+          ) {
+            st.status = 'completed';
+            st.resultSummary = 'Produced explanation response';
+            st.updatedAtMs = nowEndMs;
+          }
+        }
+      }
+      workingMemory = {
+        ...workingMemory,
+        incompleteCompoundTask: syncIncompleteCompoundTaskFromSubtasks(
+          workingMemory.incompleteCompoundTask,
+          activeCompoundSubtasks,
+          nowEndMs,
+          hitMaxIterations
+        ),
+      };
+    } else if (
+      !Array.isArray(workingMemory.incompleteCompoundTask.subtasks) &&
+      workingMemory.incompleteCompoundTask.status !== 'cancelled' &&
+      (!workingMemory.incompleteCompoundTask.expiresAtMs ||
+        nowEndMs <= workingMemory.incompleteCompoundTask.expiresAtMs)
+    ) {
+      const appliedLabels = combinedResults
+        .filter((r) => r.status === 'applied')
+        .map((r) => r.label);
+      const awaitingOrFailedLabels = combinedResults
+        .filter(
+          (r) =>
+            r.status === 'awaiting_approval' ||
+            r.status === 'awaiting_clarification' ||
+            r.status === 'failed'
+        )
+        .map((r) => `${r.label} (${r.status})`);
+      const existingCompleted = workingMemory.incompleteCompoundTask.completedClauses;
+      const completedClauses = Array.from(
+        new Set([
+          ...existingCompleted,
+          ...(accumulatedAssistantText.trim().length > 0 &&
+          semantic?.secondaryIntents?.includes('educational_explanation')
+            ? ['explained requested concept/state']
+            : []),
+          ...appliedLabels,
+        ])
+      ).slice(0, 8);
+      const remainingClauses = awaitingOrFailedLabels.slice(0, 8);
+      workingMemory = {
+        ...workingMemory,
+        incompleteCompoundTask:
+          remainingClauses.length > 0 || hitMaxIterations
+            ? {
+                ...workingMemory.incompleteCompoundTask,
+                completedClauses,
+                remainingClauses:
+                  remainingClauses.length > 0
+                    ? remainingClauses
+                    : workingMemory.incompleteCompoundTask.remainingClauses.filter(
+                        (c) => !completedClauses.includes(c)
+                      ),
+                updatedAtMs: nowEndMs,
+              }
+            : null,
+      };
+    }
   }
 
   return {

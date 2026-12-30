@@ -1115,6 +1115,44 @@ export type ConversationalIntentCategory =
   | 'cancellation'
   | 'compound_task';
 
+export type CompoundSubtaskStatus =
+  | 'pending'
+  | 'in_progress'
+  | 'completed'
+  | 'awaiting_approval'
+  | 'awaiting_clarification'
+  | 'failed'
+  | 'skipped'
+  | 'cancelled';
+
+export interface CompoundSubtaskRecord {
+  id: string;
+  order: number;
+  action: string;
+  kind?: string;
+  readOnly: boolean;
+  requiresMutation: boolean;
+  approvalRequired: boolean;
+  dependsOn: number[];
+  status: CompoundSubtaskStatus;
+  toolName?: string;
+  resultSummary?: string;
+  updatedAtMs?: number;
+}
+
+export interface TaskScopedParameterRecord {
+  conversationId: string;
+  taskId: string;
+  operation?: string;
+  targetObject?: string;
+  symbol?: string;
+  timeframe?: string;
+  parameters: Record<string, unknown>;
+  createdAtMs: number;
+  updatedAtMs: number;
+  expiresAtMs: number;
+}
+
 export interface SemanticInterpretation {
   primaryIntent:
     | 'chart_action'
@@ -1146,10 +1184,17 @@ export interface SemanticInterpretation {
   requestedParameters?: Record<string, unknown>;
   inheritedReferences?: string[];
   subtaskDependencies?: Array<{
+    id?: string;
     order: number;
     action: string;
+    kind?: string;
     readOnly: boolean;
+    requiresMutation?: boolean;
+    approvalRequired?: boolean;
     dependsOn: number[];
+    status?: CompoundSubtaskStatus;
+    toolName?: string;
+    resultSummary?: string;
   }>;
   confidence: number;
   reasoningSummary: string;
@@ -1496,14 +1541,26 @@ export interface ConversationMemoryRecord {
     uid?: string;
     id?: string;
     drawingId?: number;
+    tool?: DrawingTool;
+    symbol?: string;
+    timeframe?: string;
     label: string;
     updatedAtMs: number;
   };
   lastRequestedParameters?: Record<string, unknown>;
+  lastRequestedParameterContext?: TaskScopedParameterRecord | null;
   incompleteCompoundTask?: {
+    taskId?: string;
+    conversationId?: string;
+    symbol?: string;
+    timeframe?: string;
     taskText: string;
+    status?: CompoundSubtaskStatus;
+    subtasks?: CompoundSubtaskRecord[];
     completedClauses: string[];
     remainingClauses: string[];
+    createdAtMs?: number;
+    expiresAtMs?: number;
     updatedAtMs: number;
   } | null;
   pendingClarification: PendingClarification | null;

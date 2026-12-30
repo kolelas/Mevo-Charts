@@ -15,15 +15,306 @@ import type {
   AiConversation,
   Bar,
   ChartConfig,
+  CompoundSubtaskRecord,
+  CompoundSubtaskStatus,
   ConversationMemoryRecord,
   PendingClarification,
   PendingClarificationCandidate,
+  TaskScopedParameterRecord,
 } from '../../types/mevo';
 import { type LocalFollowUpToken, mintLocalFollowUpToken } from './actionExecutor';
 import { type AiConversationRefs, resolveClarificationSelection } from './chatActions';
 import { CLARIFICATION_TTL_MS, hasExplicitModificationParameters } from './skills/permissions';
 
 const STORAGE_KEY = 'mevo_ai_convs';
+
+export const TASK_PARAMETER_TTL_MS = 20 * 60 * 1000;
+export const COMPOUND_TASK_TTL_MS = 30 * 60 * 1000;
+export const MAX_PARAM_COUNT = 12;
+export const MAX_PARAM_STRING_LENGTH = 120;
+export const MAX_SERIALIZED_PARAM_LENGTH = 1200;
+export const MAX_SERIALIZED_SUBTASKS = 10;
+
+const UNSAFE_OBJECT_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+export const ALLOWED_PARAMETER_KEYS = new Set([
+  'indicatorId',
+  'period',
+  'color',
+  'width',
+  'visible',
+  'lineWidth',
+  'lineStyle',
+  'fillColor',
+  'fillOpacity',
+  'tool',
+  'levelMode',
+  'swingPair',
+  'timeframe',
+  'symbol',
+  'chartType',
+  'overlay',
+  'enabled',
+  'relativeAdjustment',
+  'excludedTargets',
+  'extendLeft',
+  'extendRight',
+  'locked',
+  'text',
+  'name',
+]);
+
+const VALID_SUBTASK_STATUSES = new Set<CompoundSubtaskStatus>([
+  'pending',
+  'in_progress',
+  'completed',
+  'awaiting_approval',
+  'awaiting_clarification',
+  'failed',
+  'skipped',
+  'cancelled',
+]);
+
+function isUnsafeKey(key: string): boolean {
+  return UNSAFE_OBJECT_KEYS.has(key);
+}
+
+function sanitizeParameterValue(key: string, value: unknown): unknown {
+  if (value === undefined || value === null) return undefined;
+  if (key === 'period') {
+    const n = typeof value === 'number' ? value : Number(value);
+    if (!Number.isFinite(n) || n < 1 || n > 500) return undefined;
+    return Math.round(n);
+  }
+  if (key === 'width' || key === 'lineWidth') {
+    const n = typeof value === 'number' ? value : Number(value);
+    if (!Number.isFinite(n) || n < 0.5 || n > 6) return undefined;
+    return Number(n.toFixed(2));
+  }
+  if (key === 'fillOpacity') {
+    const n = typeof value === 'number' ? value : Number(value);
+    if (!Number.isFinite(n) || n < 0 || n > 1) return undefined;
+    return Number(n.toFixed(2));
+  }
+  if (key === 'visible' || key === 'enabled' || key === 'extendLeft' || key === 'extendRight' || key === 'locked') {
+    return typeof value === 'boolean' ? value : undefined;
+  }
+  if (key === 'relativeAdjustment') {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
+    const obj = value as Record<string, unknown>;
+    const direction = obj.direction === 'increase' || obj.direction === 'decrease' ? obj.direction : undefined;
+    if (!direction) return undefined;
+    const target = typeof obj.target === 'string' ? obj.target.trim().slice(0, 60) : 'referenced_indicator';
+    const parameter = typeof obj.parameter === 'string' ? obj.parameter.trim().slice(0, 40) : 'period';
+    return { target, parameter, direction };
+  }
+  if (key === 'excludedTargets') {
+    if (!Array.isArray(value)) return undefined;
+    const list = value
+      .filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
+      .map((x) => x.trim().slice(0, 60))
+      .slice(0, 8);
+    return list.length > 0 ? list : undefined;
+  }
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (!trimmed) return undefined;
+    return trimmed.slice(0, MAX_PARAM_STRING_LENGTH);
+  }
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return value;
+  }
+  if (typeof value === 'boolean') {
+    return value;
+  }
+  return undefined;
+}
+
+export function sanitizeRequestedParameters(raw: unknown): Record<string, unknown> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const src = raw as Record<string, unknown>;
+  const out: Record<string, unknown> = {};
+  let count = 0;
+
+  for (const key of Object.keys(src)) {
+    if (count >= MAX_PARAM_COUNT) break;
+    if (isUnsafeKey(key) || !ALLOWED_PARAMETER_KEYS.has(key)) continue;
+    if (!Object.prototype.hasOwnProperty.call(src, key)) continue;
+    const cleaned = sanitizeParameterValue(key, src[key]);
+    if (cleaned === undefined) continue;
+    out[key] = cleaned;
+    try {
+      if (JSON.stringify(out).length > MAX_SERIALIZED_PARAM_LENGTH) {
+        delete out[key];
+        break;
+      }
+    } catch {
+      delete out[key];
+      break;
+    }
+    count++;
+  }
+  return out;
+}
+
+export function computeTaskFingerprint(params: {
+  conversationId: string;
+  operation?: string;
+  targetObject?: string;
+  taskText?: string;
+}): string {
+  const parts = [
+    params.conversationId.trim().slice(0, 64),
+    (params.operation || '').trim().toLowerCase().slice(0, 40),
+    (params.targetObject || '').trim().toLowerCase().slice(0, 60),
+  ];
+  const seed = parts.some(Boolean)
+    ? parts.join('|')
+    : `${params.conversationId}|${(params.taskText || '').trim().toLowerCase().slice(0, 80)}`;
+  let hash = 2166136261;
+  for (let i = 0; i < seed.length; i++) {
+    hash ^= seed.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return `task_${(hash >>> 0).toString(36)}`;
+}
+
+export function buildTaskScopedParameterContext(params: {
+  conversationId: string;
+  taskId: string;
+  operation?: string;
+  targetObject?: string;
+  symbol?: string;
+  timeframe?: string;
+  parameters: Record<string, unknown>;
+  createdAtMs?: number;
+  nowMs?: number;
+  ttlMs?: number;
+}): TaskScopedParameterRecord | null {
+  const cleanParams = sanitizeRequestedParameters(params.parameters);
+  if (Object.keys(cleanParams).length === 0) return null;
+  const now = params.nowMs ?? Date.now();
+  const ttl = params.ttlMs ?? TASK_PARAMETER_TTL_MS;
+  return {
+    conversationId: params.conversationId,
+    taskId: params.taskId,
+    ...(params.operation ? { operation: params.operation.trim().slice(0, 40) } : {}),
+    ...(params.targetObject ? { targetObject: params.targetObject.trim().slice(0, 60) } : {}),
+    ...(params.symbol ? { symbol: params.symbol.trim().toUpperCase().slice(0, 24) } : {}),
+    ...(params.timeframe ? { timeframe: params.timeframe.trim().toLowerCase().slice(0, 12) } : {}),
+    parameters: cleanParams,
+    createdAtMs: params.createdAtMs ?? now,
+    updatedAtMs: now,
+    expiresAtMs: now + ttl,
+  };
+}
+
+export function resolveActiveParameterContext(
+  memory: ConversationMemoryRecord | null | undefined,
+  opts: {
+    conversationId?: string;
+    taskId?: string;
+    symbol?: string;
+    timeframe?: string;
+    allowCrossSymbol?: boolean;
+    allowCrossTask?: boolean;
+    nowMs?: number;
+  }
+): TaskScopedParameterRecord | null {
+  if (!memory) return null;
+  const now = opts.nowMs ?? Date.now();
+  const ctx = memory.lastRequestedParameterContext;
+  if (ctx && typeof ctx === 'object') {
+    if (opts.conversationId && ctx.conversationId && ctx.conversationId !== opts.conversationId) {
+      return null;
+    }
+    if (typeof ctx.expiresAtMs === 'number' && Number.isFinite(ctx.expiresAtMs) && now > ctx.expiresAtMs) {
+      return null;
+    }
+    if (
+      !opts.allowCrossSymbol &&
+      opts.symbol &&
+      ctx.symbol &&
+      ctx.symbol.toUpperCase() !== opts.symbol.toUpperCase()
+    ) {
+      return null;
+    }
+    if (
+      !opts.allowCrossSymbol &&
+      opts.timeframe &&
+      ctx.timeframe &&
+      ctx.timeframe.toLowerCase() !== opts.timeframe.toLowerCase()
+    ) {
+      return null;
+    }
+    if (!opts.allowCrossTask && opts.taskId && ctx.taskId && ctx.taskId !== opts.taskId) {
+      return null;
+    }
+    const clean = sanitizeRequestedParameters(ctx.parameters);
+    if (Object.keys(clean).length === 0) return null;
+    return { ...ctx, parameters: clean };
+  }
+  return null;
+}
+
+export function sanitizeCompoundSubtasks(raw: unknown): CompoundSubtaskRecord[] {
+  if (!Array.isArray(raw)) return [];
+  const out: CompoundSubtaskRecord[] = [];
+  for (let i = 0; i < raw.length && out.length < MAX_SERIALIZED_SUBTASKS; i++) {
+    const item = raw[i];
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+    const obj = item as Record<string, unknown>;
+    const order =
+      typeof obj.order === 'number' && Number.isFinite(obj.order) && obj.order >= 1
+        ? Math.round(obj.order)
+        : out.length + 1;
+    const action = typeof obj.action === 'string' ? obj.action.trim().slice(0, 180) : '';
+    if (!action) continue;
+    const readOnly = Boolean(obj.readOnly);
+    const requiresMutation =
+      typeof obj.requiresMutation === 'boolean' ? obj.requiresMutation : !readOnly;
+    const approvalRequired =
+      typeof obj.approvalRequired === 'boolean' ? obj.approvalRequired : false;
+    const dependsOn = Array.isArray(obj.dependsOn)
+      ? Array.from(
+          new Set(
+            obj.dependsOn
+              .filter((d): d is number => typeof d === 'number' && Number.isFinite(d) && d >= 1)
+              .map((d) => Math.round(d))
+          )
+        ).slice(0, 8)
+      : [];
+    const statusRaw = typeof obj.status === 'string' ? obj.status : 'pending';
+    const status: CompoundSubtaskStatus = VALID_SUBTASK_STATUSES.has(statusRaw as CompoundSubtaskStatus)
+      ? (statusRaw as CompoundSubtaskStatus)
+      : 'pending';
+    const id =
+      typeof obj.id === 'string' && obj.id.trim()
+        ? obj.id.trim().slice(0, 48)
+        : `st_${order}`;
+    out.push({
+      id,
+      order,
+      action,
+      ...(typeof obj.kind === 'string' && obj.kind.trim() ? { kind: obj.kind.trim().slice(0, 32) } : {}),
+      readOnly,
+      requiresMutation,
+      approvalRequired,
+      dependsOn,
+      status,
+      ...(typeof obj.toolName === 'string' && obj.toolName.trim()
+        ? { toolName: obj.toolName.trim().slice(0, 60) }
+        : {}),
+      ...(typeof obj.resultSummary === 'string' && obj.resultSummary.trim()
+        ? { resultSummary: obj.resultSummary.trim().slice(0, 180) }
+        : {}),
+      ...(typeof obj.updatedAtMs === 'number' && Number.isFinite(obj.updatedAtMs)
+        ? { updatedAtMs: obj.updatedAtMs }
+        : {}),
+    });
+  }
+  return out;
+}
 
 export function createEmptyConversationMemory(
   conversationId: string,
@@ -74,23 +365,67 @@ export function normalizeConversationMemory(
       : [],
     lastInspectedObject:
       existing.lastInspectedObject && typeof existing.lastInspectedObject === 'object'
-        ? { ...existing.lastInspectedObject }
+        ? {
+            ...existing.lastInspectedObject,
+            label:
+              typeof existing.lastInspectedObject.label === 'string'
+                ? existing.lastInspectedObject.label.slice(0, 120)
+                : '',
+          }
         : undefined,
-    lastRequestedParameters:
-      existing.lastRequestedParameters && typeof existing.lastRequestedParameters === 'object'
-        ? { ...existing.lastRequestedParameters }
-        : undefined,
+    lastRequestedParameterContext: (() => {
+      const ctx = existing.lastRequestedParameterContext;
+      if (!ctx || typeof ctx !== 'object' || Array.isArray(ctx)) return undefined;
+      if (ctx.conversationId && ctx.conversationId !== conv.id) return null;
+      if (typeof ctx.expiresAtMs === 'number' && Number.isFinite(ctx.expiresAtMs) && Date.now() > ctx.expiresAtMs) {
+        return null;
+      }
+      const cleanParams = sanitizeRequestedParameters(ctx.parameters);
+      if (Object.keys(cleanParams).length === 0) return null;
+      return {
+        ...ctx,
+        conversationId: conv.id,
+        parameters: cleanParams,
+      };
+    })(),
+    lastRequestedParameters: (() => {
+      const ctx = existing.lastRequestedParameterContext;
+      if (ctx && typeof ctx === 'object' && !Array.isArray(ctx)) {
+        if (ctx.conversationId && ctx.conversationId !== conv.id) return undefined;
+        if (typeof ctx.expiresAtMs === 'number' && Number.isFinite(ctx.expiresAtMs) && Date.now() > ctx.expiresAtMs) {
+          return undefined;
+        }
+        const cleaned = sanitizeRequestedParameters(ctx.parameters);
+        return Object.keys(cleaned).length > 0 ? cleaned : undefined;
+      }
+      if (existing.lastRequestedParameters && typeof existing.lastRequestedParameters === 'object') {
+        const cleaned = sanitizeRequestedParameters(existing.lastRequestedParameters);
+        return Object.keys(cleaned).length > 0 ? cleaned : undefined;
+      }
+      return undefined;
+    })(),
     incompleteCompoundTask:
       existing.incompleteCompoundTask && typeof existing.incompleteCompoundTask === 'object'
-        ? {
-            ...existing.incompleteCompoundTask,
-            completedClauses: Array.isArray(existing.incompleteCompoundTask.completedClauses)
-              ? existing.incompleteCompoundTask.completedClauses.slice(-10)
-              : [],
-            remainingClauses: Array.isArray(existing.incompleteCompoundTask.remainingClauses)
-              ? existing.incompleteCompoundTask.remainingClauses.slice(-10)
-              : [],
-          }
+        ? (() => {
+            const ct = existing.incompleteCompoundTask;
+            if (ct.conversationId && ct.conversationId !== conv.id) return null;
+            if (typeof ct.expiresAtMs === 'number' && Number.isFinite(ct.expiresAtMs) && Date.now() > ct.expiresAtMs) {
+              return null;
+            }
+            const subtasks = sanitizeCompoundSubtasks(ct.subtasks);
+            return {
+              ...ct,
+              conversationId: conv.id,
+              taskText: typeof ct.taskText === 'string' ? ct.taskText.slice(0, 220) : '',
+              ...(subtasks.length > 0 ? { subtasks } : {}),
+              completedClauses: Array.isArray(ct.completedClauses)
+                ? ct.completedClauses.map((s) => String(s).slice(0, 140)).slice(-10)
+                : [],
+              remainingClauses: Array.isArray(ct.remainingClauses)
+                ? ct.remainingClauses.map((s) => String(s).slice(0, 140)).slice(-10)
+                : [],
+            };
+          })()
         : null,
     voiceTurnContext: existing.voiceTurnContext,
     knowledgeRefs: existing.knowledgeRefs,
@@ -229,7 +564,63 @@ export function reconcileChartRefsAgainstChart(
     if (!exactDrawing) {
       nextRefs.lastDrawingId = undefined;
       nextRefs.lastDrawingTool = undefined;
+      nextRefs.lastDrawingLabel = undefined;
     }
+  }
+
+  let nextInspected = memory.lastInspectedObject;
+  if (nextInspected) {
+    const symMismatch = Boolean(
+      nextInspected.symbol && nextInspected.symbol.toUpperCase() !== chart.symbol.toUpperCase()
+    );
+    const tfMismatch = Boolean(
+      nextInspected.timeframe && nextInspected.timeframe.toLowerCase() !== chart.tf.toLowerCase()
+    );
+    if (symMismatch || tfMismatch) {
+      nextInspected = undefined;
+    } else if (nextInspected.kind === 'drawing' && nextInspected.drawingId !== undefined) {
+      const stillExists = chart.drawings.some((d) => d.id === nextInspected?.drawingId);
+      if (!stillExists) nextInspected = undefined;
+    } else if (nextInspected.kind === 'indicator' && nextInspected.uid) {
+      const stillExists = chart.indicators.some((i) => i.uid === nextInspected?.uid);
+      if (!stillExists) nextInspected = undefined;
+    }
+  }
+
+  const nowMs = Date.now();
+  const symChanged = Boolean(
+    memory.activeSymbol && memory.activeSymbol.toUpperCase() !== chart.symbol.toUpperCase()
+  );
+  const tfChanged = Boolean(
+    memory.activeTimeframe && memory.activeTimeframe.toLowerCase() !== chart.tf.toLowerCase()
+  );
+  let nextParamCtx = memory.lastRequestedParameterContext;
+  let nextParams = memory.lastRequestedParameters;
+  if (nextParamCtx) {
+    const expired =
+      typeof nextParamCtx.expiresAtMs === 'number' && nowMs > nextParamCtx.expiresAtMs;
+    const paramSymMismatch = Boolean(
+      nextParamCtx.symbol && nextParamCtx.symbol.toUpperCase() !== chart.symbol.toUpperCase()
+    );
+    const paramTfMismatch = Boolean(
+      nextParamCtx.timeframe && nextParamCtx.timeframe.toLowerCase() !== chart.tf.toLowerCase()
+    );
+    if (expired || paramSymMismatch || paramTfMismatch) {
+      nextParamCtx = null;
+      nextParams = undefined;
+    }
+  } else if (symChanged || tfChanged) {
+    nextParams = undefined;
+  }
+
+  let nextCompound = memory.incompleteCompoundTask;
+  if (
+    nextCompound &&
+    typeof nextCompound.expiresAtMs === 'number' &&
+    Number.isFinite(nextCompound.expiresAtMs) &&
+    nowMs > nextCompound.expiresAtMs
+  ) {
+    nextCompound = null;
   }
 
   let nextClarification = memory.pendingClarification;
@@ -287,6 +678,10 @@ export function reconcileChartRefsAgainstChart(
     activeSymbol: chart.symbol,
     activeTimeframe: chart.tf,
     chartRefs: nextRefs,
+    lastInspectedObject: nextInspected,
+    lastRequestedParameterContext: nextParamCtx,
+    lastRequestedParameters: nextParams,
+    incompleteCompoundTask: nextCompound,
     pendingClarification: nextClarification,
   };
 }
@@ -799,7 +1194,20 @@ export function resolveFollowUpWithMemory(
           localFollowUpToken: mintLocalFollowUpToken(corrAction),
           nextMemory: {
             ...memory,
-            lastRequestedParameters: params,
+            lastRequestedParameters: sanitizeRequestedParameters(params),
+            lastRequestedParameterContext: buildTaskScopedParameterContext({
+              conversationId: memory.conversationId,
+              taskId: computeTaskFingerprint({
+                conversationId: memory.conversationId,
+                operation: 'modify_indicator',
+                targetObject: directTarget.uid,
+              }),
+              operation: 'modify_indicator',
+              targetObject: directTarget.uid,
+              symbol: chart.symbol,
+              timeframe: chart.tf,
+              parameters: params,
+            }),
             previousCorrections: [
               ...memory.previousCorrections.slice(-15),
               {
@@ -847,7 +1255,20 @@ export function resolveFollowUpWithMemory(
             localFollowUpToken: mintLocalFollowUpToken(corrAction),
             nextMemory: {
               ...memory,
-              lastRequestedParameters: indParams,
+              lastRequestedParameters: sanitizeRequestedParameters(indParams),
+              lastRequestedParameterContext: buildTaskScopedParameterContext({
+                conversationId: memory.conversationId,
+                taskId: computeTaskFingerprint({
+                  conversationId: memory.conversationId,
+                  operation: 'modify_indicator',
+                  targetObject: ind.uid,
+                }),
+                operation: 'modify_indicator',
+                targetObject: ind.uid,
+                symbol: chart.symbol,
+                timeframe: chart.tf,
+                parameters: indParams,
+              }),
               chartRefs: {
                 ...memory.chartRefs,
                 lastIndicatorUid: ind.uid,
@@ -1156,17 +1577,81 @@ export function recordExecutionInMemory(
     .slice(-5)
     .map((a) => a.summary);
 
-  const extractedRequestedParams: Record<string, unknown> = {};
-  if (rawAction) {
-    for (const key of ['indicatorId', 'period', 'color', 'width', 'tool', 'levelMode', 'swingPair', 'timeframe', 'chartType', 'overlay', 'enabled']) {
-      if (rawAction[key] !== undefined) extractedRequestedParams[key] = rawAction[key];
-    }
-  }
+  const extractedRequestedParams: Record<string, unknown> = rawAction
+    ? sanitizeRequestedParameters(rawAction)
+    : {};
+  const isDrawingAction =
+    actionType === 'add_drawing' ||
+    actionType === 'modify_drawing' ||
+    actionType === 'remove_drawing';
+  const liveDrawingAfter =
+    isDrawingAction && updatedRefs.lastDrawingId !== undefined
+      ? chartAfter.drawings.find((d) => d.id === updatedRefs.lastDrawingId)
+      : undefined;
 
   const lastDrawingLabel =
-    params.status === 'applied' && (actionType === 'add_drawing' || actionType === 'modify_drawing')
-      ? params.summary
-      : memory.chartRefs.lastDrawingLabel;
+    params.status === 'applied' && (actionType === 'add_drawing' || actionType === 'modify_drawing') && liveDrawingAfter
+      ? liveDrawingAfter.name || liveDrawingAfter.text || params.summary.slice(0, 80)
+      : liveDrawingAfter
+        ? memory.chartRefs.lastDrawingLabel
+        : undefined;
+
+  const targetObjForParams =
+    typeof rawAction?.uid === 'string'
+      ? rawAction.uid
+      : typeof rawAction?.indicatorId === 'string'
+        ? rawAction.indicatorId
+        : liveDrawingAfter
+          ? `drawing#${liveDrawingAfter.id}`
+          : typeof rawAction?.tool === 'string'
+            ? rawAction.tool
+            : undefined;
+  const nextTaskId = computeTaskFingerprint({
+    conversationId: memory.conversationId,
+    operation: actionType,
+    targetObject: targetObjForParams,
+  });
+  const nextParamContext =
+    Object.keys(extractedRequestedParams).length > 0
+      ? buildTaskScopedParameterContext({
+          conversationId: memory.conversationId,
+          taskId: nextTaskId,
+          operation: actionType,
+          targetObject: targetObjForParams,
+          symbol: chartAfter.symbol,
+          timeframe: chartAfter.tf,
+          parameters: extractedRequestedParams,
+        })
+      : memory.lastRequestedParameterContext;
+
+  const nextChartRefs: ConversationMemoryRecord['chartRefs'] = {
+    ...memory.chartRefs,
+    ...(!isDrawingAction
+      ? {
+          lastIndicatorUid: updatedRefs.lastIndicatorUid,
+          lastIndicatorId: updatedRefs.lastIndicatorId,
+          lastModifiedIndicator,
+        }
+      : {}),
+    ...(isDrawingAction && liveDrawingAfter
+      ? {
+          lastDrawingId: liveDrawingAfter.id,
+          lastDrawingTool: liveDrawingAfter.tool,
+          ...(lastDrawingLabel ? { lastDrawingLabel } : {}),
+        }
+      : !isDrawingAction
+        ? {
+            lastDrawingId: memory.chartRefs.lastDrawingId,
+            lastDrawingTool: memory.chartRefs.lastDrawingTool,
+            lastDrawingLabel: memory.chartRefs.lastDrawingLabel,
+          }
+        : {
+            lastDrawingId: undefined,
+            lastDrawingTool: undefined,
+            lastDrawingLabel: undefined,
+          }),
+    lastReferencedObjectLabel: params.summary,
+  };
 
   return {
     ...memory,
@@ -1175,18 +1660,12 @@ export function recordExecutionInMemory(
     summary: recentSummaries.length
       ? `${chartAfter.symbol} (${chartAfter.tf}): ${recentSummaries.join(' | ')}`
       : memory.summary,
-    chartRefs: {
-      ...memory.chartRefs,
-      lastIndicatorUid: updatedRefs.lastIndicatorUid,
-      lastIndicatorId: updatedRefs.lastIndicatorId,
-      lastModifiedIndicator,
-      lastDrawingId: updatedRefs.lastDrawingId,
-      lastDrawingTool: updatedRefs.lastDrawingTool,
-      ...(lastDrawingLabel ? { lastDrawingLabel } : {}),
-      lastReferencedObjectLabel: params.summary,
-    },
+    chartRefs: nextChartRefs,
     ...(Object.keys(extractedRequestedParams).length > 0
-      ? { lastRequestedParameters: extractedRequestedParams }
+      ? {
+          lastRequestedParameters: extractedRequestedParams,
+          lastRequestedParameterContext: nextParamContext,
+        }
       : {}),
     executedActions: nextExecuted,
     completedActionIds: completedIds,

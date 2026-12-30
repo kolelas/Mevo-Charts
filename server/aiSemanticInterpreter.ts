@@ -72,6 +72,24 @@ export const SEMANTIC_INTERPRETATION_SCHEMA = {
     targetObjects: { type: 'array', items: { type: 'string' } },
     requestedOperations: { type: 'array', items: { type: 'string' } },
     inheritedReferences: { type: 'array', items: { type: 'string' } },
+    subtaskDependencies: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          id: { type: 'string' },
+          order: { type: 'number' },
+          action: { type: 'string' },
+          kind: { type: 'string' },
+          readOnly: { type: 'boolean' },
+          requiresMutation: { type: 'boolean' },
+          approvalRequired: { type: 'boolean' },
+          dependsOn: { type: 'array', items: { type: 'number' } },
+          status: { type: 'string' },
+        },
+        required: ['order', 'action', 'readOnly', 'dependsOn'],
+      },
+    },
     confidence: { type: 'number' },
     reasoningSummary: { type: 'string' },
   },
@@ -301,6 +319,63 @@ export function validateSemanticInterpretation(raw: unknown): SemanticInterpreta
         .filter((x) => VALID_CONVERSATIONAL_INTENTS.has(x))
     : undefined;
 
+  const VALID_SUBTASK_STATUS = new Set([
+    'pending',
+    'in_progress',
+    'completed',
+    'awaiting_approval',
+    'awaiting_clarification',
+    'failed',
+    'skipped',
+    'cancelled',
+  ]);
+  const subtaskDependencies = Array.isArray(obj.subtaskDependencies)
+    ? obj.subtaskDependencies
+        .slice(0, 10)
+        .map((item, idx) => {
+          if (!item || typeof item !== 'object' || Array.isArray(item)) return null;
+          const st = item as Record<string, unknown>;
+          const action = typeof st.action === 'string' ? st.action.trim().slice(0, 180) : '';
+          if (!action) return null;
+          const order =
+            typeof st.order === 'number' && Number.isFinite(st.order) && st.order >= 1
+              ? Math.round(st.order)
+              : idx + 1;
+          const readOnly = Boolean(st.readOnly);
+          const requiresMutation =
+            typeof st.requiresMutation === 'boolean' ? st.requiresMutation : !readOnly;
+          const approvalRequired =
+            typeof st.approvalRequired === 'boolean' ? st.approvalRequired : false;
+          const dependsOn = Array.isArray(st.dependsOn)
+            ? Array.from(
+                new Set(
+                  st.dependsOn
+                    .filter((d): d is number => typeof d === 'number' && Number.isFinite(d) && d >= 1)
+                    .map((d) => Math.round(d))
+                )
+              ).slice(0, 8)
+            : [];
+          const status =
+            typeof st.status === 'string' && VALID_SUBTASK_STATUS.has(st.status)
+              ? (st.status as NonNullable<SemanticInterpretation['subtaskDependencies']>[number]['status'])
+              : undefined;
+          const id =
+            typeof st.id === 'string' && st.id.trim() ? st.id.trim().slice(0, 48) : `st_${order}`;
+          return {
+            id,
+            order,
+            action,
+            ...(typeof st.kind === 'string' && st.kind.trim() ? { kind: st.kind.trim().slice(0, 32) } : {}),
+            readOnly,
+            requiresMutation,
+            approvalRequired,
+            dependsOn,
+            ...(status ? { status } : {}),
+          };
+        })
+        .filter((x): x is NonNullable<typeof x> => x !== null)
+    : undefined;
+
   const candidate: SemanticInterpretation = {
     primaryIntent,
     ...(conversationalIntent ? { conversationalIntent } : {}),
@@ -318,6 +393,7 @@ export function validateSemanticInterpretation(raw: unknown): SemanticInterpreta
     ...(Array.isArray(obj.inheritedReferences)
       ? { inheritedReferences: toStringList(obj.inheritedReferences) }
       : {}),
+    ...(subtaskDependencies && subtaskDependencies.length > 0 ? { subtaskDependencies } : {}),
     confidence,
     reasoningSummary:
       typeof obj.reasoningSummary === 'string' && obj.reasoningSummary.trim()
@@ -516,10 +592,15 @@ export function interpretUserPromptDeterministic(ctx: InterpretHeuristicContext)
   const subtaskDependencies =
     normalizedNlp.compoundSubtasks && normalizedNlp.compoundSubtasks.length >= 2
       ? normalizedNlp.compoundSubtasks.map((st) => ({
+          id: `st_${st.order}`,
           order: st.order,
           action: st.clause,
+          kind: st.kind,
           readOnly: st.readOnlyConstraint,
+          requiresMutation: st.requiresMutation,
+          approvalRequired: st.requiresApproval,
           dependsOn: st.dependsOn,
+          status: 'pending' as const,
         }))
       : undefined;
 
@@ -1044,72 +1125,183 @@ export function semanticIntentToAiIntent(sem: SemanticInterpretation): AiRequest
   return sem.primaryIntent;
 }
 
-export function formatConversationMemoryContext(mem?: Record<string, unknown> | null): string {
-  if (!mem || typeof mem !== 'object') return '';
-  const parts: string[] = [];
-  if (typeof mem.summary === 'string' && mem.summary.trim()) {
-    parts.push(`Summary: ${mem.summary.trim()}`);
+const UNSAFE_MEM_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+const MAX_MEM_CONTEXT_CHARS = 3500;
+const MAX_MEM_PARAMS_CHARS = 1200;
+
+function safeJsonBounded(value: unknown, maxLen: number): string {
+  try {
+    const clean = (v: unknown, depth = 0): unknown => {
+      if (depth > 4) return undefined;
+      if (v === null || typeof v === 'boolean' || typeof v === 'number') {
+        return typeof v === 'number' && !Number.isFinite(v) ? undefined : v;
+      }
+      if (typeof v === 'string') return v.slice(0, 120);
+      if (Array.isArray(v)) return v.slice(0, 10).map((item) => clean(item, depth + 1));
+      if (typeof v === 'object') {
+        const out: Record<string, unknown> = {};
+        let count = 0;
+        for (const k of Object.keys(v as Record<string, unknown>)) {
+          if (UNSAFE_MEM_KEYS.has(k) || count >= 12) continue;
+          if (!Object.prototype.hasOwnProperty.call(v, k)) continue;
+          const nextVal = clean((v as Record<string, unknown>)[k], depth + 1);
+          if (nextVal !== undefined) {
+            out[k] = nextVal;
+            count++;
+          }
+        }
+        return out;
+      }
+      return undefined;
+    };
+    const serialized = JSON.stringify(clean(value));
+    if (!serialized || serialized === '{}') return '';
+    return serialized.length <= maxLen ? serialized : serialized.slice(0, maxLen);
+  } catch {
+    return '';
   }
-  if (mem.chartRefs && typeof mem.chartRefs === 'object') {
+}
+
+export function formatConversationMemoryContext(
+  mem?: Record<string, unknown> | null,
+  opts?: { conversationId?: string; symbol?: string; timeframe?: string; nowMs?: number }
+): string {
+  if (!mem || typeof mem !== 'object') return '';
+  const nowMs = opts?.nowMs ?? Date.now();
+  const activeConvId = opts?.conversationId?.trim();
+  const activeSymbol = opts?.symbol?.trim().toUpperCase();
+  const activeTf = opts?.timeframe?.trim().toLowerCase();
+  const parts: string[] = [];
+
+  if (typeof mem.summary === 'string' && mem.summary.trim()) {
+    parts.push(`Summary: ${mem.summary.trim().slice(0, 400)}`);
+  }
+  if (mem.chartRefs && typeof mem.chartRefs === 'object' && !Array.isArray(mem.chartRefs)) {
     const refs = mem.chartRefs as Record<string, unknown>;
     const refItems: string[] = [];
     if (refs.lastIndicatorUid || refs.lastIndicatorId) {
-      refItems.push(`lastIndicator=${String(refs.lastIndicatorId || '')}(uid=${String(refs.lastIndicatorUid || '')})`);
+      refItems.push(
+        `lastIndicator=${String(refs.lastIndicatorId || '').slice(0, 48)}(uid=${String(refs.lastIndicatorUid || '').slice(0, 64)})`
+      );
     }
     if (refs.lastModifiedIndicator && typeof refs.lastModifiedIndicator === 'object') {
       const lm = refs.lastModifiedIndicator as Record<string, unknown>;
       refItems.push(
-        `lastModified=${String(lm.id || '')}(uid=${String(lm.uid || '')},period=${String(lm.period ?? '')})`
+        `lastModified=${String(lm.id || '').slice(0, 48)}(uid=${String(lm.uid || '').slice(0, 64)},period=${String(lm.period ?? '').slice(0, 16)})`
       );
     }
     if (refs.lastDrawingId !== undefined || refs.lastDrawingTool) {
       refItems.push(
-        `lastDrawing=#${String(refs.lastDrawingId ?? '')}(${String(refs.lastDrawingTool || '')}${refs.lastDrawingLabel ? `,label=${String(refs.lastDrawingLabel)}` : ''})`
+        `lastDrawing=#${String(refs.lastDrawingId ?? '').slice(0, 24)}(${String(refs.lastDrawingTool || '').slice(0, 32)}${refs.lastDrawingLabel ? `,label=${String(refs.lastDrawingLabel).slice(0, 60)}` : ''})`
       );
     }
     if (refItems.length) parts.push(`ActiveReferences: ${refItems.join(', ')}`);
   }
-  if (mem.lastInspectedObject && typeof mem.lastInspectedObject === 'object') {
+  if (mem.lastInspectedObject && typeof mem.lastInspectedObject === 'object' && !Array.isArray(mem.lastInspectedObject)) {
     const ins = mem.lastInspectedObject as Record<string, unknown>;
-    parts.push(
-      `LastInspectedObject: ${String(ins.kind || 'chart')}:${String(ins.label || ins.id || ins.uid || '')}`
-    );
+    const insSymbol = typeof ins.symbol === 'string' ? ins.symbol.trim().toUpperCase() : '';
+    const insTf = typeof ins.timeframe === 'string' ? ins.timeframe.trim().toLowerCase() : '';
+    const matchesChart = (!activeSymbol || !insSymbol || insSymbol === activeSymbol) && (!activeTf || !insTf || insTf === activeTf);
+    if (matchesChart) {
+      if (ins.kind === 'drawing') {
+        parts.push(
+          `LastInspectedObject: drawing:#${String(ins.drawingId ?? '').slice(0, 24)}(tool=${String(ins.tool || ins.id || '').slice(0, 32)},label="${String(ins.label || '').slice(0, 60)}"${insSymbol ? `,symbol=${insSymbol}` : ''}${insTf ? `,tf=${insTf}` : ''})`
+        );
+      } else {
+        parts.push(
+          `LastInspectedObject: ${String(ins.kind || 'chart').slice(0, 24)}:${String(ins.label || ins.id || ins.uid || '').slice(0, 80)}`
+        );
+      }
+    }
   }
-  if (mem.lastRequestedParameters && typeof mem.lastRequestedParameters === 'object') {
-    parts.push(`LastRequestedParameters: ${JSON.stringify(mem.lastRequestedParameters)}`);
+
+  // Prefer task-scoped parameter context and exclude expired or cross-conversation/cross-chart contexts
+  if (mem.lastRequestedParameterContext && typeof mem.lastRequestedParameterContext === 'object' && !Array.isArray(mem.lastRequestedParameterContext)) {
+    const ctx = mem.lastRequestedParameterContext as Record<string, unknown>;
+    const ctxConvId = typeof ctx.conversationId === 'string' ? ctx.conversationId.trim() : '';
+    const ctxSymbol = typeof ctx.symbol === 'string' ? ctx.symbol.trim().toUpperCase() : '';
+    const ctxTf = typeof ctx.timeframe === 'string' ? ctx.timeframe.trim().toLowerCase() : '';
+    const expiresAt = typeof ctx.expiresAtMs === 'number' && Number.isFinite(ctx.expiresAtMs) ? ctx.expiresAtMs : undefined;
+    const validConv = !activeConvId || !ctxConvId || ctxConvId === activeConvId;
+    const validTtl = expiresAt === undefined || nowMs <= expiresAt;
+    const validChart = (!activeSymbol || !ctxSymbol || ctxSymbol === activeSymbol) && (!activeTf || !ctxTf || ctxTf === activeTf);
+    if (validConv && validTtl && validChart && ctx.parameters && typeof ctx.parameters === 'object') {
+      const json = safeJsonBounded(ctx.parameters, MAX_MEM_PARAMS_CHARS);
+      if (json) {
+        const taskTag = typeof ctx.taskId === 'string' ? ` task=${ctx.taskId.slice(0, 48)}` : '';
+        parts.push(`LastRequestedParameters(${taskTag.trim() || 'active'}): ${json}`);
+      }
+    }
+  } else if (mem.lastRequestedParameters && typeof mem.lastRequestedParameters === 'object' && !Array.isArray(mem.lastRequestedParameters)) {
+    const json = safeJsonBounded(mem.lastRequestedParameters, MAX_MEM_PARAMS_CHARS);
+    if (json) parts.push(`LastRequestedParameters: ${json}`);
   }
-  if (mem.incompleteCompoundTask && typeof mem.incompleteCompoundTask === 'object') {
+
+  if (mem.incompleteCompoundTask && typeof mem.incompleteCompoundTask === 'object' && !Array.isArray(mem.incompleteCompoundTask)) {
     const ct = mem.incompleteCompoundTask as Record<string, unknown>;
-    const completed = Array.isArray(ct.completedClauses) ? ct.completedClauses.map(String) : [];
-    const remaining = Array.isArray(ct.remainingClauses) ? ct.remainingClauses.map(String) : [];
-    parts.push(
-      `IncompleteCompoundTask: "${String(ct.taskText || '').slice(0, 120)}" | completed=[${completed.join('; ')}] | remaining=[${remaining.join('; ')}]`
-    );
+    const ctConvId = typeof ct.conversationId === 'string' ? ct.conversationId.trim() : '';
+    const ctSymbol = typeof ct.symbol === 'string' ? ct.symbol.trim().toUpperCase() : '';
+    const ctTf = typeof ct.timeframe === 'string' ? ct.timeframe.trim().toLowerCase() : '';
+    const ctExpires = typeof ct.expiresAtMs === 'number' && Number.isFinite(ct.expiresAtMs) ? ct.expiresAtMs : undefined;
+    const ctStatus = typeof ct.status === 'string' ? ct.status : 'in_progress';
+    const validCt =
+      ctStatus !== 'cancelled' &&
+      ctStatus !== 'completed' &&
+      (!activeConvId || !ctConvId || ctConvId === activeConvId) &&
+      (ctExpires === undefined || nowMs <= ctExpires) &&
+      (!activeSymbol || !ctSymbol || ctSymbol === activeSymbol) &&
+      (!activeTf || !ctTf || ctTf === activeTf);
+    if (validCt) {
+      const completed = Array.isArray(ct.completedClauses)
+        ? ct.completedClauses.slice(0, 8).map((c) => String(c).slice(0, 80))
+        : [];
+      const remaining = Array.isArray(ct.remainingClauses)
+        ? ct.remainingClauses.slice(0, 8).map((c) => String(c).slice(0, 80))
+        : [];
+      const subtaskSummary = Array.isArray(ct.subtasks)
+        ? ct.subtasks
+            .slice(0, 8)
+            .map((s) => {
+              const st = (s && typeof s === 'object' ? s : {}) as Record<string, unknown>;
+              return `${String(st.id || `st_${st.order ?? ''}`).slice(0, 24)}:${String(st.status || 'pending').slice(0, 24)}`;
+            })
+            .join(', ')
+        : '';
+      parts.push(
+        `IncompleteCompoundTask: "${String(ct.taskText || '').slice(0, 120)}" | status=${ctStatus} | completed=[${completed.join('; ')}] | remaining=[${remaining.join('; ')}]${subtaskSummary ? ` | subtasks=[${subtaskSummary}]` : ''}`
+      );
+    }
   }
-  if (mem.pendingClarification && typeof mem.pendingClarification === 'object') {
+  if (mem.pendingClarification && typeof mem.pendingClarification === 'object' && !Array.isArray(mem.pendingClarification)) {
     const pc = mem.pendingClarification as Record<string, unknown>;
-    parts.push(
-      `PendingClarification: op=${String(pc.operation || '')}, question="${String(pc.question || '')}", params=${JSON.stringify(pc.pendingParameters || {})}`
-    );
+    const pcConvId = typeof pc.conversationId === 'string' ? pc.conversationId.trim() : '';
+    const pcExpires = typeof pc.expiresAtMs === 'number' && Number.isFinite(pc.expiresAtMs) ? pc.expiresAtMs : undefined;
+    if ((!activeConvId || !pcConvId || pcConvId === activeConvId) && (pcExpires === undefined || nowMs <= pcExpires)) {
+      const paramsJson = safeJsonBounded(pc.pendingParameters || {}, 400);
+      parts.push(
+        `PendingClarification: op=${String(pc.operation || '').slice(0, 40)}, question="${String(pc.question || '').slice(0, 180)}"${paramsJson ? `, params=${paramsJson}` : ''}`
+      );
+    }
   }
   if (Array.isArray(mem.previousCorrections) && mem.previousCorrections.length > 0) {
-    parts.push(`RecentCorrections: ${JSON.stringify(mem.previousCorrections.slice(-3))}`);
+    const corrJson = safeJsonBounded(mem.previousCorrections.slice(-3), 400);
+    if (corrJson) parts.push(`RecentCorrections: ${corrJson}`);
   }
   if (Array.isArray(mem.executedActions) && mem.executedActions.length > 0) {
     const recent = mem.executedActions
       .slice(-5)
       .map((a: unknown) => {
         const obj = (a && typeof a === 'object' ? a : {}) as Record<string, unknown>;
-        return `${String(obj.toolName || '')}:${String(obj.status || '')}(${String(obj.summary || '')})`;
+        return `${String(obj.toolName || '').slice(0, 40)}:${String(obj.status || '').slice(0, 24)}(${String(obj.summary || '').slice(0, 80)})`;
       })
       .join('; ');
     if (recent) parts.push(`RecentExecutedActions: ${recent}`);
   }
-  if (mem.dialogueState && typeof mem.dialogueState === 'object') {
+  if (mem.dialogueState && typeof mem.dialogueState === 'object' && !Array.isArray(mem.dialogueState)) {
     const ds = mem.dialogueState as Record<string, unknown>;
     const dsParts: string[] = [];
     if (typeof ds.taskStatus === 'string' && ds.taskStatus !== 'idle') {
-      dsParts.push(`status=${ds.taskStatus}`);
+      dsParts.push(`status=${ds.taskStatus.slice(0, 32)}`);
     }
     if (typeof ds.activeTask === 'string' && ds.activeTask.trim()) {
       dsParts.push(`activeTask="${ds.activeTask.trim().slice(0, 140)}"`);
@@ -1140,7 +1332,7 @@ export function formatConversationMemoryContext(mem?: Record<string, unknown> | 
       dsParts.push(
         `constraints=[${ds.conversationConstraints
           .slice(-4)
-          .map((c: unknown) => String(c))
+          .map((c: unknown) => String(c).slice(0, 80))
           .join('; ')}]`
       );
     }
@@ -1148,5 +1340,6 @@ export function formatConversationMemoryContext(mem?: Record<string, unknown> | 
       parts.push(`DialogueState: ${dsParts.join(' | ')}`);
     }
   }
-  return parts.join('\n');
+  const combined = parts.join('\n');
+  return combined.length <= MAX_MEM_CONTEXT_CHARS ? combined : combined.slice(0, MAX_MEM_CONTEXT_CHARS);
 }
