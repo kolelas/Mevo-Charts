@@ -964,10 +964,7 @@ export class MarketDataAdapter {
         if (this.wsClients.get(key) !== client) return;
         const cur = this.seriesStore.get(key);
         if (!cur) return;
-        const next = applyLiveBarUpdate(cur.baseBars, liveBar, tf, market, {
-          symbol,
-          fromTrustedWsClient: true,
-        });
+        const next = applyLiveBarUpdate(cur.baseBars, liveBar, tf, market, { symbol });
         this.seriesStore.set(key, {
           ...cur,
           baseBars: next.baseBars,

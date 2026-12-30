@@ -604,7 +604,8 @@ export function recordBinanceDirectSeriesProvenance(params: {
 
 /**
  * Internal pipeline registration for derived/resampled series produced by
- * `MarketDataAdapter`, `BaseBinanceAdapter`, or `applyLiveBarUpdate()`.
+ * `MarketDataAdapter`, `BaseBinanceAdapter`, or `applyLiveBarUpdate()` (when
+ * given a bar verified from the internal `BinanceWsStreamClient` stream path).
  *
  * Strictly requires `parentBars` to already hold valid, verified, non-imported,
  * non-synthetic provenance in this registry, and verifies live parent digest,

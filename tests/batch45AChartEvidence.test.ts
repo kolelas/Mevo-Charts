@@ -16,7 +16,12 @@ import {
   type BinanceMarket,
   type KlineRawTuple,
 } from '../src/engine/binanceAdapters.ts';
-import { applyLiveBarUpdate, normalizeWsKline } from '../src/engine/binanceWs.ts';
+import {
+  applyLiveBarUpdate,
+  BinanceWsStreamClient,
+  normalizeWsKline,
+  type BinanceWsEnvelope,
+} from '../src/engine/binanceWs.ts';
 import { calcVolumeProfile } from '../src/engine/indicators.ts';
 import { MarketDataAdapter } from '../src/engine/marketData.ts';
 import { resolveTrustedSeriesProvenance } from '../src/engine/marketDataProvenance.ts';
@@ -141,6 +146,61 @@ async function loadTrustedBinanceBars(params: {
       })
   );
   return { bars: res.bars, baseBars: res.baseBars, baseInterval: res.baseInterval };
+}
+
+async function emitMockBinanceWsBar(params: {
+  url: string;
+  marketType: BinanceMarket;
+  envelope: BinanceWsEnvelope;
+  seriesType?: 'kline' | 'continuous';
+  contractType?: 'PERPETUAL' | 'CURRENT_QUARTER' | 'NEXT_QUARTER';
+}): Promise<Bar> {
+  const prevWs = globalThis.WebSocket;
+  let capturedBar: Bar | null = null;
+  let latestSocket: MockWs | null = null;
+
+  class MockWs {
+    onopen: ((ev: Event) => void) | null = null;
+    onmessage: ((ev: { data: string }) => void) | null = null;
+    onerror: ((ev: Event) => void) | null = null;
+    onclose: ((ev: Event) => void) | null = null;
+    readonly url: string;
+    constructor(url: string) {
+      this.url = url;
+      // Assign via closure so we can trigger onopen/onmessage deterministically
+      latestSocket = this;
+    }
+    close(): void {
+      // no-op for deterministic unit tests
+    }
+  }
+
+  globalThis.WebSocket = MockWs as unknown as typeof WebSocket;
+  const client = new BinanceWsStreamClient(
+    params.url,
+    params.marketType,
+    params.seriesType ?? 'kline',
+    params.contractType,
+    {
+      onBar: (bar) => {
+        capturedBar = bar;
+      },
+      onStatusChange: () => {},
+      onReconnectNeedGapFill: () => {},
+    }
+  );
+  try {
+    client.start();
+    const sock = latestSocket as MockWs | null;
+    assert.ok(sock, 'Expected mocked WebSocket instance');
+    sock.onopen?.({} as Event);
+    sock.onmessage?.({ data: JSON.stringify(params.envelope) });
+    assert.ok(capturedBar, 'Expected BinanceWsStreamClient to emit a parsed Bar');
+    return capturedBar;
+  } finally {
+    client.stop();
+    globalThis.WebSocket = prevWs;
+  }
 }
 
 const BASE_TIME = Date.UTC(2026, 5, 1, 0, 0, 0);
@@ -1161,8 +1221,10 @@ describe('Batch 4.5A.2 — Fix A: Strict HTF source provenance (CSV & resampled 
       interval: '4h',
       rows: restRows,
     });
-    const wsTick = normalizeWsKline(
-      {
+    const wsTick = await emitMockBinanceWsBar({
+      url: 'wss://stream.binance.com:9443/ws/btcusdt@kline_4h',
+      marketType: 'spot',
+      envelope: {
         e: 'kline',
         s: 'BTCUSDT',
         k: {
@@ -1182,9 +1244,7 @@ describe('Batch 4.5A.2 — Fix A: Strict HTF source provenance (CSV & resampled 
           Q: '7077000',
         },
       },
-      'spot'
-    );
-    assert.ok(wsTick);
+    });
     const wsUpdated = applyLiveBarUpdate(restLoaded.baseBars, wsTick, '4h', 'spot');
 
     for (const [label, loaded] of [
@@ -1504,13 +1564,15 @@ describe('Batch 4.5A.3 — A: Trusted direct series provenance registry', () => 
       interval: '4h',
       rows: restRows,
     });
-    const wsTick = normalizeWsKline(
-      {
+    const wsTick = await emitMockBinanceWsBar({
+      url: 'wss://stream.binance.com:9443/ws/btcusdt@kline_4h',
+      marketType: 'spot',
+      envelope: {
         e: 'kline',
         s: 'BTCUSDT',
         k: {
-          t: Number(restRows[0][0]),
-          T: Number(restRows[0][6]),
+          t: Number(restRows[restRows.length - 1][0]) + FOUR_HOURS_MS,
+          T: Number(restRows[restRows.length - 1][6]) + FOUR_HOURS_MS,
           s: 'BTCUSDT',
           i: '4h',
           o: '100000',
@@ -1525,17 +1587,15 @@ describe('Batch 4.5A.3 — A: Trusted direct series provenance registry', () => 
           Q: '2802800',
         },
       },
-      'spot'
-    );
-    assert.ok(wsTick);
-    const wsOnly = applyLiveBarUpdate([], wsTick, '4h', 'spot', {
-      symbol: 'BTCUSDT',
-      fromTrustedWsClient: true,
     });
+    // Batch 4.5A.4: WS-only empty series stays unverified; WS bar updates a verified REST base series cleanly.
+    const wsOnly = applyLiveBarUpdate([], wsTick, '4h', 'spot', { symbol: 'BTCUSDT' });
+    const wsOnRest = applyLiveBarUpdate(restLoaded.baseBars, wsTick, '4h', 'spot', { symbol: 'BTCUSDT' });
 
     const pArch = resolveTrustedSeriesProvenance(archiveLoaded.bars);
     const pRest = resolveTrustedSeriesProvenance(restLoaded.bars);
-    const pWs = resolveTrustedSeriesProvenance(wsOnly.baseBars);
+    const pWsOnly = resolveTrustedSeriesProvenance(wsOnly.baseBars);
+    const pWsOnRest = resolveTrustedSeriesProvenance(wsOnRest.baseBars);
 
     assert.equal(pArch.valid, true);
     assert.equal(pArch.record?.sourceTier, 'binance_archive');
@@ -1548,9 +1608,13 @@ describe('Batch 4.5A.3 — A: Trusted direct series provenance registry', () => 
     assert.equal(pRest.record?.sourceTier, 'binance_rest');
     assert.equal(pRest.record?.verificationStatus, 'verified');
 
-    assert.equal(pWs.valid, true);
-    assert.equal(pWs.record?.sourceTier, 'binance_ws');
-    assert.equal(pWs.record?.verificationStatus, 'verified');
+    assert.equal(pWsOnly.registered, false);
+    assert.equal(pWsOnly.valid, false);
+
+    assert.equal(pWsOnRest.valid, true);
+    assert.equal(pWsOnRest.record?.sourceTier, 'binance_hybrid');
+    assert.deepEqual(pWsOnRest.record?.sourceLayers, ['rest', 'ws']);
+    assert.equal(pWsOnRest.record?.verificationStatus, 'verified');
   });
 
   it('A4-A6: rejects unknown provider claiming archive, spoofed Binance strings, and unregistered fabricated metadata', () => {
@@ -1660,10 +1724,16 @@ describe('Batch 4.5A.3 — A: Trusted direct series provenance registry', () => 
       { symbol: 'BTCUSDT' }
     );
     const mixedProv = resolveTrustedSeriesProvenance(mixed.baseBars);
-    assert.equal(mixedProv.valid, true);
-    assert.equal(mixedProv.record?.verificationStatus, 'unverified');
-    assert.equal(mixedProv.record?.hasImportedOrSynthetic, true);
-    assert.equal(mixedProv.record?.verifiedVolumeSemantics, null);
+    assert.equal(mixedProv.registered, false);
+    assert.equal(mixedProv.valid, false);
+    assert.equal(mixedProv.record, null);
+    const mixedSnap = buildChartEvidenceSnapshot({
+      chart: makeChart({ tf: '4h', marketType: 'spot' }),
+      bars: mixed.baseBars,
+      meta: makeMeta({ resolution: '4h', marketType: 'spot' }),
+    });
+    assert.equal(mixedSnap.marketData.provenance.verified, false);
+    assert.equal(mixedSnap.marketData.volumeUnitVerified, false);
 
     const adapter = new MarketDataAdapter('synthetic');
     const synBars = adapter.getBars('BTCUSDT', '1h', 40);
@@ -1867,8 +1937,10 @@ describe('Batch 4.5A.3 — B: Resampled lineage tied to actual base series', () 
 
     // Stale/copied parent breaks registration for live derived updates
     const copiedBase = initial.baseBars.slice();
-    const wsTick = normalizeWsKline(
-      {
+    const wsTick = await emitMockBinanceWsBar({
+      url: 'wss://stream.binance.com:9443/ws/btcusdt@kline_1d',
+      marketType: 'spot',
+      envelope: {
         e: 'kline',
         s: 'BTCUSDT',
         k: {
@@ -1888,9 +1960,7 @@ describe('Batch 4.5A.3 — B: Resampled lineage tied to actual base series', () 
           Q: '14168000',
         },
       },
-      'spot'
-    );
-    assert.ok(wsTick);
+    });
     const fromCopied = applyLiveBarUpdate(copiedBase, wsTick, '2d', 'spot', { symbol: 'BTCUSDT' });
     assert.equal(resolveTrustedSeriesProvenance(fromCopied.displayBars).valid, false);
 
@@ -2081,3 +2151,271 @@ describe('Batch 4.5A.3 — D: Snapshot identity & prompt hygiene for provenance'
     assert.equal(prompt.includes('WeakMap'), false);
   });
 });
+
+describe('Batch 4.5A.4 — WebSocket provenance trust boundary', () => {
+  const makeEnvelope = (opts?: {
+    symbol?: string;
+    interval?: string;
+    openTime?: number;
+    stepMs?: number;
+    omitTakerBuy?: boolean;
+    closed?: boolean;
+  }): BinanceWsEnvelope => {
+    const step = opts?.stepMs ?? HOUR_MS;
+    const t = opts?.openTime ?? BASE_TIME + 50 * step;
+    const sym = opts?.symbol ?? 'BTCUSDT';
+    return {
+      e: 'kline',
+      s: sym,
+      k: {
+        t,
+        T: t + step - 1,
+        s: sym,
+        i: opts?.interval ?? '1h',
+        o: '100500',
+        h: '100900',
+        l: '100300',
+        c: '100750',
+        v: '42',
+        n: 210,
+        x: opts?.closed ?? true,
+        q: '4231500',
+        V: opts?.omitTakerBuy ? '' : '24',
+        Q: opts?.omitTakerBuy ? '' : '2418000',
+      },
+    };
+  };
+
+  it('1-2: fabricated sourceLayer=ws bars and legacy caller flags cannot establish trusted provenance on an empty series', () => {
+    const fabricatedWs = normalizeWsKline(makeEnvelope(), 'spot');
+    assert.ok(fabricatedWs);
+
+    // Passing fabricated bar directly
+    const r1 = applyLiveBarUpdate([], fabricatedWs, '1h', 'spot', { symbol: 'BTCUSDT' });
+    assert.equal(r1.displayBars.length, 1); // chart display still works
+    assert.equal(resolveTrustedSeriesProvenance(r1.baseBars).valid, false);
+    assert.equal(resolveTrustedSeriesProvenance(r1.baseBars).registered, false);
+
+    // Passing legacy caller-controlled flag via runtime cast must have zero effect
+    const r2 = applyLiveBarUpdate(
+      [],
+      fabricatedWs,
+      '1h',
+      'spot',
+      { symbol: 'BTCUSDT', fromTrustedWsClient: true } as { symbol?: string }
+    );
+    assert.equal(r2.displayBars.length, 1);
+    assert.equal(resolveTrustedSeriesProvenance(r2.baseBars).valid, false);
+    assert.equal(resolveTrustedSeriesProvenance(r2.baseBars).registered, false);
+  });
+
+  it('3: fabricated, cloned, or mutated WebSocket bars appended to a verified REST series break verified provenance while preserving display', async () => {
+    const rest = await loadTrustedBinanceBars({
+      market: 'spot',
+      symbol: 'BTCUSDT',
+      interval: '1h',
+      count: 25,
+    });
+    const nextOpen = rest.baseBars[rest.baseBars.length - 1].t + HOUR_MS;
+    const fabricatedWs = normalizeWsKline(makeEnvelope({ openTime: nextOpen }), 'spot');
+    assert.ok(fabricatedWs);
+
+    // Fabricated WS bar
+    const withFabricated = applyLiveBarUpdate(rest.baseBars, fabricatedWs, '1h', 'spot', { symbol: 'BTCUSDT' });
+    assert.equal(withFabricated.displayBars.length, rest.baseBars.length + 1);
+    assert.equal(resolveTrustedSeriesProvenance(withFabricated.baseBars).valid, false);
+    assert.equal(resolveTrustedSeriesProvenance(withFabricated.baseBars).registered, false);
+
+    // Shallow clone of a genuine WS bar loses identity
+    const genuineWs = await emitMockBinanceWsBar({
+      url: 'wss://stream.binance.com:9443/ws/btcusdt@kline_1h',
+      marketType: 'spot',
+      envelope: makeEnvelope({ openTime: nextOpen }),
+    });
+    const clonedWs = { ...genuineWs };
+    const withClone = applyLiveBarUpdate(rest.baseBars, clonedWs, '1h', 'spot', { symbol: 'BTCUSDT' });
+    assert.equal(withClone.displayBars.length, rest.baseBars.length + 1);
+    assert.equal(resolveTrustedSeriesProvenance(withClone.baseBars).valid, false);
+
+    // In-place mutation of a genuine WS bar breaks live SHA-256 bar digest
+    const genuineForMut = await emitMockBinanceWsBar({
+      url: 'wss://stream.binance.com:9443/ws/btcusdt@kline_1h',
+      marketType: 'spot',
+      envelope: makeEnvelope({ openTime: nextOpen }),
+    });
+    genuineForMut.c += 500;
+    const withMutated = applyLiveBarUpdate(rest.baseBars, genuineForMut, '1h', 'spot', { symbol: 'BTCUSDT' });
+    assert.equal(withMutated.displayBars.length, rest.baseBars.length + 1);
+    assert.equal(resolveTrustedSeriesProvenance(withMutated.baseBars).valid, false);
+  });
+
+  it('4: genuine bar delivered through BinanceWsStreamClient preserves lineage on verified REST series but cannot self-verify an empty series', async () => {
+    const rest = await loadTrustedBinanceBars({
+      market: 'spot',
+      symbol: 'BTCUSDT',
+      interval: '1h',
+      count: 25,
+    });
+    const nextOpen = rest.baseBars[rest.baseBars.length - 1].t + HOUR_MS;
+    const genuineWs = await emitMockBinanceWsBar({
+      url: 'wss://stream.binance.com:9443/ws/btcusdt@kline_1h',
+      marketType: 'spot',
+      envelope: makeEnvelope({ openTime: nextOpen }),
+    });
+
+    // Empty base stays unverified even with a genuine WS bar
+    const emptyUpdated = applyLiveBarUpdate([], genuineWs, '1h', 'spot', { symbol: 'BTCUSDT' });
+    assert.equal(emptyUpdated.baseBars.length, 1);
+    assert.equal(resolveTrustedSeriesProvenance(emptyUpdated.baseBars).valid, false);
+
+    // Verified REST base preserves verified hybrid provenance
+    const updated = applyLiveBarUpdate(rest.baseBars, genuineWs, '1h', 'spot', { symbol: 'BTCUSDT' });
+    const prov = resolveTrustedSeriesProvenance(updated.baseBars);
+    assert.equal(prov.valid, true);
+    assert.equal(prov.record?.verificationStatus, 'verified');
+    assert.equal(prov.record?.sourceTier, 'binance_hybrid');
+    assert.deepEqual(prov.record?.sourceLayers, ['rest', 'ws']);
+  });
+
+  it('5: genuine WebSocket bar cannot alter symbol, market, or timeframe identity or come from an untrusted host', async () => {
+    const btcSpot = await loadTrustedBinanceBars({
+      market: 'spot',
+      symbol: 'BTCUSDT',
+      interval: '1h',
+      count: 25,
+    });
+    const nextOpen = btcSpot.baseBars[btcSpot.baseBars.length - 1].t + HOUR_MS;
+
+    // Wrong host URL
+    const evilHostBar = await emitMockBinanceWsBar({
+      url: 'wss://evil.example.com/ws/btcusdt@kline_1h',
+      marketType: 'spot',
+      envelope: makeEnvelope({ openTime: nextOpen }),
+    });
+    assert.equal(
+      resolveTrustedSeriesProvenance(applyLiveBarUpdate(btcSpot.baseBars, evilHostBar, '1h', 'spot').baseBars).valid,
+      false
+    );
+
+    // Envelope symbol mismatches stream URL
+    const mismatchSymEnvelope = await emitMockBinanceWsBar({
+      url: 'wss://stream.binance.com:9443/ws/btcusdt@kline_1h',
+      marketType: 'spot',
+      envelope: makeEnvelope({ symbol: 'ETHUSDT', openTime: nextOpen }),
+    });
+    assert.equal(
+      resolveTrustedSeriesProvenance(applyLiveBarUpdate(btcSpot.baseBars, mismatchSymEnvelope, '1h', 'spot').baseBars).valid,
+      false
+    );
+
+    // Envelope interval mismatches stream URL
+    const mismatchTfEnvelope = await emitMockBinanceWsBar({
+      url: 'wss://stream.binance.com:9443/ws/btcusdt@kline_1h',
+      marketType: 'spot',
+      envelope: makeEnvelope({ interval: '5m', openTime: nextOpen }),
+    });
+    assert.equal(
+      resolveTrustedSeriesProvenance(applyLiveBarUpdate(btcSpot.baseBars, mismatchTfEnvelope, '1h', 'spot').baseBars).valid,
+      false
+    );
+
+    // Valid BTCUSDT 1h spot bar applied to ETHUSDT, USD-M, or 4h series, or with mismatched caller symbol
+    const genuineBtc = await emitMockBinanceWsBar({
+      url: 'wss://stream.binance.com:9443/ws/btcusdt@kline_1h',
+      marketType: 'spot',
+      envelope: makeEnvelope({ openTime: nextOpen }),
+    });
+    const ethSpot = await loadTrustedBinanceBars({ market: 'spot', symbol: 'ETHUSDT', interval: '1h', count: 25 });
+    const btcUsdm = await loadTrustedBinanceBars({ market: 'usdm', symbol: 'BTCUSDT', interval: '1h', count: 25 });
+    const btc4h = await loadTrustedBinanceBars({ market: 'spot', symbol: 'BTCUSDT', interval: '4h', count: 25, stepMs: FOUR_HOURS_MS });
+
+    assert.equal(resolveTrustedSeriesProvenance(applyLiveBarUpdate(ethSpot.baseBars, genuineBtc, '1h', 'spot').baseBars).valid, false);
+    assert.equal(resolveTrustedSeriesProvenance(applyLiveBarUpdate(btcUsdm.baseBars, genuineBtc, '1h', 'usdm').baseBars).valid, false);
+    assert.equal(resolveTrustedSeriesProvenance(applyLiveBarUpdate(btc4h.baseBars, genuineBtc, '4h', 'spot').baseBars).valid, false);
+    assert.equal(
+      resolveTrustedSeriesProvenance(
+        applyLiveBarUpdate(btcSpot.baseBars, genuineBtc, '1h', 'spot', { symbol: 'ETHUSDT' }).baseBars
+      ).valid,
+      false
+    );
+  });
+
+  it('6-8: copied, mutated, imported, and synthetic series stay unverified; valid resampled lineage survives trusted WS update and fails on mutation', async () => {
+    const dayMs = 86_400_000;
+    const alignedStart = Math.floor(BASE_TIME / (2 * dayMs)) * (2 * dayMs);
+    const loaded2d = await loadTrustedBinanceBars({
+      market: 'spot',
+      symbol: 'BTCUSDT',
+      interval: '2d',
+      count: 44,
+      startMs: alignedStart,
+      stepMs: dayMs,
+    });
+    const nextDay = loaded2d.baseBars[loaded2d.baseBars.length - 1].t + dayMs;
+    const genuine1dWs = await emitMockBinanceWsBar({
+      url: 'wss://stream.binance.com:9443/ws/btcusdt@kline_1d',
+      marketType: 'spot',
+      envelope: makeEnvelope({ interval: '1d', openTime: nextDay, stepMs: dayMs }),
+    });
+
+    // Copied, imported CSV, and synthetic remain unverified even with a genuine WS bar
+    assert.equal(resolveTrustedSeriesProvenance(applyLiveBarUpdate(loaded2d.baseBars.slice(), genuine1dWs, '2d', 'spot').displayBars).valid, false);
+    const mdAdapter = new MarketDataAdapter('binance-spot');
+    const csvBars = mdAdapter.importCsvOrJson(tuplesToCsv(makeBinanceKlineTuples(20, { stepMs: dayMs })), 'BTCUSDT', 'spot');
+    assert.equal(resolveTrustedSeriesProvenance(applyLiveBarUpdate(csvBars, genuine1dWs, '2d', 'spot').displayBars).valid, false);
+    const synAdapter = new MarketDataAdapter('synthetic');
+    const synBars = synAdapter.getBars('BTCUSDT', '1d', 20);
+    assert.equal(resolveTrustedSeriesProvenance(applyLiveBarUpdate(synBars, genuine1dWs, '2d', 'spot').displayBars).valid, false);
+
+    // Mutated base stays unverified even with genuine WS bar
+    const mutatedParent = loaded2d.baseBars.slice();
+    mutatedParent[0] = { ...mutatedParent[0], c: mutatedParent[0].c + 10 };
+    assert.equal(resolveTrustedSeriesProvenance(applyLiveBarUpdate(mutatedParent, genuine1dWs, '2d', 'spot').displayBars).valid, false);
+
+    // Valid resampled lineage survives trusted WS update
+    const updated = applyLiveBarUpdate(loaded2d.baseBars, genuine1dWs, '2d', 'spot', { symbol: 'BTCUSDT' });
+    const dProv = resolveTrustedSeriesProvenance(updated.displayBars);
+    assert.equal(dProv.valid, true);
+    assert.equal(dProv.record?.lineageKind, 'derived');
+    assert.equal(dProv.record?.resamplingRelation?.baseTimeframe, '1d');
+    assert.equal(dProv.record?.resamplingRelation?.targetTimeframe, '2d');
+    assert.equal(dProv.record?.parentSeriesDigest, resolveTrustedSeriesProvenance(updated.baseBars).record?.seriesDigest);
+
+    // Mutating parent OR derived after update invalidates provenance
+    updated.baseBars[1] = { ...updated.baseBars[1], v: updated.baseBars[1].v + 5 };
+    assert.equal(resolveTrustedSeriesProvenance(updated.displayBars).valid, false);
+
+    const updated2 = applyLiveBarUpdate(loaded2d.baseBars, genuine1dWs, '2d', 'spot', { symbol: 'BTCUSDT' });
+    updated2.displayBars[0] = { ...updated2.displayBars[0], h: updated2.displayBars[0].h + 5 };
+    assert.equal(resolveTrustedSeriesProvenance(updated2.displayBars).valid, false);
+  });
+
+  it('9: CVD and taker-volume verification remain independent from verified OHLCV volume after a trusted WebSocket update', async () => {
+    const restNoTaker = await loadTrustedBinanceBars({
+      market: 'spot',
+      symbol: 'BTCUSDT',
+      interval: '1h',
+      count: 25,
+      omitTakerBuy: true,
+    });
+    const nextOpen = restNoTaker.baseBars[restNoTaker.baseBars.length - 1].t + HOUR_MS;
+    const wsNoTaker = await emitMockBinanceWsBar({
+      url: 'wss://stream.binance.com:9443/ws/btcusdt@kline_1h',
+      marketType: 'spot',
+      envelope: makeEnvelope({ openTime: nextOpen, omitTakerBuy: true }),
+    });
+    const updated = applyLiveBarUpdate(restNoTaker.baseBars, wsNoTaker, '1h', 'spot', { symbol: 'BTCUSDT' });
+    const snap = buildChartEvidenceSnapshot({
+      chart: makeChart({ tf: '1h', marketType: 'spot' }),
+      bars: updated.displayBars,
+      meta: makeMeta({ resolution: '1h', marketType: 'spot' }),
+    });
+    assert.equal(snap.marketData.provenance.verified, true);
+    assert.equal(snap.marketData.volumeUnitVerified, true);
+    assert.equal(snap.marketData.volumeUnit, 'base_asset');
+    assert.equal(snap.orderFlow.cvdAvailable, false);
+    assert.equal(snap.orderFlow.takerVolumeVerified, false);
+    assert.equal(snap.orderFlow.cvd, null);
+  });
+});
+

@@ -1,11 +1,13 @@
 import type { Bar, ContinuousContractType, SeriesType, Timeframe } from '../types/mevo';
 import type { BinanceMarket } from './binanceAdapters';
 import {
+  computeBarsSeriesDigest,
+  normalizeProvenanceSymbol,
   recordBinanceDirectSeriesProvenance,
   recordResampledSeriesProvenance,
   resolveTrustedSeriesProvenance,
 } from './marketDataProvenance';
-import { getBaseSourceTimeframe, resampleBars } from './timeframes';
+import { ALL_TIMEFRAMES, getBaseSourceTimeframe, resampleBars } from './timeframes';
 
 export interface BinanceWsKlineRaw {
   t: number; // Kline start time (ms)
@@ -32,6 +34,186 @@ export interface BinanceWsEnvelope {
   ct?: string;
   k?: BinanceWsKlineRaw;
   data?: BinanceWsEnvelope;
+  stream?: string;
+}
+
+interface VerifiedWsBarOrigin {
+  readonly marketType: BinanceMarket;
+  readonly symbol: string;
+  readonly pair: string | null;
+  readonly timeframe: Timeframe;
+  readonly seriesType: SeriesType;
+  readonly contractType: ContinuousContractType | undefined;
+  readonly streamHost: string;
+  readonly barDigest: string;
+}
+
+interface ExpectedBinanceStreamSpec {
+  readonly host: string;
+  readonly streamName: string;
+  readonly symbol: string;
+  readonly pair: string | null;
+  readonly timeframe: Timeframe;
+  readonly seriesType: SeriesType;
+  readonly contractType: ContinuousContractType | undefined;
+}
+
+const VALID_TIMEFRAME_SET = new Set<string>(ALL_TIMEFRAMES);
+
+const EXPECTED_BINANCE_WS_HOSTS: Readonly<Record<BinanceMarket, readonly string[]>> = Object.freeze({
+  spot: Object.freeze(['stream.binance.com']),
+  usdm: Object.freeze(['fstream.binance.com']),
+  coinm: Object.freeze(['dstream.binance.com']),
+});
+
+const CONTRACT_TYPE_SUFFIX_MAP: Readonly<Record<string, ContinuousContractType>> = Object.freeze({
+  perpetual: 'PERPETUAL',
+  current_quarter: 'CURRENT_QUARTER',
+  next_quarter: 'NEXT_QUARTER',
+});
+
+/**
+ * Module-private identity registry for normalized Bar objects produced directly
+ * by `BinanceWsStreamClient` after validating the Binance WebSocket URL, stream
+ * name, event type, symbol, marketType, and timeframe. Never exported.
+ */
+const TRUSTED_WS_BAR_ORIGINS = new WeakMap<Bar, VerifiedWsBarOrigin>();
+
+function resolveVerifiedWsBarOrigin(bar: Bar): VerifiedWsBarOrigin | null {
+  const origin = TRUSTED_WS_BAR_ORIGINS.get(bar);
+  if (!origin) return null;
+  if (bar.sourceLayer !== 'ws' || bar.marketType !== origin.marketType) return null;
+  if (computeBarsSeriesDigest([bar]) !== origin.barDigest) return null;
+  return origin;
+}
+
+function normalizeWsInterval(raw: string): Timeframe | null {
+  const trimmed = raw.trim();
+  if (trimmed === '1M') return '1mo';
+  return VALID_TIMEFRAME_SET.has(trimmed) ? (trimmed as Timeframe) : null;
+}
+
+function rawStreamInterval(streamName: string): string {
+  const idx = streamName.lastIndexOf('_');
+  return idx >= 0 ? streamName.slice(idx + 1) : '';
+}
+
+function parseExpectedBinanceStream(
+  rawUrl: string,
+  marketType: BinanceMarket,
+  seriesType: SeriesType,
+  contractType: ContinuousContractType | undefined
+): ExpectedBinanceStreamSpec | null {
+  let parsedUrl: URL;
+  try {
+    parsedUrl = new URL(rawUrl);
+  } catch {
+    return null;
+  }
+  if (parsedUrl.protocol !== 'wss:') return null;
+  const host = parsedUrl.hostname.toLowerCase();
+  if (!EXPECTED_BINANCE_WS_HOSTS[marketType].includes(host)) return null;
+  if (marketType === 'spot' && parsedUrl.port && parsedUrl.port !== '9443' && parsedUrl.port !== '443') {
+    return null;
+  }
+  if (marketType !== 'spot' && parsedUrl.port && parsedUrl.port !== '443') {
+    return null;
+  }
+
+  let streamName = '';
+  if (parsedUrl.pathname.startsWith('/ws/') && parsedUrl.pathname.length > 4) {
+    streamName = decodeURIComponent(parsedUrl.pathname.slice(4)).trim();
+  } else if (parsedUrl.pathname === '/stream') {
+    const streamsParam = parsedUrl.searchParams.get('streams');
+    if (!streamsParam || streamsParam.includes('/')) return null;
+    streamName = streamsParam.trim();
+  } else {
+    return null;
+  }
+
+  const lowerStream = streamName.toLowerCase();
+  const tf = normalizeWsInterval(rawStreamInterval(streamName));
+  if (!tf) return null;
+
+  if (seriesType === 'continuous' && (marketType === 'usdm' || marketType === 'coinm')) {
+    const m = /^([a-z0-9._-]+)_(perpetual|current_quarter|next_quarter)@continuouskline_([a-z0-9]+)$/.exec(
+      lowerStream
+    );
+    if (!m) return null;
+    const [, rawPair, suffix] = m;
+    const parsedContract = CONTRACT_TYPE_SUFFIX_MAP[suffix];
+    if (!parsedContract) return null;
+    if (contractType && contractType !== parsedContract) return null;
+    const normPair = normalizeProvenanceSymbol(rawPair);
+    if (!normPair) return null;
+    return {
+      host,
+      streamName: lowerStream,
+      symbol: normPair,
+      pair: normPair,
+      timeframe: tf,
+      seriesType,
+      contractType: parsedContract,
+    };
+  }
+
+  if (seriesType === 'kline') {
+    const m = /^([a-z0-9._-]+)@kline_([a-z0-9]+)$/.exec(lowerStream);
+    if (!m) return null;
+    const [, rawSym] = m;
+    const normSym = normalizeProvenanceSymbol(rawSym);
+    if (!normSym) return null;
+    return {
+      host,
+      streamName: lowerStream,
+      symbol: normSym,
+      pair: null,
+      timeframe: tf,
+      seriesType,
+      contractType,
+    };
+  }
+
+  return null;
+}
+
+function isTrustedWsMessageForStream(
+  envelope: BinanceWsEnvelope,
+  expected: ExpectedBinanceStreamSpec
+): boolean {
+  if (!envelope || typeof envelope !== 'object') return false;
+  if (envelope.stream !== undefined) {
+    if (typeof envelope.stream !== 'string') return false;
+    if (envelope.stream.trim().toLowerCase() !== expected.streamName) return false;
+  }
+
+  const inner = envelope.data ?? envelope;
+  if (!inner || typeof inner !== 'object') return false;
+
+  const k = inner.k;
+  if (!k || typeof k !== 'object') return false;
+  if (typeof k.t !== 'number' || !Number.isFinite(k.t) || k.t < 0) return false;
+  if (typeof k.T !== 'number' || !Number.isFinite(k.T) || k.T < k.t) return false;
+  if (typeof k.x !== 'boolean') return false;
+  if (typeof k.i !== 'string' || normalizeWsInterval(k.i) !== expected.timeframe) return false;
+
+  if (expected.seriesType === 'continuous') {
+    if (inner.e !== 'continuous_kline') return false;
+    const msgPair = normalizeProvenanceSymbol(
+      typeof inner.ps === 'string' ? inner.ps : typeof inner.s === 'string' ? inner.s : k.s
+    );
+    if (!msgPair || !expected.pair || msgPair !== expected.pair) return false;
+    if (inner.ct !== undefined && expected.contractType) {
+      if (String(inner.ct).trim().toUpperCase() !== expected.contractType) return false;
+    }
+    return true;
+  }
+
+  if (inner.e !== 'kline') return false;
+  const msgSymbol = normalizeProvenanceSymbol(typeof inner.s === 'string' ? inner.s : k.s);
+  if (!msgSymbol || msgSymbol !== expected.symbol) return false;
+  if (typeof k.s === 'string' && normalizeProvenanceSymbol(k.s) !== expected.symbol) return false;
+  return true;
 }
 
 function parseOptionalWsNumber(raw: unknown): number | null {
@@ -202,7 +384,7 @@ export function applyLiveBarUpdate(
   liveBar: Bar,
   targetTf: Timeframe,
   marketType: BinanceMarket,
-  opts?: { symbol?: string; fromTrustedWsClient?: boolean }
+  opts?: { symbol?: string }
 ): { baseBars: Bar[]; displayBars: Bar[] } {
   const baseTf = getBaseSourceTimeframe(targetTf, marketType);
   const nextBase = existingBaseBars.slice();
@@ -218,39 +400,48 @@ export function applyLiveBarUpdate(
     nextBase.sort((a, b) => a.t - b.t);
   }
 
-  const existingProv = existingBaseBars.length > 0 ? resolveTrustedSeriesProvenance(existingBaseBars) : null;
-  if (existingBaseBars.length > 0 && existingProv?.registered && existingProv.valid && existingProv.record) {
-    const rec = existingProv.record;
+  // Fail closed:
+  //  - Never establish verified provenance for an empty/unregistered base series via WebSocket alone.
+  //  - Never preserve verified lineage unless `liveBar` is the exact unmutated object delivered by
+  //    `BinanceWsStreamClient` with matching marketType, symbol, and base timeframe.
+  let canPreserveVerifiedLineage = false;
+  if (existingBaseBars.length > 0) {
+    const existingProv = resolveTrustedSeriesProvenance(existingBaseBars);
+    const wsOrigin = resolveVerifiedWsBarOrigin(liveBar);
     if (
-      rec.verificationStatus === 'verified' &&
-      rec.marketType === marketType &&
-      rec.timeframe === baseTf
+      existingProv.registered &&
+      existingProv.valid &&
+      existingProv.record &&
+      existingProv.record.verificationStatus === 'verified' &&
+      !existingProv.record.hasImportedOrSynthetic &&
+      existingProv.record.marketType === marketType &&
+      existingProv.record.timeframe === baseTf &&
+      wsOrigin &&
+      wsOrigin.marketType === marketType &&
+      wsOrigin.timeframe === baseTf
     ) {
-      recordBinanceDirectSeriesProvenance({
-        bars: nextBase,
-        marketType,
-        symbol: opts?.symbol || rec.symbol,
-        timeframe: baseTf,
-        previousParents: [existingBaseBars],
-      });
+      const recSymbol = normalizeProvenanceSymbol(existingProv.record.symbol);
+      const callerSymbol = opts?.symbol ? normalizeProvenanceSymbol(opts.symbol) : null;
+      const symbolMatches =
+        recSymbol.length > 0 &&
+        (wsOrigin.symbol === recSymbol || (wsOrigin.pair !== null && wsOrigin.pair === recSymbol)) &&
+        (callerSymbol === null || callerSymbol === recSymbol);
+      if (symbolMatches) {
+        recordBinanceDirectSeriesProvenance({
+          bars: nextBase,
+          marketType,
+          symbol: existingProv.record.symbol,
+          timeframe: baseTf,
+          previousParents: [existingBaseBars],
+        });
+        canPreserveVerifiedLineage = true;
+      }
     }
-  } else if (
-    existingBaseBars.length === 0 &&
-    opts?.fromTrustedWsClient &&
-    opts.symbol &&
-    liveBar.sourceLayer === 'ws'
-  ) {
-    recordBinanceDirectSeriesProvenance({
-      bars: nextBase,
-      marketType,
-      symbol: opts.symbol,
-      timeframe: baseTf,
-    });
   }
 
   const displayBars =
     targetTf === baseTf ? nextBase : resampleBars(nextBase, targetTf, baseTf, Date.now());
-  if (targetTf !== baseTf && displayBars.length > 0) {
+  if (canPreserveVerifiedLineage && targetTf !== baseTf && displayBars.length > 0) {
     recordResampledSeriesProvenance({
       parentBars: nextBase,
       derivedBars: displayBars,
@@ -368,8 +559,29 @@ export class BinanceWsStreamClient {
         this.resetStaleWatchdog();
         try {
           const parsed = JSON.parse(String(evt.data)) as BinanceWsEnvelope;
+          const expected = parseExpectedBinanceStream(
+            this.url,
+            this.marketType,
+            this.seriesType,
+            this.contractType
+          );
           const bar = normalizeWsKline(parsed, this.marketType, this.seriesType, this.contractType);
           if (bar) {
+            if (expected && isTrustedWsMessageForStream(parsed, expected)) {
+              TRUSTED_WS_BAR_ORIGINS.set(
+                bar,
+                Object.freeze({
+                  marketType: this.marketType,
+                  symbol: expected.symbol,
+                  pair: expected.pair,
+                  timeframe: expected.timeframe,
+                  seriesType: expected.seriesType,
+                  contractType: expected.contractType,
+                  streamHost: expected.host,
+                  barDigest: computeBarsSeriesDigest([bar]),
+                })
+              );
+            }
             this.callbacks.onBar(bar);
           }
         } catch {
