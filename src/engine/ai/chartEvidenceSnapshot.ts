@@ -10,11 +10,17 @@
  *
  * Non-negotiable guarantees:
  *  - Zero synthetic measurements or fabricated values for missing fields.
- *  - Strict separation between latest completed candle and live forming candle.
- *  - Indicator values are bound to exact installed instance `uid` & parameters.
+ *  - Strict separation between latest completed candle and live forming candle;
+ *    forming candles never influence confirmed structure, volume profile, or CVD.
+ *  - Indicator values are bound to exact installed instance `uid` & parameters;
+ *    forming-only readings never populate finalized `value` / `priorValue`.
  *  - Drawing references carry exact active chart IDs, coordinates, and visibility.
- *  - Higher-timeframe confluence is `verified: false` unless HTF bars are supplied.
- *  - Identical inputs always yield the exact same deterministic `snapshotId`.
+ *  - Higher-timeframe confluence is `verified: false` unless structured HTF input
+ *    proves matching instrument, market type, provider, higher timeframe, and provenance.
+ *  - Complete canonical material state hashed via synchronous SHA-256 so identical
+ *    material inputs always yield the exact same `snapshotId`.
+ *  - Conservative volume unit/provenance hierarchy that never infers exchange
+ *    traded volume from market type alone.
  *  - Zero mutation of caller inputs and zero external/AI network calls.
  */
 
@@ -64,8 +70,18 @@ import {
 import { evaluateCvdWindow, type CvdWindowEvaluation } from '../quant/agents.ts';
 import { auditMarketDataIntegrity } from '../quant/marketIntelligence.ts';
 import { analyzeMarketStructure } from '../quant/structure.ts';
+import { ALL_TIMEFRAMES, TF_MS } from '../timeframes.ts';
 
 export const CHART_EVIDENCE_SCHEMA_VERSION = '4.5a.1' as const;
+
+export type VolumeUnitSource =
+  | 'adapter_metadata'
+  | 'verified_provider_mapping'
+  | 'bar_metadata'
+  | 'unverified_provider_fallback'
+  | 'synthetic_demo'
+  | 'imported_file'
+  | 'unavailable';
 
 export type EvidenceDataMode =
   | 'live'
@@ -112,7 +128,13 @@ export interface MarketDataEvidence {
   priorCompletedBar: CandleEvidence | null;
   incompleteBar: CandleEvidence | null;
   volumeUnit: string;
+  volumeUnitSource: VolumeUnitSource;
+  volumeUnitVerified: boolean;
   timestampUnit: 'ms' | 'us' | 'mixed' | 'unavailable';
+  /** Full-series synchronous SHA-256 digest covering all loaded bars (including forming). */
+  seriesDigest: string;
+  /** Synchronous SHA-256 digest covering all completed bars used for confirmed analysis. */
+  completedSeriesDigest: string;
   source: string;
   feedStatus: string;
   freshnessLagMs: number | null;
@@ -174,10 +196,26 @@ export interface DrawingEvidenceEntry {
   targetPrice: number | null;
 }
 
+export interface HigherTimeframeEvidenceInput {
+  symbol: string;
+  marketType: MarketType;
+  exchange: string;
+  provider: string;
+  timeframe: Timeframe;
+  bars: Bar[];
+  /** Optional adapter metadata from the market-data layer establishing provenance. */
+  meta?: Partial<AdapterMeta>;
+  /** Explicit provenance source identifier (e.g. provider feed or resampled source). */
+  source?: string;
+}
+
 export interface HigherTimeframeConfluenceEvidence {
   verified: boolean;
   status: string | null;
   timeframe: Timeframe | null;
+  source?: string | null;
+  completedBarCount?: number;
+  excludedIncompleteBars?: number;
   reason?: string;
 }
 
@@ -226,6 +264,8 @@ export interface OrderFlowEvidence {
 
 export interface DataQualityEvidence {
   volumeProvenance: string;
+  volumeUnitSource: VolumeUnitSource;
+  volumeUnitVerified: boolean;
   timestampUnit: 'ms' | 'us' | 'mixed' | 'unavailable';
   missingBarsDetected: number;
   duplicateTimestamps: number;
@@ -271,10 +311,16 @@ export interface BuildChartEvidenceSnapshotParams {
     showSessions?: boolean;
     showDrawings?: boolean;
   };
-  /** Optional pre-computed report from `runQuantAnalysis` to avoid duplicate computation. */
+  /**
+   * Optional pre-computed report. Confirmed structure, volume profile, and volume
+   * provenance are NOT blindly reused unless matching completed-bar provenance is proven.
+   */
   quantReport?: QuantAnalysisReport | null;
-  /** Genuine higher-timeframe bars ONLY when actually loaded & verified. */
+  /** Structured higher-timeframe data with metadata/provenance required for verification. */
+  higherTfData?: HigherTimeframeEvidenceInput | null;
+  /** @deprecated Bare HTF bar arrays lack instrument/timeframe/provenance metadata and remain unverified. */
   higherTfBars?: Bar[];
+  /** @deprecated Use `higherTfData` instead; a label alone does not prove HTF validity. */
   higherTfLabel?: Timeframe | null;
   /** Explicit historical replay indicator from replay controller. */
   isReplayActive?: boolean;
@@ -292,17 +338,194 @@ export interface BuildChartEvidenceSnapshotParams {
   };
 }
 
+const VALID_TIMEFRAME_SET = new Set<string>(ALL_TIMEFRAMES);
+const TRUSTED_BAR_SOURCE_LAYERS = new Set<NonNullable<Bar['sourceLayer']>>([
+  'archive',
+  'rest',
+  'ws',
+  'csv',
+  'resampled',
+]);
+const UNKNOWN_IDENTITY_RE = /^(?:|unknown|n\/a|none|none\s*\(disconnected\)|unavailable)$/i;
+const SYNTHETIC_STATUS_RE = /\b(demo|sample|preview|synthetic|mock|fake)\b/i;
+const UNVERIFIED_PROVENANCE_RE = /\b(unverified|unknown|disconnected|error|demo|sample|preview|synthetic|mock|fake|estimated)\b/i;
+const COMPLETED_HTF_MIN_BARS = 11; // pivotRadius(3) * 2 + 5
+
+const SHA256_K = new Uint32Array([
+  0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+  0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+  0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+  0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+  0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+  0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+  0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+  0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+]);
+
+function rotr32(x: number, n: number): number {
+  return (x >>> n) | (x << (32 - n));
+}
+
+/**
+ * Pure synchronous FIPS 180-4 SHA-256 hex digest. Works identically in browser
+ * and Node.js runtimes with zero external dependencies. Used strictly for
+ * deterministic content identity / change detection (not auth or secrets).
+ */
+export function sha256Hex(input: string): string {
+  const bytes = new TextEncoder().encode(input);
+  const bitLen = bytes.length * 8;
+  const paddedLen = Math.ceil((bytes.length + 9) / 64) * 64;
+  const padded = new Uint8Array(paddedLen);
+  padded.set(bytes);
+  padded[bytes.length] = 0x80;
+
+  const view = new DataView(padded.buffer);
+  const highBits = Math.floor(bitLen / 0x1_0000_0000);
+  const lowBits = bitLen >>> 0;
+  view.setUint32(paddedLen - 8, highBits, false);
+  view.setUint32(paddedLen - 4, lowBits, false);
+
+  let h0 = 0x6a09e667;
+  let h1 = 0xbb67ae85;
+  let h2 = 0x3c6ef372;
+  let h3 = 0xa54ff53a;
+  let h4 = 0x510e527f;
+  let h5 = 0x9b05688c;
+  let h6 = 0x1f83d9ab;
+  let h7 = 0x5be0cd19;
+
+  const w = new Uint32Array(64);
+  for (let offset = 0; offset < paddedLen; offset += 64) {
+    for (let i = 0; i < 16; i++) {
+      w[i] = view.getUint32(offset + i * 4, false);
+    }
+    for (let i = 16; i < 64; i++) {
+      const s0 = rotr32(w[i - 15], 7) ^ rotr32(w[i - 15], 18) ^ (w[i - 15] >>> 3);
+      const s1 = rotr32(w[i - 2], 17) ^ rotr32(w[i - 2], 19) ^ (w[i - 2] >>> 10);
+      w[i] = (w[i - 16] + s0 + w[i - 7] + s1) >>> 0;
+    }
+
+    let a = h0;
+    let b = h1;
+    let c = h2;
+    let d = h3;
+    let e = h4;
+    let f = h5;
+    let g = h6;
+    let h = h7;
+
+    for (let i = 0; i < 64; i++) {
+      const S1 = rotr32(e, 6) ^ rotr32(e, 11) ^ rotr32(e, 25);
+      const ch = (e & f) ^ (~e & g);
+      const temp1 = (h + S1 + ch + SHA256_K[i] + w[i]) >>> 0;
+      const S0 = rotr32(a, 2) ^ rotr32(a, 13) ^ rotr32(a, 22);
+      const maj = (a & b) ^ (a & c) ^ (b & c);
+      const temp2 = (S0 + maj) >>> 0;
+
+      h = g;
+      g = f;
+      f = e;
+      e = (d + temp1) >>> 0;
+      d = c;
+      c = b;
+      b = a;
+      a = (temp1 + temp2) >>> 0;
+    }
+
+    h0 = (h0 + a) >>> 0;
+    h1 = (h1 + b) >>> 0;
+    h2 = (h2 + c) >>> 0;
+    h3 = (h3 + d) >>> 0;
+    h4 = (h4 + e) >>> 0;
+    h5 = (h5 + f) >>> 0;
+    h6 = (h6 + g) >>> 0;
+    h7 = (h7 + h) >>> 0;
+  }
+
+  return [h0, h1, h2, h3, h4, h5, h6, h7]
+    .map((x) => x.toString(16).padStart(8, '0'))
+    .join('');
+}
+
+/**
+ * Recursive stable JSON serialization with lexicographically sorted object keys,
+ * preserved array order, `-0` normalized to `0`, and non-finite numbers mapped to `null`.
+ */
+function canonicalizeJson(value: unknown): string {
+  if (value === null || value === undefined) return 'null';
+  const t = typeof value;
+  if (t === 'number') {
+    if (!Number.isFinite(value)) return 'null';
+    return JSON.stringify(Object.is(value, -0) ? 0 : value);
+  }
+  if (t === 'boolean' || t === 'string') return JSON.stringify(value);
+  if (Array.isArray(value)) {
+    return `[${value.map((item) => canonicalizeJson(item)).join(',')}]`;
+  }
+  if (t === 'object') {
+    const rec = value as Record<string, unknown>;
+    const keys = Object.keys(rec)
+      .filter((k) => rec[k] !== undefined)
+      .sort();
+    const parts = keys.map((k) => `${JSON.stringify(k)}:${canonicalizeJson(rec[k])}`);
+    return `{${parts.join(',')}}`;
+  }
+  return 'null';
+}
+
 function finiteOrNull(value: unknown): number | null {
   return typeof value === 'number' && Number.isFinite(value) ? value : null;
 }
 
-function hashFnv1a(input: string): string {
-  let h = 0x811c9dc5;
-  for (let i = 0; i < input.length; i++) {
-    h ^= input.charCodeAt(i);
-    h = Math.imul(h, 0x01000193);
-  }
-  return (h >>> 0).toString(16).padStart(8, '0');
+function isBarForming(bar: Bar): boolean {
+  return bar.isClosed === false || bar.isIncomplete === true;
+}
+
+function normalizeIdentityToken(value: string | null | undefined): string {
+  return (value ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
+}
+
+function normalizeSymbolToken(value: string | null | undefined): string {
+  return (value ?? '').trim().toUpperCase();
+}
+
+function computeBarsSeriesDigest(bars: Bar[]): string {
+  if (!bars.length) return sha256Hex('[]');
+  const serialized = bars.map((b) => [
+    b.t,
+    b.openTime ?? null,
+    b.closeTime ?? null,
+    b.o,
+    b.h,
+    b.l,
+    b.c,
+    b.v,
+    b.buyVol,
+    b.sellVol,
+    b.delta,
+    b.timestampUnit ?? 'ms',
+    b.isClosed ?? null,
+    b.isIncomplete ?? null,
+    b.isResampled ?? null,
+    b.hasMissingBaseBars ?? null,
+    b.missingBaseBarCount ?? null,
+    b.volumeClass ?? null,
+    b.hasVerifiedTakerDelta ?? null,
+    b.deltaProvenance ?? null,
+    b.volumeValidationError ?? null,
+    b.marketType ?? null,
+    b.seriesType ?? null,
+    b.contractType ?? null,
+    b.sourceLayer ?? null,
+    b.baseAssetVolume ?? null,
+    b.quoteAssetVolume ?? null,
+    b.contractVolume ?? null,
+    b.takerBuyBaseVolume ?? null,
+    b.takerBuyQuoteVolume ?? null,
+    b.takerBuyContractVolume ?? null,
+    b.numberOfTrades ?? null,
+  ]);
+  return sha256Hex(canonicalizeJson(serialized));
 }
 
 function normalizeTimestampUnit(bars: Bar[]): 'ms' | 'us' | 'mixed' | 'unavailable' {
@@ -315,42 +538,242 @@ function normalizeTimestampUnit(bars: Bar[]): 'ms' | 'us' | 'mixed' | 'unavailab
   return units.has('us') ? 'us' : 'ms';
 }
 
-function resolveVolumeUnit(marketType: MarketType, meta: AdapterMeta): string {
-  if (meta.volumeUnit?.trim()) return meta.volumeUnit.trim();
-  switch (marketType) {
-    case 'coinm':
-      return 'contracts';
-    case 'spot':
-    case 'usdm':
-      return 'base_asset';
-    case 'synthetic':
-      return 'synthetic_demo_units';
-    case 'csv':
-      return 'imported_units';
-    case 'forex':
-      return 'tick_or_reference_unavailable';
-    default:
-      return 'provider_reported_units';
-  }
+interface VolumeSemanticsResolution {
+  unit: string;
+  provenance: string;
+  source: VolumeUnitSource;
+  verified: boolean;
 }
 
-function resolveVolumeProvenance(marketType: MarketType, quantReport?: QuantAnalysisReport | null): string {
-  if (quantReport?.dataQuality?.volumeProvenance) {
-    return quantReport.dataQuality.volumeProvenance;
+/**
+ * Conservative volume unit & provenance resolver.
+ * Hierarchy:
+ *   1. Empty bars -> unavailable
+ *   2. Explicit synthetic/demo or imported CSV or forex tick/reference-rate disclosures
+ *   3. Explicit adapter metadata (`meta.volumeUnit`)
+ *   4. Explicitly documented & verified provider-specific mappings (Binance Spot/USD-M/COIN-M)
+ *   5. Explicit uniform bar-level `volumeClass` metadata
+ *   6. Conservative unverified fallback (never infers traded volume from market type alone)
+ */
+function resolveVolumeSemantics(params: {
+  marketType: MarketType;
+  meta: AdapterMeta;
+  bars: Bar[];
+}): VolumeSemanticsResolution {
+  const { marketType, meta, bars } = params;
+  if (bars.length === 0) {
+    return {
+      unit: 'unavailable',
+      provenance: 'Unavailable (no bars loaded)',
+      source: 'unavailable',
+      verified: false,
+    };
   }
-  if (marketType === 'coinm') {
-    return 'Actual COIN-M Contract Volume (Base asset volume tracked separately)';
+
+  const providerNorm = normalizeIdentityToken(meta.provider);
+  const exchangeNorm = normalizeIdentityToken(meta.exchange);
+  const statusNorm = normalizeIdentityToken(meta.status);
+  const combinedContext = `${providerNorm} ${exchangeNorm} ${statusNorm}`;
+
+  const explicitVolClasses = bars
+    .map((b) => b.volumeClass)
+    .filter((vc): vc is NonNullable<Bar['volumeClass']> => typeof vc === 'string' && vc.length > 0);
+  const allBarsHaveVolClass = explicitVolClasses.length === bars.length;
+  const distinctVolClasses = new Set(explicitVolClasses);
+
+  // Synthetic / demo data must never be labelled as verified exchange volume.
+  if (
+    marketType === 'synthetic' ||
+    SYNTHETIC_STATUS_RE.test(combinedContext) ||
+    (allBarsHaveVolClass && distinctVolClasses.size === 1 && distinctVolClasses.has('SYNTHETIC_DEMO'))
+  ) {
+    return {
+      unit: 'synthetic_demo_units',
+      provenance: 'Synthetic/demo units (non-real generated data)',
+      source: 'synthetic_demo',
+      verified: false,
+    };
   }
-  if (marketType === 'spot' || marketType === 'usdm') {
-    return 'Actual Traded Base Asset Volume (Quote asset volume tracked separately)';
+
+  // Imported CSV/JSON files remain unverified unless explicitly verified upstream.
+  if (
+    marketType === 'csv' ||
+    exchangeNorm === 'user-file' ||
+    /\bcsv\b|\blocal csv\b|\bfile import\b/i.test(providerNorm) ||
+    (allBarsHaveVolClass && distinctVolClasses.size === 1 && distinctVolClasses.has('IMPORTED_FILE'))
+  ) {
+    return {
+      unit: 'imported_units_unverified',
+      provenance: 'Imported volume with unverified units',
+      source: 'imported_file',
+      verified: false,
+    };
   }
-  if (marketType === 'synthetic') {
-    return 'SYNTHETIC DEMO VOLUME (Non-real generated data)';
+
+  // Explicitly unavailable volume class across all bars.
+  if (allBarsHaveVolClass && distinctVolClasses.size === 1 && distinctVolClasses.has('UNAVAILABLE')) {
+    return {
+      unit: 'unavailable',
+      provenance: 'Unavailable',
+      source: 'unavailable',
+      verified: false,
+    };
   }
-  if (marketType === 'csv') {
-    return 'Imported CSV Volume';
+
+  // Forex / reference-rate / tick-volume feeds are not centralized exchange traded volume.
+  if (
+    marketType === 'forex' ||
+    /\breference[\s_-]*rate\b|\btick[\s_-]*(vol|volume)\b/i.test(combinedContext)
+  ) {
+    return {
+      unit: 'tick_or_reference_volume',
+      provenance: 'Tick/reference volume (not verified exchange traded volume)',
+      source: 'unverified_provider_fallback',
+      verified: false,
+    };
   }
-  return 'Provider Volume (Check provenance before order-flow claims)';
+
+  // Priority 1: Explicit adapter metadata (`meta.volumeUnit`).
+  const rawMetaUnit = meta.volumeUnit?.trim();
+  if (rawMetaUnit) {
+    const low = rawMetaUnit.toLowerCase();
+    if (/^(none|unknown|n\/a|unavailable|not available)$/i.test(low)) {
+      return {
+        unit: 'unavailable',
+        provenance: 'Unavailable',
+        source: 'unavailable',
+        verified: false,
+      };
+    }
+    if (/^synthetic|^demo/i.test(low)) {
+      return {
+        unit: 'synthetic_demo_units',
+        provenance: 'Synthetic/demo units (non-real generated data)',
+        source: 'synthetic_demo',
+        verified: false,
+      };
+    }
+    if (/^imported/i.test(low)) {
+      return {
+        unit: 'imported_units_unverified',
+        provenance: 'Imported volume with unverified units',
+        source: 'imported_file',
+        verified: false,
+      };
+    }
+    if (/\btick\b|\breference\b/i.test(low)) {
+      return {
+        unit: 'tick_or_reference_volume',
+        provenance: 'Tick/reference volume (not verified exchange traded volume)',
+        source: 'adapter_metadata',
+        verified: false,
+      };
+    }
+    if (/^base[\s_-]*(asset)?\b/i.test(low)) {
+      return {
+        unit: 'base_asset',
+        provenance: 'Verified base-asset volume (quote-asset volume tracked separately)',
+        source: 'adapter_metadata',
+        verified: true,
+      };
+    }
+    if (/^quote[\s_-]*(asset)?\b/i.test(low)) {
+      return {
+        unit: 'quote_asset',
+        provenance: 'Verified quote-asset volume',
+        source: 'adapter_metadata',
+        verified: true,
+      };
+    }
+    if (/^contract/i.test(low)) {
+      return {
+        unit: 'contracts',
+        provenance: 'Verified contract volume (base-asset volume tracked separately)',
+        source: 'adapter_metadata',
+        verified: true,
+      };
+    }
+    if (!/\bunverified\b|\bprovider_reported\b/i.test(low)) {
+      return {
+        unit: rawMetaUnit,
+        provenance: `Provider-reported units (${rawMetaUnit}), not independently verified`,
+        source: 'adapter_metadata',
+        verified: false,
+      };
+    }
+  }
+
+  // Priority 2: Explicitly documented & verified provider-specific mappings in this repository.
+  const isVerifiedBinanceSpot =
+    marketType === 'spot' &&
+    (exchangeNorm === 'binance-spot' || providerNorm === 'binance spot public market data');
+  if (isVerifiedBinanceSpot) {
+    return {
+      unit: 'base_asset',
+      provenance: 'Verified base-asset volume (Binance Spot kline specification)',
+      source: 'verified_provider_mapping',
+      verified: true,
+    };
+  }
+  const isVerifiedBinanceUsdm =
+    marketType === 'usdm' &&
+    (exchangeNorm === 'binance-usdm' || providerNorm === 'binance usdⓈ-m futures public data');
+  if (isVerifiedBinanceUsdm) {
+    return {
+      unit: 'base_asset',
+      provenance: 'Verified base-asset volume (Binance USD-M kline specification)',
+      source: 'verified_provider_mapping',
+      verified: true,
+    };
+  }
+  const isVerifiedBinanceCoinm =
+    marketType === 'coinm' &&
+    (exchangeNorm === 'binance-coinm' || providerNorm === 'binance coin-m futures public data');
+  if (isVerifiedBinanceCoinm) {
+    return {
+      unit: 'contracts',
+      provenance: 'Verified contract volume (Binance COIN-M kline specification)',
+      source: 'verified_provider_mapping',
+      verified: true,
+    };
+  }
+
+  // Priority 3: Explicit uniform bar-level `volumeClass` metadata.
+  if (allBarsHaveVolClass) {
+    if (distinctVolClasses.size > 1) {
+      return {
+        unit: 'mixed_unverified_units',
+        provenance: 'Provider-reported units, not independently verified (mixed bar volume classes)',
+        source: 'bar_metadata',
+        verified: false,
+      };
+    }
+    const onlyClass = explicitVolClasses[0];
+    if (onlyClass === 'ACTUAL_EXCHANGE_CONTRACT') {
+      return {
+        unit: 'contracts',
+        provenance: 'Verified contract volume (bar-level metadata)',
+        source: 'bar_metadata',
+        verified: true,
+      };
+    }
+    if (onlyClass === 'ACTUAL_EXCHANGE_BASE') {
+      return {
+        unit: 'base_asset',
+        provenance: 'Verified base-asset volume (bar-level metadata)',
+        source: 'bar_metadata',
+        verified: true,
+      };
+    }
+  }
+
+  // Priority 4: Conservative fallback — never infer traded volume from market type alone.
+  return {
+    unit: 'provider_reported_units_unverified',
+    provenance: 'Provider-reported units, not independently verified',
+    source: 'unverified_provider_fallback',
+    verified: false,
+  };
 }
 
 function toCandleEvidence(
@@ -445,8 +868,8 @@ function evaluateIndicatorEvidence(params: {
     parameters,
     visible: ind.visible !== false,
     status: 'unavailable',
-    barIndex: evalIdx >= 0 && evalIdx < bars.length ? evalIdx : null,
-    barTimestamp,
+    barIndex: isFromCompletedBar && evalIdx >= 0 && evalIdx < bars.length ? evalIdx : null,
+    barTimestamp: isFromCompletedBar ? barTimestamp : null,
     isFromCompletedBar,
     value: null,
     priorValue: null,
@@ -454,7 +877,7 @@ function evaluateIndicatorEvidence(params: {
     outputs: {},
   };
 
-  if (evalIdx < 0 || bars.length === 0) {
+  if (bars.length === 0 || (evalIdx < 0 && formingIdx === null)) {
     return { ...baseEntry, reason: 'No bars loaded on active chart.' };
   }
 
@@ -467,6 +890,121 @@ function evaluateIndicatorEvidence(params: {
   }
 
   const p = Math.max(1, Math.round(period ?? 14));
+
+  // Strict completed-bar isolation: when only forming candle(s) exist (`evalIdx < 0`),
+  // never populate finalized `value`, `priorValue`, or `outputs` from the forming candle.
+  const finishFormingOnly = (formingVal: number | null, detail?: string): IndicatorEvidenceEntry => ({
+    ...baseEntry,
+    status: 'insufficient_data',
+    barIndex: null,
+    barTimestamp: null,
+    isFromCompletedBar: false,
+    value: null,
+    priorValue: null,
+    formingBarValue: formingVal,
+    outputs: {},
+    reason:
+      detail ??
+      (formingVal !== null
+        ? 'No completed candle available yet; formingBarValue reflects the unclosed forming bar only and is not finalized.'
+        : 'No completed candle available yet and insufficient forming-bar data to compute a reading.'),
+  });
+
+  if (evalIdx < 0) {
+    if (formingIdx === null) {
+      return { ...baseEntry, status: 'insufficient_data', reason: 'No completed candle available.' };
+    }
+    switch (ind.id) {
+      case 'ema':
+        return finishFormingOnly(extractPairValues(calcEMA(closes, p), -1, formingIdx).formingValue);
+      case 'sma':
+        return finishFormingOnly(extractPairValues(calcSMA(closes, p), -1, formingIdx).formingValue);
+      case 'wma':
+        return finishFormingOnly(extractPairValues(calcWMA(closes, p), -1, formingIdx).formingValue);
+      case 'hma':
+        return finishFormingOnly(extractPairValues(calcHMA(closes, p), -1, formingIdx).formingValue);
+      case 'kama':
+        return finishFormingOnly(
+          extractPairValues(
+            calcKAMA(closes, p, numParam(ind, 'fast', 2), numParam(ind, 'slow', 30)),
+            -1,
+            formingIdx
+          ).formingValue
+        );
+      case 'rsi':
+        return finishFormingOnly(extractPairValues(calcRSI(closes, p), -1, formingIdx).formingValue);
+      case 'atr':
+        return finishFormingOnly(extractPairValues(calcATR(bars, p), -1, formingIdx).formingValue);
+      case 'cci':
+        return finishFormingOnly(extractPairValues(calcCCI(bars, p), -1, formingIdx).formingValue);
+      case 'stoch':
+        return finishFormingOnly(extractPairValues(calcStoch(bars, p), -1, formingIdx).formingValue);
+      case 'mfi':
+        return finishFormingOnly(extractPairValues(calcMFI(bars, p), -1, formingIdx).formingValue);
+      case 'obv':
+        return finishFormingOnly(extractPairValues(calcOBV(bars), -1, formingIdx).formingValue);
+      case 'vwap':
+        return finishFormingOnly(extractPairValues(calcSessionVWAP(bars).vwap, -1, formingIdx).formingValue);
+      case 'bb':
+        return finishFormingOnly(
+          extractPairValues(calcBB(closes, p, numParam(ind, 'mult', 2)).mid, -1, formingIdx).formingValue
+        );
+      case 'dc':
+        return finishFormingOnly(extractPairValues(calcDonchian(bars, p).mid, -1, formingIdx).formingValue);
+      case 'macd':
+        return finishFormingOnly(
+          extractPairValues(
+            calcMACD(closes, numParam(ind, 'fast', 12), numParam(ind, 'slow', 26), numParam(ind, 'signal', 9)).macd,
+            -1,
+            formingIdx
+          ).formingValue
+        );
+      case 'adx':
+        return finishFormingOnly(extractPairValues(calcADX(bars, p).adx, -1, formingIdx).formingValue);
+      case 'supertrend':
+        return finishFormingOnly(
+          extractPairValues(calcSupertrend(bars, p, numParam(ind, 'mult', 3)).st, -1, formingIdx).formingValue
+        );
+      case 'ichimoku':
+        return finishFormingOnly(
+          extractPairValues(
+            calcIchimoku(bars, numParam(ind, 'conv', 9), numParam(ind, 'base', 26), numParam(ind, 'spanB', 52)).conv,
+            -1,
+            formingIdx
+          ).formingValue
+        );
+      case 'pivots':
+        return finishFormingOnly(null, 'No completed candles available for block pivots.');
+      case 'cvd':
+        return {
+          ...baseEntry,
+          status: 'unavailable',
+          reason: cvdEval.reason || 'CVD unavailable (no completed candles).',
+        };
+      case 'bardelta': {
+        const fb = bars[formingIdx];
+        const fVerified =
+          fb.hasVerifiedTakerDelta === true &&
+          fb.deltaProvenance !== 'SYNTHETIC' &&
+          fb.deltaProvenance !== 'ESTIMATED' &&
+          fb.deltaProvenance !== 'UNAVAILABLE' &&
+          Number.isFinite(fb.delta);
+        return fVerified
+          ? finishFormingOnly(fb.delta)
+          : {
+              ...baseEntry,
+              status: 'unavailable',
+              reason: `No completed candle available and forming bar delta is not verified (${fb.deltaProvenance || 'UNAVAILABLE'}).`,
+            };
+      }
+      default:
+        return {
+          ...baseEntry,
+          status: 'unavailable',
+          reason: `Scalar snapshot extraction not configured for indicator "${ind.id}".`,
+        };
+    }
+  }
 
   switch (ind.id) {
     case 'ema': {
@@ -788,83 +1326,265 @@ function buildDrawingEvidence(
   });
 }
 
-function computeEvidenceSnapshotId(snapshot: Omit<ChartEvidenceSnapshot, 'snapshotId' | 'capturedAtMs'>): string {
-  const canonical = JSON.stringify({
-    v: snapshot.schemaVersion,
-    id: snapshot.identity,
-    bars: {
-      n: snapshot.marketData.barCount,
-      cn: snapshot.marketData.closedBarCount,
-      inc: snapshot.marketData.hasIncompleteBar,
-      lastC: snapshot.marketData.latestCompletedBar
-        ? [
-            snapshot.marketData.latestCompletedBar.t,
-            snapshot.marketData.latestCompletedBar.o,
-            snapshot.marketData.latestCompletedBar.h,
-            snapshot.marketData.latestCompletedBar.l,
-            snapshot.marketData.latestCompletedBar.c,
-            snapshot.marketData.latestCompletedBar.v,
-          ]
-        : null,
-      form: snapshot.marketData.incompleteBar
-        ? [
-            snapshot.marketData.incompleteBar.t,
-            snapshot.marketData.incompleteBar.c,
-            snapshot.marketData.incompleteBar.h,
-            snapshot.marketData.incompleteBar.l,
-            snapshot.marketData.incompleteBar.v,
-          ]
-        : null,
-      mode: snapshot.marketData.mode,
-      replay: snapshot.marketData.isReplay,
-      miss: snapshot.marketData.missingBars,
-      dup: snapshot.marketData.duplicateTimestamps,
+interface HtfVerificationResult {
+  evidence: HigherTimeframeConfluenceEvidence;
+  verifiedCompletedBars: Bar[] | undefined;
+}
+
+function medianPositiveIntervalMs(bars: Bar[]): number | null {
+  const diffs: number[] = [];
+  for (let i = 1; i < bars.length; i++) {
+    const d = bars[i].t - bars[i - 1].t;
+    if (d > 0 && Number.isFinite(d)) diffs.push(d);
+  }
+  if (!diffs.length) return null;
+  diffs.sort((a, b) => a - b);
+  const mid = Math.floor(diffs.length / 2);
+  return diffs.length % 2 === 1 ? diffs[mid] : (diffs[mid - 1] + diffs[mid]) / 2;
+}
+
+function verifyHigherTimeframeInput(params: {
+  higherTfData?: HigherTimeframeEvidenceInput | null;
+  legacyBars?: Bar[];
+  legacyLabel?: Timeframe | null;
+  activeSymbol: string;
+  activeMarketType: MarketType;
+  activeExchange: string;
+  activeProvider: string;
+  activeTimeframe: Timeframe;
+}): HtfVerificationResult {
+  const reject = (reason: string): HtfVerificationResult => ({
+    evidence: {
+      verified: false,
+      status: null,
+      timeframe: null,
+      reason,
     },
-    inds: snapshot.indicators.map((i) => [
-      i.uid,
-      i.id,
-      i.period,
-      i.visible,
-      i.parameters,
-      i.status,
-      i.value,
-    ]),
-    drws: snapshot.drawings.map((d) => [
-      d.id,
-      d.tool,
-      d.name,
-      d.visible,
-      d.locked,
-      d.anchors.p1,
-      d.anchors.p2,
-      d.anchors.t1,
-      d.anchors.t2,
-      d.anchors.extraPointsCount,
-      d.stopPrice,
-      d.targetPrice,
-    ]),
-    ov: snapshot.overlays,
-    struct: [
-      snapshot.structure.regime,
-      snapshot.structure.totalSwingCount,
-      snapshot.structure.totalEventCount,
-      snapshot.structure.higherTimeframeConfluence.verified,
-      snapshot.structure.higherTimeframeConfluence.status,
-    ],
-    flow: [
-      snapshot.orderFlow.cvdAvailable,
-      snapshot.orderFlow.cvdProvenance,
-      snapshot.orderFlow.liveDepthAvailable,
-      snapshot.orderFlow.footprintAvailable,
-    ],
+    verifiedCompletedBars: undefined,
   });
-  return `ev_${hashFnv1a(canonical)}_${snapshot.marketData.barCount}`;
+
+  const {
+    higherTfData,
+    legacyBars,
+    legacyLabel,
+    activeSymbol,
+    activeMarketType,
+    activeExchange,
+    activeProvider,
+    activeTimeframe,
+  } = params;
+
+  if (!higherTfData) {
+    if (legacyBars && legacyBars.length > 0) {
+      return reject(
+        `Higher-timeframe bars (${legacyLabel ?? 'unlabelled'}) lacked structured instrument, market type, exchange, provider, and provenance metadata for verification.`
+      );
+    }
+    return reject('Higher-timeframe bar series was not supplied for this snapshot.');
+  }
+
+  if (!Array.isArray(higherTfData.bars) || higherTfData.bars.length === 0) {
+    return reject('Higher-timeframe bar series is empty.');
+  }
+
+  const htfSym = normalizeSymbolToken(higherTfData.symbol);
+  const actSym = normalizeSymbolToken(activeSymbol);
+  if (!htfSym || !actSym || htfSym !== actSym) {
+    return reject(
+      `Higher-timeframe symbol "${higherTfData.symbol || 'missing'}" does not match active chart symbol "${activeSymbol}".`
+    );
+  }
+
+  if (higherTfData.marketType !== activeMarketType) {
+    return reject(
+      `Higher-timeframe market type "${higherTfData.marketType}" is incompatible with active market type "${activeMarketType}".`
+    );
+  }
+
+  if (activeMarketType === 'synthetic') {
+    return reject('Synthetic demo market data cannot establish verified higher-timeframe confluence.');
+  }
+
+  const htfExchange = normalizeIdentityToken(higherTfData.exchange);
+  const actExchange = normalizeIdentityToken(activeExchange);
+  const htfProvider = normalizeIdentityToken(higherTfData.provider);
+  const actProvider = normalizeIdentityToken(activeProvider);
+
+  if (UNKNOWN_IDENTITY_RE.test(htfExchange) || UNKNOWN_IDENTITY_RE.test(htfProvider)) {
+    return reject('Higher-timeframe exchange/provider identity is missing or unknown.');
+  }
+  if (UNKNOWN_IDENTITY_RE.test(actExchange) || UNKNOWN_IDENTITY_RE.test(actProvider)) {
+    return reject('Active chart exchange/provider identity is missing or unknown.');
+  }
+  if (htfExchange !== actExchange || htfProvider !== actProvider) {
+    return reject(
+      `Higher-timeframe exchange/provider "${higherTfData.exchange} / ${higherTfData.provider}" does not match active "${activeExchange} / ${activeProvider}".`
+    );
+  }
+
+  if (!VALID_TIMEFRAME_SET.has(activeTimeframe) || !VALID_TIMEFRAME_SET.has(higherTfData.timeframe)) {
+    return reject(`Invalid timeframe value (active="${activeTimeframe}", HTF="${higherTfData.timeframe}").`);
+  }
+
+  const activeMs = TF_MS[activeTimeframe];
+  const htfMs = TF_MS[higherTfData.timeframe];
+  if (!(htfMs > activeMs)) {
+    return reject(
+      `Supplied timeframe "${higherTfData.timeframe}" is not strictly higher than active timeframe "${activeTimeframe}".`
+    );
+  }
+
+  // Provenance verification (never rely on a caller boolean alone).
+  const meta = higherTfData.meta;
+  const sourceText = normalizeIdentityToken(higherTfData.source);
+  if (sourceText && UNVERIFIED_PROVENANCE_RE.test(sourceText)) {
+    return reject(`Higher-timeframe source "${higherTfData.source}" is unverified or synthetic.`);
+  }
+
+  if (meta) {
+    if (meta.marketType && meta.marketType !== higherTfData.marketType) {
+      return reject(
+        `Higher-timeframe adapter metadata marketType "${meta.marketType}" conflicts with "${higherTfData.marketType}".`
+      );
+    }
+    if (meta.exchange && normalizeIdentityToken(meta.exchange) !== htfExchange) {
+      return reject(
+        `Higher-timeframe adapter metadata exchange "${meta.exchange}" conflicts with "${higherTfData.exchange}".`
+      );
+    }
+    if (meta.provider && normalizeIdentityToken(meta.provider) !== htfProvider) {
+      return reject(
+        `Higher-timeframe adapter metadata provider "${meta.provider}" conflicts with "${higherTfData.provider}".`
+      );
+    }
+    const metaStatus = normalizeIdentityToken(meta.status);
+    if (metaStatus && UNVERIFIED_PROVENANCE_RE.test(metaStatus)) {
+      return reject(`Higher-timeframe adapter status "${meta.status}" is not a verified feed state.`);
+    }
+    if (meta.resolution) {
+      const resTrimmed = meta.resolution.trim();
+      if (VALID_TIMEFRAME_SET.has(resTrimmed) && resTrimmed !== higherTfData.timeframe) {
+        return reject(
+          `Higher-timeframe adapter resolution "${resTrimmed}" conflicts with declared timeframe "${higherTfData.timeframe}".`
+        );
+      }
+    }
+  }
+
+  // Separate trailing incomplete HTF bars strictly from completed HTF bars.
+  let htfClosedEnd = higherTfData.bars.length;
+  while (htfClosedEnd > 0 && isBarForming(higherTfData.bars[htfClosedEnd - 1])) {
+    htfClosedEnd--;
+  }
+  const completedHtfBars = higherTfData.bars.slice(0, htfClosedEnd);
+  if (completedHtfBars.some((b) => isBarForming(b))) {
+    return reject('Higher-timeframe series contains incomplete bars inside its historical sequence.');
+  }
+
+  if (completedHtfBars.length < COMPLETED_HTF_MIN_BARS) {
+    return reject(
+      `Insufficient completed higher-timeframe bars (${completedHtfBars.length} < ${COMPLETED_HTF_MIN_BARS} required after excluding incomplete bars).`
+    );
+  }
+
+  // Validate timestamps, chronological ordering, OHLCV sanity, and bar-level provenance.
+  for (let i = 0; i < completedHtfBars.length; i++) {
+    const b = completedHtfBars[i];
+    if (
+      !Number.isFinite(b.t) ||
+      b.t <= 0 ||
+      !Number.isFinite(b.o) ||
+      !Number.isFinite(b.h) ||
+      !Number.isFinite(b.l) ||
+      !Number.isFinite(b.c) ||
+      b.h < b.l ||
+      !Number.isFinite(b.v) ||
+      b.v < 0
+    ) {
+      return reject(`Higher-timeframe bar #${i} has invalid OHLCV or timestamp values.`);
+    }
+    if (i > 0 && b.t <= completedHtfBars[i - 1].t) {
+      return reject('Higher-timeframe timestamps are not strictly ascending (out-of-order or duplicate).');
+    }
+    if (b.volumeClass === 'SYNTHETIC_DEMO' || b.deltaProvenance === 'SYNTHETIC' || b.sourceLayer === 'synthetic') {
+      return reject('Higher-timeframe series contains synthetic demo bars.');
+    }
+    if (b.marketType && b.marketType !== activeMarketType) {
+      return reject(
+        `Higher-timeframe bar #${i} marketType "${b.marketType}" conflicts with active "${activeMarketType}".`
+      );
+    }
+  }
+
+  const hasTrustedMeta = Boolean(
+    meta?.provider &&
+      meta.exchange &&
+      meta.status &&
+      !UNKNOWN_IDENTITY_RE.test(normalizeIdentityToken(meta.provider)) &&
+      !UNKNOWN_IDENTITY_RE.test(normalizeIdentityToken(meta.exchange)) &&
+      !UNVERIFIED_PROVENANCE_RE.test(normalizeIdentityToken(meta.status))
+  );
+  const hasVerifiedBarSourceLayers = completedHtfBars.every(
+    (b) => b.sourceLayer !== undefined && TRUSTED_BAR_SOURCE_LAYERS.has(b.sourceLayer)
+  );
+  if (!hasTrustedMeta && !hasVerifiedBarSourceLayers) {
+    return reject('Higher-timeframe bars lack verified adapter metadata or bar-level sourceLayer provenance.');
+  }
+
+  // Ensure observed bar cadence is not faster than the declared higher timeframe.
+  const medianDeltaMs = medianPositiveIntervalMs(completedHtfBars);
+  if (medianDeltaMs === null || medianDeltaMs < htfMs * 0.75) {
+    return reject(
+      `Higher-timeframe bar interval (${medianDeltaMs ?? 'invalid'}ms) does not match declared timeframe "${higherTfData.timeframe}" (${htfMs}ms).`
+    );
+  }
+
+  return {
+    evidence: {
+      verified: true,
+      status: null,
+      timeframe: higherTfData.timeframe,
+      source: higherTfData.source?.trim() || meta?.provider?.trim() || higherTfData.provider.trim(),
+      completedBarCount: completedHtfBars.length,
+      excludedIncompleteBars: higherTfData.bars.length - completedHtfBars.length,
+    },
+    verifiedCompletedBars: completedHtfBars,
+  };
+}
+
+/**
+ * Produces the canonical material representation of a snapshot, omitting only
+ * volatile non-state metadata (`snapshotId`, `capturedAtMs`, `freshnessLagMs`).
+ */
+function buildCanonicalMaterialObject(
+  snapshot: Omit<ChartEvidenceSnapshot, 'snapshotId' | 'capturedAtMs'> | ChartEvidenceSnapshot
+): Record<string, unknown> {
+  const { freshnessLagMs: _volatileLag, ...stableMarketData } = snapshot.marketData;
+  return {
+    schemaVersion: snapshot.schemaVersion,
+    identity: snapshot.identity,
+    marketData: stableMarketData,
+    indicators: snapshot.indicators,
+    drawings: snapshot.drawings,
+    structure: snapshot.structure,
+    orderFlow: snapshot.orderFlow,
+    dataQuality: snapshot.dataQuality,
+    overlays: snapshot.overlays,
+  };
+}
+
+function computeEvidenceSnapshotId(
+  snapshot: Omit<ChartEvidenceSnapshot, 'snapshotId' | 'capturedAtMs'>
+): string {
+  const canonical = canonicalizeJson(buildCanonicalMaterialObject(snapshot));
+  return `ev_${sha256Hex(canonical)}_${snapshot.marketData.barCount}`;
 }
 
 /**
  * Deterministically builds a structured, verified `ChartEvidenceSnapshot` from
  * the active chart state, market-data bars, adapter metadata, and existing
- * quantitative engines. Reuses `quantReport` when provided to avoid duplicate work.
+ * quantitative engines. Confirmed structure, volume profile, and CVD strictly
+ * exclude forming/incomplete candles.
  */
 export function buildChartEvidenceSnapshot(
   params: BuildChartEvidenceSnapshotParams
@@ -879,47 +1599,48 @@ export function buildChartEvidenceSnapshot(
   const cvdWindowSize = params.limits?.cvdWindowSize ?? 20;
 
   const marketType: MarketType = chart.marketType || meta.marketType || 'spot';
-  const volumeUnit = resolveVolumeUnit(marketType, meta);
+  const volumeSemantics = resolveVolumeSemantics({ marketType, meta, bars });
+  const volumeUnit = volumeSemantics.unit;
   const timestampUnit = normalizeTimestampUnit(bars);
   const statusProviderLower = `${meta.status || ''} ${meta.provider || ''} ${meta.resolution || ''}`.toLowerCase();
   const isDemoSynthetic =
     marketType === 'synthetic' ||
-    /\b(demo|sample|preview|synthetic)\b/i.test(statusProviderLower);
+    volumeSemantics.source === 'synthetic_demo' ||
+    SYNTHETIC_STATUS_RE.test(statusProviderLower);
   const isDelayedOrEod = /\b(delayed|end[\s_-]*of[\s_-]*day|eod|reference[\s_-]*rate)\b/i.test(
     statusProviderLower
   );
   const isEod = /\b(end[\s_-]*of[\s_-]*day|eod)\b/i.test(statusProviderLower);
   const isReplay = Boolean(params.isReplayActive);
 
-  // Separate incomplete trailing candle strictly from finalized completed candles.
-  const trailingIsIncomplete =
-    bars.length > 0 &&
-    (bars[bars.length - 1].isClosed === false || Boolean(bars[bars.length - 1].isIncomplete));
-  const closedBarCount = trailingIsIncomplete ? Math.max(0, bars.length - 1) : bars.length;
+  // Explicit completed-bar series excluding all forming/incomplete candles.
+  let closedEnd = bars.length;
+  while (closedEnd > 0 && isBarForming(bars[closedEnd - 1])) {
+    closedEnd--;
+  }
+  const trailingIsIncomplete = bars.length > 0 && isBarForming(bars[bars.length - 1]);
+  const completedBars = bars.slice(0, closedEnd).filter((b) => !isBarForming(b));
+  const closedBarCount = completedBars.length;
   const latestCompletedIdx = closedBarCount - 1;
   const priorCompletedIdx = closedBarCount - 2;
   const incompleteIdx = trailingIsIncomplete ? bars.length - 1 : null;
 
   const latestCompletedBar =
     latestCompletedIdx >= 0
-      ? toCandleEvidence(bars[latestCompletedIdx], latestCompletedIdx, volumeUnit, true)
+      ? toCandleEvidence(completedBars[latestCompletedIdx], latestCompletedIdx, volumeUnit, true)
       : null;
   const priorCompletedBar =
     priorCompletedIdx >= 0
-      ? toCandleEvidence(bars[priorCompletedIdx], priorCompletedIdx, volumeUnit, true)
+      ? toCandleEvidence(completedBars[priorCompletedIdx], priorCompletedIdx, volumeUnit, true)
       : null;
   const incompleteBar =
     incompleteIdx !== null
       ? toCandleEvidence(bars[incompleteIdx], incompleteIdx, volumeUnit, false)
       : null;
 
-  const integrityAudit =
-    params.quantReport?.dataQuality?.integrityAudit ??
-    auditMarketDataIntegrity(bars, chart.tf, marketType);
-  const missingBars = Math.max(
-    integrityAudit.totalMissingBars,
-    params.quantReport?.dataQuality?.missingBarsDetected ?? 0
-  );
+  // Always audit integrity on exact current bars so stale quantReport audits cannot hide changes.
+  const integrityAudit = auditMarketDataIntegrity(bars, chart.tf, marketType, params.nowMs);
+  const missingBars = integrityAudit.totalMissingBars;
 
   let mode: EvidenceDataMode = 'unavailable';
   if (!bars.length) mode = 'unavailable';
@@ -938,7 +1659,11 @@ export function buildChartEvidenceSnapshot(
     priorCompletedBar,
     incompleteBar,
     volumeUnit,
+    volumeUnitSource: volumeSemantics.source,
+    volumeUnitVerified: volumeSemantics.verified,
     timestampUnit,
+    seriesDigest: computeBarsSeriesDigest(bars),
+    completedSeriesDigest: computeBarsSeriesDigest(completedBars),
     source: meta.provider || meta.exchange || 'unknown',
     feedStatus: meta.status || 'unknown',
     freshnessLagMs: finiteOrNull(integrityAudit.freshnessLagMs),
@@ -954,19 +1679,19 @@ export function buildChartEvidenceSnapshot(
     historyComplete: typeof meta.historyComplete === 'boolean' ? meta.historyComplete : null,
   };
 
-  // Evaluate CVD using the exact existing provenance-gated engine.
-  const evalBarsForCvd = trailingIsIncomplete ? bars.slice(0, closedBarCount) : bars;
-  const cvdEval = evaluateCvdWindow(evalBarsForCvd, marketType, cvdWindowSize);
+  // Evaluate CVD strictly over completed bars using the existing provenance-gated engine.
+  const cvdEval = evaluateCvdWindow(completedBars, marketType, cvdWindowSize);
 
   const closes = bars.map((b) => b.c);
-  const evalIdx = latestCompletedIdx >= 0 ? latestCompletedIdx : bars.length - 1;
+  const indicatorEvalIdx = latestCompletedIdx >= 0 ? closedEnd - 1 : -1;
+  const hasCompletedEval = indicatorEvalIdx >= 0 && !isBarForming(bars[indicatorEvalIdx]);
   const indicators = chart.indicators.map((ind) =>
     evaluateIndicatorEvidence({
       ind,
       bars,
       closes,
-      evalIdx,
-      isFromCompletedBar: latestCompletedIdx >= 0,
+      evalIdx: hasCompletedEval ? indicatorEvalIdx : -1,
+      isFromCompletedBar: hasCompletedEval,
       formingIdx: incompleteIdx,
       cvdEval,
     })
@@ -975,11 +1700,40 @@ export function buildChartEvidenceSnapshot(
   const overlayDrawingsVisible = params.overlays?.showDrawings !== false;
   const drawings = buildDrawingEvidence(chart, overlayDrawingsVisible, maxDrawings);
 
-  const hasVerifiedHtfBars = Boolean(params.higherTfBars && params.higherTfBars.length >= 11);
-  const structureReport =
-    params.quantReport?.structure && !hasVerifiedHtfBars
-      ? params.quantReport.structure
-      : analyzeMarketStructure(bars, 3, hasVerifiedHtfBars ? params.higherTfBars : undefined);
+  const identity: ChartIdentityEvidence = {
+    chartId: chart.id,
+    symbol: chart.symbol,
+    pair: chart.pair ?? null,
+    marketType,
+    exchange: meta.exchange || 'unknown',
+    provider: meta.provider || 'unknown',
+    timeframe: chart.tf,
+    chartType: chart.type,
+    seriesType: chart.seriesType ?? meta.seriesType ?? null,
+    contractType: chart.contractType ?? meta.contractType ?? null,
+    compareSymbol: chart.compareSym ?? null,
+  };
+
+  // Strict HTF verification: never treat bare arrays or labels as verified confluence.
+  const htfVerification = verifyHigherTimeframeInput({
+    higherTfData: params.higherTfData,
+    legacyBars: params.higherTfBars,
+    legacyLabel: params.higherTfLabel,
+    activeSymbol: identity.symbol,
+    activeMarketType: identity.marketType,
+    activeExchange: identity.exchange,
+    activeProvider: identity.provider,
+    activeTimeframe: identity.timeframe,
+  });
+
+  // Always compute confirmed structure strictly from `completedBars` (and verified
+  // completed HTF bars only). Never blindly reuse `params.quantReport.structure`
+  // because `QuantAnalysisReport` carries no proof that it excluded forming/incomplete bars.
+  const structureReport = analyzeMarketStructure(
+    completedBars,
+    3,
+    htfVerification.verifiedCompletedBars
+  );
 
   const lastSwingHigh = [...structureReport.swings].reverse().find((s) => s.kind === 'HIGH') ?? null;
   const lastSwingLow = [...structureReport.swings].reverse().find((s) => s.kind === 'LOW') ?? null;
@@ -988,18 +1742,20 @@ export function buildChartEvidenceSnapshot(
       ? structureReport.events[structureReport.events.length - 1]
       : null;
 
-  const htfConfluence: HigherTimeframeConfluenceEvidence = hasVerifiedHtfBars && structureReport.mtfConfluence
-    ? {
-        verified: true,
-        status: structureReport.mtfConfluence,
-        timeframe: params.higherTfLabel ?? null,
-      }
-    : {
-        verified: false,
-        status: null,
-        timeframe: null,
-        reason: 'Higher-timeframe bar series was not supplied for this snapshot.',
-      };
+  const htfConfluence: HigherTimeframeConfluenceEvidence =
+    htfVerification.evidence.verified && structureReport.mtfConfluence
+      ? {
+          ...htfVerification.evidence,
+          status: structureReport.mtfConfluence,
+        }
+      : {
+          verified: false,
+          status: null,
+          timeframe: null,
+          reason:
+            htfVerification.evidence.reason ||
+            'Higher-timeframe confluence could not be computed from verified completed bars.',
+        };
 
   const structure: MarketStructureEvidence = {
     regime: structureReport.regime,
@@ -1041,14 +1797,14 @@ export function buildChartEvidenceSnapshot(
     higherTimeframeConfluence: htfConfluence,
   };
 
+  // Completed-bar volume profile only (never blindly reuse `quantReport.volumeProfile`).
   const vpRaw =
-    params.quantReport?.volumeProfile !== undefined
-      ? params.quantReport.volumeProfile
-      : bars.length > 0
-        ? calcVolumeProfile(evalBarsForCvd.slice(-120), 24, 0.7)
-        : null;
+    completedBars.length > 0 ? calcVolumeProfile(completedBars.slice(-120), 24, 0.7) : null;
 
   const flowDisclosures: string[] = [];
+  if (!volumeSemantics.verified) {
+    flowDisclosures.push(volumeSemantics.provenance);
+  }
   if (!cvdEval.verified) {
     flowDisclosures.push(
       cvdEval.reason || `Verified taker-buy CVD is unavailable (${cvdEval.provenance}).`
@@ -1064,7 +1820,7 @@ export function buildChartEvidenceSnapshot(
     flowDisclosures.push('Active series is synthetic/demo data and does not represent real exchange order flow.');
   }
   if (trailingIsIncomplete) {
-    flowDisclosures.push('Trailing bar is still forming; CVD and volume profile use completed bars only.');
+    flowDisclosures.push('Trailing bar is still forming; confirmed structure, CVD, and volume profile use completed bars only.');
   }
 
   const orderFlow: OrderFlowEvidence = {
@@ -1099,7 +1855,9 @@ export function buildChartEvidenceSnapshot(
   };
 
   const dataQuality: DataQualityEvidence = {
-    volumeProvenance: resolveVolumeProvenance(marketType, params.quantReport),
+    volumeProvenance: volumeSemantics.provenance,
+    volumeUnitSource: volumeSemantics.source,
+    volumeUnitVerified: volumeSemantics.verified,
     timestampUnit,
     missingBarsDetected: missingBars,
     duplicateTimestamps: integrityAudit.duplicateTimestamps,
@@ -1109,20 +1867,6 @@ export function buildChartEvidenceSnapshot(
     hasLookaheadBias: Boolean(params.quantReport?.dataQuality?.hasLookaheadBias),
     repaintWarnings: [...(params.quantReport?.dataQuality?.repaintWarnings ?? [])],
     validationChallenges: [...(params.quantReport?.validationChallenges ?? [])],
-  };
-
-  const identity: ChartIdentityEvidence = {
-    chartId: chart.id,
-    symbol: chart.symbol,
-    pair: chart.pair ?? null,
-    marketType,
-    exchange: meta.exchange || 'unknown',
-    provider: meta.provider || 'unknown',
-    timeframe: chart.tf,
-    chartType: chart.type,
-    seriesType: chart.seriesType ?? meta.seriesType ?? null,
-    contractType: chart.contractType ?? meta.contractType ?? null,
-    compareSymbol: chart.compareSym ?? null,
   };
 
   const body: Omit<ChartEvidenceSnapshot, 'snapshotId' | 'capturedAtMs'> = {
@@ -1162,6 +1906,8 @@ export interface ChartEvidenceDiff {
     | 'overlays'
     | 'structure'
     | 'orderFlow'
+    | 'dataQuality'
+    | 'evidence'
   >;
 }
 
@@ -1173,79 +1919,96 @@ export function compareChartEvidenceSnapshots(
   prev: ChartEvidenceSnapshot,
   next: ChartEvidenceSnapshot
 ): ChartEvidenceDiff {
-  if (prev.snapshotId === next.snapshotId) {
+  const prevCanonical = canonicalizeJson(buildCanonicalMaterialObject(prev));
+  const nextCanonical = canonicalizeJson(buildCanonicalMaterialObject(next));
+  if (prevCanonical === nextCanonical && prev.snapshotId === next.snapshotId) {
     return { sameState: true, changedDimensions: [] };
   }
 
   const changed: ChartEvidenceDiff['changedDimensions'] = [];
-  if (prev.identity.symbol !== next.identity.symbol) changed.push('symbol');
+  if (
+    prev.identity.symbol !== next.identity.symbol ||
+    prev.identity.pair !== next.identity.pair ||
+    prev.identity.compareSymbol !== next.identity.compareSymbol
+  ) {
+    changed.push('symbol');
+  }
   if (prev.identity.timeframe !== next.identity.timeframe) changed.push('timeframe');
   if (prev.identity.marketType !== next.identity.marketType) changed.push('marketType');
-  if (prev.identity.exchange !== next.identity.exchange) changed.push('exchange');
+  if (
+    prev.identity.exchange !== next.identity.exchange ||
+    prev.identity.provider !== next.identity.provider ||
+    prev.identity.seriesType !== next.identity.seriesType ||
+    prev.identity.contractType !== next.identity.contractType
+  ) {
+    changed.push('exchange');
+  }
   if (prev.identity.chartType !== next.identity.chartType) changed.push('chartType');
   if (prev.marketData.mode !== next.marketData.mode) changed.push('mode');
   if (prev.marketData.isReplay !== next.marketData.isReplay) changed.push('replay');
-  if (
-    prev.marketData.barCount !== next.marketData.barCount ||
-    prev.marketData.closedBarCount !== next.marketData.closedBarCount
-  ) {
+
+  const {
+    freshnessLagMs: _pLag,
+    latestCompletedBar: _pLcb,
+    priorCompletedBar: _pPcb,
+    incompleteBar: _pInc,
+    mode: _pMode,
+    isReplay: _pRep,
+    ...prevBarsMeta
+  } = prev.marketData;
+  const {
+    freshnessLagMs: _nLag,
+    latestCompletedBar: _nLcb,
+    priorCompletedBar: _nPcb,
+    incompleteBar: _nInc,
+    mode: _nMode,
+    isReplay: _nRep,
+    ...nextBarsMeta
+  } = next.marketData;
+  if (canonicalizeJson(prevBarsMeta) !== canonicalizeJson(nextBarsMeta)) {
     changed.push('bars');
   }
+
   if (
-    JSON.stringify(prev.marketData.latestCompletedBar) !==
-    JSON.stringify(next.marketData.latestCompletedBar)
+    canonicalizeJson(prev.marketData.latestCompletedBar) !==
+      canonicalizeJson(next.marketData.latestCompletedBar) ||
+    canonicalizeJson(prev.marketData.priorCompletedBar) !==
+      canonicalizeJson(next.marketData.priorCompletedBar)
   ) {
     changed.push('completedBar');
   }
   if (
-    JSON.stringify(prev.marketData.incompleteBar) !==
-    JSON.stringify(next.marketData.incompleteBar)
+    canonicalizeJson(prev.marketData.incompleteBar) !==
+    canonicalizeJson(next.marketData.incompleteBar)
   ) {
     changed.push('formingBar');
   }
-  if (
-    JSON.stringify(
-      prev.indicators.map((i) => [i.uid, i.id, i.period, i.visible, i.parameters, i.status, i.value])
-    ) !==
-    JSON.stringify(
-      next.indicators.map((i) => [i.uid, i.id, i.period, i.visible, i.parameters, i.status, i.value])
-    )
-  ) {
+  if (canonicalizeJson(prev.indicators) !== canonicalizeJson(next.indicators)) {
     changed.push('indicators');
   }
-  if (
-    JSON.stringify(
-      prev.drawings.map((d) => [d.id, d.tool, d.name, d.visible, d.locked, d.priceLevels])
-    ) !==
-    JSON.stringify(
-      next.drawings.map((d) => [d.id, d.tool, d.name, d.visible, d.locked, d.priceLevels])
-    )
-  ) {
+  if (canonicalizeJson(prev.drawings) !== canonicalizeJson(next.drawings)) {
     changed.push('drawings');
   }
-  if (JSON.stringify(prev.overlays) !== JSON.stringify(next.overlays)) {
+  if (canonicalizeJson(prev.overlays) !== canonicalizeJson(next.overlays)) {
     changed.push('overlays');
   }
-  if (
-    prev.structure.regime !== next.structure.regime ||
-    prev.structure.totalSwingCount !== next.structure.totalSwingCount ||
-    prev.structure.totalEventCount !== next.structure.totalEventCount ||
-    prev.structure.higherTimeframeConfluence.status !==
-      next.structure.higherTimeframeConfluence.status
-  ) {
+  if (canonicalizeJson(prev.structure) !== canonicalizeJson(next.structure)) {
     changed.push('structure');
   }
-  if (
-    prev.orderFlow.cvdAvailable !== next.orderFlow.cvdAvailable ||
-    prev.orderFlow.cvdProvenance !== next.orderFlow.cvdProvenance ||
-    prev.orderFlow.liveDepthAvailable !== next.orderFlow.liveDepthAvailable ||
-    prev.orderFlow.footprintAvailable !== next.orderFlow.footprintAvailable
-  ) {
+  if (canonicalizeJson(prev.orderFlow) !== canonicalizeJson(next.orderFlow)) {
     changed.push('orderFlow');
+  }
+  if (canonicalizeJson(prev.dataQuality) !== canonicalizeJson(next.dataQuality)) {
+    changed.push('dataQuality');
+  }
+
+  // Guarantee a changed material state or snapshotId can never report `sameState: true`.
+  if (changed.length === 0) {
+    changed.push('evidence');
   }
 
   return {
-    sameState: changed.length === 0,
+    sameState: false,
     changedDimensions: changed,
   };
 }

@@ -1,30 +1,44 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { describe, it } from 'node:test';
 import {
   buildChartEvidenceSnapshot,
   CHART_EVIDENCE_SCHEMA_VERSION,
   compareChartEvidenceSnapshots,
   formatChartEvidenceForPrompt,
+  sha256Hex,
+  type HigherTimeframeEvidenceInput,
 } from '../src/engine/ai/chartEvidenceSnapshot.ts';
-import type { AdapterMeta, Bar, ChartConfig } from '../src/types/mevo.ts';
+import { analyzeMarketStructure } from '../src/engine/quant/structure.ts';
+import { calcVolumeProfile } from '../src/engine/indicators.ts';
+import type { AdapterMeta, Bar, ChartConfig, QuantAnalysisReport } from '../src/types/mevo.ts';
 
 const BASE_TIME = Date.UTC(2026, 5, 1, 0, 0, 0);
 const HOUR_MS = 3_600_000;
+const FOUR_HOURS_MS = 4 * HOUR_MS;
 
-function makeBars(count: number, opts?: {
-  lastOpen?: boolean;
-  synthetic?: boolean;
-  verifiedTaker?: boolean;
-  marketType?: Bar['marketType'];
-  basePrice?: number;
-  timestampUnit?: Bar['timestampUnit'];
-  injectDuplicateAtLast?: boolean;
-  injectGapAt?: number;
-}): Bar[] {
+function makeBars(
+  count: number,
+  opts?: {
+    lastOpen?: boolean;
+    lastIncompleteFlagOnly?: boolean;
+    synthetic?: boolean;
+    verifiedTaker?: boolean;
+    marketType?: Bar['marketType'];
+    omitVolumeClass?: boolean;
+    volumeClass?: Bar['volumeClass'];
+    sourceLayer?: Bar['sourceLayer'];
+    basePrice?: number;
+    stepMs?: number;
+    timestampUnit?: Bar['timestampUnit'];
+    injectDuplicateAtLast?: boolean;
+    injectGapAt?: number;
+  }
+): Bar[] {
   const basePrice = opts?.basePrice ?? 100_000;
+  const stepMs = opts?.stepMs ?? HOUR_MS;
   const bars: Bar[] = [];
   for (let i = 0; i < count; i++) {
-    // Deterministic oscillating trend with real swing highs/lows
     const wave = Math.sin(i * 0.45) * 800 + i * 25;
     const o = basePrice + wave - 50;
     const c = basePrice + wave + (i % 2 === 0 ? 120 : -80);
@@ -34,15 +48,15 @@ function makeBars(count: number, opts?: {
     const buyVol = v * 0.58;
     const sellVol = v - buyVol;
     const isLast = i === count - 1;
-    const gapShift = opts?.injectGapAt !== undefined && i >= opts.injectGapAt ? HOUR_MS * 3 : 0;
+    const gapShift = opts?.injectGapAt !== undefined && i >= opts.injectGapAt ? stepMs * 3 : 0;
     const t =
       opts?.injectDuplicateAtLast && isLast && bars.length > 0
         ? bars[bars.length - 1].t
-        : BASE_TIME + i * HOUR_MS + gapShift;
+        : BASE_TIME + i * stepMs + gapShift;
 
-    bars.push({
+    const bar: Bar = {
       t,
-      closeTime: t + HOUR_MS - 1,
+      closeTime: t + stepMs - 1,
       o,
       h,
       l,
@@ -51,10 +65,9 @@ function makeBars(count: number, opts?: {
       buyVol,
       sellVol,
       delta: buyVol - sellVol,
-      isClosed: isLast && opts?.lastOpen ? false : true,
-      isIncomplete: isLast && opts?.lastOpen ? true : false,
-      marketType: opts?.synthetic ? 'synthetic' : (opts?.marketType ?? 'spot'),
-      volumeClass: opts?.synthetic ? 'SYNTHETIC_DEMO' : 'ACTUAL_EXCHANGE_BASE',
+      isClosed: !(isLast && opts?.lastOpen),
+      isIncomplete: Boolean(isLast && (opts?.lastOpen || opts?.lastIncompleteFlagOnly)),
+      marketType: opts?.synthetic ? 'synthetic' : opts?.marketType,
       hasVerifiedTakerDelta: opts?.verifiedTaker ?? false,
       deltaProvenance: opts?.synthetic
         ? 'SYNTHETIC'
@@ -64,7 +77,12 @@ function makeBars(count: number, opts?: {
       takerBuyBaseVolume: opts?.verifiedTaker ? buyVol : null,
       baseAssetVolume: v,
       timestampUnit: opts?.timestampUnit ?? 'ms',
-    });
+      ...(opts?.sourceLayer ? { sourceLayer: opts.sourceLayer } : {}),
+    };
+    if (!opts?.omitVolumeClass) {
+      bar.volumeClass = opts?.volumeClass ?? (opts?.synthetic ? 'SYNTHETIC_DEMO' : 'ACTUAL_EXCHANGE_BASE');
+    }
+    bars.push(bar);
   }
   return bars;
 }
@@ -95,9 +113,9 @@ function makeChart(overrides?: Partial<ChartConfig>): ChartConfig {
 
 function makeMeta(overrides?: Partial<AdapterMeta>): AdapterMeta {
   return {
-    provider: 'Binance Spot',
-    exchange: 'Binance',
-    status: 'LIVE',
+    provider: 'Binance Spot Public Market Data',
+    exchange: 'BINANCE-SPOT',
+    status: 'LIVE · BINANCE WS',
     hasL2: false,
     hasFootprint: false,
     resolution: '1h',
@@ -110,8 +128,33 @@ function makeMeta(overrides?: Partial<AdapterMeta>): AdapterMeta {
   };
 }
 
+function makeVerifiedHtfData(overrides?: Partial<HigherTimeframeEvidenceInput>): HigherTimeframeEvidenceInput {
+  const htfBars = makeBars(40, {
+    basePrice: 100_000,
+    stepMs: FOUR_HOURS_MS,
+    sourceLayer: 'archive',
+    marketType: 'spot',
+  });
+  return {
+    symbol: 'BTCUSDT',
+    marketType: 'spot',
+    exchange: 'BINANCE-SPOT',
+    provider: 'Binance Spot Public Market Data',
+    timeframe: '4h',
+    bars: htfBars,
+    source: 'Binance Spot 4h archive',
+    meta: makeMeta({ resolution: '4h' }),
+    ...overrides,
+  };
+}
+
+function mustFind<T>(val: T | undefined, label: string): T {
+  assert.ok(val !== undefined, `Expected ${label}`);
+  return val;
+}
+
 describe('Batch 4.5A: Structured Chart Evidence Snapshot', () => {
-  it('captures exact chart identity and generates deterministic snapshotId without mutation', () => {
+  it('captures exact chart identity and generates deterministic SHA-256 snapshotId without mutation', () => {
     const bars = makeBars(60);
     const chart = makeChart({
       indicators: [
@@ -128,11 +171,12 @@ describe('Batch 4.5A: Structured Chart Evidence Snapshot', () => {
 
     assert.equal(s1.schemaVersion, CHART_EVIDENCE_SCHEMA_VERSION);
     assert.equal(s1.snapshotId, s2.snapshotId);
+    assert.match(s1.snapshotId, /^ev_[0-9a-f]{64}_60$/);
     assert.equal(s1.identity.symbol, 'BTCUSDT');
     assert.equal(s1.identity.timeframe, '1h');
     assert.equal(s1.identity.marketType, 'spot');
-    assert.equal(s1.identity.exchange, 'Binance');
-    assert.equal(s1.identity.provider, 'Binance Spot');
+    assert.equal(s1.identity.exchange, 'BINANCE-SPOT');
+    assert.equal(s1.identity.provider, 'Binance Spot Public Market Data');
     assert.equal(s1.identity.chartType, 'candle');
     assert.equal(s1.identity.seriesType, 'kline');
     assert.equal(s1.marketData.mode, 'live');
@@ -162,9 +206,7 @@ describe('Batch 4.5A: Structured Chart Evidence Snapshot', () => {
     assert.equal(snapshot.marketData.incompleteBar.isClosed, false);
     assert.equal(snapshot.marketData.incompleteBar.c, bars[44].c);
     assert.equal(snapshot.dataQuality.incompleteTrailingBar, true);
-    assert.ok(
-      snapshot.orderFlow.disclosures.some((d) => d.includes('still forming'))
-    );
+    assert.ok(snapshot.orderFlow.disclosures.some((d) => d.includes('still forming')));
   });
 
   it('handles empty OHLCV bars cleanly with explicit null and unavailable states', () => {
@@ -183,6 +225,8 @@ describe('Batch 4.5A: Structured Chart Evidence Snapshot', () => {
     assert.equal(snapshot.marketData.latestCompletedBar, null);
     assert.equal(snapshot.marketData.incompleteBar, null);
     assert.equal(snapshot.marketData.timestampUnit, 'unavailable');
+    assert.equal(snapshot.marketData.volumeUnit, 'unavailable');
+    assert.equal(snapshot.marketData.volumeUnitVerified, false);
     assert.equal(snapshot.structure.regime, 'INSUFFICIENT_DATA');
     assert.equal(snapshot.orderFlow.volumeProfile, null);
     assert.equal(snapshot.orderFlow.cvdAvailable, false);
@@ -205,10 +249,6 @@ describe('Batch 4.5A: Structured Chart Evidence Snapshot', () => {
     });
 
     const snapshot = buildChartEvidenceSnapshot({ chart, bars, meta: makeMeta() });
-    const mustFind = <T,>(val: T | undefined, label: string): T => {
-      assert.ok(val !== undefined, `Expected ${label}`);
-      return val;
-    };
     const rsi = mustFind(snapshot.indicators.find((i) => i.uid === 'uid_rsi_7'), 'uid_rsi_7');
     const ema200 = mustFind(snapshot.indicators.find((i) => i.uid === 'uid_ema_200'), 'uid_ema_200');
     const macd = mustFind(snapshot.indicators.find((i) => i.uid === 'uid_macd_std'), 'uid_macd_std');
@@ -318,7 +358,6 @@ describe('Batch 4.5A: Structured Chart Evidence Snapshot', () => {
     assert.equal(d3.targetPrice, 102400);
     assert.ok(d3.priceLevels.includes(99200) && d3.priceLevels.includes(102400));
 
-    // When master drawing overlay is hidden, effective visibility is false for all drawings.
     const hiddenAll = buildChartEvidenceSnapshot({
       chart,
       bars: makeBars(40),
@@ -328,36 +367,20 @@ describe('Batch 4.5A: Structured Chart Evidence Snapshot', () => {
     assert.ok(hiddenAll.drawings.every((d) => d.visible === false && d.overlayVisible === false));
   });
 
-  it('keeps HTF confluence unverified when no HTF bars are supplied and verifies it when supplied', () => {
-    const bars = makeBars(70);
-    const withoutHtf = buildChartEvidenceSnapshot({
-      chart: makeChart(),
-      bars,
-      meta: makeMeta(),
-    });
-    assert.equal(withoutHtf.structure.higherTimeframeConfluence.verified, false);
-    assert.equal(withoutHtf.structure.higherTimeframeConfluence.status, null);
-    assert.ok(withoutHtf.structure.totalSwingCount > 0);
-
-    const htfBars = makeBars(40, { basePrice: 100_000 });
-    const withHtf = buildChartEvidenceSnapshot({
-      chart: makeChart(),
-      bars,
-      meta: makeMeta(),
-      higherTfBars: htfBars,
-      higherTfLabel: '4h',
-    });
-    assert.equal(withHtf.structure.higherTimeframeConfluence.verified, true);
-    assert.equal(withHtf.structure.higherTimeframeConfluence.timeframe, '4h');
-    assert.ok(withHtf.structure.higherTimeframeConfluence.status);
-  });
-
   it('never fabricates order flow, CVD, footprint, or L2 depth on synthetic or unverified feeds', () => {
     const synBars = makeBars(50, { synthetic: true });
     const synSnap = buildChartEvidenceSnapshot({
       chart: makeChart({ marketType: 'synthetic' }),
       bars: synBars,
-      meta: makeMeta({ marketType: 'synthetic', provider: 'Demo Synthetic', status: 'DEMO PREVIEW', wsConnected: false, hasL2: false, hasFootprint: false }),
+      meta: makeMeta({
+        marketType: 'synthetic',
+        provider: 'Demo Synthetic',
+        exchange: 'SYNTH-SIM',
+        status: 'DEMO PREVIEW',
+        wsConnected: false,
+        hasL2: false,
+        hasFootprint: false,
+      }),
     });
 
     assert.equal(synSnap.marketData.mode, 'synthetic');
@@ -397,48 +420,6 @@ describe('Batch 4.5A: Structured Chart Evidence Snapshot', () => {
     assert.equal(dupSnap.marketData.isHistorical, true);
   });
 
-  it('detects symbol, timeframe, indicator, drawing, and bar changes via compareChartEvidenceSnapshots', () => {
-    const barsA = makeBars(50);
-    const snapA = buildChartEvidenceSnapshot({
-      chart: makeChart({
-        indicators: [{ uid: 'i1', id: 'ema', period: 20, color: '#fff', width: 1, visible: true }],
-        drawings: [{ id: 1, tool: 'hline', i1: 5, p1: 100500, i2: 10, p2: 100500 }],
-      }),
-      bars: barsA,
-      meta: makeMeta(),
-    });
-
-    const same = compareChartEvidenceSnapshots(snapA, buildChartEvidenceSnapshot({
-      chart: makeChart({
-        indicators: [{ uid: 'i1', id: 'ema', period: 20, color: '#fff', width: 1, visible: true }],
-        drawings: [{ id: 1, tool: 'hline', i1: 5, p1: 100500, i2: 10, p2: 100500 }],
-      }),
-      bars: barsA,
-      meta: makeMeta(),
-    }));
-    assert.equal(same.sameState, true);
-    assert.deepEqual(same.changedDimensions, []);
-
-    const snapB = buildChartEvidenceSnapshot({
-      chart: makeChart({
-        symbol: 'ETHUSDT',
-        tf: '4h',
-        indicators: [],
-        drawings: [],
-      }),
-      bars: makeBars(55, { basePrice: 3_500 }),
-      meta: makeMeta(),
-    });
-    const diff = compareChartEvidenceSnapshots(snapA, snapB);
-    assert.equal(diff.sameState, false);
-    assert.ok(diff.changedDimensions.includes('symbol'));
-    assert.ok(diff.changedDimensions.includes('timeframe'));
-    assert.ok(diff.changedDimensions.includes('bars'));
-    assert.ok(diff.changedDimensions.includes('completedBar'));
-    assert.ok(diff.changedDimensions.includes('indicators'));
-    assert.ok(diff.changedDimensions.includes('drawings'));
-  });
-
   it('formats a compact bounded prompt packet without exposing raw JSON or internal snapshot IDs', () => {
     const snap = buildChartEvidenceSnapshot({
       chart: makeChart({
@@ -457,5 +438,526 @@ describe('Batch 4.5A: Structured Chart Evidence Snapshot', () => {
     assert.ok(formatted.includes('Higher-TF Confluence: unavailable'));
     assert.equal(formatted.includes(snap.snapshotId), false);
     assert.ok(formatted.length <= 1600);
+  });
+});
+
+describe('Batch 4.5A.1 — Fix A: Completed-bar isolation for structure & indicators', () => {
+  it('A1-A3: forming candle (including isIncomplete=true) cannot create confirmed swing, BOS/CHoCH, FVG, or Order Block', () => {
+    const completed = makeBars(45);
+    // Append an extreme trailing forming candle flagged ONLY with isIncomplete: true
+    // (simulating the gap where structure.ts only checked isClosed === false).
+    const last = completed[completed.length - 1];
+    const extremeForming: Bar = {
+      ...last,
+      t: last.t + HOUR_MS,
+      closeTime: last.t + 2 * HOUR_MS - 1,
+      o: last.h + 5000,
+      h: last.h + 9000,
+      l: last.h + 4500, // huge upward gap to trigger bullish FVG if included
+      c: last.h + 8800, // massive break above all prior swing highs to trigger BOS/CHoCH + OB
+      v: 99999,
+      isClosed: undefined,
+      isIncomplete: true,
+    };
+
+    const snapClosedOnly = buildChartEvidenceSnapshot({
+      chart: makeChart(),
+      bars: completed,
+      meta: makeMeta(),
+    });
+    const snapWithForming = buildChartEvidenceSnapshot({
+      chart: makeChart(),
+      bars: [...completed, extremeForming],
+      meta: makeMeta(),
+    });
+
+    // Forming candle must be exposed separately, NOT folded into confirmed structure/VP/CVD.
+    assert.equal(snapWithForming.marketData.hasIncompleteBar, true);
+    assert.equal(snapWithForming.marketData.closedBarCount, completed.length);
+    assert.equal(snapWithForming.marketData.incompleteBar?.c, extremeForming.c);
+
+    assert.deepEqual(snapWithForming.structure.confirmedSwings, snapClosedOnly.structure.confirmedSwings);
+    assert.deepEqual(snapWithForming.structure.confirmedEvents, snapClosedOnly.structure.confirmedEvents);
+    assert.deepEqual(snapWithForming.structure.fairValueGaps, snapClosedOnly.structure.fairValueGaps);
+    assert.deepEqual(snapWithForming.structure.orderBlocks, snapClosedOnly.structure.orderBlocks);
+    assert.deepEqual(
+      snapWithForming.structure.supportResistanceZones,
+      snapClosedOnly.structure.supportResistanceZones
+    );
+    assert.equal(snapWithForming.structure.regime, snapClosedOnly.structure.regime);
+    assert.deepEqual(snapWithForming.orderFlow.volumeProfile, snapClosedOnly.orderFlow.volumeProfile);
+    assert.equal(snapWithForming.orderFlow.cvd, snapClosedOnly.orderFlow.cvd);
+  });
+
+  it('A4: does not blindly reuse a precomputed quantReport tainted by a forming candle', () => {
+    const completed = makeBars(45);
+    const last = completed[completed.length - 1];
+    const extremeForming: Bar = {
+      ...last,
+      t: last.t + HOUR_MS,
+      closeTime: last.t + 2 * HOUR_MS - 1,
+      o: last.h + 5000,
+      h: last.h + 9000,
+      l: last.h + 4500,
+      c: last.h + 8800,
+      v: 99999,
+      isClosed: true, // pretend a caller fed it into quantReport before flagging incomplete
+    };
+    const taintedReport: QuantAnalysisReport = {
+      symbol: 'BTCUSDT',
+      timeframe: '1h',
+      marketType: 'spot',
+      sampleBars: completed.length + 1,
+      dataQuality: {
+        missingBarsDetected: 0,
+        incompleteTrailingBar: false,
+        volumeProvenance: 'Actual Traded Base Asset Volume (Quote asset volume tracked separately)',
+        timestampUnit: 'ms UTC',
+      },
+      structure: analyzeMarketStructure([...completed, extremeForming], 3),
+      stats: {} as QuantAnalysisReport['stats'],
+      volumeProfile: calcVolumeProfile([...completed, extremeForming].slice(-120), 24, 0.7),
+      backtest: null,
+      specialists: [],
+      validationChallenges: [],
+    };
+
+    const formingBar: Bar = { ...extremeForming, isClosed: false, isIncomplete: true };
+    const expectedClean = analyzeMarketStructure(completed, 3);
+    const expectedVp = calcVolumeProfile(completed.slice(-120), 24, 0.7);
+
+    const snap = buildChartEvidenceSnapshot({
+      chart: makeChart(),
+      bars: [...completed, formingBar],
+      meta: makeMeta(),
+      quantReport: taintedReport,
+    });
+
+    assert.equal(snap.structure.totalEventCount, expectedClean.events.length);
+    assert.deepEqual(snap.structure.fairValueGaps, expectedClean.fvgs.slice(-6));
+    assert.deepEqual(snap.structure.orderBlocks, expectedClean.orderBlocks.slice(-4));
+    assert.equal(snap.orderFlow.volumeProfile?.totalVolume, expectedVp?.totalVolume);
+    assert.notEqual(snap.orderFlow.volumeProfile?.totalVolume, taintedReport.volumeProfile?.totalVolume);
+  });
+
+  it('A5-A6: forming-only bars keep completed indicator values null while preserving separate formingBarValue', () => {
+    const formingOnly = makeBars(1, { lastOpen: true, verifiedTaker: true });
+    const chart = makeChart({
+      indicators: [
+        { uid: 'ema1', id: 'ema', period: 1, color: '#fff', width: 1, visible: true },
+        { uid: 'obv1', id: 'obv', period: 1, color: '#fff', width: 1, visible: true },
+        { uid: 'rsi14', id: 'rsi', period: 14, color: '#fff', width: 1, visible: true },
+        { uid: 'bd1', id: 'bardelta', period: 1, color: '#fff', width: 1, visible: true },
+      ],
+    });
+    const snap = buildChartEvidenceSnapshot({ chart, bars: formingOnly, meta: makeMeta() });
+
+    assert.equal(snap.marketData.closedBarCount, 0);
+    assert.equal(snap.marketData.latestCompletedBar, null);
+    assert.ok(snap.marketData.incompleteBar);
+
+    const ema1 = mustFind(snap.indicators.find((i) => i.uid === 'ema1'), 'ema1');
+    const obv1 = mustFind(snap.indicators.find((i) => i.uid === 'obv1'), 'obv1');
+    const rsi14 = mustFind(snap.indicators.find((i) => i.uid === 'rsi14'), 'rsi14');
+    const bd1 = mustFind(snap.indicators.find((i) => i.uid === 'bd1'), 'bd1');
+
+    for (const ind of [ema1, obv1, rsi14, bd1]) {
+      assert.equal(ind.value, null);
+      assert.equal(ind.priorValue, null);
+      assert.equal(ind.isFromCompletedBar, false);
+      assert.equal(ind.barIndex, null);
+      assert.equal(ind.barTimestamp, null);
+      assert.equal(ind.status, 'insufficient_data');
+      assert.ok(ind.reason && /completed|forming/i.test(ind.reason));
+    }
+    assert.equal(ema1.formingBarValue, formingOnly[0].c);
+    assert.equal(typeof obv1.formingBarValue, 'number');
+    assert.equal(rsi14.formingBarValue, null);
+    assert.equal(bd1.formingBarValue, formingOnly[0].delta);
+  });
+
+  it('A7: completed-bar indicator & structure values remain unchanged when a forming candle is appended', () => {
+    const completed = makeBars(60);
+    const forming = {
+      ...completed[59],
+      t: completed[59].t + HOUR_MS,
+      c: completed[59].c + 500,
+      h: completed[59].h + 600,
+      isClosed: false,
+      isIncomplete: true,
+    };
+    const chart = makeChart({
+      indicators: [{ uid: 'rsi14', id: 'rsi', period: 14, color: '#fff', width: 1, visible: true }],
+    });
+    const sClosed = buildChartEvidenceSnapshot({ chart, bars: completed, meta: makeMeta() });
+    const sWithForming = buildChartEvidenceSnapshot({ chart, bars: [...completed, forming], meta: makeMeta() });
+
+    assert.equal(sWithForming.indicators[0].value, sClosed.indicators[0].value);
+    assert.equal(sWithForming.indicators[0].priorValue, sClosed.indicators[0].priorValue);
+    assert.equal(sWithForming.indicators[0].isFromCompletedBar, true);
+    assert.notEqual(sWithForming.indicators[0].formingBarValue, null);
+    assert.notEqual(sWithForming.indicators[0].formingBarValue, sClosed.indicators[0].value);
+  });
+});
+
+describe('Batch 4.5A.1 — Fix B: Strict higher-timeframe verification', () => {
+  const baseBars = makeBars(60);
+  const baseChart = makeChart({ tf: '1h' });
+  const baseMeta = makeMeta();
+
+  it('B1: verifies confluence only when symbol, marketType, provider, exchange, provenance, cadence, and completed bars match', () => {
+    const snap = buildChartEvidenceSnapshot({
+      chart: baseChart,
+      bars: baseBars,
+      meta: baseMeta,
+      higherTfData: makeVerifiedHtfData(),
+    });
+    assert.equal(snap.structure.higherTimeframeConfluence.verified, true);
+    assert.equal(snap.structure.higherTimeframeConfluence.timeframe, '4h');
+    assert.equal(snap.structure.higherTimeframeConfluence.completedBarCount, 40);
+    assert.equal(snap.structure.higherTimeframeConfluence.excludedIncompleteBars, 0);
+    assert.ok(snap.structure.higherTimeframeConfluence.status);
+  });
+
+  it('B2-B6: rejects wrong symbol, same timeframe, lower timeframe, wrong marketType, and missing/unverified provenance', () => {
+    const cases: Array<[string, HigherTimeframeEvidenceInput]> = [
+      ['wrong symbol', makeVerifiedHtfData({ symbol: 'ETHUSDT' })],
+      ['same timeframe', makeVerifiedHtfData({ timeframe: '1h', bars: makeBars(30, { stepMs: HOUR_MS, sourceLayer: 'archive', marketType: 'spot' }), meta: makeMeta({ resolution: '1h' }) })],
+      ['lower timeframe', makeVerifiedHtfData({ timeframe: '15m', bars: makeBars(30, { stepMs: 900_000, sourceLayer: 'archive', marketType: 'spot' }), meta: makeMeta({ resolution: '15m' }) })],
+      ['wrong marketType', makeVerifiedHtfData({ marketType: 'usdm', exchange: 'BINANCE-USDM', provider: 'Binance USDⓈ-M Futures Public Data', meta: makeMeta({ marketType: 'usdm', exchange: 'BINANCE-USDM', provider: 'Binance USDⓈ-M Futures Public Data', resolution: '4h' }) })],
+      ['unverified source', makeVerifiedHtfData({ source: 'unverified scraped feed' })],
+      ['missing meta and sourceLayer', makeVerifiedHtfData({ meta: undefined, bars: makeBars(30, { stepMs: FOUR_HOURS_MS, marketType: 'spot' }) })],
+      ['spoofed cadence (1h bars labelled 4h)', makeVerifiedHtfData({ bars: makeBars(30, { stepMs: HOUR_MS, sourceLayer: 'archive', marketType: 'spot' }) })],
+      ['wrong exchange/provider', makeVerifiedHtfData({ exchange: 'OTHER-EXCHANGE', provider: 'Other Provider' })],
+    ];
+
+    for (const [label, htf] of cases) {
+      const snap = buildChartEvidenceSnapshot({
+        chart: baseChart,
+        bars: baseBars,
+        meta: baseMeta,
+        higherTfData: htf,
+      });
+      assert.equal(snap.structure.higherTimeframeConfluence.verified, false, `Expected reject: ${label}`);
+      assert.equal(snap.structure.higherTimeframeConfluence.status, null, `Expected null status: ${label}`);
+      assert.ok(snap.structure.higherTimeframeConfluence.reason, `Expected reason: ${label}`);
+    }
+  });
+
+  it('B7-B8: enforces minimum completed HTF bars and excludes incomplete trailing HTF candle', () => {
+    // 10 completed + 1 forming = 11 total -> MUST be rejected after excluding forming bar!
+    const tooFewCompleted = buildChartEvidenceSnapshot({
+      chart: baseChart,
+      bars: baseBars,
+      meta: baseMeta,
+      higherTfData: makeVerifiedHtfData({
+        bars: makeBars(11, { lastOpen: true, stepMs: FOUR_HOURS_MS, sourceLayer: 'archive', marketType: 'spot' }),
+      }),
+    });
+    assert.equal(tooFewCompleted.structure.higherTimeframeConfluence.verified, false);
+    assert.equal(tooFewCompleted.structure.higherTimeframeConfluence.status, null);
+
+    // 25 completed + 1 extreme forming -> verified, with forming bar excluded and identical status to 25 completed!
+    const htfCompleted = makeBars(25, { stepMs: FOUR_HOURS_MS, sourceLayer: 'archive', marketType: 'spot' });
+    const htfExtremeForming: Bar = {
+      ...htfCompleted[24],
+      t: htfCompleted[24].t + FOUR_HOURS_MS,
+      h: htfCompleted[24].h + 50_000,
+      c: htfCompleted[24].c + 45_000,
+      isClosed: false,
+      isIncomplete: true,
+    };
+    const withClean = buildChartEvidenceSnapshot({
+      chart: baseChart,
+      bars: baseBars,
+      meta: baseMeta,
+      higherTfData: makeVerifiedHtfData({ bars: htfCompleted }),
+    });
+    const withForming = buildChartEvidenceSnapshot({
+      chart: baseChart,
+      bars: baseBars,
+      meta: baseMeta,
+      higherTfData: makeVerifiedHtfData({ bars: [...htfCompleted, htfExtremeForming] }),
+    });
+    assert.equal(withForming.structure.higherTimeframeConfluence.verified, true);
+    assert.equal(withForming.structure.higherTimeframeConfluence.completedBarCount, 25);
+    assert.equal(withForming.structure.higherTimeframeConfluence.excludedIncompleteBars, 1);
+    assert.equal(
+      withForming.structure.higherTimeframeConfluence.status,
+      withClean.structure.higherTimeframeConfluence.status
+    );
+  });
+
+  it('B9-B10: rejects bare legacy higherTfBars missing metadata and handles no HTF data', () => {
+    const bareLegacy = buildChartEvidenceSnapshot({
+      chart: baseChart,
+      bars: baseBars,
+      meta: baseMeta,
+      higherTfBars: makeBars(40, { stepMs: FOUR_HOURS_MS }),
+      higherTfLabel: '4h',
+    });
+    assert.equal(bareLegacy.structure.higherTimeframeConfluence.verified, false);
+    assert.equal(bareLegacy.structure.higherTimeframeConfluence.status, null);
+
+    const noHtf = buildChartEvidenceSnapshot({
+      chart: baseChart,
+      bars: baseBars,
+      meta: baseMeta,
+    });
+    assert.equal(noHtf.structure.higherTimeframeConfluence.verified, false);
+    assert.equal(noHtf.structure.higherTimeframeConfluence.status, null);
+  });
+});
+
+describe('Batch 4.5A.1 — Fix C: Complete canonical SHA-256 fingerprinting & diff correctness', () => {
+  it('matches standard FIPS 180-4 SHA-256 digest and ignores volatile capturedAtMs/nowMs', () => {
+    assert.equal(sha256Hex('abc'), createHash('sha256').update('abc').digest('hex'));
+    assert.equal(
+      sha256Hex('mevo-charts-unicode-✓'),
+      createHash('sha256').update('mevo-charts-unicode-✓').digest('hex')
+    );
+
+    const bars = makeBars(50);
+    const chart = makeChart();
+    const s1 = buildChartEvidenceSnapshot({ chart, bars, meta: makeMeta(), nowMs: 1_000 });
+    const s2 = buildChartEvidenceSnapshot({ chart, bars, meta: makeMeta(), nowMs: 5_000_000 });
+    assert.equal(s1.snapshotId, s2.snapshotId);
+    const cmp = compareChartEvidenceSnapshots(s1, s2);
+    assert.equal(cmp.sameState, true);
+    assert.deepEqual(cmp.changedDimensions, []);
+  });
+
+  it('detects changes across earlier bars, drawing points/anchors, indicator outputs, VP, structure events, provenance, data quality, and feed metadata', () => {
+    const baseBars = makeBars(50, { verifiedTaker: true });
+    const baseChart = makeChart({
+      indicators: [
+        { uid: 'macd1', id: 'macd', period: 26, color: '#fff', width: 1, visible: true, params: { fast: 12, slow: 26, signal: 9 } },
+      ],
+      drawings: [
+        {
+          id: 1,
+          tool: 'polyline',
+          i1: 5,
+          p1: 100000,
+          t1: BASE_TIME + 5 * HOUR_MS,
+          i2: 20,
+          p2: 101000,
+          t2: BASE_TIME + 20 * HOUR_MS,
+          points: [{ i: 12, p: 100400, t: BASE_TIME + 12 * HOUR_MS }],
+        },
+      ],
+    });
+    const baseMeta = makeMeta();
+    const baseSnap = buildChartEvidenceSnapshot({ chart: baseChart, bars: baseBars, meta: baseMeta });
+
+    // 1. Earlier historical bar changes while latest candle stays identical
+    const earlierBarModified = baseBars.map((b, idx) => (idx === 2 ? { ...b, o: b.o + 1 } : b));
+    const sEarlier = buildChartEvidenceSnapshot({ chart: baseChart, bars: earlierBarModified, meta: baseMeta });
+    assert.notEqual(sEarlier.snapshotId, baseSnap.snapshotId);
+    assert.equal(compareChartEvidenceSnapshots(baseSnap, sEarlier).sameState, false);
+    assert.ok(compareChartEvidenceSnapshots(baseSnap, sEarlier).changedDimensions.includes('bars'));
+
+    // 2. Drawing extra-point coordinate changes
+    const extraPtChart = makeChart({
+      ...baseChart,
+      drawings: [{ ...baseChart.drawings[0], points: [{ i: 12, p: 100455, t: BASE_TIME + 12 * HOUR_MS }] }],
+    });
+    const sExtraPt = buildChartEvidenceSnapshot({ chart: extraPtChart, bars: baseBars, meta: baseMeta });
+    assert.notEqual(sExtraPt.snapshotId, baseSnap.snapshotId);
+    assert.ok(compareChartEvidenceSnapshots(baseSnap, sExtraPt).changedDimensions.includes('drawings'));
+
+    // 3. Drawing anchor changes
+    const anchorChart = makeChart({
+      ...baseChart,
+      drawings: [{ ...baseChart.drawings[0], i1: 6, t1: BASE_TIME + 6 * HOUR_MS }],
+    });
+    const sAnchor = buildChartEvidenceSnapshot({ chart: anchorChart, bars: baseBars, meta: baseMeta });
+    assert.notEqual(sAnchor.snapshotId, baseSnap.snapshotId);
+    assert.ok(compareChartEvidenceSnapshots(baseSnap, sAnchor).changedDimensions.includes('drawings'));
+
+    // 4. Indicator output change (same value, changed outputs.signal)
+    const sIndOut = structuredClone(baseSnap);
+    sIndOut.indicators[0].outputs.signal = (sIndOut.indicators[0].outputs.signal ?? 0) + 1.25;
+    sIndOut.snapshotId = 'ev_forced_indicator_output_change';
+    const dIndOut = compareChartEvidenceSnapshots(baseSnap, sIndOut);
+    assert.equal(dIndOut.sameState, false);
+    assert.ok(dIndOut.changedDimensions.includes('indicators'));
+
+    // 5. Volume-profile level change
+    const sVp = structuredClone(baseSnap);
+    assert.ok(sVp.orderFlow.volumeProfile);
+    sVp.orderFlow.volumeProfile.poc += 10;
+    const dVp = compareChartEvidenceSnapshots(baseSnap, sVp);
+    assert.equal(dVp.sameState, false);
+    assert.ok(dVp.changedDimensions.includes('orderFlow'));
+
+    // 6. Structure event changes without changing total event count
+    const sStruct = structuredClone(baseSnap);
+    sStruct.structure.confirmedEvents = [
+      {
+        index: 10,
+        t: BASE_TIME + 10 * HOUR_MS,
+        type: 'CHoCH',
+        direction: 'BEARISH',
+        level: 99123,
+        brokenSwingIndex: 7,
+        evidence: 'altered event',
+      },
+      ...sStruct.structure.confirmedEvents.slice(1),
+    ];
+    const dStruct = compareChartEvidenceSnapshots(baseSnap, sStruct);
+    assert.equal(dStruct.sameState, false);
+    assert.ok(dStruct.changedDimensions.includes('structure'));
+
+    // 7. Volume provenance changes
+    const sProv = structuredClone(baseSnap);
+    sProv.dataQuality.volumeProvenance = 'Provider-reported units, not independently verified';
+    const dProv = compareChartEvidenceSnapshots(baseSnap, sProv);
+    assert.equal(dProv.sameState, false);
+    assert.ok(dProv.changedDimensions.includes('dataQuality'));
+
+    // 8. Data-quality warning changes
+    const sWarn = structuredClone(baseSnap);
+    sWarn.dataQuality.repaintWarnings = ['Script X uses lookahead offset [-1]'];
+    const dWarn = compareChartEvidenceSnapshots(baseSnap, sWarn);
+    assert.equal(dWarn.sameState, false);
+    assert.ok(dWarn.changedDimensions.includes('dataQuality'));
+
+    // 9. Meaningful market-data metadata change (feedStatus / historyComplete)
+    const sFeedMeta = buildChartEvidenceSnapshot({
+      chart: baseChart,
+      bars: baseBars,
+      meta: makeMeta({ status: 'REST ARCHIVE · POLLING', wsConnected: false, historyComplete: false }),
+    });
+    assert.notEqual(sFeedMeta.snapshotId, baseSnap.snapshotId);
+    assert.equal(compareChartEvidenceSnapshots(baseSnap, sFeedMeta).sameState, false);
+    assert.ok(compareChartEvidenceSnapshots(baseSnap, sFeedMeta).changedDimensions.includes('bars'));
+
+    // 10. Explicit fallback 'evidence' dimension when snapshotId differs without matching field change
+    const sIdOnly = { ...structuredClone(baseSnap), snapshotId: 'ev_mismatch_sentinel' };
+    const dFallback = compareChartEvidenceSnapshots(baseSnap, sIdOnly);
+    assert.equal(dFallback.sameState, false);
+    assert.deepEqual(dFallback.changedDimensions, ['evidence']);
+  });
+});
+
+describe('Batch 4.5A.1 — Fix D: Conservative volume units & provenance', () => {
+  it('follows verified adapter metadata -> verified provider mapping -> bar metadata -> unverified fallback', () => {
+    const cleanBars = makeBars(20, { omitVolumeClass: true, verifiedTaker: false });
+
+    // 1. Verified adapter metadata
+    const sAdapter = buildChartEvidenceSnapshot({
+      chart: makeChart({ marketType: 'equity' }),
+      bars: cleanBars,
+      meta: makeMeta({
+        marketType: 'equity',
+        provider: 'Custom Equities Feed',
+        exchange: 'CUSTOM-EQ',
+        volumeUnit: 'Base Asset (Quote vol separate)',
+      }),
+    });
+    assert.equal(sAdapter.marketData.volumeUnit, 'base_asset');
+    assert.equal(sAdapter.marketData.volumeUnitSource, 'adapter_metadata');
+    assert.equal(sAdapter.marketData.volumeUnitVerified, true);
+
+    // 2. Verified provider-specific mapping (Binance Spot)
+    const sBinanceSpot = buildChartEvidenceSnapshot({
+      chart: makeChart({ marketType: 'spot' }),
+      bars: cleanBars,
+      meta: makeMeta({ volumeUnit: undefined }),
+    });
+    assert.equal(sBinanceSpot.marketData.volumeUnit, 'base_asset');
+    assert.equal(sBinanceSpot.marketData.volumeUnitSource, 'verified_provider_mapping');
+    assert.equal(sBinanceSpot.marketData.volumeUnitVerified, true);
+
+    // 3. Unknown provider with known market type MUST NOT infer actual exchange volume
+    const sUnknownSpot = buildChartEvidenceSnapshot({
+      chart: makeChart({ marketType: 'spot' }),
+      bars: cleanBars,
+      meta: makeMeta({
+        provider: 'Mystery Market Vendor',
+        exchange: 'MYSTERY',
+        volumeUnit: undefined,
+      }),
+    });
+    assert.equal(sUnknownSpot.marketData.volumeUnit, 'provider_reported_units_unverified');
+    assert.equal(sUnknownSpot.marketData.volumeUnitSource, 'unverified_provider_fallback');
+    assert.equal(sUnknownSpot.marketData.volumeUnitVerified, false);
+    assert.match(sUnknownSpot.dataQuality.volumeProvenance, /not independently verified/i);
+    assert.equal(/actual traded/i.test(sUnknownSpot.dataQuality.volumeProvenance), false);
+
+    // 4. Forex reference-rate / tick volume
+    const sForex = buildChartEvidenceSnapshot({
+      chart: makeChart({ marketType: 'forex', symbol: 'EURUSD' }),
+      bars: makeBars(20, { marketType: 'forex', omitVolumeClass: true }),
+      meta: makeMeta({
+        marketType: 'forex',
+        provider: 'FX Reference Feed',
+        exchange: 'FX',
+        volumeUnit: undefined,
+      }),
+    });
+    assert.equal(sForex.marketData.volumeUnit, 'tick_or_reference_volume');
+    assert.equal(sForex.marketData.volumeUnitVerified, false);
+    assert.match(sForex.dataQuality.volumeProvenance, /tick\/reference/i);
+
+    // 5. Synthetic/demo data
+    const sSyn = buildChartEvidenceSnapshot({
+      chart: makeChart({ marketType: 'synthetic' }),
+      bars: makeBars(20, { synthetic: true }),
+      meta: makeMeta({
+        marketType: 'synthetic',
+        provider: 'MEVO Synthetic Research Adapter (DEMO ONLY)',
+        exchange: 'SYNTH-SIM',
+        volumeUnit: 'Base Asset', // must still not masquerade as verified exchange volume
+      }),
+    });
+    assert.equal(sSyn.marketData.volumeUnit, 'synthetic_demo_units');
+    assert.equal(sSyn.marketData.volumeUnitVerified, false);
+
+    // 6. Imported CSV data
+    const sCsv = buildChartEvidenceSnapshot({
+      chart: makeChart({ marketType: 'csv' }),
+      bars: makeBars(20, { marketType: 'csv', volumeClass: 'IMPORTED_FILE' }),
+      meta: makeMeta({
+        marketType: 'csv',
+        provider: 'Local CSV/JSON Import',
+        exchange: 'USER-FILE',
+        volumeUnit: 'Imported File Volume',
+      }),
+    });
+    assert.equal(sCsv.marketData.volumeUnit, 'imported_units_unverified');
+    assert.equal(sCsv.marketData.volumeUnitVerified, false);
+    assert.match(sCsv.dataQuality.volumeProvenance, /unverified/i);
+
+    // 7. COIN-M verified contract volume
+    const sCoinm = buildChartEvidenceSnapshot({
+      chart: makeChart({ marketType: 'coinm', symbol: 'BTCUSD_PERP' }),
+      bars: makeBars(20, { marketType: 'coinm', volumeClass: 'ACTUAL_EXCHANGE_CONTRACT' }),
+      meta: makeMeta({
+        marketType: 'coinm',
+        provider: 'Binance COIN-M Futures Public Data',
+        exchange: 'BINANCE-COINM',
+        volumeUnit: 'Contracts (Base Asset vol separate)',
+      }),
+    });
+    assert.equal(sCoinm.marketData.volumeUnit, 'contracts');
+    assert.equal(sCoinm.marketData.volumeUnitVerified, true);
+    assert.match(sCoinm.dataQuality.volumeProvenance, /contract volume/i);
+
+    // 8. Unavailable provenance
+    const sUnavail = buildChartEvidenceSnapshot({
+      chart: makeChart(),
+      bars: makeBars(20, { volumeClass: 'UNAVAILABLE' }),
+      meta: makeMeta({ volumeUnit: undefined }),
+    });
+    assert.equal(sUnavail.marketData.volumeUnit, 'unavailable');
+    assert.equal(sUnavail.marketData.volumeUnitVerified, false);
+
+    // 9. CVD remains unavailable when taker volume is unverified, even on verified OHLCV volume
+    assert.equal(sBinanceSpot.marketData.volumeUnitVerified, true);
+    assert.equal(sBinanceSpot.orderFlow.cvdAvailable, false);
+    assert.equal(sBinanceSpot.orderFlow.takerVolumeVerified, false);
+    assert.equal(sBinanceSpot.orderFlow.cvd, null);
   });
 });
