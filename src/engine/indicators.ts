@@ -1,5 +1,5 @@
-import type { Bar, IndicatorMeta, TpoProfileResult, VolumeProfileBin, VolumeProfileResult } from '../types/mevo';
-import { hashStr, seededRandom } from './marketData';
+import type { Bar, IndicatorMeta, TpoProfileResult, VolumeProfileBin, VolumeProfileResult } from '../types/mevo.ts';
+import { hashStr, seededRandom } from './marketData.ts';
 
 export const IND_CATALOG: IndicatorMeta[] = [
   {

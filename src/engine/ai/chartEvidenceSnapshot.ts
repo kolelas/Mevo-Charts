@@ -72,6 +72,7 @@ import {
   BINANCE_PROVIDER_SPECS,
   canonicalizeJson,
   computeBarsSeriesDigest,
+  normalizeProvenanceSymbol,
   type ProvenanceSourceTier,
   resolveTrustedSeriesProvenance,
   sha256Hex,
@@ -84,7 +85,7 @@ import { ALL_TIMEFRAMES, TF_MS } from '../timeframes.ts';
 
 export { sha256Hex };
 
-export const CHART_EVIDENCE_SCHEMA_VERSION = '4.5a.5' as const;
+export const CHART_EVIDENCE_SCHEMA_VERSION = '4.5a.6' as const;
 
 export type VolumeUnitSource =
   | 'adapter_metadata'
@@ -144,6 +145,7 @@ export interface SeriesProvenanceEvidence {
   providerId: MarketDataProviderId | null;
   sourceTier: ProvenanceSourceTier | 'unregistered';
   lineageKind: 'direct' | 'derived' | 'unknown';
+  pair: string | null;
   seriesType: SeriesType | null;
   contractType: ContinuousContractType | null;
   verificationStatus: 'verified' | 'unverified';
@@ -288,6 +290,9 @@ export interface HigherTimeframeConfluenceEvidence {
   providerId?: MarketDataProviderId | null;
   sourceTier?: ProvenanceSourceTier | 'unregistered';
   lineageKind?: 'direct' | 'derived' | 'unknown';
+  pair?: string | null;
+  seriesType?: SeriesType | null;
+  contractType?: ContinuousContractType | null;
   parentSeriesDigest?: string | null;
   baseTimeframe?: Timeframe | null;
   completedBarCount?: number;
@@ -453,10 +458,6 @@ function normalizeIdentityToken(value: string | null | undefined): string {
   return (value ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
 }
 
-function normalizeSymbolToken(value: string | null | undefined): string {
-  return (value ?? '').trim().toUpperCase();
-}
-
 function normalizeTimestampUnit(bars: Bar[]): 'ms' | 'us' | 'mixed' | 'unavailable' {
   if (!bars.length) return 'unavailable';
   const units = new Set<'ms' | 'us' | 'mixed'>();
@@ -474,24 +475,111 @@ interface VolumeSemanticsResolution {
   verified: boolean;
 }
 
+const VALID_CONTRACT_TYPE_SET = new Set<string>([
+  'PERPETUAL',
+  'CURRENT_QUARTER',
+  'NEXT_QUARTER',
+]);
+
+interface CanonicalActiveChartIdentity {
+  chartIdentity: ChartIdentityEvidence;
+  normalizedSymbol: string;
+  normalizedPair: string | null;
+  identityError: string | null;
+}
+
+/**
+ * Computes ONE canonical effective identity for the active chart and uses it
+ * consistently across `ChartIdentityEvidence`, active provenance validation,
+ * and higher-timeframe confluence verification.
+ *
+ * - Ordinary `kline` charts always resolve to `seriesType: 'kline'`,
+ *   `contractType: null`, and `pair: null` (never mistaking human-readable
+ *   display pairs such as `BTC/USDT` or UI default `contractType` values).
+ * - Continuous charts resolve to `seriesType: 'continuous'`, require a valid
+ *   non-null `contractType`, and require a non-empty normalized `pair`.
+ */
+function resolveEffectiveChartIdentity(
+  chart: ChartConfig,
+  meta: AdapterMeta
+): CanonicalActiveChartIdentity {
+  const marketType: MarketType = chart.marketType || meta.marketType || 'spot';
+  const exchange = meta.exchange || 'unknown';
+  const provider = meta.provider || 'unknown';
+  const rawSeriesType: SeriesType = chart.seriesType ?? meta.seriesType ?? 'kline';
+  const seriesType: SeriesType = rawSeriesType === 'continuous' ? 'continuous' : 'kline';
+  const normalizedSymbol = normalizeProvenanceSymbol(chart.symbol);
+
+  let effectivePair: string | null = null;
+  let effectiveContractType: ContinuousContractType | null = null;
+  let identityError: string | null = null;
+
+  if (seriesType === 'continuous') {
+    const normPair = typeof chart.pair === 'string' ? normalizeProvenanceSymbol(chart.pair) : '';
+    effectivePair = normPair.length > 0 ? normPair : null;
+
+    const rawContract = chart.contractType ?? meta.contractType ?? null;
+    effectiveContractType =
+      typeof rawContract === 'string' && VALID_CONTRACT_TYPE_SET.has(rawContract)
+        ? (rawContract as ContinuousContractType)
+        : null;
+
+    if (marketType !== 'usdm' && marketType !== 'coinm') {
+      identityError = `Continuous series is not valid for active marketType "${marketType}".`;
+    } else if (!effectivePair) {
+      identityError = 'Active continuous chart is missing a valid non-empty pair identity.';
+    } else if (!effectiveContractType) {
+      identityError = 'Active continuous chart is missing a valid continuous contractType.';
+    } else if (
+      chart.contractType &&
+      meta.contractType &&
+      chart.contractType !== meta.contractType
+    ) {
+      identityError = `Active chart contractType "${chart.contractType}" conflicts with adapter metadata contractType "${meta.contractType}".`;
+    }
+  } else {
+    // Ordinary kline series never carry continuous pair or contractType identities.
+    effectivePair = null;
+    effectiveContractType = null;
+    if (chart.seriesType === 'kline' && meta.seriesType === 'continuous') {
+      identityError =
+        'Active kline chart conflicts with adapter metadata seriesType "continuous".';
+    }
+  }
+
+  return {
+    chartIdentity: {
+      chartId: chart.id,
+      symbol: chart.symbol,
+      pair: effectivePair,
+      marketType,
+      exchange,
+      provider,
+      timeframe: chart.tf,
+      chartType: chart.type,
+      seriesType,
+      contractType: effectiveContractType,
+      compareSymbol: chart.compareSym ?? null,
+    },
+    normalizedSymbol,
+    normalizedPair: effectivePair,
+    identityError,
+  };
+}
+
 function resolveActiveSeriesProvenance(params: {
   bars: Bar[];
-  symbol: string;
-  marketType: MarketType;
-  exchange: string;
-  provider: string;
-  timeframe: Timeframe;
-  seriesType?: SeriesType;
-  contractType?: ContinuousContractType;
+  activeIdentity: CanonicalActiveChartIdentity;
   provenanceCheck: TrustedSeriesProvenanceCheck;
 }): SeriesProvenanceEvidence {
-  const { bars, symbol, marketType, exchange, provider, timeframe, seriesType, contractType, provenanceCheck } =
-    params;
+  const { bars, activeIdentity, provenanceCheck } = params;
+  const { chartIdentity, normalizedSymbol, normalizedPair, identityError } = activeIdentity;
   if (!bars.length) {
     return {
       providerId: null,
       sourceTier: 'unregistered',
       lineageKind: 'unknown',
+      pair: null,
       seriesType: null,
       contractType: null,
       verificationStatus: 'unverified',
@@ -511,6 +599,7 @@ function resolveActiveSeriesProvenance(params: {
       providerId: null,
       sourceTier: 'unregistered',
       lineageKind: 'unknown',
+      pair: null,
       seriesType: null,
       contractType: null,
       verificationStatus: 'unverified',
@@ -526,31 +615,44 @@ function resolveActiveSeriesProvenance(params: {
   }
 
   const rec = provenanceCheck.record;
-  const normSym = normalizeSymbolToken(symbol);
-  const normEx = normalizeIdentityToken(exchange);
-  const normProv = normalizeIdentityToken(provider);
-  const recSym = normalizeSymbolToken(rec.symbol);
+  const normEx = normalizeIdentityToken(chartIdentity.exchange);
+  const normProv = normalizeIdentityToken(chartIdentity.provider);
+  const recSym = normalizeProvenanceSymbol(rec.symbol);
+  const recPair = rec.pair !== null ? normalizeProvenanceSymbol(rec.pair) : null;
   const recEx = normalizeIdentityToken(rec.exchange);
   const recProv = normalizeIdentityToken(rec.providerLabel);
-  const activeSeriesType: SeriesType = seriesType ?? 'kline';
 
-  let mismatchReason: string | null = null;
-  if (recSym !== normSym) {
-    mismatchReason = `Registered series symbol "${rec.symbol}" does not match active chart symbol "${symbol}".`;
-  } else if (rec.marketType !== marketType) {
-    mismatchReason = `Registered series marketType "${rec.marketType}" does not match active "${marketType}".`;
+  let mismatchReason: string | null = identityError;
+  if (mismatchReason !== null) {
+    // Active chart identity itself failed validation (e.g. missing pair or contractType on continuous).
+  } else if (!normalizedSymbol || !recSym || recSym !== normalizedSymbol) {
+    mismatchReason = `Registered series symbol "${rec.symbol}" does not match active chart symbol "${chartIdentity.symbol}".`;
+  } else if (rec.marketType !== chartIdentity.marketType) {
+    mismatchReason = `Registered series marketType "${rec.marketType}" does not match active "${chartIdentity.marketType}".`;
   } else if (normEx !== recEx || normProv !== recProv) {
-    mismatchReason = `Registered series exchange/provider "${rec.exchange} / ${rec.providerLabel}" does not match active "${exchange} / ${provider}".`;
-  } else if (rec.timeframe !== timeframe) {
-    mismatchReason = `Registered series timeframe "${rec.timeframe}" does not match active timeframe "${timeframe}".`;
-  } else if (rec.seriesType !== activeSeriesType) {
-    mismatchReason = `Registered seriesType "${rec.seriesType}" does not match active seriesType "${activeSeriesType}".`;
-  } else if (
-    activeSeriesType === 'continuous' &&
-    contractType != null &&
-    rec.contractType !== contractType
-  ) {
-    mismatchReason = `Registered contractType "${rec.contractType ?? 'none'}" does not match active contractType "${contractType}".`;
+    mismatchReason = `Registered series exchange/provider "${rec.exchange} / ${rec.providerLabel}" does not match active "${chartIdentity.exchange} / ${chartIdentity.provider}".`;
+  } else if (rec.timeframe !== chartIdentity.timeframe) {
+    mismatchReason = `Registered series timeframe "${rec.timeframe}" does not match active timeframe "${chartIdentity.timeframe}".`;
+  } else if (rec.seriesType !== chartIdentity.seriesType) {
+    mismatchReason = `Registered seriesType "${rec.seriesType}" does not match active seriesType "${chartIdentity.seriesType}".`;
+  } else if (chartIdentity.seriesType === 'continuous') {
+    if (!recPair || !normalizedPair || recPair !== normalizedPair) {
+      mismatchReason = `Registered continuous pair "${rec.pair ?? 'missing'}" does not match active chart pair "${chartIdentity.pair ?? 'missing'}".`;
+    } else if (
+      !rec.contractType ||
+      !VALID_CONTRACT_TYPE_SET.has(rec.contractType) ||
+      !chartIdentity.contractType ||
+      rec.contractType !== chartIdentity.contractType
+    ) {
+      mismatchReason = `Registered contractType "${rec.contractType ?? 'none'}" does not match active contractType "${chartIdentity.contractType ?? 'none'}".`;
+    }
+  } else {
+    // Ordinary kline series must have null registered pair and null contractType.
+    if (rec.pair !== null) {
+      mismatchReason = `Registered series carries continuous pair "${rec.pair}" incompatible with active kline series.`;
+    } else if (rec.contractType !== null) {
+      mismatchReason = `Registered series carries contractType "${rec.contractType}" incompatible with active kline series.`;
+    }
   }
 
   const verified =
@@ -560,6 +662,7 @@ function resolveActiveSeriesProvenance(params: {
     providerId: rec.providerId,
     sourceTier: rec.sourceTier,
     lineageKind: rec.lineageKind,
+    pair: rec.pair,
     seriesType: rec.seriesType,
     contractType: rec.contractType,
     verificationStatus: verified ? 'verified' : 'unverified',
@@ -1410,11 +1513,7 @@ function verifyHigherTimeframeInput(params: {
   higherTfData?: HigherTimeframeEvidenceInput | null;
   legacyBars?: Bar[];
   legacyLabel?: Timeframe | null;
-  activeSymbol: string;
-  activeMarketType: MarketType;
-  activeExchange: string;
-  activeProvider: string;
-  activeTimeframe: Timeframe;
+  activeIdentity: CanonicalActiveChartIdentity;
 }): HtfVerificationResult {
   const reject = (reason: string): HtfVerificationResult => ({
     evidence: {
@@ -1426,16 +1525,15 @@ function verifyHigherTimeframeInput(params: {
     verifiedCompletedBars: undefined,
   });
 
-  const {
-    higherTfData,
-    legacyBars,
-    legacyLabel,
-    activeSymbol,
-    activeMarketType,
-    activeExchange,
-    activeProvider,
-    activeTimeframe,
-  } = params;
+  const { higherTfData, legacyBars, legacyLabel, activeIdentity } = params;
+  const activeSymbol = activeIdentity.chartIdentity.symbol;
+  const activeMarketType = activeIdentity.chartIdentity.marketType;
+  const activeExchange = activeIdentity.chartIdentity.exchange;
+  const activeProvider = activeIdentity.chartIdentity.provider;
+  const activeTimeframe = activeIdentity.chartIdentity.timeframe;
+  const activeSeriesType = activeIdentity.chartIdentity.seriesType;
+  const activeContractType = activeIdentity.chartIdentity.contractType;
+  const activePair = activeIdentity.normalizedPair;
 
   if (!higherTfData) {
     if (legacyBars && legacyBars.length > 0) {
@@ -1446,12 +1544,16 @@ function verifyHigherTimeframeInput(params: {
     return reject('Higher-timeframe bar series was not supplied for this snapshot.');
   }
 
+  if (activeIdentity.identityError !== null) {
+    return reject(activeIdentity.identityError);
+  }
+
   if (!Array.isArray(higherTfData.bars) || higherTfData.bars.length === 0) {
     return reject('Higher-timeframe bar series is empty.');
   }
 
-  const htfSym = normalizeSymbolToken(higherTfData.symbol);
-  const actSym = normalizeSymbolToken(activeSymbol);
+  const htfSym = normalizeProvenanceSymbol(higherTfData.symbol);
+  const actSym = activeIdentity.normalizedSymbol;
   if (!htfSym || !actSym || htfSym !== actSym) {
     return reject(
       `Higher-timeframe symbol "${higherTfData.symbol || 'missing'}" does not match active chart symbol "${activeSymbol}".`
@@ -1621,8 +1723,9 @@ function verifyHigherTimeframeInput(params: {
     }
   }
 
-  // Strict internal registry verification (Batch 4.5A.3):
+  // Strict internal registry verification (Batch 4.5A.3 + 4.5A.6):
   // Neither caller-supplied `resamplingOrigin` nor `meta` labels alone can establish trust.
+  // Series type, contract pair, and contract type must match from the trusted internal record.
   const htfProvCheck = resolveTrustedSeriesProvenance(higherTfData.bars);
   if (!htfProvCheck.registered || !htfProvCheck.valid || !htfProvCheck.record) {
     return reject(
@@ -1640,7 +1743,7 @@ function verifyHigherTimeframeInput(params: {
         'Higher-timeframe registered lineage is unverified and cannot establish confluence.'
     );
   }
-  if (normalizeSymbolToken(htfRec.symbol) !== actSym) {
+  if (normalizeProvenanceSymbol(htfRec.symbol) !== actSym) {
     return reject(
       `Higher-timeframe registered symbol "${htfRec.symbol}" does not match active symbol "${activeSymbol}".`
     );
@@ -1662,6 +1765,61 @@ function verifyHigherTimeframeInput(params: {
     return reject(
       `Higher-timeframe registered timeframe "${htfRec.timeframe}" does not match declared timeframe "${higherTfData.timeframe}".`
     );
+  }
+
+  if (htfRec.seriesType !== 'kline' && htfRec.seriesType !== 'continuous') {
+    return reject('Higher-timeframe registered seriesType is missing or invalid.');
+  }
+  if (htfRec.seriesType !== activeSeriesType) {
+    return reject(
+      `Higher-timeframe registered seriesType "${htfRec.seriesType}" does not match active seriesType "${activeSeriesType}".`
+    );
+  }
+
+  const htfRecPair = htfRec.pair !== null ? normalizeProvenanceSymbol(htfRec.pair) : null;
+  if (activeSeriesType === 'continuous') {
+    if (!htfRecPair || !activePair || htfRecPair !== activePair) {
+      return reject(
+        `Higher-timeframe registered continuous pair "${htfRec.pair ?? 'missing'}" does not match active pair "${activeIdentity.chartIdentity.pair ?? 'missing'}".`
+      );
+    }
+    if (
+      !htfRec.contractType ||
+      !VALID_CONTRACT_TYPE_SET.has(htfRec.contractType) ||
+      !activeContractType ||
+      htfRec.contractType !== activeContractType
+    ) {
+      return reject(
+        `Higher-timeframe registered contractType "${htfRec.contractType ?? 'none'}" does not match active contractType "${activeContractType ?? 'none'}".`
+      );
+    }
+    for (let i = 0; i < completedHtfBars.length; i++) {
+      const b = completedHtfBars[i];
+      if (b.seriesType !== 'continuous' || b.contractType !== activeContractType) {
+        return reject(
+          `Higher-timeframe bar #${i} series/contract identity conflicts with active continuous "${activeContractType}".`
+        );
+      }
+    }
+  } else {
+    if (htfRec.pair !== null) {
+      return reject(
+        `Higher-timeframe registered series carries continuous pair "${htfRec.pair}" incompatible with active kline series.`
+      );
+    }
+    if (htfRec.contractType !== null) {
+      return reject(
+        `Higher-timeframe registered series carries contractType "${htfRec.contractType}" incompatible with active kline series.`
+      );
+    }
+    for (let i = 0; i < completedHtfBars.length; i++) {
+      const b = completedHtfBars[i];
+      if ((b.seriesType !== undefined && b.seriesType !== 'kline') || b.contractType !== undefined) {
+        return reject(
+          `Higher-timeframe bar #${i} carries continuous contract identity incompatible with active kline series.`
+        );
+      }
+    }
   }
 
   const hasResampledBars =
@@ -1721,6 +1879,9 @@ function verifyHigherTimeframeInput(params: {
       providerId: htfRec.providerId,
       sourceTier: htfRec.sourceTier,
       lineageKind: htfRec.lineageKind,
+      pair: htfRec.pair,
+      seriesType: htfRec.seriesType,
+      contractType: htfRec.contractType,
       parentSeriesDigest: htfRec.parentSeriesDigest,
       baseTimeframe: htfRec.resamplingRelation?.baseTimeframe ?? null,
       completedBarCount: completedHtfBars.length,
@@ -1776,19 +1937,12 @@ export function buildChartEvidenceSnapshot(
   const maxDrawings = params.limits?.maxDrawings ?? 24;
   const cvdWindowSize = params.limits?.cvdWindowSize ?? 20;
 
-  const marketType: MarketType = chart.marketType || meta.marketType || 'spot';
-  const activeExchange = meta.exchange || 'unknown';
-  const activeProvider = meta.provider || 'unknown';
+  const activeIdentity = resolveEffectiveChartIdentity(chart, meta);
+  const marketType = activeIdentity.chartIdentity.marketType;
   const provenanceCheck = resolveTrustedSeriesProvenance(bars);
   const provenanceEvidence = resolveActiveSeriesProvenance({
     bars,
-    symbol: chart.symbol,
-    marketType,
-    exchange: activeExchange,
-    provider: activeProvider,
-    timeframe: chart.tf,
-    seriesType: chart.seriesType,
-    contractType: chart.contractType,
+    activeIdentity,
     provenanceCheck,
   });
   const volumeSemantics = resolveVolumeSemantics({
@@ -1909,30 +2063,14 @@ export function buildChartEvidenceSnapshot(
   const overlayDrawingsVisible = params.overlays?.showDrawings !== false;
   const drawings = buildDrawingEvidence(chart, overlayDrawingsVisible, maxDrawings);
 
-  const identity: ChartIdentityEvidence = {
-    chartId: chart.id,
-    symbol: chart.symbol,
-    pair: chart.pair ?? null,
-    marketType,
-    exchange: meta.exchange || 'unknown',
-    provider: meta.provider || 'unknown',
-    timeframe: chart.tf,
-    chartType: chart.type,
-    seriesType: chart.seriesType ?? meta.seriesType ?? null,
-    contractType: chart.contractType ?? meta.contractType ?? null,
-    compareSymbol: chart.compareSym ?? null,
-  };
+  const identity: ChartIdentityEvidence = activeIdentity.chartIdentity;
 
   // Strict HTF verification: never treat bare arrays or labels as verified confluence.
   const htfVerification = verifyHigherTimeframeInput({
     higherTfData: params.higherTfData,
     legacyBars: params.higherTfBars,
     legacyLabel: params.higherTfLabel,
-    activeSymbol: identity.symbol,
-    activeMarketType: identity.marketType,
-    activeExchange: identity.exchange,
-    activeProvider: identity.provider,
-    activeTimeframe: identity.timeframe,
+    activeIdentity,
   });
 
   // Always compute confirmed structure strictly from `completedBars` (and verified

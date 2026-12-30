@@ -1,6 +1,6 @@
-import type { Bar, MarketType, SymbolMetadata, Timeframe } from '../types/mevo';
-import { recordMultiAssetSeriesProvenance } from './marketDataProvenance';
-import { normalizeTimeframe } from './timeframes';
+import type { Bar, MarketType, SymbolMetadata, Timeframe } from '../types/mevo.ts';
+import { recordMultiAssetSeriesProvenance } from './marketDataProvenance.ts';
+import { normalizeTimeframe } from './timeframes.ts';
 
 export type MultiAssetMarketType = 'forex' | 'equity' | 'etf' | 'index' | 'commodity';
 

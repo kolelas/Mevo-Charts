@@ -28,7 +28,7 @@ import type {
 } from '../types/mevo.ts';
 import { ALL_TIMEFRAMES, TF_MS } from './timeframes.ts';
 
-export const PROVENANCE_RECORD_VERSION = '4.5a.5' as const;
+export const PROVENANCE_RECORD_VERSION = '4.5a.6' as const;
 
 export type DirectSourceLayer = 'archive' | 'rest' | 'ws';
 
@@ -558,22 +558,24 @@ export function recordBinanceDirectSeriesProvenance(params: {
   const normSym = normalizeProvenanceSymbol(symbol);
   const normPairRaw = params.pair ? normalizeProvenanceSymbol(params.pair) : '';
   const normPair =
-    normPairRaw.length > 0
-      ? normPairRaw
-      : expectedSeriesType === 'continuous'
-        ? normSym
-        : null;
+    expectedSeriesType === 'continuous'
+      ? (normPairRaw.length > 0 ? normPairRaw : null)
+      : null;
   const digest = computeBarsSeriesDigest(bars);
 
   let identityParamError: string | null = null;
   if (expectedSeriesType === 'continuous') {
     if (marketType !== 'usdm' && marketType !== 'coinm') {
       identityParamError = `Continuous contract series is not valid for Binance marketType "${marketType}".`;
+    } else if (!normPair) {
+      identityParamError = 'Continuous contract series requires a valid non-empty pair identity.';
     } else if (!expectedContractType || !VALID_CONTRACT_TYPE_SET.has(expectedContractType)) {
       identityParamError = 'Continuous contract series requires a valid contractType (PERPETUAL, CURRENT_QUARTER, or NEXT_QUARTER).';
     }
   } else if (expectedContractType !== null) {
     identityParamError = `Regular kline series cannot carry continuous contractType "${expectedContractType}".`;
+  } else if (normPairRaw.length > 0) {
+    identityParamError = `Regular kline series cannot carry continuous pair "${normPairRaw}".`;
   }
 
   const barCheck = inspectDirectBinanceBars(
@@ -997,6 +999,10 @@ export function resolveTrustedSeriesProvenance(
     const parentRef = DERIVED_PARENT_ARRAY_REFS.get(bars);
     if (parentRef) {
       const parentCheck = resolveTrustedSeriesProvenance(parentRef);
+      const normRecPair = normalizeProvenanceSymbol(record.pair) || null;
+      const normParentPair = parentCheck.record
+        ? normalizeProvenanceSymbol(parentCheck.record.pair) || null
+        : null;
       if (
         !parentCheck.registered ||
         !parentCheck.valid ||
@@ -1004,6 +1010,11 @@ export function resolveTrustedSeriesProvenance(
         parentCheck.record.seriesDigest !== record.parentSeriesDigest ||
         parentCheck.record.verificationStatus !== 'verified' ||
         parentCheck.record.hasImportedOrSynthetic ||
+        parentCheck.record.providerId !== record.providerId ||
+        normalizeProvenanceSymbol(parentCheck.record.symbol) !== normalizeProvenanceSymbol(record.symbol) ||
+        normParentPair !== normRecPair ||
+        parentCheck.record.marketType !== record.marketType ||
+        parentCheck.record.timeframe !== rel.baseTimeframe ||
         parentCheck.record.seriesType !== record.seriesType ||
         parentCheck.record.contractType !== record.contractType
       ) {

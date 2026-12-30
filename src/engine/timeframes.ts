@@ -1,4 +1,4 @@
-import type { Bar, MarketType, Timeframe } from '../types/mevo';
+import type { Bar, MarketType, Timeframe } from '../types/mevo.ts';
 
 export const NATIVE_SPOT_TIMEFRAMES: Timeframe[] = [
   '1s',

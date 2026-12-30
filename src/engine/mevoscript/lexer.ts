@@ -4,7 +4,7 @@
  * Scans MEVO Script source code into a clean token stream with precise 1-indexed source spans.
  */
 
-import type { MevoDiagnostic, SourceLocation, Token, TokenType } from './types';
+import type { MevoDiagnostic, SourceLocation, Token, TokenType } from './types.ts';
 
 const KEYWORDS: Record<string, TokenType> = {
   indicator: 'KW_INDICATOR',
@@ -31,8 +31,11 @@ export class Lexer {
   private col = 1;
   private readonly tokens: Token[] = [];
   private readonly diagnostics: MevoDiagnostic[] = [];
+  private readonly source: string;
 
-  constructor(private readonly source: string) {}
+  constructor(source: string) {
+    this.source = source;
+  }
 
   public tokenize(): { tokens: Token[]; diagnostics: MevoDiagnostic[] } {
     while (this.pos < this.source.length) {

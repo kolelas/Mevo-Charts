@@ -23,7 +23,7 @@ import type {
   TapeEntry,
   Ticker24h,
   Timeframe,
-} from '../types/mevo';
+} from '../types/mevo.ts';
 import {
   BinanceCoinmAdapter,
   BinanceSpotAdapter,
@@ -32,23 +32,23 @@ import {
   parseBinanceCsvContent,
   type BinanceMarket,
   type IBinanceMarketAdapter,
-} from './binanceAdapters';
-import { applyLiveBarUpdate, BinanceWsStreamClient } from './binanceWs';
+} from './binanceAdapters.ts';
+import { applyLiveBarUpdate, BinanceWsStreamClient } from './binanceWs.ts';
 import {
   recordBinanceDirectSeriesProvenance,
   recordImportedCsvSeriesProvenance,
   recordMultiAssetSeriesProvenance,
   recordResampledSeriesProvenance,
   recordSyntheticSeriesProvenance,
-} from './marketDataProvenance';
-import { BinanceOrderBookEngine, computeDomAnalytics } from './orderflow/domEngine';
-import { LiquidityHistoryStore } from './orderflow/liquidityCapture';
+} from './marketDataProvenance.ts';
+import { BinanceOrderBookEngine, computeDomAnalytics } from './orderflow/domEngine.ts';
+import { LiquidityHistoryStore } from './orderflow/liquidityCapture.ts';
 import {
   BinanceAggTradeWsClient,
   exchangeLabelForMarket,
   orderFlowSeriesKey,
   TradeBufferStore,
-} from './orderflow/trades';
+} from './orderflow/trades.ts';
 import {
   fetchMultiAssetBars,
   fetchMultiAssetCatalog,
@@ -56,9 +56,9 @@ import {
   isMultiAssetMarketType,
   mapMultiAssetItemToSymbolMeta,
   type MultiAssetBarsResponse,
-} from './multiAssetAdapter';
-import { createDefaultProviderRegistry, type ProviderRegistry } from './providers';
-import { getBaseSourceTimeframe, normalizeTimeframe, resampleBars, TF_MS } from './timeframes';
+} from './multiAssetAdapter.ts';
+import { createDefaultProviderRegistry, type ProviderRegistry } from './providers.ts';
+import { getBaseSourceTimeframe, normalizeTimeframe, resampleBars, TF_MS } from './timeframes.ts';
 
 export { TF_MS };
 

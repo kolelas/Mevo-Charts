@@ -23,7 +23,7 @@ import type {
   ScriptInputDef,
   ScriptPlotDef,
   StmtNode,
-} from './types';
+} from './types.ts';
 
 export const MAX_PLOTS = 12;
 export const MAX_HLINES = 12;
@@ -88,8 +88,11 @@ export class SemanticAnalyzer {
   private conditionalSeriesAccumulation = false;
   private maxPivotDelay = 0;
   private hasRepaintRisk = false;
+  private readonly program: ProgramNode;
 
-  constructor(private readonly program: ProgramNode) {}
+  constructor(program: ProgramNode) {
+    this.program = program;
+  }
 
   public analyze(): {
     inputs: ScriptInputDef[];

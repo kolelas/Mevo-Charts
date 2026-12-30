@@ -4,9 +4,9 @@ import type {
   HeatmapCaptureStatus,
   LiquidityDeltaEvent,
   LiveOrderBookState,
-} from '../../types/mevo';
-import { groupPriceToTick } from './footprint';
-import { orderFlowSeriesKey } from './trades';
+} from '../../types/mevo.ts';
+import { groupPriceToTick } from './footprint.ts';
+import { orderFlowSeriesKey } from './trades.ts';
 
 export const HEATMAP_CAPTURE_CONFIG_KEY = 'mevo_heatmap_capture_cfg_v1';
 const DB_NAME = 'mevo_liquidity_v1';

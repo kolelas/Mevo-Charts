@@ -6,9 +6,9 @@ import type {
   OrderBookLevel,
   OrderBookSyncStatus,
   PriceDistanceDepthBand,
-} from '../../types/mevo';
-import type { BinanceMarket } from '../binanceAdapters';
-import { exchangeLabelForMarket } from './trades';
+} from '../../types/mevo.ts';
+import type { BinanceMarket } from '../binanceAdapters.ts';
+import { exchangeLabelForMarket } from './trades.ts';
 
 export interface DepthDiffEvent {
   eventTimeMs: number;
@@ -330,13 +330,22 @@ export class BinanceOrderBookEngine {
   private resyncCount = 0;
   private gapCount = 0;
   private lastError: string | null = null;
+  private readonly marketType: BinanceMarket;
+  private readonly symbol: string;
+  private tickSize: number;
+  private readonly callbacks: OrderBookEngineCallbacks;
 
   constructor(
-    private readonly marketType: BinanceMarket,
-    private readonly symbol: string,
-    private tickSize: number,
-    private readonly callbacks: OrderBookEngineCallbacks
-  ) {}
+    marketType: BinanceMarket,
+    symbol: string,
+    tickSize: number,
+    callbacks: OrderBookEngineCallbacks
+  ) {
+    this.marketType = marketType;
+    this.symbol = symbol;
+    this.tickSize = tickSize;
+    this.callbacks = callbacks;
+  }
 
   setTickSize(tick: number): void {
     if (Number.isFinite(tick) && tick > 0) this.tickSize = tick;

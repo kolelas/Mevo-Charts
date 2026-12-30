@@ -14,14 +14,14 @@ import type {
   TapeEntry,
   Ticker24h,
   Timeframe,
-} from '../types/mevo';
-import type { IBinanceMarketAdapter } from './binanceAdapters';
+} from '../types/mevo.ts';
+import type { IBinanceMarketAdapter } from './binanceAdapters.ts';
 import {
   CUSTOM_RESAMPLED_TIMEFRAMES,
   NATIVE_FUTURES_TIMEFRAMES,
   NATIVE_SPOT_TIMEFRAMES,
   isTimeframeSupportedOnMarket,
-} from './timeframes';
+} from './timeframes.ts';
 
 /**
  * Resolves a provider-neutral DataProvenanceKind from normalized bars
@@ -133,8 +133,10 @@ function buildBinanceCapabilities(adapter: IBinanceMarketAdapter): MarketDataPro
 
 class BinanceProviderWrapper implements MarketDataProvider {
   readonly descriptor: ProviderDescriptor;
+  private readonly adapter: IBinanceMarketAdapter;
 
-  constructor(private readonly adapter: IBinanceMarketAdapter) {
+  constructor(adapter: IBinanceMarketAdapter) {
+    this.adapter = adapter;
     const capabilities = buildBinanceCapabilities(adapter);
     this.descriptor = {
       id: capabilities.providerId,
@@ -233,8 +235,10 @@ class BinanceProviderWrapper implements MarketDataProvider {
 
 class LocalCsvProvider implements MarketDataProvider {
   readonly descriptor: ProviderDescriptor;
+  private readonly getSeries: (symbol: string) => Bar[] | undefined;
 
-  constructor(private readonly getSeries: (symbol: string) => Bar[] | undefined) {
+  constructor(getSeries: (symbol: string) => Bar[] | undefined) {
+    this.getSeries = getSeries;
     const capabilities: MarketDataProviderCapabilities = {
       providerId: 'local-csv',
       label: 'Local CSV / JSON Import',
@@ -319,11 +323,15 @@ class LocalCsvProvider implements MarketDataProvider {
 
 class SyntheticDemoProvider implements MarketDataProvider {
   readonly descriptor: ProviderDescriptor;
+  private readonly listCatalog: () => SymbolMetadata[];
+  private readonly generateBars: (symbol: string, tf: Timeframe, count: number) => Bar[];
 
   constructor(
-    private readonly listCatalog: () => SymbolMetadata[],
-    private readonly generateBars: (symbol: string, tf: Timeframe, count: number) => Bar[]
+    listCatalog: () => SymbolMetadata[],
+    generateBars: (symbol: string, tf: Timeframe, count: number) => Bar[]
   ) {
+    this.listCatalog = listCatalog;
+    this.generateBars = generateBars;
     const capabilities: MarketDataProviderCapabilities = {
       providerId: 'synthetic-demo',
       label: 'MEVO Synthetic Research Demo',

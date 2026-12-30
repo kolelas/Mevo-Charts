@@ -8,12 +8,12 @@ import type {
   TapeEntry,
   Ticker24h,
   Timeframe,
-} from '../types/mevo';
+} from '../types/mevo.ts';
 import {
   recordBinanceDirectSeriesProvenance,
   recordResampledSeriesProvenance,
-} from './marketDataProvenance';
-import { getBaseSourceTimeframe, resampleBars, TF_MS } from './timeframes';
+} from './marketDataProvenance.ts';
+import { getBaseSourceTimeframe, resampleBars, TF_MS } from './timeframes.ts';
 
 export type BinanceMarket = 'spot' | 'usdm' | 'coinm';
 
@@ -299,7 +299,13 @@ interface LruEntry<T> {
 
 class LruCache<T> {
   private map = new Map<string, LruEntry<T>>();
-  constructor(private maxEntries = 48, private ttlMs = 120_000) {}
+  private maxEntries: number;
+  private ttlMs: number;
+
+  constructor(maxEntries = 48, ttlMs = 120_000) {
+    this.maxEntries = maxEntries;
+    this.ttlMs = ttlMs;
+  }
 
   get(key: string): T | null {
     const entry = this.map.get(key);

@@ -6,9 +6,9 @@
  * and built-in symbol documentation for autocompletion and runtime.
  */
 
-import type { Bar } from '../../types/mevo';
-import { calcATR } from '../indicators';
-import type { ScriptDocEntry } from './types';
+import type { Bar } from '../../types/mevo.ts';
+import { calcATR } from '../indicators.ts';
+import type { ScriptDocEntry } from './types.ts';
 
 export const MEVO_COLORS = {
   teal: '#2EC4B6',

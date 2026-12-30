@@ -10,7 +10,7 @@
  * - Zero access to window, document, network, or eval/new Function
  */
 
-import type { Bar } from '../../types/mevo';
+import type { Bar } from '../../types/mevo.ts';
 import {
   calcATR,
   calcBB,
@@ -27,10 +27,10 @@ import {
   calcSMA,
   calcStoch,
   calcWMA,
-} from '../indicators';
-import { MAX_LOOKBACK, SemanticAnalyzer } from './analyzer';
-import { Lexer } from './lexer';
-import { Parser } from './parser';
+} from '../indicators.ts';
+import { MAX_LOOKBACK, SemanticAnalyzer } from './analyzer.ts';
+import { Lexer } from './lexer.ts';
+import { Parser } from './parser.ts';
 import {
   calcHighest,
   calcLinreg,
@@ -43,7 +43,7 @@ import {
   calcVWMA,
   colorWithAlpha,
   MEVO_COLORS,
-} from './stdlib';
+} from './stdlib.ts';
 import type {
   CallExprNode,
   CompiledScript,
@@ -54,7 +54,7 @@ import type {
   ScriptPlotDef,
   ScriptPlotOutput,
   StmtNode,
-} from './types';
+} from './types.ts';
 
 export const MAX_STEPS = 400_000;
 export const MAX_LOOP_ITERS = 200;

@@ -6,8 +6,8 @@ import type {
   MarketType,
   NormalizedTrade,
   OrderFlowDataQuality,
-} from '../../types/mevo';
-import { exchangeLabelForMarket } from './trades';
+} from '../../types/mevo.ts';
+import { exchangeLabelForMarket } from './trades.ts';
 
 export const DEFAULT_FOOTPRINT_SETTINGS: FootprintSettings = {
   mode: 'bid-ask',

@@ -3,8 +3,8 @@ import type {
   NormalizedTrade,
   OrderFlowConnectionState,
   OrderFlowDataQuality,
-} from '../../types/mevo';
-import type { BinanceMarket } from '../binanceAdapters';
+} from '../../types/mevo.ts';
+import type { BinanceMarket } from '../binanceAdapters.ts';
 
 export interface BinanceWsAggTradeRaw {
   e?: string; // 'aggTrade'
@@ -141,8 +141,11 @@ export class TradeBufferStore {
   private hasWs = false;
   private connectionState: OrderFlowConnectionState = 'incomplete';
   private statusNote: string | null = null;
+  private readonly maxTrades: number;
 
-  constructor(private readonly maxTrades = 15_000) {}
+  constructor(maxTrades = 15_000) {
+    this.maxTrades = maxTrades;
+  }
 
   setConnectionState(state: OrderFlowConnectionState, note: string | null = null): void {
     this.connectionState = state;
@@ -402,12 +405,19 @@ export class BinanceAggTradeWsClient {
   private rotationTimer: ReturnType<typeof setTimeout> | null = null;
   private pendingBatch: NormalizedTrade[] = [];
   private flushTimer: ReturnType<typeof setTimeout> | null = null;
+  private readonly marketType: BinanceMarket;
+  private readonly symbol: string;
+  private readonly callbacks: AggTradeWsCallbacks;
 
   constructor(
-    private readonly marketType: BinanceMarket,
-    private readonly symbol: string,
-    private readonly callbacks: AggTradeWsCallbacks
-  ) {}
+    marketType: BinanceMarket,
+    symbol: string,
+    callbacks: AggTradeWsCallbacks
+  ) {
+    this.marketType = marketType;
+    this.symbol = symbol;
+    this.callbacks = callbacks;
+  }
 
   start(): void {
     this.closedManually = false;

@@ -4,7 +4,7 @@
 
 | Sub-Batch | Scope | Status |
 |---|---|---|
-| **Batch 4.5A** | Deterministic Structured Chart Evidence Snapshot (**4.5A.1** integrity hardening + **4.5A.2** HTF provenance, freshness identity & provider verification + **4.5A.3** trusted market-data provenance & volume verification + **4.5A.4** WebSocket provenance trust gap closure + **4.5A.5** complete WebSocket series & contract identity enforcement) | **Pending acceptance (awaiting next source-level review)** |
+| **Batch 4.5A** | Deterministic Structured Chart Evidence Snapshot (**4.5A.1** integrity hardening + **4.5A.2** HTF provenance, freshness identity & provider verification + **4.5A.3** trusted market-data provenance & volume verification + **4.5A.4** WebSocket provenance trust gap closure + **4.5A.5** complete WebSocket series & contract identity enforcement + **4.5A.6** active & HTF contract identity verification) | **Pending acceptance (awaiting next source-level review)** |
 | Batch 4.5B | Claim-to-Evidence Verification | Not started (pending next instruction) |
 | Batch 4.5C | Specialist Evidence Coordination | Not started (pending next instruction) |
 | Batch 4.5D | Stale Evidence & Chart-Change Protection | Not started (pending next instruction) |
@@ -14,9 +14,9 @@
 
 ## Repository Baseline & Git Status
 
-- **Starting remote GitHub HEAD (`main`) for Batch 4.5A.5:** `fac2316cb53da9906e93bdb921f2423dd4b790e2` (Batch 4.5A.4; GitHub Actions CI run `https://github.com/kolelas/Mevo-Charts/actions/runs/52834654691`, 522 passed / 0 failed)
-- **Prior audited baselines:** `5014e309a6689fed82f87c806989ffbc6609d8c1` (Batch 4.5A.3), `729a811cb85a2d70cc4812eeaa4e1e1dd4109bbb` (Batch 4.5A.2)
-- **Batch 4.5A.5 commit SHA / CI run URL:** Not created inside this container because `/app/applet` contains no `.git` directory. Changes for Batch 4.5A.5 must be committed (`fix(ai): enforce complete websocket series identity`) and pushed to `main` from an environment with the GitHub repository checkout; CI run URL will be available only after that push.
+- **Starting remote GitHub HEAD (`main`) for Batch 4.5A.6:** `df25b15e41ed1d699332bf6f6d3c0738e1aff925` (Batch 4.5A.5; GitHub Actions CI run `https://github.com/kolelas/Mevo-Charts/actions/runs/52835842231`, success, 530 passed / 0 failed)
+- **Prior audited baselines:** `fac2316cb53da9906e93bdb921f2423dd4b790e2` (Batch 4.5A.4; CI run `52834654691`), `5014e309a6689fed82f87c806989ffbc6609d8c1` (Batch 4.5A.3), `729a811cb85a2d70cc4812eeaa4e1e1dd4109bbb` (Batch 4.5A.2)
+- **Batch 4.5A.6 commit SHA / CI run URL:** Not created inside this container because `/app/applet` contains no `.git` directory. Changes for Batch 4.5A.6 must be committed (`fix(ai): enforce active and htf contract identity`) and pushed to `main` from an environment with the GitHub repository checkout; CI run URL will be available only after that push.
 
 ---
 
@@ -46,7 +46,7 @@
 2. Added module-private `TRUSTED_WS_BAR_ORIGINS` (`WeakMap`) keyed to exact validated Binance `wss://` streams and live bar SHA-256 digest in `BinanceWsStreamClient`.
 3. Enforced fail-closed WebSocket lineage preservation in `applyLiveBarUpdate()` while preserving chart display on unverified/empty updates.
 
-#### Batch 4.5A.5 — Enforce Complete WebSocket Series Identity (this pass, on baseline `fac2316cb53da9906e93bdb921f2423dd4b790e2`)
+#### Batch 4.5A.5 — Enforce Complete WebSocket Series Identity (`df25b15e41ed1d699332bf6f6d3c0738e1aff925`)
 1. **Immutable series & contract identity in provenance (`src/engine/marketDataProvenance.ts`):**
    - Bumped `PROVENANCE_RECORD_VERSION` to `'4.5a.5'` and added `pair`, `seriesType` (`'kline' | 'continuous'`), and `contractType` (`'PERPETUAL' | 'CURRENT_QUARTER' | 'NEXT_QUARTER' | null`) to `TrustedSeriesProvenanceRecord`.
    - Enforced bar-level, parameter-level, and `previousParents` equality for `seriesType`, `contractType`, and `pair` in `inspectDirectBinanceBars()`, `recordBinanceDirectSeriesProvenance()`, `recordResampledSeriesProvenance()`, and `resolveTrustedSeriesProvenance()`. Mixed, invalid `spot` continuous, or `kline` with non-null `contractType` fail closed as unverified (`mixed_unverified`).
@@ -56,6 +56,17 @@
    - Updated `applyLiveBarUpdate()` to require exact match across `marketType`, `timeframe`, `seriesType`, `contractType`, and `symbol` (plus `wsOrigin.pair === recPair` for `continuous` and `wsOrigin.pair === null && wsOrigin.symbol === recSymbol` for `kline`) before preserving direct or derived (`1d -> 2d`) provenance. Chart display updates continue normally when mismatched.
 3. **Chart evidence snapshot binding (`src/engine/ai/chartEvidenceSnapshot.ts`):**
    - Bumped `CHART_EVIDENCE_SCHEMA_VERSION` to `'4.5a.5'`, added `seriesType` and `contractType` to `SeriesProvenanceEvidence` (hashed into `snapshotId`), and required `resolveActiveSeriesProvenance()` to verify effective chart `seriesType` and `contractType` match the registered provenance record.
+
+#### Batch 4.5A.6 — Complete Active & HTF Contract Identity Verification (this pass, on baseline `df25b15e41ed1d699332bf6f6d3c0738e1aff925`)
+1. **Canonical effective active-chart identity (`src/engine/ai/chartEvidenceSnapshot.ts`):**
+   - Bumped `CHART_EVIDENCE_SCHEMA_VERSION` to `'4.5a.6'` and introduced `resolveEffectiveChartIdentity(chart, meta)` as the single source of truth used identically by `ChartIdentityEvidence`, `resolveActiveSeriesProvenance()`, `resolveVolumeSemantics()`, and `verifyHigherTimeframeInput()`.
+   - Ordinary `kline` series always resolve to `{ seriesType: 'kline', pair: null, contractType: null }` (ignoring UI display `pair` such as `'BTC/USDT'` and UI default `contractType: 'PERPETUAL'`), while rejecting conflicting `chart.seriesType === 'kline' && meta.seriesType === 'continuous'`.
+   - Continuous series normalize `chart.pair` via `normalizeProvenanceSymbol` without silently falling back to `chart.symbol`, validate `contractType` against `PERPETUAL | CURRENT_QUARTER | NEXT_QUARTER`, and fail closed on `spot` or conflicting `meta.contractType`.
+   - Added `pair` to `SeriesProvenanceEvidence` and `pair`, `seriesType`, and `contractType` to `HigherTimeframeConfluenceEvidence` (folded into canonical SHA-256 `snapshotId`).
+2. **Active & HTF provenance contract enforcement (`src/engine/ai/chartEvidenceSnapshot.ts`, `src/engine/marketDataProvenance.ts`):**
+   - Hardened `resolveActiveSeriesProvenance()` to verify `seriesType`, normalized `pair` (required non-null match on `continuous`, required `null` on `kline`), and `contractType` (never skipping null `contractType` on `continuous`, required `null` on `kline`).
+   - Hardened `verifyHigherTimeframeInput()` to verify HTF `htfRec.seriesType`, `htfRec.pair`, `htfRec.contractType`, and completed HTF bar-level metadata against active effective chart identity (preserving derived `resamplingRelation` parent verification).
+   - Bumped `PROVENANCE_RECORD_VERSION` to `'4.5a.6'` in `src/engine/marketDataProvenance.ts`, removed silent `symbol` fallback when `pair` is missing on `continuous` in `recordBinanceDirectSeriesProvenance()`, and required all 8 parent identity fields (`providerId`, `symbol`, `pair`, `marketType`, `timeframe`, `seriesType`, `contractType`, `seriesDigest`) to match in `DERIVED_PARENT_ARRAY_REFS` verification.
 
 ### Provider Verification Status Matrix
 
@@ -78,28 +89,25 @@ The AI Studio-managed Gemini authentication compatibility layer (`server/geminiA
 
 ---
 
-## Verification Results (Batch 4.5A.5)
+## Verification Results (Batch 4.5A.6)
 
-- **Targeted evidence & WebSocket provenance tests (`npx tsx --test tests/batch45AChartEvidence.test.ts`):** **53 / 53 passed** (14 suites, 0 failures, 0 cancelled, 0 skipped)
+- **Targeted evidence & WebSocket provenance tests (`npx tsx --test tests/batch45AChartEvidence.test.ts`):** **63 / 63 passed** (15 suites, 0 failures, 0 cancelled, 0 skipped)
 - **Binance pipeline tests (`npx tsx --test tests/binancePipeline.test.ts`):** **5 / 5 passed** (0 failures, 0 cancelled, 0 skipped)
 - **Gemini auth & routing tests (`npx tsx --test tests/geminiAuthAndRouting.test.ts`):** **11 / 11 passed** (1 suite, 0 failures, 0 cancelled, 0 skipped)
-- **Full test suite (`npm test`):** **530 / 530 passed** (143 suites, 0 failures, 0 cancelled, 0 skipped)
+- **Full test suite (`npm test`):** **540 / 540 passed** (144 suites, 0 failures, 0 cancelled, 0 skipped)
 - **TypeScript (`npm run typecheck`):** 0 errors (exit code 0)
 - **Biome lint (`lint_applet`):** 0 errors, **673 warnings** (exact match to 673 baseline), **65 infos** across 284 files
-- **Production build (`npm run build` & `compile_applet`):** Succeeded (`vite build` in 4.91s; `compile_applet` succeeded)
+- **Production build (`npm run build` & `compile_applet`):** Succeeded (`vite build` in 1.74s; `compile_applet` succeeded)
 - **Live Gemini runtime verification:** **Not performed / blocked** (no `GEMINI_API_KEY` or `GOOGLE_API_KEY` injected into the running preview container).
 
 ---
 
-## Files Changed in Batch 4.5A.5
+## Files Changed in Batch 4.5A.6
 
-- `src/engine/marketDataProvenance.ts` — Bumped `PROVENANCE_RECORD_VERSION` to `'4.5a.5'`; added `pair`, `seriesType`, and `contractType` to `TrustedSeriesProvenanceRecord`; enforced strict bar/parameter/parent identity checks on direct and resampled provenance.
-- `src/engine/binanceAdapters.ts` — Added `resolveEffectiveSeriesIdentity()` and bound REST/archive/resampled provenance and cache keys to exact `pair`, `seriesType`, and `contractType` (preventing default UI `contractType` from leaking into `kline` bars).
-- `src/engine/binanceWs.ts` — Hardened `parseExpectedBinanceStream()`, `isTrustedWsMessageForStream()`, `resolveVerifiedWsBarOrigin()`, `BinanceWsStreamClient.ws.onmessage`, and `applyLiveBarUpdate()` to verify exact `seriesType`, `contractType`, and `pair`/`symbol` identity across direct and derived updates.
-- `src/engine/marketData.ts` — Aligned `ensureSeriesLoaded()`, `loadMoreHistory()`, and `ensureWsSubscribed()` with effective `seriesType`/`contractType`/`pair` identity on provenance recording.
-- `src/engine/ai/chartEvidenceSnapshot.ts` — Bumped `CHART_EVIDENCE_SCHEMA_VERSION` to `'4.5a.5'`, exposed `seriesType` and `contractType` on `SeriesProvenanceEvidence`, and enforced matching series/contract identity in `resolveActiveSeriesProvenance()`.
-- `tests/batch45AChartEvidence.test.ts` — Extended `loadTrustedBinanceBars()` with `pair`, `seriesType`, and `contractType`, and added the 8-test `Batch 4.5A.5 — Complete WebSocket series & contract identity` suite covering `kline` vs `continuous`, `PERPETUAL` vs `CURRENT_QUARTER` vs `NEXT_QUARTER`, USD-M & COIN-M matching updates, continuous `1d -> 2d` derived preservation, mixed/inconsistent identity rejection, and independent CVD/OHLCV gating.
-- `BATCH_4_5_PROGRESS.md` — Recorded completed Batch 4.5A.4 baseline (`fac2316cb53da9906e93bdb921f2423dd4b790e2` / CI run `52834654691`), Batch 4.5A.5 series-identity implementation and verification totals, honest `.git` absence disclosure, and preserved Pending acceptance status.
+- `src/engine/ai/chartEvidenceSnapshot.ts` — Bumped `CHART_EVIDENCE_SCHEMA_VERSION` to `'4.5a.6'`; introduced canonical `resolveEffectiveChartIdentity()`; exposed `pair` on `SeriesProvenanceEvidence` and `pair`/`seriesType`/`contractType` on `HigherTimeframeConfluenceEvidence`; enforced full active and HTF contract/pair/series verification and null-contractType fail-closed handling.
+- `src/engine/marketDataProvenance.ts` — Bumped `PROVENANCE_RECORD_VERSION` to `'4.5a.6'`; removed silent `symbol` fallback for missing `pair` on continuous provenance recording; required all 8 parent identity fields (including `pair`, `seriesType`, `contractType`) to match in `DERIVED_PARENT_ARRAY_REFS` verification.
+- `tests/batch45AChartEvidence.test.ts` — Added the 9-test (10 sub-case) `Batch 4.5A.6 — Canonical active & HTF contract identity verification` suite covering active & HTF contract mismatches, `kline` vs `continuous`, `pair` normalization/missing-pair rejection, null `contractType`, derived `1d -> 2d` continuous HTF validation & parent mutation rejection, and independent CVD/OHLCV gating.
+- `BATCH_4_5_PROGRESS.md` — Recorded Batch 4.5A.5 baseline (`df25b15e41ed1d699332bf6f6d3c0738e1aff925` / CI run `52835842231`), Batch 4.5A.6 contract identity implementation and verification totals, honest `.git` absence disclosure, and preserved Pending acceptance status.
 
 ### Strictly Preserved
 

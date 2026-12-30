@@ -1,13 +1,13 @@
-import type { Bar, ContinuousContractType, SeriesType, Timeframe } from '../types/mevo';
-import type { BinanceMarket } from './binanceAdapters';
+import type { Bar, ContinuousContractType, SeriesType, Timeframe } from '../types/mevo.ts';
+import type { BinanceMarket } from './binanceAdapters.ts';
 import {
   computeBarsSeriesDigest,
   normalizeProvenanceSymbol,
   recordBinanceDirectSeriesProvenance,
   recordResampledSeriesProvenance,
   resolveTrustedSeriesProvenance,
-} from './marketDataProvenance';
-import { ALL_TIMEFRAMES, getBaseSourceTimeframe, resampleBars } from './timeframes';
+} from './marketDataProvenance.ts';
+import { ALL_TIMEFRAMES, getBaseSourceTimeframe, resampleBars } from './timeframes.ts';
 
 export interface BinanceWsKlineRaw {
   t: number; // Kline start time (ms)
@@ -498,14 +498,25 @@ export class BinanceWsStreamClient {
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private staleTimer: ReturnType<typeof setTimeout> | null = null;
   private rotationTimer: ReturnType<typeof setTimeout> | null = null;
+  private url: string;
+  private marketType: BinanceMarket;
+  private seriesType: SeriesType;
+  private contractType: ContinuousContractType | undefined;
+  private callbacks: WsSubscriptionCallbacks;
 
   constructor(
-    private url: string,
-    private marketType: BinanceMarket,
-    private seriesType: SeriesType,
-    private contractType: ContinuousContractType | undefined,
-    private callbacks: WsSubscriptionCallbacks
-  ) {}
+    url: string,
+    marketType: BinanceMarket,
+    seriesType: SeriesType,
+    contractType: ContinuousContractType | undefined,
+    callbacks: WsSubscriptionCallbacks
+  ) {
+    this.url = url;
+    this.marketType = marketType;
+    this.seriesType = seriesType;
+    this.contractType = contractType;
+    this.callbacks = callbacks;
+  }
 
   start(): void {
     this.closedManually = false;

@@ -21,7 +21,7 @@ import type {
   Token,
   TokenType,
   VarDeclStmtNode,
-} from './types';
+} from './types.ts';
 
 export const MAX_AST_NODES = 1200;
 
@@ -29,8 +29,11 @@ export class Parser {
   private current = 0;
   private nodeCount = 0;
   private readonly diagnostics: MevoDiagnostic[] = [];
+  private readonly tokens: Token[];
 
-  constructor(private readonly tokens: Token[]) {}
+  constructor(tokens: Token[]) {
+    this.tokens = tokens;
+  }
 
   public parse(): { program: ProgramNode; diagnostics: MevoDiagnostic[] } {
     this.skipNewlines();
