@@ -82,9 +82,9 @@ interface OperandEditorProps {
 const OperandEditor: React.FC<OperandEditorProps> = ({ operand, params, scripts, onChange }) => {
   const indMeta = INDICATOR_OPTIONS.find((x) => x.id === operand.indicatorId) || INDICATOR_OPTIONS[0];
   const selCls =
-    'rounded border-0 bg-[#080B14]/75 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] px-1.5 py-1 text-[11px] font-mono text-slate-200 focus:shadow-[inset_0_-1px_0_rgba(46,196,182,0.6)] focus:outline-none';
+    'rounded border border-[#1E293B] bg-[#0B1120] px-1.5 py-1 text-[11px] font-mono text-slate-200 focus:border-[#2EC4B6] focus:outline-none';
   const numCls =
-    'w-16 rounded border-0 bg-[#080B14]/75 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] px-1.5 py-1 text-[11px] font-mono text-slate-200 focus:shadow-[inset_0_-1px_0_rgba(46,196,182,0.6)] focus:outline-none';
+    'w-16 rounded border border-[#1E293B] bg-[#0B1120] px-1.5 py-1 text-[11px] font-mono text-slate-200 focus:border-[#2EC4B6] focus:outline-none';
 
   return (
     <div className="flex flex-wrap items-center gap-1">
@@ -195,7 +195,7 @@ const OperandEditor: React.FC<OperandEditorProps> = ({ operand, params, scripts,
             <input
               type="number"
               step="0.1"
-              className="w-14 rounded border-0 bg-[#080B14]/75 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] px-1 py-1 text-[11px] font-mono text-slate-200 focus:shadow-[inset_0_-1px_0_rgba(46,196,182,0.6)] focus:outline-none"
+              className="w-14 rounded border border-[#1E293B] bg-[#0B1120] px-1 py-1 text-[11px] font-mono text-slate-200 focus:border-[#2EC4B6] focus:outline-none"
               title="Multiplier"
               value={operand.mult ?? indMeta.defaultMult ?? 2}
               onChange={(e) => onChange({ ...operand, mult: Number(e.target.value) || 1 })}
@@ -208,7 +208,7 @@ const OperandEditor: React.FC<OperandEditorProps> = ({ operand, params, scripts,
         <input
           type="number"
           step="any"
-          className="w-20 rounded border-0 bg-[#080B14]/75 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] px-1.5 py-1 text-[11px] font-mono text-slate-200 focus:shadow-[inset_0_-1px_0_rgba(46,196,182,0.6)] focus:outline-none"
+          className="w-20 rounded border border-[#1E293B] bg-[#0B1120] px-1.5 py-1 text-[11px] font-mono text-slate-200 focus:border-[#2EC4B6] focus:outline-none"
           value={operand.literalValue ?? 0}
           onChange={(e) => onChange({ ...operand, literalValue: Number(e.target.value) })}
         />
@@ -247,7 +247,7 @@ const OperandEditor: React.FC<OperandEditorProps> = ({ operand, params, scripts,
             type="number"
             min={0}
             max={15}
-            className="w-12 rounded border-0 bg-[#080B14]/75 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] px-1 py-1 text-[11px] font-mono text-slate-200 focus:outline-none"
+            className="w-12 rounded border border-[#1E293B] bg-[#0B1120] px-1 py-1 text-[11px] font-mono text-slate-200"
             title="Plot index (0-based)"
             value={operand.scriptPlotIdx ?? 0}
             onChange={(e) => onChange({ ...operand, scriptPlotIdx: Math.max(0, Number(e.target.value) || 0) })}
@@ -261,13 +261,13 @@ const OperandEditor: React.FC<OperandEditorProps> = ({ operand, params, scripts,
             type="number"
             min={0}
             max={50}
-            className="w-12 rounded border-0 bg-[#060911]/80 shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] px-1.5 py-1 text-[11px] font-mono tabular-nums text-slate-300 focus:outline-none"
+            className="w-12 rounded border border-[#1E293B] bg-[#070B14] px-1.5 py-1 text-[11px] font-mono tabular-nums text-slate-300"
             title="Bar lag offset (0 = closed bar, 1 = prior bar)"
             value={operand.offset ?? 0}
             onChange={(e) => onChange({ ...operand, offset: Math.max(0, Math.floor(Number(e.target.value) || 0)) })}
           />
           <select
-            className="rounded border-0 bg-[#060911]/80 shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] px-1.5 py-1 text-[11px] font-mono text-slate-300 focus:outline-none"
+            className="rounded border border-[#1E293B] bg-[#070B14] px-1.5 py-1 text-[11px] font-mono text-slate-300"
             title="Higher timeframe (causal closed-bar aligned)"
             value={operand.timeframe || ''}
             onChange={(e) => onChange({ ...operand, timeframe: (e.target.value || undefined) as Timeframe | undefined })}
@@ -283,7 +283,7 @@ const OperandEditor: React.FC<OperandEditorProps> = ({ operand, params, scripts,
             type="text"
             placeholder="Sym"
             title="Optional secondary instrument symbol (causal as-of aligned)"
-            className="w-16 rounded border-0 bg-[#060911]/80 shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] px-1.5 py-1 text-[11px] font-mono text-slate-300 uppercase focus:outline-none"
+            className="w-16 rounded border border-[#1E293B] bg-[#070B14] px-1.5 py-1 text-[11px] font-mono text-slate-300 uppercase"
             value={operand.symbol || ''}
             onChange={(e) => onChange({ ...operand, symbol: e.target.value.trim().toUpperCase() || undefined })}
           />
@@ -321,8 +321,8 @@ const ConditionGroupEditor: React.FC<ConditionGroupEditorProps> = ({
 
   return (
     <div
-      className={`rounded-lg border-0 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] p-2 space-y-2 ${
-        depth === 0 ? 'bg-white/[0.02]' : 'bg-white/[0.04]'
+      className={`rounded border p-2 space-y-2 ${
+        depth === 0 ? 'border-[#1E293B] bg-[#070B14]' : 'border-[#2D3B55] bg-[#0A101D]'
       }`}
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -330,10 +330,10 @@ const ConditionGroupEditor: React.FC<ConditionGroupEditorProps> = ({
           <button
             type="button"
             onClick={() => onChange({ ...group, logic: group.logic === 'AND' ? 'OR' : 'AND' })}
-            className={`rounded border-0 px-2 py-0.5 text-[11px] font-mono font-semibold ${
+            className={`rounded px-2 py-0.5 text-[11px] font-mono font-semibold border ${
               group.logic === 'AND'
-                ? 'bg-[#2563EB]/25 text-blue-300'
-                : 'bg-amber-500/20 text-amber-300'
+                ? 'border-[#2563EB]/60 bg-[#2563EB]/20 text-blue-300'
+                : 'border-amber-500/50 bg-amber-500/15 text-amber-300'
             }`}
           >
             {group.logic}
@@ -352,7 +352,7 @@ const ConditionGroupEditor: React.FC<ConditionGroupEditorProps> = ({
           <button
             type="button"
             onClick={() => onChange({ ...group, items: [...group.items, createDefaultRule()] })}
-            className="flex items-center gap-1 rounded border-0 bg-white/[0.05] px-2 py-0.5 text-[11px] text-slate-200 hover:bg-white/[0.09] hover:text-[#2EC4B6]"
+            className="flex items-center gap-1 rounded border border-[#1E293B] bg-[#0F172A] px-2 py-0.5 text-[11px] text-slate-200 hover:border-[#2EC4B6]"
           >
             <Plus className="h-3 w-3" /> Rule
           </button>
@@ -365,7 +365,7 @@ const ConditionGroupEditor: React.FC<ConditionGroupEditorProps> = ({
                   items: [...group.items, createEmptyConditionGroup(group.logic === 'AND' ? 'OR' : 'AND')],
                 })
               }
-              className="flex items-center gap-1 rounded border-0 bg-white/[0.05] px-2 py-0.5 text-[11px] text-slate-300 hover:bg-white/[0.09] hover:text-[#2EC4B6]"
+              className="flex items-center gap-1 rounded border border-[#1E293B] bg-[#0F172A] px-2 py-0.5 text-[11px] text-slate-300 hover:border-[#2EC4B6]"
             >
               <Plus className="h-3 w-3" /> Group
             </button>
@@ -403,7 +403,7 @@ const ConditionGroupEditor: React.FC<ConditionGroupEditorProps> = ({
             ) : (
               <div
                 key={item.id}
-                className="flex flex-wrap items-center gap-1.5 rounded border-0 bg-[#080B14]/65 shadow-[inset_0_1px_0_rgba(255,255,255,0.04)] p-1.5"
+                className="flex flex-wrap items-center gap-1.5 rounded border border-[#1E293B]/80 bg-[#0B1120]/70 p-1.5"
               >
                 <OperandEditor
                   operand={item.left}
@@ -412,7 +412,7 @@ const ConditionGroupEditor: React.FC<ConditionGroupEditorProps> = ({
                   onChange={(left) => updateItem(idx, { ...item, left })}
                 />
                 <select
-                  className="rounded border-0 bg-white/[0.06] px-1.5 py-1 text-[11px] font-mono font-semibold text-[#2EC4B6] focus:outline-none"
+                  className="rounded border border-[#2D3B55] bg-[#0F172A] px-1.5 py-1 text-[11px] font-mono font-semibold text-[#2EC4B6]"
                   value={item.op}
                   onChange={(e) => updateItem(idx, { ...item, op: e.target.value as ComparisonOp })}
                 >
@@ -478,7 +478,7 @@ export const StrategyBuilderPanel: React.FC<StrategyBuilderPanelProps> = ({
   const validation = useMemo(() => validateStrategyDefinition(strategy), [strategy]);
 
   const inputCls =
-    'w-full rounded border-0 bg-[#080B14]/75 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] px-2.5 py-1.5 text-xs font-mono tabular-nums text-slate-100 focus:shadow-[inset_0_-1px_0_rgba(46,196,182,0.6)] focus:outline-none';
+    'w-full rounded border border-[#1E293B] bg-[#0B1120] px-2.5 py-1.5 text-xs font-mono tabular-nums text-slate-100 focus:border-[#2EC4B6] focus:outline-none';
   const labelCls = 'block text-[11px] font-mono uppercase tracking-wider text-slate-400 mb-1';
 
   const updatePartial = (idx: number, patch: Partial<PartialExitLevel>) => {
@@ -496,7 +496,7 @@ export const StrategyBuilderPanel: React.FC<StrategyBuilderPanelProps> = ({
   return (
     <div className="flex flex-col gap-3">
       {/* Header & Action Bar */}
-      <div className="flex flex-wrap items-end justify-between gap-3 rounded-lg border-0 bg-white/[0.03] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] p-3">
+      <div className="flex flex-wrap items-end justify-between gap-3 rounded border border-[#1E293B] bg-[#090F1C] p-3">
         <div className="grid flex-1 min-w-[260px] grid-cols-1 md:grid-cols-3 gap-2">
           <label className="block">
             <span className={labelCls}>Strategy Name</span>
@@ -552,21 +552,21 @@ export const StrategyBuilderPanel: React.FC<StrategyBuilderPanelProps> = ({
           <button
             type="button"
             onClick={onNew}
-            className="flex items-center gap-1 rounded border-0 bg-white/[0.05] px-2.5 py-1.5 text-xs text-slate-200 hover:bg-white/[0.09]"
+            className="flex items-center gap-1 rounded border border-[#1E293B] bg-[#0F172A] px-2.5 py-1.5 text-xs text-slate-200 hover:border-slate-500"
           >
             <Plus className="h-3.5 w-3.5" /> New
           </button>
           <button
             type="button"
             onClick={onDuplicate}
-            className="flex items-center gap-1 rounded border-0 bg-white/[0.05] px-2.5 py-1.5 text-xs text-slate-200 hover:bg-white/[0.09]"
+            className="flex items-center gap-1 rounded border border-[#1E293B] bg-[#0F172A] px-2.5 py-1.5 text-xs text-slate-200 hover:border-slate-500"
           >
             <Copy className="h-3.5 w-3.5" /> Duplicate
           </button>
           <button
             type="button"
             onClick={onSave}
-            className="flex items-center gap-1 rounded border-0 bg-[#2563EB]/25 px-2.5 py-1.5 text-xs font-medium text-blue-200 hover:bg-[#2563EB]/35"
+            className="flex items-center gap-1 rounded border border-[#2563EB]/60 bg-[#2563EB]/20 px-2.5 py-1.5 text-xs font-medium text-blue-200 hover:bg-[#2563EB]/30"
           >
             <Save className="h-3.5 w-3.5" /> Save v{strategy.version}
           </button>
@@ -574,7 +574,7 @@ export const StrategyBuilderPanel: React.FC<StrategyBuilderPanelProps> = ({
             <button
               type="button"
               onClick={onDelete}
-              className="flex items-center gap-1 rounded border-0 bg-rose-500/15 px-2 py-1.5 text-xs text-rose-300 hover:bg-rose-500/25"
+              className="flex items-center gap-1 rounded border border-rose-500/40 bg-rose-500/10 px-2 py-1.5 text-xs text-rose-300 hover:bg-rose-500/20"
               title="Delete strategy"
             >
               <Trash2 className="h-3.5 w-3.5" />
@@ -584,7 +584,7 @@ export const StrategyBuilderPanel: React.FC<StrategyBuilderPanelProps> = ({
             type="button"
             disabled={busy || !validation.valid}
             onClick={onRunBacktest}
-            className="flex items-center gap-1 rounded border-0 bg-[#2EC4B6] px-3 py-1.5 text-xs font-semibold text-[#041016] hover:bg-[#3ad4c5] disabled:opacity-40"
+            className="flex items-center gap-1 rounded bg-[#2EC4B6] px-3 py-1.5 text-xs font-semibold text-[#041016] hover:bg-[#3ad4c5] disabled:opacity-40"
           >
             <Play className="h-3.5 w-3.5" /> Run Backtest
           </button>
@@ -593,12 +593,12 @@ export const StrategyBuilderPanel: React.FC<StrategyBuilderPanelProps> = ({
 
       {/* Validation Status */}
       <div
-        className={`rounded-lg border-0 shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] px-3 py-1.5 text-[11px] flex flex-wrap items-center gap-2 ${
+        className={`rounded border px-3 py-1.5 text-[11px] flex flex-wrap items-center gap-2 ${
           !validation.valid
-            ? 'bg-rose-950/35 text-rose-200'
+            ? 'border-rose-500/50 bg-rose-950/30 text-rose-200'
             : validation.warnings.length > 0
-              ? 'bg-amber-950/25 text-amber-200'
-              : 'bg-emerald-950/25 text-emerald-300'
+              ? 'border-amber-500/40 bg-amber-950/20 text-amber-200'
+              : 'border-emerald-500/40 bg-emerald-950/20 text-emerald-300'
         }`}
       >
         {!validation.valid ? (
@@ -620,7 +620,7 @@ export const StrategyBuilderPanel: React.FC<StrategyBuilderPanelProps> = ({
       </div>
 
       {/* Section Tabs */}
-      <div className="flex flex-wrap gap-1 border-b border-white/[0.08] pb-1.5">
+      <div className="flex flex-wrap gap-1 border-b border-[#1E293B] pb-1.5">
         {(
           [
             ['rules', 'Entry & Exit Rules'],
@@ -634,10 +634,10 @@ export const StrategyBuilderPanel: React.FC<StrategyBuilderPanelProps> = ({
             key={id}
             type="button"
             onClick={() => setSection(id)}
-            className={`rounded border-0 px-2.5 py-1 text-xs font-medium ${
+            className={`rounded px-2.5 py-1 text-xs font-medium ${
               section === id
-                ? 'bg-[#2EC4B6]/20 text-[#2EC4B6] shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]'
-                : 'text-slate-400 hover:bg-white/[0.04] hover:text-slate-200'
+                ? 'bg-[#1E293B] text-[#2EC4B6] border border-[#2EC4B6]/40'
+                : 'text-slate-400 hover:text-slate-200 border border-transparent'
             }`}
           >
             {label}
@@ -715,7 +715,7 @@ export const StrategyBuilderPanel: React.FC<StrategyBuilderPanelProps> = ({
 
       {section === 'exits' && (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
-          <div className="rounded-lg border-0 bg-white/[0.03] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] p-3 space-y-2">
+          <div className="rounded border border-[#1E293B] bg-[#090F1C] p-3 space-y-2">
             <div className="text-[11px] font-mono font-semibold text-rose-300">Stop Loss</div>
             <select
               className={inputCls}
@@ -776,7 +776,7 @@ export const StrategyBuilderPanel: React.FC<StrategyBuilderPanelProps> = ({
             </label>
           </div>
 
-          <div className="rounded-lg border-0 bg-white/[0.03] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] p-3 space-y-2">
+          <div className="rounded border border-[#1E293B] bg-[#090F1C] p-3 space-y-2">
             <div className="text-[11px] font-mono font-semibold text-emerald-300">Take Profit & Trailing</div>
             <select
               className={inputCls}
@@ -857,7 +857,7 @@ export const StrategyBuilderPanel: React.FC<StrategyBuilderPanelProps> = ({
             </div>
           </div>
 
-          <div className="rounded-lg border-0 bg-white/[0.03] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] p-3 space-y-2">
+          <div className="rounded border border-[#1E293B] bg-[#090F1C] p-3 space-y-2">
             <div className="text-[11px] font-mono font-semibold text-blue-300">Order & Behavior</div>
             <div className="grid grid-cols-3 gap-2">
               <label className="block">
@@ -945,7 +945,7 @@ export const StrategyBuilderPanel: React.FC<StrategyBuilderPanelProps> = ({
                 </label>
               </div>
             </div>
-            <div className="flex items-center gap-2 pt-1 border-t border-white/[0.08]">
+            <div className="flex items-center gap-2 pt-1 border-t border-[#1E293B]">
               <label className="flex items-center gap-1.5 text-[11px] text-slate-300 cursor-pointer">
                 <input
                   type="checkbox"
@@ -959,7 +959,7 @@ export const StrategyBuilderPanel: React.FC<StrategyBuilderPanelProps> = ({
               <input
                 type="number"
                 step="0.1"
-                className="w-16 rounded border-0 bg-[#080B14]/75 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] px-1.5 py-0.5 text-[11px] font-mono text-slate-200 focus:outline-none"
+                className="w-16 rounded border border-[#1E293B] bg-[#0B1120] px-1.5 py-0.5 text-[11px] font-mono text-slate-200"
                 title="Trigger R-multiple"
                 value={strategy.exits.breakEvenTriggerR}
                 onChange={(e) =>
@@ -970,7 +970,7 @@ export const StrategyBuilderPanel: React.FC<StrategyBuilderPanelProps> = ({
               <input
                 type="number"
                 step="1"
-                className="w-14 rounded border-0 bg-[#080B14]/75 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] px-1.5 py-0.5 text-[11px] font-mono text-slate-200 focus:outline-none"
+                className="w-14 rounded border border-[#1E293B] bg-[#0B1120] px-1.5 py-0.5 text-[11px] font-mono text-slate-200"
                 title="Offset bps"
                 value={strategy.exits.breakEvenOffsetBps}
                 onChange={(e) =>
@@ -981,7 +981,7 @@ export const StrategyBuilderPanel: React.FC<StrategyBuilderPanelProps> = ({
             </div>
           </div>
 
-          <div className="md:col-span-2 lg:col-span-3 rounded-lg border-0 bg-white/[0.03] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] p-3 space-y-2">
+          <div className="md:col-span-2 lg:col-span-3 rounded border border-[#1E293B] bg-[#090F1C] p-3 space-y-2">
             <div className="flex items-center justify-between">
               <span className="text-[11px] font-mono font-semibold text-amber-300">Partial Exits</span>
               <button
@@ -998,7 +998,7 @@ export const StrategyBuilderPanel: React.FC<StrategyBuilderPanelProps> = ({
                     },
                   })
                 }
-                className="flex items-center gap-1 rounded border-0 bg-white/[0.05] px-2 py-0.5 text-[11px] text-slate-200 hover:bg-white/[0.09] hover:text-[#2EC4B6]"
+                className="flex items-center gap-1 rounded border border-[#1E293B] bg-[#0F172A] px-2 py-0.5 text-[11px] text-slate-200 hover:border-[#2EC4B6]"
               >
                 <Plus className="h-3 w-3" /> Add Level
               </button>
@@ -1010,7 +1010,7 @@ export const StrategyBuilderPanel: React.FC<StrategyBuilderPanelProps> = ({
                 {strategy.exits.partialExits.map((pe, idx) => (
                   <div key={pe.id} className="flex flex-wrap items-center gap-2 text-xs font-mono">
                     <select
-                      className="rounded border-0 bg-[#080B14]/75 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] px-2 py-1 text-xs text-slate-200 focus:outline-none"
+                      className="rounded border border-[#1E293B] bg-[#0B1120] px-2 py-1 text-xs text-slate-200"
                       value={pe.triggerType}
                       onChange={(e) => updatePartial(idx, { triggerType: e.target.value as 'rr' | 'pct' })}
                     >
@@ -1020,7 +1020,7 @@ export const StrategyBuilderPanel: React.FC<StrategyBuilderPanelProps> = ({
                     <input
                       type="number"
                       step="0.1"
-                      className="w-20 rounded border-0 bg-[#080B14]/75 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] px-2 py-1 text-xs text-slate-200 focus:outline-none"
+                      className="w-20 rounded border border-[#1E293B] bg-[#0B1120] px-2 py-1 text-xs text-slate-200"
                       value={pe.triggerValue}
                       onChange={(e) => updatePartial(idx, { triggerValue: Number(e.target.value) })}
                     />
@@ -1029,7 +1029,7 @@ export const StrategyBuilderPanel: React.FC<StrategyBuilderPanelProps> = ({
                       type="number"
                       min={1}
                       max={99}
-                      className="w-20 rounded border-0 bg-[#080B14]/75 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] px-2 py-1 text-xs text-slate-200 focus:outline-none"
+                      className="w-20 rounded border border-[#1E293B] bg-[#0B1120] px-2 py-1 text-xs text-slate-200"
                       value={pe.closePct}
                       onChange={(e) => updatePartial(idx, { closePct: Number(e.target.value) })}
                     />
@@ -1058,7 +1058,7 @@ export const StrategyBuilderPanel: React.FC<StrategyBuilderPanelProps> = ({
       )}
 
       {section === 'risk' && (
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-3 rounded-lg border-0 bg-white/[0.03] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] p-3">
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-3 rounded border border-[#1E293B] bg-[#090F1C] p-3">
           <label className="col-span-2 block">
             <span className={labelCls}>Position Sizing Mode</span>
             <select
@@ -1202,7 +1202,7 @@ export const StrategyBuilderPanel: React.FC<StrategyBuilderPanelProps> = ({
 
       {section === 'filters' && (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-          <div className="rounded-lg border-0 bg-white/[0.03] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] p-3 space-y-2">
+          <div className="rounded border border-[#1E293B] bg-[#090F1C] p-3 space-y-2">
             <label className="flex items-center gap-2 text-xs font-mono font-semibold text-slate-200 cursor-pointer">
               <input
                 type="checkbox"
@@ -1226,10 +1226,10 @@ export const StrategyBuilderPanel: React.FC<StrategyBuilderPanelProps> = ({
                         : [...strategy.sessionFilter.allowedSessions, ses];
                       onChange({ ...strategy, sessionFilter: { ...strategy.sessionFilter, allowedSessions: next } });
                     }}
-                    className={`rounded border-0 px-2 py-0.5 text-[11px] font-mono uppercase ${
+                    className={`rounded px-2 py-0.5 text-[11px] font-mono uppercase border ${
                       active
-                        ? 'bg-[#2EC4B6]/20 text-[#2EC4B6] shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]'
-                        : 'bg-white/[0.04] text-slate-400 hover:bg-white/[0.08]'
+                        ? 'border-[#2EC4B6] bg-[#2EC4B6]/20 text-[#2EC4B6]'
+                        : 'border-[#1E293B] text-slate-400'
                     }`}
                   >
                     {ses.replace('_', ' ')}
@@ -1250,10 +1250,10 @@ export const StrategyBuilderPanel: React.FC<StrategyBuilderPanelProps> = ({
                         : [...strategy.sessionFilter.allowedDaysUtc, d];
                       onChange({ ...strategy, sessionFilter: { ...strategy.sessionFilter, allowedDaysUtc: next } });
                     }}
-                    className={`rounded border-0 px-2 py-0.5 text-[11px] font-mono ${
+                    className={`rounded px-2 py-0.5 text-[11px] font-mono border ${
                       active
-                        ? 'bg-[#2563EB]/25 text-blue-300 shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]'
-                        : 'bg-white/[0.04] text-slate-400 hover:bg-white/[0.08]'
+                        ? 'border-[#2563EB] bg-[#2563EB]/20 text-blue-300'
+                        : 'border-[#1E293B] text-slate-400'
                     }`}
                   >
                     {label}
@@ -1297,7 +1297,7 @@ export const StrategyBuilderPanel: React.FC<StrategyBuilderPanelProps> = ({
             </div>
           </div>
 
-          <div className="rounded-lg border-0 bg-white/[0.03] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] p-3 space-y-2">
+          <div className="rounded border border-[#1E293B] bg-[#090F1C] p-3 space-y-2">
             <label className="flex items-center gap-2 text-xs font-mono font-semibold text-slate-200 cursor-pointer">
               <input
                 type="checkbox"
@@ -1321,10 +1321,10 @@ export const StrategyBuilderPanel: React.FC<StrategyBuilderPanelProps> = ({
                         : [...strategy.regimeFilter.allowedRegimes, rg];
                       onChange({ ...strategy, regimeFilter: { ...strategy.regimeFilter, allowedRegimes: next } });
                     }}
-                    className={`rounded border-0 px-2 py-0.5 text-[11px] font-mono uppercase ${
+                    className={`rounded px-2 py-0.5 text-[11px] font-mono uppercase border ${
                       active
-                        ? 'bg-amber-500/20 text-amber-200 shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]'
-                        : 'bg-white/[0.04] text-slate-400 hover:bg-white/[0.08]'
+                        ? 'border-amber-400 bg-amber-500/20 text-amber-200'
+                        : 'border-[#1E293B] text-slate-400'
                     }`}
                   >
                     {rg.replace('_', ' ')}
@@ -1340,7 +1340,7 @@ export const StrategyBuilderPanel: React.FC<StrategyBuilderPanelProps> = ({
       )}
 
       {section === 'params' && (
-        <div className="rounded-lg border-0 bg-white/[0.03] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] p-3 space-y-2">
+        <div className="rounded border border-[#1E293B] bg-[#090F1C] p-3 space-y-2">
           <div className="flex items-center justify-between">
             <span className="text-[11px] font-mono font-semibold text-slate-200">
               Optimizable Strategy Parameters
@@ -1357,14 +1357,14 @@ export const StrategyBuilderPanel: React.FC<StrategyBuilderPanelProps> = ({
                   ],
                 });
               }}
-              className="flex items-center gap-1 rounded border-0 bg-white/[0.05] px-2 py-0.5 text-[11px] text-slate-200 hover:bg-white/[0.09] hover:text-[#2EC4B6]"
+              className="flex items-center gap-1 rounded border border-[#1E293B] bg-[#0F172A] px-2 py-0.5 text-[11px] text-slate-200 hover:border-[#2EC4B6]"
             >
               <Plus className="h-3 w-3" /> Add Parameter
             </button>
           </div>
           <div className="overflow-x-auto">
             <table className="w-full text-left text-[11px] font-mono">
-              <thead className="text-slate-500 border-b border-white/[0.08]">
+              <thead className="text-slate-500 border-b border-[#1E293B]">
                 <tr>
                   <th className="py-1 pr-2">ID</th>
                   <th className="py-1 pr-2">Label</th>
@@ -1376,7 +1376,7 @@ export const StrategyBuilderPanel: React.FC<StrategyBuilderPanelProps> = ({
                   <th className="py-1" />
                 </tr>
               </thead>
-              <tbody className="divide-y divide-white/[0.06]">
+              <tbody className="divide-y divide-[#1E293B]/60">
                 {(() => {
                   const rowIds = paramRowKeysRef.current;
                   while (rowIds.length < strategy.parameters.length) {
@@ -1390,21 +1390,21 @@ export const StrategyBuilderPanel: React.FC<StrategyBuilderPanelProps> = ({
                     <tr key={rowIds[idx]}>
                     <td className="py-1 pr-2">
                       <input
-                        className="w-24 rounded border-0 bg-[#080B14]/75 shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] px-1.5 py-0.5 text-slate-200 focus:outline-none"
+                        className="w-24 rounded border border-[#1E293B] bg-[#0B1120] px-1.5 py-0.5 text-slate-200"
                         value={p.id}
                         onChange={(e) => updateParam(idx, { id: e.target.value.replace(/\s+/g, '') })}
                       />
                     </td>
                     <td className="py-1 pr-2">
                       <input
-                        className="w-32 rounded border-0 bg-[#080B14]/75 shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] px-1.5 py-0.5 text-slate-200 focus:outline-none"
+                        className="w-32 rounded border border-[#1E293B] bg-[#0B1120] px-1.5 py-0.5 text-slate-200"
                         value={p.label}
                         onChange={(e) => updateParam(idx, { label: e.target.value })}
                       />
                     </td>
                     <td className="py-1 pr-2">
                       <select
-                        className="rounded border-0 bg-[#080B14]/75 shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] px-1 py-0.5 text-slate-200 focus:outline-none"
+                        className="rounded border border-[#1E293B] bg-[#0B1120] px-1 py-0.5 text-slate-200"
                         value={p.type}
                         onChange={(e) => updateParam(idx, { type: e.target.value as 'int' | 'float' })}
                       >
@@ -1416,7 +1416,7 @@ export const StrategyBuilderPanel: React.FC<StrategyBuilderPanelProps> = ({
                       <input
                         type="number"
                         step="any"
-                        className="w-16 rounded border-0 bg-[#080B14]/75 shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] px-1 py-0.5 text-slate-200 focus:outline-none"
+                        className="w-16 rounded border border-[#1E293B] bg-[#0B1120] px-1 py-0.5 text-slate-200"
                         value={p.value}
                         onChange={(e) => updateParam(idx, { value: Number(e.target.value) })}
                       />
@@ -1425,7 +1425,7 @@ export const StrategyBuilderPanel: React.FC<StrategyBuilderPanelProps> = ({
                       <input
                         type="number"
                         step="any"
-                        className="w-16 rounded border-0 bg-[#080B14]/75 shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] px-1 py-0.5 text-slate-200 focus:outline-none"
+                        className="w-16 rounded border border-[#1E293B] bg-[#0B1120] px-1 py-0.5 text-slate-200"
                         value={p.min}
                         onChange={(e) => updateParam(idx, { min: Number(e.target.value) })}
                       />
@@ -1434,7 +1434,7 @@ export const StrategyBuilderPanel: React.FC<StrategyBuilderPanelProps> = ({
                       <input
                         type="number"
                         step="any"
-                        className="w-16 rounded border-0 bg-[#080B14]/75 shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] px-1 py-0.5 text-slate-200 focus:outline-none"
+                        className="w-16 rounded border border-[#1E293B] bg-[#0B1120] px-1 py-0.5 text-slate-200"
                         value={p.max}
                         onChange={(e) => updateParam(idx, { max: Number(e.target.value) })}
                       />
@@ -1443,7 +1443,7 @@ export const StrategyBuilderPanel: React.FC<StrategyBuilderPanelProps> = ({
                       <input
                         type="number"
                         step="any"
-                        className="w-16 rounded border-0 bg-[#080B14]/75 shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] px-1 py-0.5 text-slate-200 focus:outline-none"
+                        className="w-16 rounded border border-[#1E293B] bg-[#0B1120] px-1 py-0.5 text-slate-200"
                         value={p.step}
                         onChange={(e) => updateParam(idx, { step: Number(e.target.value) })}
                       />

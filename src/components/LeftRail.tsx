@@ -102,6 +102,7 @@ export const LeftRail: React.FC<LeftRailProps> = ({
             toolboxOpen
               ? {
                   backgroundColor: 'rgba(167, 139, 250, 0.2)',
+                  borderColor: 'rgba(167, 139, 250, 0.55)',
                   color: '#F3E8FF',
                 }
               : undefined

@@ -152,9 +152,9 @@ export const AlertWorkspace: React.FC<AlertWorkspaceProps> = ({
   };
 
   const statusBadgeStyle = (s: AlertStatus) => {
-    if (s === 'triggered') return { color: 'var(--bull)', background: 'var(--bull-soft)' };
-    if (s === 'active') return { color: 'var(--brass-bright)', background: 'var(--brass-soft)' };
-    if (s === 'expired') return { color: 'var(--warn)', background: 'rgba(226,168,86,0.16)' };
+    if (s === 'triggered') return { color: 'var(--bull)', borderColor: 'rgba(46,196,182,0.45)', background: 'var(--bull-soft)' };
+    if (s === 'active') return { color: 'var(--brass-bright)', borderColor: 'rgba(96,165,250,0.45)', background: 'var(--brass-soft)' };
+    if (s === 'expired') return { color: 'var(--warn)', borderColor: 'rgba(226,168,86,0.45)' };
     return undefined;
   };
 
@@ -250,7 +250,7 @@ export const AlertWorkspace: React.FC<AlertWorkspaceProps> = ({
           <button
             type="button"
             onClick={onCreateAlert}
-            style={{ fontSize: 12, padding: '4px 12px', color: 'var(--brass-bright)', background: 'rgba(226,168,86,0.14)' }}
+            style={{ fontSize: 12, padding: '4px 12px', color: 'var(--brass-bright)', borderColor: 'var(--border-strong)' }}
           >
             + New Alert Rule
           </button>
@@ -264,8 +264,7 @@ export const AlertWorkspace: React.FC<AlertWorkspaceProps> = ({
             padding: '4px 8px',
             borderRadius: 4,
             background: 'rgba(226,168,86,0.14)',
-            border: 'none',
-            boxShadow: 'var(--glass-specular-soft)',
+            border: '1px solid rgba(226,168,86,0.4)',
             color: '#FDE68A',
             fontSize: 12,
           }}
@@ -281,8 +280,7 @@ export const AlertWorkspace: React.FC<AlertWorkspaceProps> = ({
             padding: '8px 12px',
             borderRadius: 4,
             background: 'rgba(37,99,235,0.14)',
-            border: 'none',
-            boxShadow: 'var(--glass-specular-soft)',
+            border: '1px solid rgba(96,165,250,0.45)',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
@@ -335,8 +333,7 @@ export const AlertWorkspace: React.FC<AlertWorkspaceProps> = ({
             padding: '4px 8px',
             borderRadius: 4,
             background: 'rgba(20, 29, 48, 0.72)',
-            border: 'none',
-            boxShadow: 'var(--glass-specular-soft)',
+            border: '1px solid var(--border-strong)',
             fontSize: 11.5,
           }}
         >

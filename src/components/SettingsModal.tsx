@@ -425,8 +425,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       style={{
                         marginTop: 6,
                         justifyContent: 'center',
-                        border: 'none',
-                        background: 'rgba(255, 255, 255, 0.07)',
+                        border: '1px solid var(--border-strong)',
                         padding: '5px 10px',
                       }}
                     >
@@ -473,7 +472,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         width: 26,
                         height: 20,
                         padding: 0,
-                        border: 'none',
+                        border: '1px solid var(--border-strong)',
                         borderRadius: 3,
                         cursor: 'pointer',
                       }}
@@ -482,7 +481,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       <button
                         type="button"
                         onClick={() => update('appearance', { bgColorIsCustom: false })}
-                        style={{ fontSize: 11, border: 'none', background: 'rgba(255,255,255,0.06)', padding: '3px 8px' }}
+                        style={{ fontSize: 11, border: '1px solid var(--border)', padding: '3px 8px' }}
                       >
                         Use Theme
                       </button>
@@ -609,8 +608,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     onClick={onApplyAppearanceToFocusedChart}
                     style={{
                       justifyContent: 'center',
-                      border: 'none',
-                      background: 'rgba(255, 255, 255, 0.07)',
+                      border: '1px solid var(--border-strong)',
                       padding: '6px 10px',
                       color: 'var(--brass-bright)',
                     }}
@@ -805,7 +803,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           <button
                             type="button"
                             onClick={() => playTestAlertChime(notificationPreferences.soundVolume)}
-                            style={{ fontSize: 11.5, border: 'none', background: 'rgba(255,255,255,0.06)', padding: '3px 8px' }}
+                            style={{ fontSize: 11.5, border: '1px solid var(--border)', padding: '3px 8px' }}
                           >
                             <Volume2 size={12} /> Test
                           </button>
@@ -839,7 +837,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                   });
                                 }
                               }}
-                              style={{ fontSize: 11.5, color: 'var(--bull)', border: 'none', background: 'rgba(46,196,182,0.12)', padding: '3px 8px' }}
+                              style={{ fontSize: 11.5, color: 'var(--bull)', border: '1px solid var(--border)', padding: '3px 8px' }}
                             >
                               Allow
                             </button>
@@ -951,8 +949,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     }}
                     style={{
                       justifyContent: 'center',
-                      border: 'none',
-                      background: 'rgba(255, 255, 255, 0.07)',
+                      border: '1px solid var(--border-strong)',
                       padding: '5px 10px',
                     }}
                   >
@@ -1095,8 +1092,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           fontSize: 11,
                           padding: '2px 8px',
                           borderRadius: 4,
-                          border: 'none',
-                          background: 'rgba(255, 255, 255, 0.06)',
+                          border: '1px solid var(--border-strong)',
                           color: 'var(--text-secondary)',
                         }}
                       >
@@ -1123,7 +1119,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     <button
                       type="button"
                       onClick={onResetShortcuts}
-                      style={{ border: 'none', background: 'rgba(255,255,255,0.06)' }}
+                      style={{ border: '1px solid var(--border)' }}
                     >
                       <RotateCcw size={11} /> Reset Shortcuts
                     </button>
@@ -1152,7 +1148,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               <button
                 type="button"
                 onClick={() => onUpdateSettings(resetSettingsCategory(settings, effectiveTab))}
-                style={{ fontSize: 11.5, border: 'none', background: 'rgba(255,255,255,0.06)', padding: '4px 10px' }}
+                style={{ fontSize: 11.5, border: '1px solid var(--border)', padding: '4px 10px' }}
               >
                 <RotateCcw size={12} /> Reset {activeMeta.label.split(' ')[0]}
               </button>
@@ -1162,7 +1158,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 type="button"
                 title="Resets notification delivery preferences without deleting alert rules or trigger history"
                 onClick={() => onUpdateNotificationPreferences({ ...DEFAULT_NOTIFICATION_PREFS })}
-                style={{ fontSize: 11.5, border: 'none', background: 'rgba(255,255,255,0.06)', padding: '4px 10px' }}
+                style={{ fontSize: 11.5, border: '1px solid var(--border)', padding: '4px 10px' }}
               >
                 <RotateCcw size={12} /> Reset Notifications
               </button>
@@ -1171,7 +1167,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               <button
                 type="button"
                 onClick={() => setConfirmResetAll(true)}
-                style={{ fontSize: 11.5, color: 'var(--bear)', border: 'none', background: 'rgba(224,90,90,0.1)', padding: '4px 10px' }}
+                style={{ fontSize: 11.5, color: 'var(--bear)', border: '1px solid var(--border)', padding: '4px 10px' }}
               >
                 Reset All
               </button>
@@ -1184,7 +1180,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     onUpdateSettings(resetAllSettings());
                     setConfirmResetAll(false);
                   }}
-                  style={{ fontSize: 11.5, border: 'none', background: 'rgba(224,90,90,0.18)', color: 'var(--bear)', padding: '3px 8px' }}
+                  style={{ fontSize: 11.5, border: '1px solid var(--bear)', color: 'var(--bear)', padding: '3px 8px' }}
                 >
                   Confirm
                 </button>

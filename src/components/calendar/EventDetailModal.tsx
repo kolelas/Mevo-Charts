@@ -112,41 +112,41 @@ export const EventDetailModal: React.FC<EventDetailModalProps> = ({
   const isHigh = event.impact === 'high';
   const isMed = event.impact === 'medium';
   const impactColor = isHigh
-    ? 'text-rose-400 bg-rose-500/15'
+    ? 'text-rose-400 bg-rose-500/10 border-rose-500/30'
     : isMed
-    ? 'text-amber-400 bg-amber-500/15'
-    : 'text-slate-400 bg-slate-500/15';
+    ? 'text-amber-400 bg-amber-500/10 border-amber-500/30'
+    : 'text-slate-400 bg-slate-500/10 border-slate-500/30';
 
   return (
-    <div className="mevo-module-overlay fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#04060C]/58 backdrop-blur-md animate-in fade-in duration-150">
+    <div className="mevo-module-overlay fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm animate-in fade-in duration-150">
       {/* biome-ignore lint/a11y/noStaticElementInteractions: isolates dialog content clicks from backdrop dismissal */}
       <div
         role="presentation"
-        className="bg-[#0B0D18]/82 backdrop-blur-2xl border-0 rounded-xl max-w-2xl w-full shadow-[inset_0_1px_0_rgba(255,255,255,0.16),0_28px_80px_rgba(0,0,0,0.8)] flex flex-col max-h-[90vh] overflow-hidden"
+        className="bg-[#0B0C14] border border-white/[0.08] rounded-lg max-w-2xl w-full shadow-2xl flex flex-col max-h-[90vh] overflow-hidden"
         onClick={e => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="p-4 border-b border-white/[0.1] flex items-start justify-between bg-white/[0.035]">
+        <div className="p-4 border-b border-white/[0.07] flex items-start justify-between bg-[#0F101A]">
           <div className="space-y-1">
             <div className="flex items-center gap-2">
-              <span className={`px-2 py-0.5 text-xs font-semibold uppercase tracking-wider rounded ${impactColor}`}>
+              <span className={`px-2 py-0.5 text-xs font-semibold uppercase tracking-wider rounded border ${impactColor}`}>
                 {event.impact} IMPACT
               </span>
-              <span className="px-2 py-0.5 text-xs font-mono font-medium text-emerald-400 bg-emerald-500/15 rounded">
+              <span className="px-2 py-0.5 text-xs font-mono font-medium text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 rounded">
                 {event.currency}
               </span>
               <span className="text-xs text-white/50 uppercase tracking-wider">
                 {event.category.replace('_', ' ')}
               </span>
               <span
-                className={`text-xs px-1.5 py-0.5 rounded ${
+                className={`text-xs px-1.5 py-0.5 rounded border ${
                   event.provenance === 'cached_stale'
-                    ? 'bg-amber-500/15 text-amber-300'
+                    ? 'bg-amber-500/15 text-amber-300 border-amber-500/30'
                     : event.provenance === 'cached_fresh'
-                    ? 'bg-cyan-500/15 text-cyan-300'
+                    ? 'bg-cyan-500/10 text-cyan-300 border-cyan-500/20'
                     : event.provenance === 'live_verified'
-                    ? 'bg-emerald-500/15 text-emerald-300'
-                    : 'bg-white/[0.06] text-white/55'
+                    ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/20'
+                    : 'bg-white/5 text-white/50 border-white/10'
                 }`}
               >
                 {event.provenance === 'live_verified'
@@ -188,7 +188,7 @@ export const EventDetailModal: React.FC<EventDetailModalProps> = ({
         <div className="p-5 overflow-y-auto space-y-5 text-sm custom-scrollbar">
           {/* Numbers Grid */}
           <div className="grid grid-cols-3 gap-3">
-            <div className="p-3 rounded-lg bg-white/[0.035] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]">
+            <div className="p-3 rounded-lg bg-white/[0.03] border border-white/5">
               <div className="text-[11px] font-semibold text-white/50 uppercase tracking-wider mb-1">
                 Actual
               </div>
@@ -200,7 +200,7 @@ export const EventDetailModal: React.FC<EventDetailModalProps> = ({
               </div>
             </div>
 
-            <div className="p-3 rounded-lg bg-white/[0.035] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]">
+            <div className="p-3 rounded-lg bg-white/[0.03] border border-white/5">
               <div className="text-[11px] font-semibold text-white/50 uppercase tracking-wider mb-1">
                 Forecast Consensus
               </div>
@@ -212,7 +212,7 @@ export const EventDetailModal: React.FC<EventDetailModalProps> = ({
               </div>
             </div>
 
-            <div className="p-3 rounded-lg bg-white/[0.035] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]">
+            <div className="p-3 rounded-lg bg-white/[0.03] border border-white/5">
               <div className="text-[11px] font-semibold text-white/50 uppercase tracking-wider mb-1">
                 Previous
               </div>
@@ -227,7 +227,7 @@ export const EventDetailModal: React.FC<EventDetailModalProps> = ({
 
           {/* Surprise Analysis */}
           {event.surprise && (
-            <div className="p-3.5 rounded-lg bg-white/[0.03] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] space-y-2">
+            <div className="p-3.5 rounded-lg bg-white/[0.02] border border-white/10 space-y-2">
               <div className="flex items-center justify-between">
                 <span className="text-xs font-semibold text-white/70 uppercase tracking-wider flex items-center gap-1.5">
                   <TrendingUp className="w-4 h-4 text-emerald-400" />
@@ -236,10 +236,10 @@ export const EventDetailModal: React.FC<EventDetailModalProps> = ({
                 <span
                   className={`px-2 py-0.5 rounded text-xs font-bold font-mono ${
                     event.surprise.direction === 'positive'
-                      ? 'text-emerald-400 bg-emerald-500/15'
+                      ? 'text-emerald-400 bg-emerald-500/10 border border-emerald-500/20'
                       : event.surprise.direction === 'negative'
-                      ? 'text-rose-400 bg-rose-500/15'
-                      : 'text-slate-300 bg-slate-500/15'
+                      ? 'text-rose-400 bg-rose-500/10 border border-rose-500/20'
+                      : 'text-slate-300 bg-slate-500/10 border border-slate-500/20'
                   }`}
                 >
                   {event.surprise.formattedDiff} ({event.surprise.direction.toUpperCase()})
@@ -267,8 +267,8 @@ export const EventDetailModal: React.FC<EventDetailModalProps> = ({
                     onClick={() => onSelectSymbol && onSelectSymbol(sym)}
                     className={`px-2.5 py-1 rounded text-xs font-mono font-medium transition-all ${
                       activeSymbol === sym
-                        ? 'bg-indigo-500/25 text-indigo-200 shadow-[inset_0_1px_0_rgba(255,255,255,0.14)]'
-                        : 'bg-white/[0.04] hover:bg-white/[0.08] text-white/80 hover:text-white'
+                        ? 'bg-indigo-500/25 text-indigo-200 border border-indigo-400/40'
+                        : 'bg-white/[0.04] hover:bg-white/[0.08] text-white/80 hover:text-white border border-white/[0.08]'
                     }`}
                   >
                     {sym}
@@ -279,7 +279,7 @@ export const EventDetailModal: React.FC<EventDetailModalProps> = ({
           )}
 
           {/* Alert Configuration Bridge */}
-          <div className="p-4 rounded bg-indigo-950/25 shadow-[inset_0_1px_0_rgba(129,140,248,0.16)] space-y-3">
+          <div className="p-4 rounded bg-indigo-950/20 border border-indigo-500/20 space-y-3">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <Bell className="w-4 h-4 text-indigo-400" />
@@ -291,8 +291,8 @@ export const EventDetailModal: React.FC<EventDetailModalProps> = ({
                 onClick={handleToggleAlert}
                 className={`px-3 py-1 text-xs font-semibold rounded flex items-center gap-1.5 transition-all ${
                   hasAlert
-                    ? 'bg-rose-500/20 text-rose-300 hover:bg-rose-500/30'
-                    : 'bg-indigo-500/30 text-indigo-100 hover:bg-indigo-500/40'
+                    ? 'bg-rose-500/20 text-rose-300 border border-rose-500/30 hover:bg-rose-500/30'
+                    : 'bg-indigo-500/30 text-indigo-100 border border-indigo-400/40 hover:bg-indigo-500/40'
                 }`}
               >
                 {hasAlert ? (
@@ -315,7 +315,7 @@ export const EventDetailModal: React.FC<EventDetailModalProps> = ({
                   disabled={hasAlert}
                   value={leadTimeMinutes}
                   onChange={e => setLeadTimeMinutes(Number(e.target.value))}
-                  className="w-full bg-[#080B14]/75 border-0 rounded px-2.5 py-1.5 text-white/90 focus:outline-none disabled:opacity-50"
+                  className="w-full bg-[#16181f] border border-white/10 rounded px-2.5 py-1.5 text-white/90 disabled:opacity-50"
                 >
                   <option value={5}>5 minutes before</option>
                   <option value={15}>15 minutes before</option>
@@ -331,7 +331,7 @@ export const EventDetailModal: React.FC<EventDetailModalProps> = ({
                     type="checkbox"
                     checked={soundEnabled}
                     onChange={e => setSoundEnabled(e.target.checked)}
-                    className="rounded bg-black/40 border-0 text-blue-500 focus:ring-0"
+                    className="rounded bg-black/40 border-white/20 text-blue-500 focus:ring-0"
                   />
                   <span>Audio Chime on Trigger</span>
                 </label>
@@ -340,7 +340,7 @@ export const EventDetailModal: React.FC<EventDetailModalProps> = ({
                     type="checkbox"
                     checked={desktopEnabled}
                     onChange={e => setDesktopEnabled(e.target.checked)}
-                    className="rounded bg-black/40 border-0 text-blue-500 focus:ring-0"
+                    className="rounded bg-black/40 border-white/20 text-blue-500 focus:ring-0"
                   />
                   <span>Desktop OS Notification</span>
                 </label>
@@ -348,12 +348,12 @@ export const EventDetailModal: React.FC<EventDetailModalProps> = ({
             </div>
 
             {existingAlert?.suppressedReason && (
-              <div className="text-[11px] text-amber-300 bg-amber-500/15 rounded px-2.5 py-1.5">
+              <div className="text-[11px] text-amber-300 bg-amber-500/10 border border-amber-500/25 rounded px-2.5 py-1.5">
                 {existingAlert.suppressedReason}
               </div>
             )}
             {existingAlert?.isTriggered && existingAlert.lastTriggerProvenance && (
-              <div className="text-[11px] text-white/60 bg-white/[0.04] rounded px-2.5 py-1.5">
+              <div className="text-[11px] text-white/60 bg-white/[0.03] border border-white/10 rounded px-2.5 py-1.5">
                 Last triggered using provenance: <strong className="font-mono text-white/80">{existingAlert.lastTriggerProvenance}</strong>
                 {existingAlert.lastTriggerFeedStatus ? ` (feed: ${existingAlert.lastTriggerFeedStatus})` : ''}
               </div>
@@ -385,7 +385,7 @@ export const EventDetailModal: React.FC<EventDetailModalProps> = ({
               value={userNote}
               onChange={e => setUserNote(e.target.value)}
               placeholder="Record your desk thesis, positioning notes, or key surprise triggers..."
-              className="w-full bg-[#080B14]/75 border-0 rounded-lg p-2.5 text-xs text-white placeholder-white/30 focus:outline-none shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] focus:shadow-[inset_0_-1px_0_rgba(59,130,246,0.65)] resize-none"
+              className="w-full bg-[#16181f] border border-white/10 rounded-lg p-2.5 text-xs text-white placeholder-white/30 focus:outline-none focus:border-blue-500 resize-none"
             />
             <div className="flex justify-end">
               <button type="button"

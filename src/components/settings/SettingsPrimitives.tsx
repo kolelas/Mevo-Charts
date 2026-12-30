@@ -56,7 +56,7 @@ export const ScopeBadge: React.FC<{ scope: SettingScope; label?: string }> = ({ 
         borderRadius: 4,
         color: m.color,
         background: m.bg,
-        border: 'none',
+        border: `1px solid ${m.border}`,
       }}
     >
       {label || m.label}
@@ -76,10 +76,9 @@ export const SettingsSearchBar: React.FC<{
       alignItems: 'center',
       gap: 8,
       padding: '8px 12px',
-      borderRadius: 7,
-      background: 'var(--glass-bg-inset)',
-      border: 'none',
-      boxShadow: 'inset 0 1px 2px rgba(0, 0, 0, 0.3), inset 0 -1px 0 rgba(255, 255, 255, 0.08)',
+      borderRadius: 6,
+      background: 'rgba(6, 9, 15, 0.85)',
+      border: '1px solid var(--border-strong)',
     }}
   >
     <Search size={14} style={{ color: 'var(--text-muted)', flexShrink: 0 }} />
@@ -170,8 +169,7 @@ export const SettingsSection: React.FC<{
           style={{
             fontSize: 11.5,
             padding: '4px 8px',
-            border: 'none',
-            background: 'rgba(255, 255, 255, 0.06)',
+            border: '1px solid var(--border)',
             color: 'var(--text-secondary)',
             flexShrink: 0,
           }}
@@ -237,12 +235,11 @@ export const SettingsToggle: React.FC<{
       height: 18,
       padding: 2,
       borderRadius: 99,
-      border: 'none',
-      background: checked ? 'var(--accent-purple, #6366F1)' : 'rgba(255, 255, 255, 0.1)',
-      boxShadow: 'inset 0 1px 2px rgba(0, 0, 0, 0.32)',
+      border: `1px solid ${checked ? 'rgba(99, 102, 241, 0.65)' : 'var(--border-strong)'}`,
+      background: checked ? 'var(--accent-purple, #6366F1)' : 'rgba(255, 255, 255, 0.06)',
       justifyContent: checked ? 'flex-end' : 'flex-start',
       opacity: disabled ? 0.45 : 1,
-      transition: 'background .14s',
+      transition: 'background .14s, border-color .14s',
       flexShrink: 0,
     }}
   >
@@ -277,7 +274,7 @@ export const SettingsColorRow: React.FC<{
         width: 28,
         height: 22,
         padding: 0,
-        border: 'none',
+        border: '1px solid var(--border-strong)',
         borderRadius: 4,
         background: 'transparent',
         cursor: 'pointer',
@@ -291,7 +288,7 @@ export const SettingsColorRow: React.FC<{
         type="button"
         onClick={onReset}
         title="Reset to inherited default"
-        style={{ padding: '4px 8px', fontSize: 11.5, border: 'none', background: 'rgba(255, 255, 255, 0.06)' }}
+        style={{ padding: '4px 8px', fontSize: 11.5, border: '1px solid var(--border)' }}
       >
         Auto
       </button>

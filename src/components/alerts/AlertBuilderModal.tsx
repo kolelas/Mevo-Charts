@@ -256,8 +256,7 @@ export const AlertBuilderModal: React.FC<AlertBuilderModalProps> = ({
         <div
           key={node.id}
           style={{
-            border: 'none',
-            boxShadow: 'var(--glass-specular-soft)',
+            border: '1px solid var(--border-strong)',
             borderRadius: 5,
             padding: 8,
             background: depth === 0 ? 'rgba(9, 13, 22, 0.7)' : 'rgba(20, 29, 48, 0.45)',
@@ -379,8 +378,7 @@ export const AlertBuilderModal: React.FC<AlertBuilderModalProps> = ({
       <div
         key={node.id}
         style={{
-          border: 'none',
-          boxShadow: 'var(--glass-specular-soft)',
+          border: '1px solid var(--border)',
           borderRadius: 4,
           padding: 8,
           background: 'rgba(13, 19, 32, 0.85)',
@@ -622,8 +620,7 @@ export const AlertBuilderModal: React.FC<AlertBuilderModalProps> = ({
           {/* Row 2: Target Scope (Single / Multi / Watchlist) */}
           <div
             style={{
-              border: 'none',
-              boxShadow: 'var(--glass-specular-soft)',
+              border: '1px solid var(--border)',
               borderRadius: 5,
               padding: 8,
               background: 'rgba(9, 13, 22, 0.55)',
@@ -731,8 +728,7 @@ export const AlertBuilderModal: React.FC<AlertBuilderModalProps> = ({
               padding: '8px 12px',
               borderRadius: 4,
               background: 'rgba(37, 99, 235, 0.08)',
-              border: 'none',
-              boxShadow: 'var(--glass-specular-soft)',
+              border: '1px solid rgba(96, 165, 250, 0.25)',
               fontSize: 12,
             }}
           >
@@ -799,7 +795,7 @@ export const AlertBuilderModal: React.FC<AlertBuilderModalProps> = ({
 
           {/* Row 5: Delivery Channels + Note */}
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
-            <div style={{ border: 'none', background: 'rgba(255,255,255,0.03)', boxShadow: 'var(--glass-specular-soft)', borderRadius: 4, padding: 8 }}>
+            <div style={{ border: '1px solid var(--border)', borderRadius: 4, padding: 8 }}>
               <div className="muted mono" style={{ fontSize: 11, marginBottom: 4 }}>
                 NOTIFICATION CHANNELS
               </div>
@@ -841,8 +837,7 @@ export const AlertBuilderModal: React.FC<AlertBuilderModalProps> = ({
                 padding: '8px 12px',
                 borderRadius: 4,
                 background: 'var(--bear-soft)',
-                border: 'none',
-                boxShadow: 'var(--glass-specular-soft)',
+                border: '1px solid rgba(224,90,90,0.45)',
                 color: '#FCA5A5',
                 fontSize: 12,
               }}
@@ -859,8 +854,7 @@ export const AlertBuilderModal: React.FC<AlertBuilderModalProps> = ({
                 padding: '8px 12px',
                 borderRadius: 4,
                 background: 'rgba(226,168,86,0.12)',
-                border: 'none',
-                boxShadow: 'var(--glass-specular-soft)',
+                border: '1px solid rgba(226,168,86,0.35)',
                 color: '#FDE68A',
                 fontSize: 12,
               }}

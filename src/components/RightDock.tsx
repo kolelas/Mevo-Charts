@@ -368,7 +368,7 @@ export const RightDock: React.FC<RightDockProps> = ({
               marginBottom: 4,
               borderRadius: 4,
               background: 'rgba(7,11,20,0.6)',
-              border: 'none',
+              border: '1px solid var(--border)',
               fontSize: 11,
             }}
           >
@@ -390,7 +390,7 @@ export const RightDock: React.FC<RightDockProps> = ({
                   });
                 }}
                 title="Resets filter, favorites-only toggle, and sort order without deleting saved watchlists or favorites"
-                style={{ fontSize: 11, padding: '1px 5px', display: 'inline-flex', alignItems: 'center', gap: 3, border: 'none', background: 'rgba(255,255,255,0.06)' }}
+                style={{ fontSize: 11, padding: '1px 5px', display: 'inline-flex', alignItems: 'center', gap: 3, border: '1px solid var(--border)' }}
               >
                 <RotateCcw size={9} /> Reset
               </button>
@@ -615,9 +615,9 @@ export const RightDock: React.FC<RightDockProps> = ({
 
     const covColor =
       activeFp?.coverageStatus === 'complete'
-        ? { color: 'var(--bull)' }
+        ? { color: 'var(--bull)', borderColor: 'rgba(46,196,182,.35)' }
         : activeFp?.coverageStatus === 'partial'
-          ? { color: '#F59E0B' }
+          ? { color: '#F59E0B', borderColor: 'rgba(245,158,11,.4)' }
           : undefined;
 
     return (
@@ -682,7 +682,7 @@ export const RightDock: React.FC<RightDockProps> = ({
           {fpSettingsOpen && (
             <div
               style={{
-                border: 'none',
+                border: '1px solid var(--border)',
                 borderRadius: 4,
                 padding: 6,
                 marginBottom: 8,
@@ -704,7 +704,7 @@ export const RightDock: React.FC<RightDockProps> = ({
                   type="button"
                   onClick={() => onUpdateFootprintSettings?.({ ...DEFAULT_FOOTPRINT_SETTINGS })}
                   title="Reset this chart's Footprint cluster settings to defaults"
-                  style={{ fontSize: 11, padding: '1px 5px', display: 'inline-flex', alignItems: 'center', gap: 3, border: 'none', background: 'rgba(255,255,255,0.06)' }}
+                  style={{ fontSize: 11, padding: '1px 5px', display: 'inline-flex', alignItems: 'center', gap: 3, border: '1px solid var(--border)' }}
                 >
                   <RotateCcw size={9} /> Reset
                 </button>
@@ -899,13 +899,13 @@ export const RightDock: React.FC<RightDockProps> = ({
                     <div className="fp-cluster">
                       <span
                         className={`fp-bid ${lv.imbSell ? 'fp-imb-sell' : ''}`}
-                        style={lv.stackedSell ? { backgroundColor: 'rgba(224, 90, 90, 0.22)', boxShadow: 'inset 0 -1px 0 #E05A5A' } : undefined}
+                        style={lv.stackedSell ? { outline: '1px solid #E05A5A' } : undefined}
                       >
                         {lv.bidVol.toFixed(2)}
                       </span>
                       <span
                         className={`fp-ask ${lv.imbBuy ? 'fp-imb-buy' : ''}`}
-                        style={lv.stackedBuy ? { backgroundColor: 'rgba(46, 196, 182, 0.22)', boxShadow: 'inset 0 -1px 0 #2EC4B6' } : undefined}
+                        style={lv.stackedBuy ? { outline: '1px solid #2EC4B6' } : undefined}
                       >
                         {lv.askVol.toFixed(2)}
                       </span>
@@ -938,7 +938,7 @@ export const RightDock: React.FC<RightDockProps> = ({
             <span>Kline Taker Flow ({chart.tf})</span>
             <span
               className="na-badge"
-              style={isVerifiedBar ? { color: 'var(--bull)' } : undefined}
+              style={isVerifiedBar ? { color: 'var(--bull)', borderColor: 'rgba(46,196,182,.35)' } : undefined}
             >
               {isVerifiedBar ? (meta.wsConnected ? 'VERIFIED LIVE' : 'VERIFIED REST') : 'UNAVAILABLE'}
             </span>
@@ -991,7 +991,7 @@ export const RightDock: React.FC<RightDockProps> = ({
                 <div
                   key={sig.id}
                   style={{
-                    border: 'none',
+                    border: '1px solid rgba(148,180,230,0.12)',
                     borderRadius: 4,
                     padding: '5px 6px',
                     background: 'rgba(8,12,22,0.55)',
@@ -1024,7 +1024,7 @@ export const RightDock: React.FC<RightDockProps> = ({
               className="na-badge"
               style={
                 vpRes?.method === 'trade-derived'
-                  ? { color: 'var(--bull)' }
+                  ? { color: 'var(--bull)', borderColor: 'rgba(46,196,182,.35)' }
                   : undefined
               }
             >
@@ -1166,9 +1166,9 @@ export const RightDock: React.FC<RightDockProps> = ({
     const maxSz = Math.max(...asksVis.map((x) => x.sz), ...bidsVis.map((x) => x.sz), 1e-9);
     const syncColor =
       liveBook.syncStatus === 'synchronized'
-        ? { color: 'var(--bull)' }
+        ? { color: 'var(--bull)', borderColor: 'rgba(46,196,182,.35)' }
         : liveBook.syncStatus === 'resyncing' || liveBook.syncStatus === 'stale'
-          ? { color: '#F59E0B' }
+          ? { color: '#F59E0B', borderColor: 'rgba(245,158,11,.4)' }
           : undefined;
 
     return (
@@ -1316,7 +1316,7 @@ export const RightDock: React.FC<RightDockProps> = ({
                 padding: 6,
                 borderRadius: 4,
                 background: 'rgba(7,11,20,0.6)',
-                border: 'none',
+                border: '1px solid var(--border)',
                 fontSize: 11,
               }}
             >
@@ -1331,7 +1331,7 @@ export const RightDock: React.FC<RightDockProps> = ({
                   type="button"
                   onClick={() => setTapeFilters({ ...DEFAULT_TAPE_FILTERS })}
                   title="Reset Time & Sales filter defaults"
-                  style={{ fontSize: 11, padding: '1px 5px', display: 'inline-flex', alignItems: 'center', gap: 3, border: 'none', background: 'rgba(255,255,255,0.06)' }}
+                  style={{ fontSize: 11, padding: '1px 5px', display: 'inline-flex', alignItems: 'center', gap: 3, border: '1px solid var(--border)' }}
                 >
                   <RotateCcw size={9} /> Reset
                 </button>
@@ -1598,7 +1598,7 @@ export const RightDock: React.FC<RightDockProps> = ({
                     justifyContent: 'space-between',
                     alignItems: 'center',
                     padding: '3px 0',
-                    borderBottom: '1px solid var(--border)',
+                    borderBottom: '1px solid rgba(31,38,48,.5)',
                     fontSize: 11,
                     gap: 4,
                   }}
@@ -1685,7 +1685,7 @@ export const RightDock: React.FC<RightDockProps> = ({
               justifyContent: 'center',
               background: 'var(--bull-soft)',
               color: 'var(--bull)',
-              border: 'none',
+              border: '1px solid rgba(46,196,182,.4)',
             }}
           >
             Sim Long
@@ -1697,7 +1697,7 @@ export const RightDock: React.FC<RightDockProps> = ({
               justifyContent: 'center',
               background: 'var(--bear-soft)',
               color: 'var(--bear)',
-              border: 'none',
+              border: '1px solid rgba(224,90,90,.4)',
             }}
           >
             Sim Short
@@ -1713,8 +1713,8 @@ export const RightDock: React.FC<RightDockProps> = ({
                   justifyContent: 'center',
                   fontSize: 11,
                   color: '#FBBF24',
-                  background: 'rgba(251, 191, 36, 0.1)',
-                  border: 'none',
+                  background: 'rgba(251, 191, 36, 0.08)',
+                  border: '1px solid rgba(251, 191, 36, 0.35)',
                 }}
               >
                 Open Full Journal
@@ -1727,8 +1727,8 @@ export const RightDock: React.FC<RightDockProps> = ({
                 style={{
                   fontSize: 11,
                   color: '#C4B5FD',
-                  background: 'rgba(139, 92, 246, 0.12)',
-                  border: 'none',
+                  background: 'rgba(139, 92, 246, 0.1)',
+                  border: '1px solid rgba(139, 92, 246, 0.35)',
                 }}
               >
                 + Log Long
@@ -1757,7 +1757,7 @@ export const RightDock: React.FC<RightDockProps> = ({
                   justifyContent: 'space-between',
                   alignItems: 'center',
                   padding: '4px 0',
-                  borderBottom: '1px solid var(--border)',
+                  borderBottom: '1px solid rgba(31,38,48,.5)',
                   fontSize: 11,
                 }}
               >

@@ -186,22 +186,17 @@ export const DrawingPropertiesPanel: React.FC<DrawingPropertiesPanelProps> = ({
 
   return (
     <div
-      className="mevo-drawing-props-panel fixed bottom-4 left-12 z-40 w-[304px] max-h-[70vh] flex flex-col rounded-xl border-0 overflow-hidden text-[12px]"
+      className="mevo-drawing-props-panel fixed bottom-4 left-12 z-40 w-[304px] max-h-[70vh] flex flex-col rounded-md border shadow-2xl overflow-hidden text-[12px]"
       style={{
-        background: 'var(--surface-modal)',
-        backdropFilter: 'var(--glass-blur-heavy)',
-        WebkitBackdropFilter: 'var(--glass-blur-heavy)',
-        boxShadow: 'var(--glass-shadow-deep), var(--glass-specular-soft)',
+        backgroundColor: 'var(--bg-panel)',
+        borderColor: 'var(--border-strong)',
         color: 'var(--text-primary)',
       }}
     >
       {/* Header */}
       <div
         className="flex items-center justify-between px-3 py-2 border-b"
-        style={{
-          borderColor: 'var(--border)',
-          background: 'linear-gradient(180deg, rgba(255, 255, 255, 0.05) 0%, transparent 100%)',
-        }}
+        style={{ borderColor: 'var(--border)', backgroundColor: 'var(--bg-elevated)' }}
       >
         <div className="min-w-0">
           <div className="flex items-center gap-2 min-w-0">
@@ -286,7 +281,8 @@ export const DrawingPropertiesPanel: React.FC<DrawingPropertiesPanelProps> = ({
                 value={drawing.name || ''}
                 placeholder={meta?.name || drawing.tool}
                 onChange={(e) => onUpdate({ name: e.target.value })}
-                className="mt-0.5 w-full px-2 py-1 rounded border-0 bg-black/35 text-[11px] shadow-[var(--glass-specular-soft)] focus:outline-none"
+                className="mt-0.5 w-full px-2 py-1 rounded border bg-black/25 text-[11px]"
+                style={{ borderColor: 'var(--border)' }}
               />
             </label>
 
@@ -297,7 +293,8 @@ export const DrawingPropertiesPanel: React.FC<DrawingPropertiesPanelProps> = ({
                   type="text"
                   value={drawing.text || ''}
                   onChange={(e) => onUpdate({ text: e.target.value })}
-                  className="mt-0.5 w-full px-2 py-1 rounded border-0 bg-black/35 text-[11px] shadow-[var(--glass-specular-soft)] focus:outline-none"
+                  className="mt-0.5 w-full px-2 py-1 rounded border bg-black/25 text-[11px]"
+                  style={{ borderColor: 'var(--border)' }}
                 />
               </label>
             )}
@@ -314,7 +311,7 @@ export const DrawingPropertiesPanel: React.FC<DrawingPropertiesPanelProps> = ({
             )}
 
             {(drawing.tool === 'fixed_range_vp' || drawing.tool === 'anchored_vp') && (
-              <div className="grid grid-cols-2 gap-2 p-2 rounded border-0 bg-white/[0.04] shadow-[var(--glass-specular-soft)]">
+              <div className="grid grid-cols-2 gap-2 p-2 rounded border bg-black/20" style={{ borderColor: 'var(--border)' }}>
                 <label className="block">
                   <span className="text-[11px] text-[var(--text-muted)]">Rows ({drawing.vpRows ?? 24})</span>
                   <input
@@ -343,12 +340,13 @@ export const DrawingPropertiesPanel: React.FC<DrawingPropertiesPanelProps> = ({
             )}
 
             {drawing.tool === 'ghost_feed' && (
-              <div className="space-y-1.5 p-2 rounded border-0 bg-white/[0.04] shadow-[var(--glass-specular-soft)]">
+              <div className="space-y-1.5 p-2 rounded border bg-black/20" style={{ borderColor: 'var(--border)' }}>
                 <div className="flex items-center justify-between text-[11px] text-[var(--text-muted)]">
                   <span>Ghost Projection (Isolated)</span>
                   <button
                     type="button"
-                    className="px-1.5 py-0.5 rounded border-0 bg-white/[0.08] text-[11px] text-[#A78BFA] hover:bg-white/15"
+                    className="px-1.5 py-0.5 rounded border text-[11px] text-[#A78BFA] hover:bg-white/10"
+                    style={{ borderColor: 'var(--border-strong)' }}
                     onClick={() => {
                       const cnt = drawing.ghostConfig?.count ?? 16;
                       const vol = drawing.ghostConfig?.volatility ?? 0.012;
@@ -439,7 +437,7 @@ export const DrawingPropertiesPanel: React.FC<DrawingPropertiesPanelProps> = ({
                 onUpdate({ tableData: { ...td, rows: nextRows, widthPx: Math.max(140, (td.widthPx ?? 228) - 70) } });
               };
               return (
-                <div className="space-y-1.5 p-2 rounded border-0 bg-white/[0.04] shadow-[var(--glass-specular-soft)]">
+                <div className="space-y-1.5 p-2 rounded border bg-black/20" style={{ borderColor: 'var(--border)' }}>
                   <div className="flex items-center justify-between text-[11px] text-[var(--text-muted)]">
                     <span>Table ({rows.length}×{cols})</span>
                     <label className="flex items-center gap-1 cursor-pointer">
@@ -452,10 +450,10 @@ export const DrawingPropertiesPanel: React.FC<DrawingPropertiesPanelProps> = ({
                     </label>
                   </div>
                   <div className="flex gap-1 text-[11px]">
-                    <button type="button" className="px-1.5 py-0.5 rounded border-0 bg-white/[0.06] hover:bg-white/15" onClick={addRow}>+Row</button>
-                    <button type="button" className="px-1.5 py-0.5 rounded border-0 bg-white/[0.06] hover:bg-white/15" onClick={removeRow}>-Row</button>
-                    <button type="button" className="px-1.5 py-0.5 rounded border-0 bg-white/[0.06] hover:bg-white/15" onClick={addCol}>+Col</button>
-                    <button type="button" className="px-1.5 py-0.5 rounded border-0 bg-white/[0.06] hover:bg-white/15" onClick={removeCol}>-Col</button>
+                    <button type="button" className="px-1.5 py-0.5 rounded border hover:bg-white/10" style={{ borderColor: 'var(--border)' }} onClick={addRow}>+Row</button>
+                    <button type="button" className="px-1.5 py-0.5 rounded border hover:bg-white/10" style={{ borderColor: 'var(--border)' }} onClick={removeRow}>-Row</button>
+                    <button type="button" className="px-1.5 py-0.5 rounded border hover:bg-white/10" style={{ borderColor: 'var(--border)' }} onClick={addCol}>+Col</button>
+                    <button type="button" className="px-1.5 py-0.5 rounded border hover:bg-white/10" style={{ borderColor: 'var(--border)' }} onClick={removeCol}>-Col</button>
                   </div>
                   <div className="grid grid-cols-2 gap-2">
                     <label className="block">
@@ -498,7 +496,8 @@ export const DrawingPropertiesPanel: React.FC<DrawingPropertiesPanelProps> = ({
                               type="text"
                               value={row[colIdx]}
                               onChange={(e) => updateCell(rowIdx, colIdx, e.target.value)}
-                              className={`px-1 py-0.5 rounded border-0 bg-black/35 text-[11px] font-mono min-w-0 focus:outline-none ${rowIdx === 0 && td.hasHeader !== false ? 'font-semibold text-white' : ''}`}
+                              className={`px-1 py-0.5 rounded border bg-black/30 text-[11px] font-mono min-w-0 ${rowIdx === 0 && td.hasHeader !== false ? 'font-semibold text-white' : ''}`}
+                              style={{ borderColor: 'var(--border)' }}
                             />,
                           );
                         }
@@ -520,7 +519,7 @@ export const DrawingPropertiesPanel: React.FC<DrawingPropertiesPanelProps> = ({
             })()}
 
             {drawing.tool === 'image' && (
-              <div className="space-y-1.5 p-2 rounded border-0 bg-white/[0.04] shadow-[var(--glass-specular-soft)]">
+              <div className="space-y-1.5 p-2 rounded border bg-black/20" style={{ borderColor: 'var(--border)' }}>
                 <div className="text-[11px] text-[var(--text-muted)]">Local Image Overlay (PNG/JPG/WebP/GIF)</div>
                 <input
                   type="file"
@@ -560,7 +559,8 @@ export const DrawingPropertiesPanel: React.FC<DrawingPropertiesPanelProps> = ({
                 {drawing.imageDataUrl && (
                   <button
                     type="button"
-                    className="w-full py-1 rounded border-0 bg-[var(--bear)]/15 text-[11px] text-[var(--bear)] hover:bg-[var(--bear)]/25"
+                    className="w-full py-1 rounded border text-[11px] text-[var(--bear)] hover:bg-[var(--bear)]/10"
+                    style={{ borderColor: 'var(--border)' }}
                     onClick={() => onUpdate({ imageDataUrl: undefined })}
                   >
                     Clear Embedded Image
@@ -571,11 +571,11 @@ export const DrawingPropertiesPanel: React.FC<DrawingPropertiesPanelProps> = ({
 
             <div>
               <div className="text-[11px] text-[var(--text-muted)] mb-1">Line Color</div>
-              <div className="flex items-center gap-1.5 flex-wrap">
+              <div className="flex items-center gap-1 flex-wrap">
                 {COLOR_SWATCHES.map((c) => (
                   <button type="button"
                     key={c}
-                    className={`w-4 h-4 rounded-sm border-0 transition-transform ${(drawing.color || meta?.defaultColor) === c ? 'scale-125 opacity-100 shadow-[0_2px_8px_rgba(0,0,0,0.65)]' : 'opacity-70 hover:opacity-100'}`}
+                    className={`w-4 h-4 rounded-sm border ${(drawing.color || meta?.defaultColor) === c ? 'border-white scale-110' : 'border-transparent'}`}
                     style={{ backgroundColor: c }}
                     onClick={() => onUpdate({ color: c })}
                   />
@@ -607,7 +607,8 @@ export const DrawingPropertiesPanel: React.FC<DrawingPropertiesPanelProps> = ({
                 <select
                   value={drawing.lineStyle || 'solid'}
                   onChange={(e) => onUpdate({ lineStyle: e.target.value as DrawingLineStyle })}
-                  className="mt-0.5 w-full px-1.5 py-1 rounded border-0 bg-black/35 text-[11px] shadow-[var(--glass-specular-soft)] focus:outline-none"
+                  className="mt-0.5 w-full px-1.5 py-1 rounded border bg-black/30 text-[11px]"
+                  style={{ borderColor: 'var(--border)' }}
                 >
                   <option value="solid">Solid</option>
                   <option value="dashed">Dashed</option>
@@ -638,12 +639,14 @@ export const DrawingPropertiesPanel: React.FC<DrawingPropertiesPanelProps> = ({
                     max={24}
                     value={drawing.textSize ?? 11}
                     onChange={(e) => onUpdate({ textSize: Number(e.target.value) || 11 })}
-                    className="w-[54px] shrink-0 px-1.5 py-0.5 rounded border-0 bg-black/35 text-[11px] focus:outline-none"
+                    className="w-[54px] shrink-0 px-1.5 py-0.5 rounded border bg-black/30 text-[11px]"
+                    style={{ borderColor: 'var(--border)' }}
                   />
                   <select
                     value={drawing.textAlign || 'left'}
                     onChange={(e) => onUpdate({ textAlign: e.target.value as DrawingTextAlign })}
-                    className="flex-1 px-1 py-0.5 rounded border-0 bg-black/35 text-[11px] focus:outline-none"
+                    className="flex-1 px-1 py-0.5 rounded border bg-black/30 text-[11px]"
+                    style={{ borderColor: 'var(--border)' }}
                   >
                     <option value="left">Left</option>
                     <option value="center">Center</option>
@@ -709,7 +712,8 @@ export const DrawingPropertiesPanel: React.FC<DrawingPropertiesPanelProps> = ({
               <select
                 value={drawing.groupId || ''}
                 onChange={(e) => onUpdate({ groupId: e.target.value || null })}
-                className="mt-0.5 w-full px-1.5 py-1 rounded border-0 bg-black/35 text-[11px] shadow-[var(--glass-specular-soft)] focus:outline-none"
+                className="mt-0.5 w-full px-1.5 py-1 rounded border bg-black/30 text-[11px]"
+                style={{ borderColor: 'var(--border)' }}
               >
                 <option value="">Ungrouped</option>
                 {groups.map((g) => (
@@ -732,7 +736,8 @@ export const DrawingPropertiesPanel: React.FC<DrawingPropertiesPanelProps> = ({
                     },
                   })
                 }
-                className="mt-0.5 w-full px-1.5 py-1 rounded border-0 bg-black/35 text-[11px] shadow-[var(--glass-specular-soft)] focus:outline-none"
+                className="mt-0.5 w-full px-1.5 py-1 rounded border bg-black/30 text-[11px]"
+                style={{ borderColor: 'var(--border)' }}
               >
                 <option value="all">All Timeframes</option>
                 <option value="current">Only {currentTimeframe.toUpperCase()}</option>
@@ -740,7 +745,8 @@ export const DrawingPropertiesPanel: React.FC<DrawingPropertiesPanelProps> = ({
             </label>
 
             <button type="button"
-              className="w-full py-1.5 rounded border-0 bg-white/[0.06] text-[11px] font-semibold flex items-center justify-center gap-1.5 hover:bg-white/10"
+              className="w-full py-1.5 rounded border text-[11px] font-semibold flex items-center justify-center gap-1.5 hover:bg-white/5"
+              style={{ borderColor: 'var(--border-strong)' }}
               title="Saves this style as the Module default for future drawings of this tool"
               onClick={saveAsToolDefault}
             >
@@ -758,7 +764,8 @@ export const DrawingPropertiesPanel: React.FC<DrawingPropertiesPanelProps> = ({
                 step="any"
                 value={Number.isFinite(drawing.p1) ? drawing.p1 : 0}
                 onChange={(e) => onUpdate({ p1: Number(e.target.value) })}
-                className="mt-0.5 w-full px-2 py-1 rounded border-0 bg-black/35 font-mono focus:outline-none"
+                className="mt-0.5 w-full px-2 py-1 rounded border bg-black/25 font-mono"
+                style={{ borderColor: 'var(--border)' }}
               />
             </label>
             <label className="block">
@@ -770,7 +777,8 @@ export const DrawingPropertiesPanel: React.FC<DrawingPropertiesPanelProps> = ({
                   const ts = fromDateTimeLocal(e.target.value);
                   if (ts != null) onUpdate({ t1: ts });
                 }}
-                className="mt-0.5 w-full px-2 py-1 rounded border-0 bg-black/35 font-mono focus:outline-none"
+                className="mt-0.5 w-full px-2 py-1 rounded border bg-black/25 font-mono"
+                style={{ borderColor: 'var(--border)' }}
               />
             </label>
             {meta && meta.anchors >= 2 && (
@@ -782,7 +790,8 @@ export const DrawingPropertiesPanel: React.FC<DrawingPropertiesPanelProps> = ({
                     step="any"
                     value={Number.isFinite(drawing.p2) ? drawing.p2 : 0}
                     onChange={(e) => onUpdate({ p2: Number(e.target.value) })}
-                    className="mt-0.5 w-full px-2 py-1 rounded border-0 bg-black/35 font-mono focus:outline-none"
+                    className="mt-0.5 w-full px-2 py-1 rounded border bg-black/25 font-mono"
+                    style={{ borderColor: 'var(--border)' }}
                   />
                 </label>
                 <label className="block">
@@ -794,7 +803,8 @@ export const DrawingPropertiesPanel: React.FC<DrawingPropertiesPanelProps> = ({
                       const ts = fromDateTimeLocal(e.target.value);
                       if (ts != null) onUpdate({ t2: ts });
                     }}
-                    className="mt-0.5 w-full px-2 py-1 rounded border-0 bg-black/35 font-mono focus:outline-none"
+                    className="mt-0.5 w-full px-2 py-1 rounded border bg-black/25 font-mono"
+                    style={{ borderColor: 'var(--border)' }}
                   />
                 </label>
               </>
@@ -808,7 +818,8 @@ export const DrawingPropertiesPanel: React.FC<DrawingPropertiesPanelProps> = ({
                     step="any"
                     value={drawing.stopPrice ?? drawing.p1}
                     onChange={(e) => onUpdate({ stopPrice: Number(e.target.value) })}
-                    className="mt-0.5 w-full px-1.5 py-1 rounded border-0 bg-black/35 font-mono focus:outline-none"
+                    className="mt-0.5 w-full px-1.5 py-1 rounded border bg-black/25 font-mono"
+                    style={{ borderColor: 'var(--border)' }}
                   />
                 </label>
                 <label className="block">
@@ -818,7 +829,8 @@ export const DrawingPropertiesPanel: React.FC<DrawingPropertiesPanelProps> = ({
                     step="any"
                     value={drawing.targetPrice ?? drawing.p2}
                     onChange={(e) => onUpdate({ targetPrice: Number(e.target.value) })}
-                    className="mt-0.5 w-full px-1.5 py-1 rounded border-0 bg-black/35 font-mono focus:outline-none"
+                    className="mt-0.5 w-full px-1.5 py-1 rounded border bg-black/25 font-mono"
+                    style={{ borderColor: 'var(--border)' }}
                   />
                 </label>
               </div>
@@ -834,11 +846,8 @@ export const DrawingPropertiesPanel: React.FC<DrawingPropertiesPanelProps> = ({
                 {fibTemplates.map((tpl) => (
                   <div key={tpl.id} className="flex items-center gap-1">
                     <button type="button"
-                      className="flex-1 text-left px-2 py-1 rounded border-0 text-[11px] hover:bg-white/10 truncate"
-                      style={{
-                        background: drawing.fibTemplateId === tpl.id ? 'rgba(226,168,86,0.16)' : 'rgba(255,255,255,0.04)',
-                        color: drawing.fibTemplateId === tpl.id ? 'var(--brass-bright)' : undefined,
-                      }}
+                      className="flex-1 text-left px-2 py-1 rounded border text-[11px] hover:bg-white/5 truncate"
+                      style={{ borderColor: drawing.fibTemplateId === tpl.id ? 'var(--brass)' : 'var(--border)' }}
                       onClick={() => applyFibTemplate(tpl)}
                     >
                       {tpl.name}
@@ -861,10 +870,12 @@ export const DrawingPropertiesPanel: React.FC<DrawingPropertiesPanelProps> = ({
                   value={newTplName}
                   onChange={(e) => setNewTplName(e.target.value)}
                   placeholder="Save levels as..."
-                  className="flex-1 px-1.5 py-1 rounded border-0 bg-black/35 text-[11px] focus:outline-none"
+                  className="flex-1 px-1.5 py-1 rounded border bg-black/25 text-[11px]"
+                  style={{ borderColor: 'var(--border)' }}
                 />
                 <button type="button"
-                  className="px-2 py-1 rounded border-0 bg-white/[0.08] text-[11px] font-semibold hover:bg-white/15"
+                  className="px-2 py-1 rounded border text-[11px] font-semibold hover:bg-white/10"
+                  style={{ borderColor: 'var(--border-strong)' }}
                   onClick={saveCurrentFibTemplate}
                 >
                   Save
@@ -894,14 +905,16 @@ export const DrawingPropertiesPanel: React.FC<DrawingPropertiesPanelProps> = ({
                     step="0.001"
                     value={lv.ratio}
                     onChange={(e) => updateFibLevel(idx, { ratio: Number(e.target.value) })}
-                    className="w-12 px-1 py-0.5 rounded border-0 bg-black/35 font-mono focus:outline-none"
+                    className="w-12 px-1 py-0.5 rounded border bg-black/25 font-mono"
+                    style={{ borderColor: 'var(--border)' }}
                   />
                   <input
                     type="text"
                     value={lv.label || ''}
                     placeholder={`${(lv.ratio * 100).toFixed(1)}%`}
                     onChange={(e) => updateFibLevel(idx, { label: e.target.value })}
-                    className="flex-1 min-w-0 px-1 py-0.5 rounded border-0 bg-black/35 focus:outline-none"
+                    className="flex-1 min-w-0 px-1 py-0.5 rounded border bg-black/25"
+                    style={{ borderColor: 'var(--border)' }}
                   />
                   <input
                     type="color"

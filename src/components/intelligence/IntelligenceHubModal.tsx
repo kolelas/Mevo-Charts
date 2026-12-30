@@ -449,7 +449,7 @@ export const IntelligenceHubModal: React.FC<IntelligenceHubModalProps> = ({
   const renderQualityBadge = (state: DataQualityState) => {
     const c = QUALITY_COLORS[state];
     return (
-      <span className="intel-badge" style={{ background: c.bg, color: c.fg, border: 'none' }}>
+      <span className="intel-badge" style={{ background: c.bg, color: c.fg, borderColor: c.bd }}>
         {QUALITY_STATE_LABELS[state]}
       </span>
     );
@@ -494,7 +494,7 @@ export const IntelligenceHubModal: React.FC<IntelligenceHubModalProps> = ({
                 );
                 onClose();
               }}
-              style={{ border: 'none', background: 'rgba(255,255,255,0.05)', color: 'var(--accent-purple)', fontSize: 12.5, fontWeight: 500, padding: '6px 12px' }}
+              style={{ borderColor: 'var(--border-strong)', color: 'var(--accent-purple)', fontSize: 12.5, fontWeight: 500, padding: '6px 12px' }}
             >
               ✦ Brief AI Agent
             </button>
@@ -549,9 +549,9 @@ export const IntelligenceHubModal: React.FC<IntelligenceHubModalProps> = ({
                     <span
                       className="intel-badge"
                       style={{
-                        background: activeRegimeReport.current.isConfirmed ? 'rgba(52,211,153,0.16)' : 'rgba(251,191,36,0.16)',
+                        background: activeRegimeReport.current.isConfirmed ? 'rgba(52,211,153,0.14)' : 'rgba(251,191,36,0.14)',
                         color: activeRegimeReport.current.isConfirmed ? '#6EE7B7' : '#FDE68A',
-                        border: 'none',
+                        borderColor: activeRegimeReport.current.isConfirmed ? 'rgba(52,211,153,0.38)' : 'rgba(251,191,36,0.38)',
                       }}
                     >
                       {activeRegimeReport.current.isConfirmed ? 'Confirmed' : 'Provisional'}
@@ -561,9 +561,9 @@ export const IntelligenceHubModal: React.FC<IntelligenceHubModalProps> = ({
                         key={flag}
                         className="intel-badge"
                         style={{
-                          background: 'rgba(124,58,237,0.14)',
+                          background: 'rgba(124,58,237,0.12)',
                           color: 'var(--accent-purple)',
-                          border: 'none',
+                          borderColor: 'rgba(167,139,250,0.3)',
                         }}
                       >
                         {REGIME_LABELS[flag]}
@@ -578,7 +578,7 @@ export const IntelligenceHubModal: React.FC<IntelligenceHubModalProps> = ({
                   onClick={handleSaveRegimeEvidence}
                   style={{
                     background: 'var(--btn-primary-bg)',
-                    border: 'none',
+                    borderColor: 'var(--btn-primary-border)',
                     color: '#FFFFFF',
                     fontSize: 12.5,
                     fontWeight: 500,
@@ -722,7 +722,7 @@ export const IntelligenceHubModal: React.FC<IntelligenceHubModalProps> = ({
                 </table>
               </div>
 
-              <div className="intel-card" style={{ background: 'rgba(251,191,36,0.05)', boxShadow: 'inset 0 1px 0 rgba(251,191,36,0.22)' }}>
+              <div className="intel-card" style={{ borderColor: 'rgba(251,191,36,0.22)' }}>
                 <div className="p-title"><span>Evidence & Methodology Limitations</span></div>
                 <ul style={{ margin: 0, paddingLeft: 18, color: 'var(--text-secondary)', fontSize: 13, lineHeight: 1.55 }}>
                   {activeRegimeReport.evidenceLimitations.map((lim) => (
@@ -751,8 +751,8 @@ export const IntelligenceHubModal: React.FC<IntelligenceHubModalProps> = ({
                       alignItems: 'center',
                       justifyContent: 'space-between',
                       gap: 12,
-                      boxShadow: isErr ? 'inset 0 1px 0 rgba(251,113,133,0.34)' : 'inset 0 1px 0 rgba(251,191,36,0.32)',
-                      background: isErr ? 'rgba(251,113,133,0.09)' : 'rgba(251,191,36,0.09)',
+                      borderColor: isErr ? 'rgba(251,113,133,0.45)' : 'rgba(251,191,36,0.4)',
+                      background: isErr ? 'rgba(251,113,133,0.08)' : 'rgba(251,191,36,0.08)',
                     }}
                   >
                     <div style={{ flex: 1, minWidth: 240, fontSize: 13, color: isErr ? '#FDA4AF' : '#FDE68A' }}>
@@ -800,8 +800,7 @@ export const IntelligenceHubModal: React.FC<IntelligenceHubModalProps> = ({
                             );
                           }}
                           style={{
-                            border: 'none',
-                            background: 'rgba(251,191,36,0.16)',
+                            borderColor: 'rgba(251,191,36,0.5)',
                             color: '#FDE68A',
                             fontWeight: 600,
                           }}
@@ -987,7 +986,7 @@ export const IntelligenceHubModal: React.FC<IntelligenceHubModalProps> = ({
                       .map((id) => evidenceRecords.find((r) => r.id === id))
                       .filter(Boolean)
                       .map((rec) => (
-                        <div key={rec!.id} style={{ padding: 12, borderRadius: 6, background: 'rgba(255,255,255,0.03)', border: 'none', boxShadow: 'var(--glass-specular-soft)' }}>
+                        <div key={rec!.id} style={{ padding: 12, borderRadius: 6, background: 'rgba(255,255,255,0.025)', border: '1px solid var(--border)' }}>
                           <div style={{ fontWeight: 600, fontSize: 13.5 }}>{rec!.title}</div>
                           <div className="mono muted" style={{ fontSize: 11, margin: '4px 0 8px' }}>
                             {rec!.symbol} · {rec!.timeframe} · {rec!.provider}
@@ -1020,7 +1019,7 @@ export const IntelligenceHubModal: React.FC<IntelligenceHubModalProps> = ({
                     onClick={() => handleGenerateDraft()}
                     style={{
                       background: 'var(--btn-primary-bg)',
-                      border: 'none',
+                      borderColor: 'var(--btn-primary-border)',
                       color: '#FFFFFF',
                       fontSize: 12.5,
                       fontWeight: 500,
@@ -1038,7 +1037,7 @@ export const IntelligenceHubModal: React.FC<IntelligenceHubModalProps> = ({
                         setBuilderPrompt(ex);
                         handleGenerateDraft(ex);
                       }}
-                      style={{ border: 'none', fontSize: 12 }}
+                      style={{ borderColor: 'var(--border)', fontSize: 12 }}
                     >
                       {ex}
                     </button>
@@ -1056,9 +1055,9 @@ export const IntelligenceHubModal: React.FC<IntelligenceHubModalProps> = ({
                         <span
                           className="intel-badge"
                           style={{
-                            background: activeDraft.isValid ? 'rgba(52,211,153,0.16)' : 'rgba(251,113,133,0.16)',
+                            background: activeDraft.isValid ? 'rgba(52,211,153,0.14)' : 'rgba(251,113,133,0.14)',
                             color: activeDraft.isValid ? '#6EE7B7' : '#FDA4AF',
-                            border: 'none',
+                            borderColor: activeDraft.isValid ? 'rgba(52,211,153,0.4)' : 'rgba(251,113,133,0.4)',
                           }}
                         >
                           {activeDraft.isValid ? 'Compiler Pass' : 'Compiler Errors'}
@@ -1076,7 +1075,7 @@ export const IntelligenceHubModal: React.FC<IntelligenceHubModalProps> = ({
                         ))}
                       </div>
                       {activeDraft.spec.entryExitConditions && (
-                        <div style={{ fontSize: 12.5, lineHeight: 1.5, padding: 12, borderRadius: 6, background: 'rgba(124,58,237,0.1)', border: 'none', boxShadow: 'inset 0 1px 0 rgba(167,139,250,0.22)' }}>
+                        <div style={{ fontSize: 12.5, lineHeight: 1.5, padding: 12, borderRadius: 6, background: 'rgba(124,58,237,0.08)', border: '1px solid rgba(167,139,250,0.2)' }}>
                           <div><strong>Entry:</strong> {activeDraft.spec.entryExitConditions.entry}</div>
                           <div><strong>Exit:</strong> {activeDraft.spec.entryExitConditions.exit}</div>
                           <div className="muted" style={{ marginTop: 4 }}>{activeDraft.spec.entryExitConditions.riskNote}</div>
@@ -1102,9 +1101,8 @@ export const IntelligenceHubModal: React.FC<IntelligenceHubModalProps> = ({
                               gap: 12,
                               padding: '8px 12px',
                               borderRadius: 6,
-                              background: 'rgba(255,255,255,0.03)',
-                              border: 'none',
-                              boxShadow: 'var(--glass-specular-soft)',
+                              background: 'rgba(255,255,255,0.025)',
+                              border: '1px solid var(--border)',
                             }}
                           >
                             <div>
@@ -1145,7 +1143,7 @@ export const IntelligenceHubModal: React.FC<IntelligenceHubModalProps> = ({
                   <div className="intel-card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
                     <div className="p-title">
                       <span>Generated MEVO Script (Human Approval Required)</span>
-                      <button type="button" onClick={handleRecompileDraft} style={{ border: 'none', background: 'rgba(255,255,255,0.05)', color: 'var(--brass-bright)' }}>
+                      <button type="button" onClick={handleRecompileDraft} style={{ borderColor: 'var(--border-strong)', color: 'var(--brass-bright)' }}>
                         Re-Compile & Audit
                       </button>
                     </div>
@@ -1170,7 +1168,7 @@ export const IntelligenceHubModal: React.FC<IntelligenceHubModalProps> = ({
                         style={{
                           opacity: activeDraft.isValid && activeDraft.spec.supportedNativeIndicator ? 1 : 0.45,
                           background: 'var(--btn-primary-bg)',
-                          border: 'none',
+                          borderColor: 'var(--btn-primary-border)',
                           color: '#FFFFFF',
                           fontWeight: 500,
                         }}
@@ -1182,7 +1180,7 @@ export const IntelligenceHubModal: React.FC<IntelligenceHubModalProps> = ({
                           onOpenScriptStudio(editableScript);
                           onClose();
                         }}
-                        style={{ border: 'none', background: 'rgba(52,211,153,0.14)', color: '#6EE7B7' }}
+                        style={{ borderColor: 'rgba(52,211,153,0.45)', color: '#6EE7B7' }}
                       >
                         Open in Script Studio ↗
                       </button>
@@ -1254,7 +1252,7 @@ export const IntelligenceHubModal: React.FC<IntelligenceHubModalProps> = ({
                   onClick={handleSaveCrossMarketEvidence}
                   style={{
                     background: 'var(--btn-primary-bg)',
-                    border: 'none',
+                    borderColor: 'var(--btn-primary-border)',
                     color: '#FFFFFF',
                     fontWeight: 500,
                   }}
@@ -1442,7 +1440,7 @@ export const IntelligenceHubModal: React.FC<IntelligenceHubModalProps> = ({
                   onClick={handleCreatePackage}
                   style={{
                     background: 'var(--btn-primary-bg)',
-                    border: 'none',
+                    borderColor: 'var(--btn-primary-border)',
                     color: '#FFFFFF',
                     fontWeight: 500,
                     padding: '8px 14px',
@@ -1518,10 +1516,10 @@ export const IntelligenceHubModal: React.FC<IntelligenceHubModalProps> = ({
                 <div
                   className="intel-card"
                     style={{
-                      boxShadow:
+                      borderColor:
                         packageNotice.kind === 'error'
-                          ? 'inset 0 1px 0 rgba(251,113,133,0.38)'
-                          : 'inset 0 1px 0 rgba(251,191,36,0.35)',
+                          ? 'rgba(251,113,133,0.5)'
+                          : 'rgba(251,191,36,0.45)',
                       background:
                         packageNotice.kind === 'error'
                           ? 'rgba(251,113,133,0.09)'
@@ -1571,8 +1569,7 @@ export const IntelligenceHubModal: React.FC<IntelligenceHubModalProps> = ({
                           }}
                           style={{
                             fontSize: 11.5,
-                            border: 'none',
-                            background: 'rgba(251,191,36,0.16)',
+                            borderColor: 'rgba(251,191,36,0.5)',
                             color: '#FDE68A',
                           }}
                         >
@@ -1597,12 +1594,12 @@ export const IntelligenceHubModal: React.FC<IntelligenceHubModalProps> = ({
                   <div
                     className="intel-card"
                     style={{
-                      boxShadow:
+                      borderColor:
                         pkgImportFeedback.kind === 'error'
-                          ? 'inset 0 1px 0 rgba(251,113,133,0.34)'
+                          ? 'rgba(251,113,133,0.45)'
                           : pkgImportFeedback.kind === 'warning'
-                          ? 'inset 0 1px 0 rgba(251,191,36,0.32)'
-                          : 'inset 0 1px 0 rgba(52,211,153,0.28)',
+                          ? 'rgba(251,191,36,0.4)'
+                          : 'rgba(52,211,153,0.35)',
                       background:
                         pkgImportFeedback.kind === 'error'
                           ? 'rgba(251,113,133,0.08)'
@@ -1671,9 +1668,8 @@ export const IntelligenceHubModal: React.FC<IntelligenceHubModalProps> = ({
                                 padding: '10px 12px',
                                 borderRadius: 6,
                                 cursor: 'pointer',
-                                background: isSel ? 'var(--accent-purple-soft)' : 'rgba(255,255,255,0.03)',
-                                border: 'none',
-                                boxShadow: isSel ? 'inset 0 1px 0 rgba(167,139,250,0.42)' : 'var(--glass-specular-soft)',
+                                background: isSel ? 'var(--accent-purple-soft)' : 'rgba(255,255,255,0.025)',
+                                border: `1px solid ${isSel ? 'var(--border-strong)' : 'var(--border)'}`,
                                 display: 'flex',
                                 flexDirection: 'column',
                                 gap: 4,
@@ -1794,7 +1790,7 @@ export const IntelligenceHubModal: React.FC<IntelligenceHubModalProps> = ({
                           </button>
                           {confirmDeletePkgId === selectedPackage.id ? (
                             <button type="button"
-                              style={{ background: 'rgba(251,113,133,0.22)', color: '#FDA4AF', border: 'none' }}
+                              style={{ background: 'rgba(251,113,133,0.2)', color: '#FDA4AF', borderColor: 'rgba(251,113,133,0.5)' }}
                               onClick={() => {
                                 onReplacePackages(
                                   researchPackages.filter((p) => p.id !== selectedPackage.id),
@@ -1820,8 +1816,7 @@ export const IntelligenceHubModal: React.FC<IntelligenceHubModalProps> = ({
                               maxHeight: 240,
                               overflow: 'auto',
                               background: 'rgba(0,0,0,0.4)',
-                              border: 'none',
-                              boxShadow: 'var(--glass-specular-soft)',
+                              border: '1px solid var(--border)',
                               borderRadius: 6,
                               fontSize: 12,
                               lineHeight: 1.55,
@@ -1846,7 +1841,7 @@ export const IntelligenceHubModal: React.FC<IntelligenceHubModalProps> = ({
                         .map((id) => researchPackages.find((p) => p.id === id))
                         .filter(Boolean)
                         .map((p) => (
-                          <div key={p!.id} style={{ padding: 12, borderRadius: 6, background: 'rgba(255,255,255,0.03)', border: 'none', boxShadow: 'var(--glass-specular-soft)' }}>
+                          <div key={p!.id} style={{ padding: 12, borderRadius: 6, background: 'rgba(255,255,255,0.025)', border: '1px solid var(--border)' }}>
                             <div style={{ fontWeight: 600, fontSize: 13.5 }}>{p!.title}</div>
                             <div className="mono muted" style={{ fontSize: 11.5 }}>{p!.symbol} · {p!.timeframes.join(',')}</div>
                             <div style={{ fontSize: 12.5, marginTop: 6 }}>{p!.regimeSummary}</div>

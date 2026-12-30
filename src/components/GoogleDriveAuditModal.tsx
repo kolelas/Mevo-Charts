@@ -171,8 +171,8 @@ export const GoogleDriveAuditModal: React.FC<GoogleDriveAuditModalProps> = ({
         if (e.target === e.currentTarget && !isUploading) handleClose();
       }}
     >
-      <div className="modal w-full max-w-[490px] overflow-hidden rounded-lg border-0 bg-[#0F101B]/90 backdrop-blur-xl text-[#F0F2F5] shadow-[0_24px_64px_rgba(0,0,0,0.7),var(--glass-specular-soft)]">
-        <div className="modal-hdr flex items-center justify-between border-b border-white/[0.04] px-4 py-3">
+      <div className="modal w-full max-w-[490px] overflow-hidden rounded-lg border border-white/10 bg-[#0F101B] text-[#F0F2F5] shadow-2xl">
+        <div className="modal-hdr flex items-center justify-between border-b border-white/10 px-4 py-3">
           <div className="flex items-center gap-2">
             <CloudUpload size={16} className="text-[#818CF8]" />
             <h3 className="m-0 text-[13.5px] font-semibold">Send Audit Files to Google Drive</h3>
@@ -189,7 +189,7 @@ export const GoogleDriveAuditModal: React.FC<GoogleDriveAuditModalProps> = ({
 
         <div className="space-y-4 p-4 text-[12.5px] leading-relaxed">
           {/* File Summary */}
-          <div className="rounded-md bg-white/[0.04] p-3 shadow-[var(--glass-specular-soft)]">
+          <div className="rounded-md border border-white/10 bg-[#141522] p-3">
             <div className="mb-2 flex items-center justify-between text-[11px] font-medium uppercase tracking-wider text-[#A9AFB8]">
               <span>Files to upload</span>
               <span className="font-mono normal-case text-[#7B818C]">
@@ -200,7 +200,7 @@ export const GoogleDriveAuditModal: React.FC<GoogleDriveAuditModalProps> = ({
               {AUDIT_FILES.map((file) => (
                 <div
                   key={file.name}
-                  className="flex items-center justify-between gap-2 rounded bg-black/30 px-2.5 py-2 shadow-[var(--glass-specular-soft)]"
+                  className="flex items-center justify-between gap-2 rounded border border-white/[0.06] bg-[#0D0E17] px-2.5 py-2"
                 >
                   <div className="flex min-w-0 items-center gap-2">
                     {file.name.endsWith('.zip') ? (
@@ -221,7 +221,7 @@ export const GoogleDriveAuditModal: React.FC<GoogleDriveAuditModalProps> = ({
                     href={file.url}
                     download={file.name}
                     title={`Download ${file.name}`}
-                    className="shrink-0 rounded bg-white/[0.06] p-1.5 text-[#A9AFB8] hover:bg-white/15 hover:text-white"
+                    className="shrink-0 rounded border border-white/10 p-1.5 text-[#A9AFB8] hover:bg-white/10 hover:text-white"
                   >
                     <Download size={13} />
                   </a>
@@ -236,7 +236,7 @@ export const GoogleDriveAuditModal: React.FC<GoogleDriveAuditModalProps> = ({
               <span>Checking Google connection…</span>
             </div>
           ) : needsAuth ? (
-            <div className="space-y-3 rounded-md bg-white/[0.04] p-4 text-center shadow-[var(--glass-specular-soft)]">
+            <div className="space-y-3 rounded-md border border-white/10 bg-[#12131E] p-4 text-center">
               <p className="m-0 text-[12px] text-[#A9AFB8]">
                 Connect your Google account to save these two files into a new{' '}
                 <strong className="text-[#F0F2F5]">{AUDIT_DRIVE_FOLDER_NAME}</strong> folder in
@@ -244,7 +244,7 @@ export const GoogleDriveAuditModal: React.FC<GoogleDriveAuditModalProps> = ({
               </p>
 
               {authNotice && (
-                <div className="rounded bg-amber-500/15 px-3 py-2 text-[11.5px] text-amber-200">
+                <div className="rounded border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11.5px] text-amber-200">
                   {authNotice}
                 </div>
               )}
@@ -254,7 +254,7 @@ export const GoogleDriveAuditModal: React.FC<GoogleDriveAuditModalProps> = ({
                   type="button"
                   onClick={handleSignIn}
                   disabled={isSigningIn}
-                  className="inline-flex h-10 items-center gap-3 rounded-full bg-white px-4 text-[13px] font-medium text-[#1f1f1f] shadow-sm transition hover:bg-[#f8f9fa] disabled:cursor-not-allowed disabled:opacity-60"
+                  className="inline-flex h-10 items-center gap-3 rounded-full border border-[#747775] bg-white px-4 text-[13px] font-medium text-[#1f1f1f] shadow-sm transition hover:bg-[#f8f9fa] disabled:cursor-not-allowed disabled:opacity-60"
                 >
                   <svg
                     version="1.1"
@@ -286,7 +286,7 @@ export const GoogleDriveAuditModal: React.FC<GoogleDriveAuditModalProps> = ({
             </div>
           ) : (
             <div className="space-y-3">
-              <div className="flex items-center justify-between rounded-md bg-white/[0.04] px-3 py-2 shadow-[var(--glass-specular-soft)]">
+              <div className="flex items-center justify-between rounded-md border border-white/10 bg-[#12131E] px-3 py-2">
                 <div className="min-w-0">
                   <div className="text-[11px] text-[#7B818C]">Connected as</div>
                   <div className="truncate font-medium text-[#F0F2F5]">
@@ -297,7 +297,7 @@ export const GoogleDriveAuditModal: React.FC<GoogleDriveAuditModalProps> = ({
                   type="button"
                   onClick={handleSignOut}
                   disabled={isUploading}
-                  className="inline-flex shrink-0 items-center gap-1 rounded bg-white/[0.06] px-2 py-1 text-[11px] text-[#A9AFB8] hover:bg-white/15 hover:text-white disabled:opacity-50"
+                  className="inline-flex shrink-0 items-center gap-1 rounded border border-white/10 px-2 py-1 text-[11px] text-[#A9AFB8] hover:bg-white/10 hover:text-white disabled:opacity-50"
                 >
                   <LogOut size={12} />
                   <span>Sign out</span>
@@ -305,7 +305,7 @@ export const GoogleDriveAuditModal: React.FC<GoogleDriveAuditModalProps> = ({
               </div>
 
               {isUploading && progress && (
-                <div className="space-y-2 rounded-md bg-[#818CF8]/15 p-3 shadow-[var(--glass-specular-soft)]">
+                <div className="space-y-2 rounded-md border border-[#818CF8]/30 bg-[#818CF8]/10 p-3">
                   <div className="flex items-center justify-between text-[11.5px]">
                     <span className="flex items-center gap-2 text-[#F0F2F5]">
                       <Loader2 size={13} className="animate-spin text-[#818CF8]" />
@@ -344,13 +344,13 @@ export const GoogleDriveAuditModal: React.FC<GoogleDriveAuditModalProps> = ({
               )}
 
               {uploadError && (
-                <div className="rounded-md bg-rose-500/15 px-3 py-2 text-[11.5px] text-rose-200">
+                <div className="rounded-md border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-[11.5px] text-rose-200">
                   {uploadError}
                 </div>
               )}
 
               {uploadResult && (
-                <div className="space-y-2 rounded-md bg-emerald-500/12 p-3 shadow-[var(--glass-specular-soft)]">
+                <div className="space-y-2 rounded-md border border-emerald-500/30 bg-emerald-500/10 p-3">
                   <div className="flex items-center gap-2 font-medium text-emerald-300">
                     <CheckCircle2 size={15} />
                     <span>Uploaded to Google Drive</span>
@@ -360,7 +360,7 @@ export const GoogleDriveAuditModal: React.FC<GoogleDriveAuditModalProps> = ({
                       href={uploadResult.folder.webViewLink}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="flex items-center justify-between rounded bg-black/25 px-2.5 py-1.5 text-emerald-100 hover:bg-emerald-500/20"
+                      className="flex items-center justify-between rounded border border-emerald-500/20 bg-black/20 px-2.5 py-1.5 text-emerald-100 hover:bg-emerald-500/20"
                     >
                       <span className="flex items-center gap-2 truncate">
                         <FolderOpen size={14} className="shrink-0 text-emerald-300" />
@@ -374,7 +374,7 @@ export const GoogleDriveAuditModal: React.FC<GoogleDriveAuditModalProps> = ({
                         href={f.webViewLink}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="flex items-center justify-between rounded bg-black/25 px-2.5 py-1.5 text-[#F0F2F5] hover:bg-white/10"
+                        className="flex items-center justify-between rounded border border-white/10 bg-black/20 px-2.5 py-1.5 text-[#F0F2F5] hover:bg-white/10"
                       >
                         <span className="truncate font-mono text-[11px]">{f.name}</span>
                         <ExternalLink size={12} className="shrink-0 opacity-70" />
@@ -396,7 +396,7 @@ export const GoogleDriveAuditModal: React.FC<GoogleDriveAuditModalProps> = ({
                 <button
                   type="button"
                   onClick={handleClose}
-                  className="rounded bg-white/[0.06] px-3 py-1.5 text-[12px] text-[#F0F2F5] hover:bg-white/15"
+                  className="rounded border border-white/15 px-3 py-1.5 text-[12px] text-[#F0F2F5] hover:bg-white/10"
                 >
                   {isUploading ? 'Cancel' : uploadResult ? 'Done' : 'Cancel'}
                 </button>
@@ -405,7 +405,7 @@ export const GoogleDriveAuditModal: React.FC<GoogleDriveAuditModalProps> = ({
                     type="button"
                     onClick={handleUpload}
                     disabled={isUploading}
-                    className="inline-flex items-center gap-1.5 rounded bg-[#4F46E5] px-3.5 py-1.5 text-[12px] font-semibold text-white hover:bg-[#6366F1] disabled:cursor-not-allowed disabled:opacity-60"
+                    className="inline-flex items-center gap-1.5 rounded border border-indigo-400/40 bg-[#4F46E5] px-3.5 py-1.5 text-[12px] font-semibold text-white hover:bg-[#6366F1] disabled:cursor-not-allowed disabled:opacity-60"
                   >
                     <CloudUpload size={13} />
                     <span>{isUploading ? 'Uploading…' : 'Send 2 Files to Google Drive'}</span>

@@ -72,12 +72,12 @@ const GroupEditor: React.FC<GroupEditorProps> = ({ group, depth = 0, onChange, o
   };
 
   const selCls =
-    'rounded border-0 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] bg-[#080B14]/75 px-1.5 py-1 text-[11px] font-mono text-slate-200 focus:shadow-[inset_0_-1px_0_rgba(46,196,182,0.6)] focus:outline-none';
+    'rounded border border-[#1E293B] bg-[#0B1120] px-1.5 py-1 text-[11px] font-mono text-slate-200 focus:border-[#2EC4B6] focus:outline-none';
 
   return (
     <div
-      className={`rounded border-0 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] p-2 space-y-2 ${
-        depth === 0 ? 'bg-white/[0.025]' : 'bg-white/[0.035]'
+      className={`rounded border p-2 space-y-2 ${
+        depth === 0 ? 'border-[#1E293B] bg-[#070B14]' : 'border-[#2D3B55] bg-[#0A101D]'
       }`}
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -85,10 +85,10 @@ const GroupEditor: React.FC<GroupEditorProps> = ({ group, depth = 0, onChange, o
           <button
             type="button"
             onClick={() => onChange({ ...group, logic: group.logic === 'AND' ? 'OR' : 'AND' })}
-            className={`rounded px-2 py-0.5 text-[11px] font-mono font-semibold border-0 ${
+            className={`rounded px-2 py-0.5 text-[11px] font-mono font-semibold border ${
               group.logic === 'AND'
-                ? 'bg-[#2563EB]/24 text-blue-300'
-                : 'bg-amber-500/20 text-amber-300'
+                ? 'border-[#2563EB]/60 bg-[#2563EB]/20 text-blue-300'
+                : 'border-amber-500/50 bg-amber-500/15 text-amber-300'
             }`}
           >
             {group.logic}
@@ -106,7 +106,7 @@ const GroupEditor: React.FC<GroupEditorProps> = ({ group, depth = 0, onChange, o
           <button
             type="button"
             onClick={() => onChange({ ...group, items: [...group.items, createFilterRule()] })}
-            className="flex items-center gap-1 rounded border-0 bg-white/[0.05] hover:bg-[#2EC4B6]/18 hover:text-[#2EC4B6] px-2 py-0.5 text-[11px] text-slate-200"
+            className="flex items-center gap-1 rounded border border-[#1E293B] bg-[#0F172A] px-2 py-0.5 text-[11px] text-slate-200 hover:border-[#2EC4B6]"
           >
             <Plus className="h-3 w-3" /> Filter
           </button>
@@ -119,7 +119,7 @@ const GroupEditor: React.FC<GroupEditorProps> = ({ group, depth = 0, onChange, o
                   items: [...group.items, createEmptyFilterGroup(group.logic === 'AND' ? 'OR' : 'AND')],
                 })
               }
-              className="flex items-center gap-1 rounded border-0 bg-white/[0.05] hover:bg-[#2EC4B6]/18 hover:text-[#2EC4B6] px-2 py-0.5 text-[11px] text-slate-300"
+              className="flex items-center gap-1 rounded border border-[#1E293B] bg-[#0F172A] px-2 py-0.5 text-[11px] text-slate-300 hover:border-[#2EC4B6]"
             >
               <Plus className="h-3 w-3" /> Group
             </button>
@@ -156,7 +156,7 @@ const GroupEditor: React.FC<GroupEditorProps> = ({ group, depth = 0, onChange, o
             return (
               <div
                 key={item.id}
-                className="flex flex-wrap items-center gap-1.5 rounded border-0 bg-white/[0.025] p-1.5"
+                className="flex flex-wrap items-center gap-1.5 rounded border border-[#1E293B]/80 bg-[#0B1120]/70 p-1.5"
               >
                 <select
                   className={selCls}
@@ -190,7 +190,7 @@ const GroupEditor: React.FC<GroupEditorProps> = ({ group, depth = 0, onChange, o
                 </select>
 
                 <select
-                  className="rounded border-0 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] bg-[#080B14]/75 px-1.5 py-1 text-[11px] font-mono text-[#2EC4B6] focus:outline-none"
+                  className="rounded border border-[#2D3B55] bg-[#0F172A] px-1.5 py-1 text-[11px] font-mono text-[#2EC4B6]"
                   value={item.op}
                   onChange={(e) => updateItem(idx, { ...item, op: e.target.value as FilterOperator })}
                 >
@@ -206,7 +206,7 @@ const GroupEditor: React.FC<GroupEditorProps> = ({ group, depth = 0, onChange, o
                     <input
                       type="number"
                       step="any"
-                      className="w-20 rounded border-0 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] bg-[#080B14]/75 px-1.5 py-1 text-[11px] font-mono text-slate-100 focus:outline-none"
+                      className="w-20 rounded border border-[#1E293B] bg-[#070B14] px-1.5 py-1 text-[11px] font-mono text-slate-100"
                       value={typeof item.value === 'number' ? item.value : 0}
                       onChange={(e) => updateItem(idx, { ...item, value: Number(e.target.value) })}
                     />
@@ -216,7 +216,7 @@ const GroupEditor: React.FC<GroupEditorProps> = ({ group, depth = 0, onChange, o
                         <input
                           type="number"
                           step="any"
-                          className="w-20 rounded border-0 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] bg-[#080B14]/75 px-1.5 py-1 text-[11px] font-mono text-slate-100 focus:outline-none"
+                          className="w-20 rounded border border-[#1E293B] bg-[#070B14] px-1.5 py-1 text-[11px] font-mono text-slate-100"
                           value={typeof item.value2 === 'number' ? item.value2 : 0}
                           onChange={(e) => updateItem(idx, { ...item, value2: Number(e.target.value) })}
                         />
@@ -228,7 +228,7 @@ const GroupEditor: React.FC<GroupEditorProps> = ({ group, depth = 0, onChange, o
                 {meta.type === 'string' && (
                   <input
                     type="text"
-                    className="w-32 rounded border-0 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] bg-[#080B14]/75 px-1.5 py-1 text-[11px] font-mono text-slate-100 focus:outline-none"
+                    className="w-32 rounded border border-[#1E293B] bg-[#070B14] px-1.5 py-1 text-[11px] font-mono text-slate-100"
                     placeholder="value…"
                     value={typeof item.value === 'string' ? item.value : ''}
                     onChange={(e) => updateItem(idx, { ...item, value: e.target.value })}

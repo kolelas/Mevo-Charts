@@ -664,11 +664,11 @@ export const ChartSettingsPanel: React.FC<ChartSettingsPanelProps> = ({
         zIndex: 60,
         display: 'flex',
         flexDirection: 'column',
-        background: 'var(--surface-modal)',
-        backdropFilter: 'var(--glass-blur-heavy)',
-        WebkitBackdropFilter: 'var(--glass-blur-heavy)',
+        background: 'rgba(11, 13, 19, 0.96)',
+        backdropFilter: 'blur(18px)',
+        WebkitBackdropFilter: 'blur(18px)',
         borderLeft: '1px solid var(--border-strong)',
-        boxShadow: 'inset 1px 0 0 rgba(255, 255, 255, 0.1), -18px 0 48px rgba(0, 0, 0, 0.68)',
+        boxShadow: '-14px 0 40px rgba(0, 0, 0, 0.6)',
         color: 'var(--text-primary)',
       }}
     >
@@ -681,7 +681,7 @@ export const ChartSettingsPanel: React.FC<ChartSettingsPanelProps> = ({
           alignItems: 'center',
           justifyContent: 'space-between',
           gap: 8,
-          background: 'linear-gradient(180deg, rgba(255, 255, 255, 0.05) 0%, transparent 100%)',
+          background: 'rgba(16, 18, 26, 0.92)',
           flexShrink: 0,
         }}
       >
@@ -695,8 +695,7 @@ export const ChartSettingsPanel: React.FC<ChartSettingsPanelProps> = ({
               style={{
                 padding: '4px 8px',
                 borderRadius: 4,
-                border: 'none',
-                background: 'rgba(139, 92, 246, 0.14)',
+                border: '1px solid var(--border)',
                 color: '#C4B5FD',
                 display: 'inline-flex',
                 alignItems: 'center',
@@ -728,7 +727,7 @@ export const ChartSettingsPanel: React.FC<ChartSettingsPanelProps> = ({
             type="button"
             onClick={onOpenGlobalSettings}
             title="Open Global Application Settings"
-            style={{ fontSize: 11.5, padding: '3px 8px', border: 'none', background: 'rgba(255,255,255,0.06)', color: 'var(--text-secondary)' }}
+            style={{ fontSize: 11.5, padding: '3px 8px', border: '1px solid var(--border)', color: 'var(--text-secondary)' }}
           >
             Global
           </button>
@@ -783,7 +782,7 @@ export const ChartSettingsPanel: React.FC<ChartSettingsPanelProps> = ({
               <button
                 type="button"
                 onClick={() => setQuery('')}
-                style={{ fontSize: 11, padding: '2px 8px', border: 'none', background: 'rgba(255,255,255,0.06)' }}
+                style={{ fontSize: 11, padding: '2px 8px', border: '1px solid var(--border)' }}
               >
                 Clear
               </button>
@@ -810,7 +809,7 @@ export const ChartSettingsPanel: React.FC<ChartSettingsPanelProps> = ({
                 <button
                   type="button"
                   onClick={() => setQuery('')}
-                  style={{ fontSize: 11.5, padding: '4px 12px', border: 'none', background: 'rgba(255,255,255,0.08)' }}
+                  style={{ fontSize: 11.5, padding: '4px 12px', border: '1px solid var(--border-strong)' }}
                 >
                   Clear Search
                 </button>
@@ -976,7 +975,7 @@ export const ChartSettingsPanel: React.FC<ChartSettingsPanelProps> = ({
                       </button>
                       <button
                         type="button"
-                        style={{ flex: 1, justifyContent: 'center', border: 'none', background: 'rgba(255,255,255,0.07)' }}
+                        style={{ flex: 1, justifyContent: 'center', border: '1px solid var(--border-strong)' }}
                         onClick={onOpenCompare}
                       >
                         Compare Overlay
@@ -1243,8 +1242,7 @@ export const ChartSettingsPanel: React.FC<ChartSettingsPanelProps> = ({
                                   padding: '8px',
                                   borderRadius: 4,
                                   background: 'rgba(6, 9, 15, 0.72)',
-                                  border: 'none',
-                                  boxShadow: 'var(--glass-specular-soft)',
+                                  border: '1px solid var(--border)',
                                   display: 'flex',
                                   flexDirection: 'column',
                                   gap: 8,
@@ -1292,7 +1290,7 @@ export const ChartSettingsPanel: React.FC<ChartSettingsPanelProps> = ({
                                       type="color"
                                       value={ind.color}
                                       onChange={(e) => onUpdateIndicator(ind.uid, { color: e.target.value })}
-                                      style={{ width: '100%', height: 24, padding: 0, border: 'none', borderRadius: 3 }}
+                                      style={{ width: '100%', height: 24, padding: 0, border: '1px solid var(--border-strong)', borderRadius: 3 }}
                                     />
                                   </label>
                                 </div>
@@ -1319,7 +1317,7 @@ export const ChartSettingsPanel: React.FC<ChartSettingsPanelProps> = ({
                                         setIndDefaults(nextMap);
                                         onNotify?.(`Saved ${ind.id.toUpperCase()} module default for newly added indicators`);
                                       }}
-                                      style={{ fontSize: 11, padding: '3px 8px', border: 'none', background: 'rgba(255,255,255,0.06)' }}
+                                      style={{ fontSize: 11, padding: '3px 8px', border: '1px solid var(--border)' }}
                                     >
                                       Save as Default (Module)
                                     </button>
@@ -1367,7 +1365,7 @@ export const ChartSettingsPanel: React.FC<ChartSettingsPanelProps> = ({
                       />
                       <button
                         type="button"
-                        style={{ border: 'none', background: 'rgba(255,255,255,0.08)' }}
+                        style={{ border: '1px solid var(--border-strong)' }}
                         onClick={() => {
                           const n = tplName.trim();
                           if (!n) return;
@@ -1461,13 +1459,13 @@ export const ChartSettingsPanel: React.FC<ChartSettingsPanelProps> = ({
                       ))}
                     </div>
                     <div style={{ display: 'flex', gap: 6, marginTop: 8 }}>
-                      <button type="button" onClick={handleExportTemplates} style={{ border: 'none', background: 'rgba(255,255,255,0.06)', fontSize: 11, padding: '3px 8px' }}>
+                      <button type="button" onClick={handleExportTemplates} style={{ border: '1px solid var(--border)', fontSize: 11, padding: '3px 8px' }}>
                         <Download size={11} /> Export
                       </button>
-                      <button type="button" onClick={() => setShowImport((v) => !v)} style={{ border: 'none', background: 'rgba(255,255,255,0.06)', fontSize: 11, padding: '3px 8px' }}>
+                      <button type="button" onClick={() => setShowImport((v) => !v)} style={{ border: '1px solid var(--border)', fontSize: 11, padding: '3px 8px' }}>
                         <Upload size={11} /> Import
                       </button>
-                      <button type="button" onClick={onResetTemplates} style={{ border: 'none', background: 'rgba(255,255,255,0.06)', fontSize: 11, padding: '3px 8px' }}>
+                      <button type="button" onClick={onResetTemplates} style={{ border: '1px solid var(--border)', fontSize: 11, padding: '3px 8px' }}>
                         <RotateCcw size={11} /> Reset
                       </button>
                     </div>
@@ -1662,7 +1660,7 @@ export const ChartSettingsPanel: React.FC<ChartSettingsPanelProps> = ({
                       />
                       <button
                         type="button"
-                        style={{ border: 'none', background: 'rgba(255,255,255,0.08)' }}
+                        style={{ border: '1px solid var(--border-strong)' }}
                         onClick={() => {
                           if (!dateInput) return;
                           const ts = Date.parse(`${dateInput}T00:00:00Z`);
@@ -1675,21 +1673,21 @@ export const ChartSettingsPanel: React.FC<ChartSettingsPanelProps> = ({
                     <div style={{ display: 'flex', gap: 4, marginTop: 4 }}>
                       <button
                         type="button"
-                        style={{ flex: 1, justifyContent: 'center', border: 'none', background: 'rgba(255,255,255,0.06)' }}
+                        style={{ flex: 1, justifyContent: 'center', border: '1px solid var(--border)' }}
                         onClick={() => onStepRange(-1)}
                       >
                         ← Older
                       </button>
                       <button
                         type="button"
-                        style={{ flex: 1, justifyContent: 'center', border: 'none', background: 'rgba(255,255,255,0.06)' }}
+                        style={{ flex: 1, justifyContent: 'center', border: '1px solid var(--border)' }}
                         onClick={() => onStepRange(1)}
                       >
                         Newer →
                       </button>
                       <button
                         type="button"
-                        style={{ flex: 1, justifyContent: 'center', border: 'none', background: 'rgba(139,92,246,0.16)', color: '#C4B5FD' }}
+                        style={{ flex: 1, justifyContent: 'center', border: '1px solid var(--border-strong)', color: '#C4B5FD' }}
                         onClick={onReturnToLatest}
                       >
                         Latest
@@ -1777,7 +1775,7 @@ export const ChartSettingsPanel: React.FC<ChartSettingsPanelProps> = ({
                         width: 26,
                         height: 20,
                         padding: 0,
-                        border: 'none',
+                        border: '1px solid var(--border-strong)',
                         borderRadius: 3,
                         cursor: 'pointer',
                       }}
@@ -1786,7 +1784,7 @@ export const ChartSettingsPanel: React.FC<ChartSettingsPanelProps> = ({
                       <button
                         type="button"
                         onClick={() => onPatchAppearance({ bgColorIsCustom: false, bgColor: undefined })}
-                        style={{ fontSize: 11, padding: '3px 7px', border: 'none', background: 'rgba(255,255,255,0.06)' }}
+                        style={{ fontSize: 11, padding: '3px 7px', border: '1px solid var(--border)' }}
                       >
                         Theme
                       </button>
@@ -1938,7 +1936,7 @@ export const ChartSettingsPanel: React.FC<ChartSettingsPanelProps> = ({
                         type="button"
                         className={allLocked ? 'active' : ''}
                         onClick={onToggleLockAllDrawings}
-                        style={{ border: 'none', background: 'rgba(255,255,255,0.07)', fontSize: 11.5, padding: '3px 8px' }}
+                        style={{ border: '1px solid var(--border-strong)', fontSize: 11.5, padding: '3px 8px' }}
                       >
                         <Lock size={12} /> {allLocked ? 'Unlock All' : 'Lock All'}
                       </button>
@@ -1946,7 +1944,7 @@ export const ChartSettingsPanel: React.FC<ChartSettingsPanelProps> = ({
                     <div style={{ display: 'flex', gap: 6, marginTop: 4 }}>
                       <button
                         type="button"
-                        style={{ flex: 1, justifyContent: 'center', border: 'none', background: 'rgba(255,255,255,0.07)' }}
+                        style={{ flex: 1, justifyContent: 'center', border: '1px solid var(--border-strong)' }}
                         onClick={onOpenObjectTree}
                       >
                         <Layers size={11} /> Object Tree
@@ -1958,8 +1956,7 @@ export const ChartSettingsPanel: React.FC<ChartSettingsPanelProps> = ({
                           style={{
                             flex: 1,
                             justifyContent: 'center',
-                            border: 'none',
-                            background: 'rgba(224,90,90,0.12)',
+                            border: '1px solid var(--border)',
                             color: 'var(--bear)',
                             opacity: chart.drawings.length === 0 ? 0.4 : 1,
                           }}
@@ -1971,7 +1968,7 @@ export const ChartSettingsPanel: React.FC<ChartSettingsPanelProps> = ({
                         <div style={{ flex: 1, display: 'flex', gap: 4 }}>
                           <button
                             type="button"
-                            style={{ flex: 1, justifyContent: 'center', border: 'none', background: 'rgba(224,90,90,0.2)', color: 'var(--bear)' }}
+                            style={{ flex: 1, justifyContent: 'center', border: '1px solid var(--bear)', color: 'var(--bear)' }}
                             onClick={() => {
                               onClearDrawings();
                               setConfirmClearDrawings(false);
@@ -1999,7 +1996,7 @@ export const ChartSettingsPanel: React.FC<ChartSettingsPanelProps> = ({
                           onClick={() => onLayoutChange(n)}
                           style={{
                             justifyContent: 'center',
-                            border: 'none',
+                            border: '1px solid var(--border-strong)',
                             fontFamily: 'var(--font-mono)',
                           }}
                         >
@@ -2010,7 +2007,7 @@ export const ChartSettingsPanel: React.FC<ChartSettingsPanelProps> = ({
                     <div style={{ display: 'flex', gap: 6, marginBottom: 6 }}>
                       <button
                         type="button"
-                        style={{ flex: 1, justifyContent: 'center', border: 'none', background: 'rgba(255,255,255,0.07)' }}
+                        style={{ flex: 1, justifyContent: 'center', border: '1px solid var(--border-strong)' }}
                         onClick={onToggleMaximize}
                       >
                         {isMaximized ? <Minimize2 size={11} /> : <Maximize2 size={11} />}
@@ -2018,7 +2015,7 @@ export const ChartSettingsPanel: React.FC<ChartSettingsPanelProps> = ({
                       </button>
                       <button
                         type="button"
-                        style={{ flex: 1, justifyContent: 'center', border: 'none', background: 'rgba(255,255,255,0.07)' }}
+                        style={{ flex: 1, justifyContent: 'center', border: '1px solid var(--border-strong)' }}
                         onClick={onDuplicateChart}
                       >
                         Duplicate
@@ -2043,7 +2040,7 @@ export const ChartSettingsPanel: React.FC<ChartSettingsPanelProps> = ({
                     ))}
                     <button
                       type="button"
-                      style={{ width: '100%', justifyContent: 'center', border: 'none', background: 'rgba(255,255,255,0.07)', marginTop: 4 }}
+                      style={{ width: '100%', justifyContent: 'center', border: '1px solid var(--border-strong)', marginTop: 4 }}
                       onClick={onOpenWorkspaces}
                     >
                       Open Workspace Manager…
@@ -2078,14 +2075,14 @@ export const ChartSettingsPanel: React.FC<ChartSettingsPanelProps> = ({
                     <div style={{ display: 'flex', gap: 6, marginTop: 6 }}>
                       <button
                         type="button"
-                        style={{ flex: 1, justifyContent: 'center', border: 'none', background: 'rgba(255,255,255,0.07)' }}
+                        style={{ flex: 1, justifyContent: 'center', border: '1px solid var(--border-strong)' }}
                         onClick={() => setPerfNonce((n) => n + 1)}
                       >
                         <RefreshCw size={11} /> Refresh
                       </button>
                       <button
                         type="button"
-                        style={{ flex: 1, justifyContent: 'center', border: 'none', background: 'rgba(255,255,255,0.05)' }}
+                        style={{ flex: 1, justifyContent: 'center', border: '1px solid var(--border)' }}
                         onClick={() => {
                           sharedIndicatorCache.clearChartCache(chart.id);
                           setPerfNonce((n) => n + 1);
@@ -2144,7 +2141,7 @@ export const ChartSettingsPanel: React.FC<ChartSettingsPanelProps> = ({
                     {onOpenJournal && (
                       <button
                         type="button"
-                        style={{ width: '100%', justifyContent: 'center', border: 'none', background: 'rgba(255,255,255,0.07)', marginTop: 6 }}
+                        style={{ width: '100%', justifyContent: 'center', border: '1px solid var(--border-strong)', marginTop: 6 }}
                         onClick={() => {
                           onClose();
                           onOpenJournal();
@@ -2160,7 +2157,7 @@ export const ChartSettingsPanel: React.FC<ChartSettingsPanelProps> = ({
                   <SettingsSection title="Shortcuts" scope="global">
                     <button
                       type="button"
-                      style={{ width: '100%', justifyContent: 'center', border: 'none', background: 'rgba(255,255,255,0.07)' }}
+                      style={{ width: '100%', justifyContent: 'center', border: '1px solid var(--border-strong)' }}
                       onClick={onOpenShortcuts}
                     >
                       Configure Keyboard Shortcuts…
@@ -2234,7 +2231,7 @@ export const ChartSettingsPanel: React.FC<ChartSettingsPanelProps> = ({
                       {onOpenAlertsWorkspace && (
                         <button
                           type="button"
-                          style={{ width: '100%', justifyContent: 'center', border: 'none', background: 'rgba(255,255,255,0.07)' }}
+                          style={{ width: '100%', justifyContent: 'center', border: '1px solid var(--border-strong)' }}
                           onClick={() => {
                             onClose();
                             onOpenAlertsWorkspace();
@@ -2246,7 +2243,7 @@ export const ChartSettingsPanel: React.FC<ChartSettingsPanelProps> = ({
                       {onOpenNotificationPrefs && (
                         <button
                           type="button"
-                          style={{ width: '100%', justifyContent: 'center', border: 'none', background: 'rgba(255,255,255,0.05)' }}
+                          style={{ width: '100%', justifyContent: 'center', border: '1px solid var(--border)' }}
                           onClick={() => {
                             onClose();
                             onOpenNotificationPrefs();
@@ -2290,7 +2287,7 @@ export const ChartSettingsPanel: React.FC<ChartSettingsPanelProps> = ({
                         type="button"
                         title="Reset to inherited Workspace default"
                         onClick={() => onPatchAppearance({ showEconomicEvents: undefined })}
-                        style={{ padding: '3px 7px', fontSize: 11, border: 'none', background: 'rgba(255,255,255,0.06)' }}
+                        style={{ padding: '3px 7px', fontSize: 11, border: '1px solid var(--border)' }}
                       >
                         Auto
                       </button>
@@ -2444,7 +2441,7 @@ export const ChartSettingsPanel: React.FC<ChartSettingsPanelProps> = ({
                         <button
                           type="button"
                           onClick={addCustomSession}
-                          style={{ border: 'none', background: 'rgba(255,255,255,0.08)', padding: '3px 7px' }}
+                          style={{ border: '1px solid var(--border-strong)', padding: '3px 7px' }}
                         >
                           <Plus size={11} />
                         </button>
@@ -2458,7 +2455,7 @@ export const ChartSettingsPanel: React.FC<ChartSettingsPanelProps> = ({
                     {onOpenCalendar && (
                       <button
                         type="button"
-                        style={{ width: '100%', justifyContent: 'center', border: 'none', background: 'rgba(255,255,255,0.07)' }}
+                        style={{ width: '100%', justifyContent: 'center', border: '1px solid var(--border-strong)' }}
                         onClick={() => {
                           onClose();
                           onOpenCalendar();
@@ -2491,7 +2488,7 @@ export const ChartSettingsPanel: React.FC<ChartSettingsPanelProps> = ({
         <button
           type="button"
           onClick={handleReset}
-          style={{ fontSize: 12, border: 'none', background: 'rgba(255,255,255,0.05)', color: 'var(--text-secondary)', padding: '5px 10px' }}
+          style={{ fontSize: 12, border: '1px solid var(--border)', color: 'var(--text-secondary)', padding: '5px 10px' }}
         >
           <RotateCcw size={12} /> {activeCat ? 'Reset' : 'Reset All'}
         </button>
@@ -2499,7 +2496,7 @@ export const ChartSettingsPanel: React.FC<ChartSettingsPanelProps> = ({
           <button
             type="button"
             onClick={handleCancel}
-            style={{ fontSize: 12, border: 'none', background: 'rgba(255,255,255,0.07)', color: 'var(--text-secondary)', padding: '5px 12px' }}
+            style={{ fontSize: 12, border: '1px solid var(--border-strong)', color: 'var(--text-secondary)', padding: '5px 12px' }}
           >
             Cancel
           </button>

@@ -5783,7 +5783,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => setClearDrawingsConfirmOpen(false)}
-                  className="px-3 py-1.5 rounded bg-white/[0.06] text-slate-200 hover:bg-white/10"
+                  className="px-3 py-1.5 rounded border border-white/15 text-slate-200 hover:bg-white/10"
                 >
                   Cancel
                 </button>

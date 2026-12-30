@@ -146,7 +146,7 @@ export const PopoutPortal: React.FC<PopoutPortalProps> = ({
               borderRadius: 4,
               background: 'rgba(56, 189, 248, 0.15)',
               color: '#38BDF8',
-              border: 'none',
+              border: '1px solid rgba(56, 189, 248, 0.35)',
               fontWeight: 600,
               letterSpacing: '0.04em',
             }}
@@ -165,7 +165,7 @@ export const PopoutPortal: React.FC<PopoutPortalProps> = ({
                 alignItems: 'center',
                 gap: 5,
                 background: 'rgba(255, 255, 255, 0.08)',
-                border: 'none',
+                border: '1px solid rgba(255, 255, 255, 0.16)',
                 color: '#FFFFFF',
                 borderRadius: 4,
                 padding: '4px 9px',

@@ -65,15 +65,15 @@ function fmtDate(ts: number | null | undefined): string {
 function badgeClass(label: string): string {
   switch (label) {
     case 'live':
-      return 'border-0 bg-emerald-500/20 text-emerald-300';
+      return 'border-emerald-500/40 bg-emerald-950/40 text-emerald-300';
     case 'delayed':
     case 'end_of_day':
     case 'reference_rate':
-      return 'border-0 bg-blue-500/20 text-blue-300';
+      return 'border-blue-500/40 bg-blue-950/40 text-blue-300';
     case 'demo':
-      return 'border-0 bg-amber-500/20 text-amber-300';
+      return 'border-amber-500/40 bg-amber-950/40 text-amber-300';
     default:
-      return 'border-0 bg-white/[0.06] text-slate-400';
+      return 'border-slate-600/40 bg-slate-900/60 text-slate-400';
   }
 }
 
@@ -249,12 +249,12 @@ export const HistoricalResearchPanel: React.FC<HistoricalResearchPanelProps> = (
   return (
     <div className="space-y-4 text-xs text-slate-200">
       {/* MEVO Market Data Availability & Browser */}
-      <div className="rounded bg-white/[0.03] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] border-0 p-3.5">
+      <div className="rounded border border-[#1E293B] bg-[#0B111E] p-3.5">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <Globe className="h-4 w-4 text-[#2EC4B6]" />
             <h3 className="font-semibold text-white">MEVO Market Data</h3>
-            <span className="rounded border-0 bg-[#2EC4B6]/15 px-1.5 py-0.5 text-[10px] font-medium text-[#2EC4B6]">
+            <span className="rounded border border-[#2EC4B6]/30 bg-[#2EC4B6]/10 px-1.5 py-0.5 text-[10px] font-medium text-[#2EC4B6]">
               Platform-Managed · No Setup Needed
             </span>
           </div>
@@ -271,7 +271,7 @@ export const HistoricalResearchPanel: React.FC<HistoricalResearchPanelProps> = (
             <button
               type="button"
               onClick={() => void refreshCatalog()}
-              className="flex items-center gap-1 rounded border-0 bg-white/[0.05] hover:bg-[#2EC4B6]/15 hover:text-[#2EC4B6] px-2 py-1 text-[11px] text-slate-300"
+              className="flex items-center gap-1 rounded border border-[#1E293B] px-2 py-1 text-[11px] text-slate-300 hover:border-[#2EC4B6]"
             >
               <RefreshCw className={`h-3 w-3 ${loadingCatalog ? 'animate-spin' : ''}`} /> Refresh
             </button>
@@ -286,7 +286,7 @@ export const HistoricalResearchPanel: React.FC<HistoricalResearchPanelProps> = (
                 (b) => b.sourceLayer === 'synthetic' || b.volumeClass === 'SYNTHETIC_DEMO'
               )))) ||
           selectedMeta?.sourceTier === 'demo_sample') && (
-          <div className="mb-3 rounded border-0 shadow-[inset_0_1px_0_rgba(251,191,36,0.3)] bg-amber-500/12 px-3 py-2 text-[11px] text-amber-200">
+          <div className="mb-3 rounded border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-200">
             <strong>Demo / Sample Data Active:</strong> Simulated preview candles are shown for
             interface exploration only and must not be treated as verified historical or live
             market evidence.
@@ -294,12 +294,12 @@ export const HistoricalResearchPanel: React.FC<HistoricalResearchPanelProps> = (
         )}
 
         {/* Active Research Source Picker */}
-        <div className="mb-3 flex flex-wrap items-center gap-2 rounded border-0 shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] bg-white/[0.025] px-2.5 py-2">
+        <div className="mb-3 flex flex-wrap items-center gap-2 rounded border border-[#1E293B] bg-[#0F172A]/60 px-2.5 py-2">
           <span className="text-[11px] text-slate-400">Research Instrument:</span>
           <select
             value={selectedSource}
             onChange={(e) => setSelectedSource(e.target.value)}
-            className="rounded border-0 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] bg-[#080B14]/80 px-2 py-1 font-mono text-[11px] text-white focus:outline-none"
+            className="rounded border border-[#1E293B] bg-[#0B111E] px-2 py-1 font-mono text-[11px] text-white"
           >
             <option value="active_chart">
               Active Chart — {activeChart.symbol} {activeChart.tf} ({activeBars.length} bars)
@@ -324,10 +324,10 @@ export const HistoricalResearchPanel: React.FC<HistoricalResearchPanelProps> = (
                 key={af}
                 type="button"
                 onClick={() => setAssetFilter(af)}
-                className={`rounded border-0 px-2 py-1 text-[10px] uppercase tracking-wide ${
+                className={`rounded border px-2 py-1 text-[10px] uppercase tracking-wide ${
                   assetFilter === af
-                    ? 'bg-[#2EC4B6]/20 text-[#2EC4B6] shadow-[inset_0_1px_0_rgba(46,196,182,0.35)]'
-                    : 'bg-white/[0.04] text-slate-400 hover:text-white hover:bg-white/[0.08]'
+                    ? 'border-[#2EC4B6] bg-[#2EC4B6]/15 text-[#2EC4B6]'
+                    : 'border-[#1E293B] bg-[#111927] text-slate-400 hover:text-white'
                 }`}
               >
                 {af === 'all' ? 'All' : af === 'equity' ? 'Stocks' : af === 'etf' ? 'ETFs' : af === 'index' ? 'Indices' : af === 'commodity' ? 'Commodities' : af}
@@ -339,11 +339,11 @@ export const HistoricalResearchPanel: React.FC<HistoricalResearchPanelProps> = (
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="Search symbol, market, exchange, currency..."
-            className="min-w-[200px] flex-1 rounded border-0 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] bg-[#080B14]/75 px-2.5 py-1 text-[11px] text-white focus:outline-none"
+            className="min-w-[200px] flex-1 rounded border border-[#1E293B] bg-[#111927] px-2.5 py-1 text-[11px] text-white"
           />
         </div>
 
-        <div className="max-h-48 overflow-auto rounded border-0 bg-[#080B14]/50">
+        <div className="max-h-48 overflow-auto rounded border border-[#1E293B]">
           <table className="w-full text-left font-mono text-[11px]">
             <thead className="sticky top-0 bg-[#111927] text-slate-400">
               <tr>
@@ -372,7 +372,7 @@ export const HistoricalResearchPanel: React.FC<HistoricalResearchPanelProps> = (
                   <td className="px-2 py-1.5 text-slate-300">{item.exchangeLabel}</td>
                   <td className="px-2 py-1.5 text-slate-300">{item.currency}</td>
                   <td className="px-2 py-1.5">
-                    <span className={`rounded px-1.5 py-0.5 text-[10px] ${badgeClass(item.freshnessLabel)}`}>
+                    <span className={`rounded border px-1.5 py-0.5 text-[10px] ${badgeClass(item.freshnessLabel)}`}>
                       {formatFreshnessBadge(item.freshnessLabel)}
                     </span>
                   </td>
@@ -393,7 +393,7 @@ export const HistoricalResearchPanel: React.FC<HistoricalResearchPanelProps> = (
 
         {/* Corporate Actions Preview when available */}
         {selectedMeta && selectedMeta.corporateActions.length > 0 && (
-          <div className="mt-2.5 rounded border-0 bg-white/[0.03] p-2 font-mono text-[10px] text-slate-300">
+          <div className="mt-2.5 rounded border border-[#1E293B] bg-[#111927]/60 p-2 font-mono text-[10px] text-slate-300">
             Corporate Actions ({selectedMeta.corporateActions.length}):{' '}
             {selectedMeta.corporateActions
               .slice(-4)
@@ -408,7 +408,7 @@ export const HistoricalResearchPanel: React.FC<HistoricalResearchPanelProps> = (
       </div>
 
       {/* Future Connected Broker Readiness (Read-Only Notice — No Passwords / No Fake Connections) */}
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded border-0 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] bg-white/[0.03] px-3.5 py-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded border border-[#1E293B] bg-[#0B111E] px-3.5 py-2.5">
         <div className="flex items-center gap-2">
           <Link2 className="h-4 w-4 text-slate-400" />
           <div>
@@ -418,14 +418,14 @@ export const HistoricalResearchPanel: React.FC<HistoricalResearchPanelProps> = (
             </div>
           </div>
         </div>
-        <span className="rounded border-0 bg-white/[0.06] px-2 py-1 font-mono text-[10px] uppercase text-slate-300">
+        <span className="rounded border border-slate-600/50 bg-slate-900 px-2 py-1 font-mono text-[10px] uppercase text-slate-300">
           Coming Soon
         </span>
       </div>
 
       {/* Causal Pattern / Structure / Regime / Analogue / Signal Evaluation Runners */}
       <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
-        <div className="rounded border-0 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] bg-white/[0.03] p-3.5">
+        <div className="rounded border border-[#1E293B] bg-[#0B111E] p-3.5">
           <div className="mb-2.5 flex items-center gap-2">
             <Search className="h-4 w-4 text-[#2EC4B6]" />
             <h3 className="font-semibold text-white">Causal Pattern, Structure &amp; Regime Explorer</h3>
@@ -434,29 +434,29 @@ export const HistoricalResearchPanel: React.FC<HistoricalResearchPanelProps> = (
             <select
               value={structureConvention}
               onChange={(e) => setStructureConvention(e.target.value as StructureConventionPreset)}
-              className="rounded border-0 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] bg-[#080B14]/75 px-2 py-1 font-mono text-[11px] text-white focus:outline-none"
+              className="rounded border border-[#1E293B] bg-[#111927] px-2 py-1 font-mono text-[11px] text-white"
             >
               <option value="smc_close_break">SMC Close-Break</option>
               <option value="ict_wick_or_close">ICT Wick-or-Close</option>
               <option value="dow_swing_break">Dow Swing Break</option>
             </select>
-            <button type="button" onClick={() => void runAnalyzer('candles')} className="rounded border-0 bg-white/[0.05] hover:bg-[#2EC4B6]/18 hover:text-[#2EC4B6] px-2.5 py-1 text-[11px]">
+            <button type="button" onClick={() => void runAnalyzer('candles')} className="rounded border border-[#1E293B] bg-[#111927] px-2.5 py-1 text-[11px] hover:border-[#2EC4B6]">
               {runningTool === 'candles' ? 'Running…' : 'Candle Patterns'}
             </button>
-            <button type="button" onClick={() => void runAnalyzer('charts')} className="rounded border-0 bg-white/[0.05] hover:bg-[#2EC4B6]/18 hover:text-[#2EC4B6] px-2.5 py-1 text-[11px]">
+            <button type="button" onClick={() => void runAnalyzer('charts')} className="rounded border border-[#1E293B] bg-[#111927] px-2.5 py-1 text-[11px] hover:border-[#2EC4B6]">
               {runningTool === 'charts' ? 'Running…' : 'Chart Patterns'}
             </button>
-            <button type="button" onClick={() => void runAnalyzer('structure')} className="rounded border-0 bg-white/[0.05] hover:bg-[#2EC4B6]/18 hover:text-[#2EC4B6] px-2.5 py-1 text-[11px]">
+            <button type="button" onClick={() => void runAnalyzer('structure')} className="rounded border border-[#1E293B] bg-[#111927] px-2.5 py-1 text-[11px] hover:border-[#2EC4B6]">
               {runningTool === 'structure' ? 'Running…' : 'Market Structure'}
             </button>
-            <button type="button" onClick={() => void runAnalyzer('regime')} className="rounded border-0 bg-white/[0.05] hover:bg-[#2EC4B6]/18 hover:text-[#2EC4B6] px-2.5 py-1 text-[11px]">
+            <button type="button" onClick={() => void runAnalyzer('regime')} className="rounded border border-[#1E293B] bg-[#111927] px-2.5 py-1 text-[11px] hover:border-[#2EC4B6]">
               {runningTool === 'regime' ? 'Running…' : 'Market Regime'}
             </button>
           </div>
 
           <div className="space-y-2 font-mono text-[11px]">
             {candleReport && (
-              <div className="rounded border-0 shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] bg-white/[0.025] p-2">
+              <div className="rounded border border-[#1E293B] bg-[#111927]/70 p-2">
                 <div className="font-semibold text-[#2EC4B6]">
                   Candle Patterns: {candleReport.detections.length} causal detections ({candleReport.closedBarCount} closed bars)
                 </div>
@@ -466,7 +466,7 @@ export const HistoricalResearchPanel: React.FC<HistoricalResearchPanelProps> = (
               </div>
             )}
             {chartReport && (
-              <div className="rounded border-0 shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] bg-white/[0.025] p-2">
+              <div className="rounded border border-[#1E293B] bg-[#111927]/70 p-2">
                 <div className="font-semibold text-[#2EC4B6]">
                   Chart Formations: {chartReport.detections.length} causal detections
                 </div>
@@ -476,7 +476,7 @@ export const HistoricalResearchPanel: React.FC<HistoricalResearchPanelProps> = (
               </div>
             )}
             {structureReport && (
-              <div className="rounded border-0 shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] bg-white/[0.025] p-2">
+              <div className="rounded border border-[#1E293B] bg-[#111927]/70 p-2">
                 <div className="font-semibold text-[#2EC4B6]">
                   Structure ({structureReport.conventionUsed}): {structureReport.bias} / {structureReport.regime}
                 </div>
@@ -491,7 +491,7 @@ export const HistoricalResearchPanel: React.FC<HistoricalResearchPanelProps> = (
               </div>
             )}
             {regimeReport && (
-              <div className="rounded border-0 shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] bg-white/[0.025] p-2">
+              <div className="rounded border border-[#1E293B] bg-[#111927]/70 p-2">
                 <div className="font-semibold text-[#2EC4B6]">
                   Regime: {regimeReport.currentRegime} ({regimeReport.barCount} bars)
                 </div>
@@ -502,7 +502,7 @@ export const HistoricalResearchPanel: React.FC<HistoricalResearchPanelProps> = (
         </div>
 
         {/* Analogue Matcher & Statistical Signal Evaluator */}
-        <div className="rounded border-0 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] bg-white/[0.03] p-3.5">
+        <div className="rounded border border-[#1E293B] bg-[#0B111E] p-3.5">
           <div className="mb-2.5 flex items-center gap-2">
             <Activity className="h-4 w-4 text-blue-400" />
             <h3 className="font-semibold text-white">Historical Analogues &amp; Student&apos;s t Signal Evaluation</h3>
@@ -513,12 +513,12 @@ export const HistoricalResearchPanel: React.FC<HistoricalResearchPanelProps> = (
               value={analoguePatternKey}
               onChange={(e) => setAnaloguePatternKey(e.target.value)}
               placeholder="Pattern key (optional, e.g. engulfing)"
-              className="rounded border-0 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] bg-[#080B14]/75 px-2 py-1 font-mono text-[11px] text-white focus:outline-none"
+              className="rounded border border-[#1E293B] bg-[#111927] px-2 py-1 font-mono text-[11px] text-white"
             />
             <select
               value={evalDirection}
               onChange={(e) => setEvalDirection(e.target.value as 'BULLISH' | 'BEARISH')}
-              className="rounded border-0 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] bg-[#080B14]/75 px-2 py-1 font-mono text-[11px] text-white focus:outline-none"
+              className="rounded border border-[#1E293B] bg-[#111927] px-2 py-1 font-mono text-[11px] text-white"
             >
               <option value="BULLISH">Bullish</option>
               <option value="BEARISH">Bearish</option>
@@ -526,7 +526,7 @@ export const HistoricalResearchPanel: React.FC<HistoricalResearchPanelProps> = (
             <select
               value={evalHorizon}
               onChange={(e) => setEvalHorizon(Number(e.target.value) as ForwardHorizon)}
-              className="rounded border-0 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] bg-[#080B14]/75 px-2 py-1 font-mono text-[11px] text-white focus:outline-none"
+              className="rounded border border-[#1E293B] bg-[#111927] px-2 py-1 font-mono text-[11px] text-white"
             >
               {[1, 3, 5, 10, 20].map((h) => (
                 <option key={h} value={h}>
@@ -534,17 +534,17 @@ export const HistoricalResearchPanel: React.FC<HistoricalResearchPanelProps> = (
                 </option>
               ))}
             </select>
-            <button type="button" onClick={() => void runAnalyzer('analogues')} className="rounded border-0 bg-white/[0.05] hover:bg-blue-500/20 hover:text-blue-200 px-2.5 py-1 text-[11px]">
+            <button type="button" onClick={() => void runAnalyzer('analogues')} className="rounded border border-[#1E293B] bg-[#111927] px-2.5 py-1 text-[11px] hover:border-blue-400">
               {runningTool === 'analogues' ? 'Running…' : 'Find Analogues'}
             </button>
-            <button type="button" onClick={() => void runAnalyzer('signal')} className="rounded border-0 bg-white/[0.05] hover:bg-blue-500/20 hover:text-blue-200 px-2.5 py-1 text-[11px]">
+            <button type="button" onClick={() => void runAnalyzer('signal')} className="rounded border border-[#1E293B] bg-[#111927] px-2.5 py-1 text-[11px] hover:border-blue-400">
               {runningTool === 'signal' ? 'Running…' : 'Evaluate Signal'}
             </button>
           </div>
 
           <div className="space-y-2 font-mono text-[11px]">
             {analogueReport && (
-              <div className="rounded border-0 shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] bg-white/[0.025] p-2">
+              <div className="rounded border border-[#1E293B] bg-[#111927]/70 p-2">
                 <div className="font-semibold text-blue-300">
                   Analogues Found: {analogueReport.totalMatchesFound} / {analogueReport.totalClosedBarsScanned} closed bars
                 </div>
@@ -555,7 +555,7 @@ export const HistoricalResearchPanel: React.FC<HistoricalResearchPanelProps> = (
               </div>
             )}
             {signalReport && (
-              <div className="rounded border-0 shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] bg-white/[0.025] p-2 space-y-1">
+              <div className="rounded border border-[#1E293B] bg-[#111927]/70 p-2 space-y-1">
                 <div className="font-semibold text-blue-300">
                   {signalReport.signalName} — Evidence: {signalReport.qualitativeEvidence}
                 </div>
@@ -576,7 +576,7 @@ export const HistoricalResearchPanel: React.FC<HistoricalResearchPanelProps> = (
       </div>
 
       {/* Natural Language Strategy Builder */}
-      <div className="rounded border-0 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] bg-white/[0.03] p-3.5">
+      <div className="rounded border border-[#1E293B] bg-[#0B111E] p-3.5">
         <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <Play className="h-4 w-4 text-[#2EC4B6]" />
@@ -591,7 +591,7 @@ export const HistoricalResearchPanel: React.FC<HistoricalResearchPanelProps> = (
             value={strategyPrompt}
             onChange={(e) => setStrategyPrompt(e.target.value)}
             placeholder="Describe a strategy (e.g. Donchian breakout with ADX > 20, 2x ATR stop, 2.5R target)"
-            className="flex-1 rounded border-0 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] bg-[#080B14]/75 px-2.5 py-1.5 text-xs text-white focus:outline-none"
+            className="flex-1 rounded border border-[#1E293B] bg-[#111927] px-2.5 py-1.5 text-xs text-white"
           />
           <button
             type="button"
@@ -603,7 +603,7 @@ export const HistoricalResearchPanel: React.FC<HistoricalResearchPanelProps> = (
           <button
             type="button"
             onClick={() => onAskAi(`Research and evaluate this strategy offline: ${strategyPrompt}`)}
-            className="flex items-center justify-center gap-1.5 rounded border-0 bg-[#2563EB]/18 px-3 py-1.5 text-blue-300 hover:bg-[#2563EB]/28"
+            className="flex items-center justify-center gap-1.5 rounded border border-[#2563EB]/50 bg-[#2563EB]/10 px-3 py-1.5 text-blue-300 hover:bg-[#2563EB]/20"
           >
             <Sparkles className="h-3.5 w-3.5" /> Ask MEVO AI
           </button>
@@ -612,7 +612,7 @@ export const HistoricalResearchPanel: React.FC<HistoricalResearchPanelProps> = (
         {strategyBundle && (
           <div className="mt-3 space-y-2 font-mono text-[11px]">
             {strategyBundle.intent.needsClarification ? (
-              <div className="rounded border-0 shadow-[inset_0_1px_0_rgba(251,191,36,0.3)] bg-amber-500/12 p-2.5 text-amber-200">
+              <div className="rounded border border-amber-500/40 bg-amber-950/30 p-2.5 text-amber-200">
                 <div className="font-semibold">Clarification required before simulating:</div>
                 {strategyBundle.intent.clarifyingQuestions.map((q) => (
                   <div key={q} className="mt-1">• {q}</div>
@@ -621,11 +621,11 @@ export const HistoricalResearchPanel: React.FC<HistoricalResearchPanelProps> = (
             ) : (
               <>
                 <div className="grid grid-cols-2 gap-2 md:grid-cols-5">
-                  <div className="rounded border-0 shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] bg-white/[0.03] p-2">
+                  <div className="rounded border border-[#1E293B] bg-[#111927] p-2">
                     <div className="text-[10px] text-slate-400">Family</div>
                     <div className="text-white">{strategyBundle.intent.family}</div>
                   </div>
-                  <div className="rounded border-0 shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] bg-white/[0.03] p-2">
+                  <div className="rounded border border-[#1E293B] bg-[#111927] p-2">
                     <div className="text-[10px] text-slate-400">MEVO Script</div>
                     {(() => {
                       const errCount =
@@ -637,19 +637,19 @@ export const HistoricalResearchPanel: React.FC<HistoricalResearchPanelProps> = (
                       );
                     })()}
                   </div>
-                  <div className="rounded border-0 shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] bg-white/[0.03] p-2">
+                  <div className="rounded border border-[#1E293B] bg-[#111927] p-2">
                     <div className="text-[10px] text-slate-400">Net Return vs B&amp;H</div>
                     <div className="text-white">
                       {strategyBundle.backtestReport ? `${fmtNum(strategyBundle.backtestReport.netReturnPct)}%` : 'N/A'} / {strategyBundle.buyAndHoldBaseline ? `${fmtNum(strategyBundle.buyAndHoldBaseline.returnPct)}%` : 'N/A'}
                     </div>
                   </div>
-                  <div className="rounded border-0 shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] bg-white/[0.03] p-2">
+                  <div className="rounded border border-[#1E293B] bg-[#111927] p-2">
                     <div className="text-[10px] text-slate-400">Trades / Win Rate</div>
                     <div className="text-white">
                       {strategyBundle.backtestReport ? `${strategyBundle.backtestReport.totalTrades} / ${fmtNum(strategyBundle.backtestReport.winRatePct, 1)}%` : 'N/A'}
                     </div>
                   </div>
-                  <div className="rounded border-0 shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] bg-white/[0.03] p-2">
+                  <div className="rounded border border-[#1E293B] bg-[#111927] p-2">
                     <div className="text-[10px] text-slate-400">Max DD / WF Folds</div>
                     <div className="text-white">
                       {strategyBundle.backtestReport ? `${fmtNum(strategyBundle.backtestReport.maxDrawdownPct)}%` : 'N/A'} / {strategyBundle.walkForwardReport?.folds.length ?? 0}
@@ -657,7 +657,7 @@ export const HistoricalResearchPanel: React.FC<HistoricalResearchPanelProps> = (
                   </div>
                 </div>
                 {strategyBundle.limitations.length > 0 && (
-                  <div className="rounded border-0 bg-white/[0.025] p-2 text-slate-400">
+                  <div className="rounded border border-[#1E293B] bg-[#111927]/50 p-2 text-slate-400">
                     {strategyBundle.limitations.map((l) => (
                       <div key={l}>• {l}</div>
                     ))}

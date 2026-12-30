@@ -364,14 +364,14 @@ export const JournalWorkspaceModal: React.FC<JournalWorkspaceModalProps> = ({
     /* biome-ignore lint/a11y/noStaticElementInteractions: modal backdrop dismisses dialog when clicking outside panel */
     <div
       role="presentation"
-      className="mevo-module-overlay fixed inset-0 z-50 flex items-center justify-center bg-[#04060C]/58 backdrop-blur-md p-3"
+      className="mevo-module-overlay fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-3"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="w-full max-w-[1320px] h-[90vh] flex flex-col rounded-xl bg-[#090B15]/82 backdrop-blur-2xl border-0 shadow-[inset_0_1px_0_rgba(255,255,255,0.16),0_28px_90px_rgba(0,0,0,0.85),0_0_50px_rgba(124,58,237,0.12)] overflow-hidden text-slate-200">
+      <div className="w-full max-w-[1320px] h-[90vh] flex flex-col rounded-lg bg-[#08090E] border border-white/10 shadow-[0_28px_90px_rgba(0,0,0,0.9),0_0_50px_rgba(124,58,237,0.1)] overflow-hidden text-slate-200">
         {/* Header */}
-        <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 border-b border-white/[0.1] bg-white/[0.035]">
+        <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 border-b border-white/[0.08] bg-[#0C0D13]">
           <div className="flex items-center gap-3">
             <div>
               <div className="flex items-center gap-2.5">
@@ -392,14 +392,14 @@ export const JournalWorkspaceModal: React.FC<JournalWorkspaceModalProps> = ({
             <button
               type="button"
               onClick={handleCreateNewTrade}
-              className="px-3 py-1.5 rounded bg-emerald-500/22 hover:bg-emerald-500/32 border-0 text-emerald-200 text-[12px] font-medium"
+              className="px-3 py-1.5 rounded bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/45 text-emerald-200 text-[12px] font-medium"
             >
               + New Trade
             </button>
             <button
               type="button"
               onClick={() => csvFileRef.current?.click()}
-              className="px-3 py-1.5 rounded bg-amber-500/18 hover:bg-amber-500/28 border-0 text-amber-200 text-[12px] font-medium"
+              className="px-3 py-1.5 rounded bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/35 text-amber-200 text-[12px] font-medium"
             >
               Import CSV
             </button>
@@ -423,7 +423,7 @@ export const JournalWorkspaceModal: React.FC<JournalWorkspaceModalProps> = ({
                   'text/csv'
                 )
               }
-              className="px-2.5 py-1.5 rounded bg-white/[0.05] hover:bg-white/[0.11] border-0 text-[12px] font-medium"
+              className="px-2.5 py-1.5 rounded bg-white/[0.04] hover:bg-white/[0.1] border border-white/10 text-[12px] font-medium"
             >
               Export CSV
             </button>
@@ -436,14 +436,14 @@ export const JournalWorkspaceModal: React.FC<JournalWorkspaceModalProps> = ({
                   'application/json'
                 )
               }
-              className="px-2.5 py-1.5 rounded bg-white/[0.05] hover:bg-white/[0.11] border-0 text-[12px] font-medium"
+              className="px-2.5 py-1.5 rounded bg-white/[0.04] hover:bg-white/[0.1] border border-white/10 text-[12px] font-medium"
             >
               Backup JSON
             </button>
             <button
               type="button"
               onClick={() => jsonBackupRef.current?.click()}
-              className="px-2.5 py-1.5 rounded bg-purple-500/18 hover:bg-purple-500/28 border-0 text-purple-200 text-[12px] font-medium"
+              className="px-2.5 py-1.5 rounded bg-purple-500/15 hover:bg-purple-500/25 border border-purple-400/35 text-purple-200 text-[12px] font-medium"
             >
               Restore JSON
             </button>
@@ -507,7 +507,7 @@ export const JournalWorkspaceModal: React.FC<JournalWorkspaceModalProps> = ({
                 setFilter((f) => ({ ...f, classifications: ['actual_imported', 'manual_historical'] }));
                 setPage(0);
               }}
-              className="px-2.5 py-1 rounded bg-amber-500/22 hover:bg-amber-500/32 border-0 text-[11px] font-semibold whitespace-nowrap"
+              className="px-2.5 py-1 rounded bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/40 text-[11px] font-semibold whitespace-nowrap"
             >
               Exclude Hypothetical
             </button>
@@ -524,7 +524,7 @@ export const JournalWorkspaceModal: React.FC<JournalWorkspaceModalProps> = ({
                 setPage(0);
               }}
               placeholder="Search symbol, strategy, thesis, lessons, mistakes…"
-              className="flex-1 min-w-[200px] px-3 py-1.5 rounded bg-[#080B14]/75 border-0 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] focus:outline-none text-[12px]"
+              className="flex-1 min-w-[200px] px-3 py-1.5 rounded bg-[#12131A] border border-white/10 text-[12px]"
             />
             <div className="flex items-center gap-1">
               {(Object.keys(CLASSIFICATION_LABELS) as TradeClassification[]).map((cls) => {
@@ -543,14 +543,14 @@ export const JournalWorkspaceModal: React.FC<JournalWorkspaceModalProps> = ({
                     type="button"
                     onClick={() => toggleClassification(cls)}
                     title={CLASSIFICATION_LABELS[cls]}
-                    className={`px-2.5 py-1 rounded text-[11px] font-medium border-0 ${
+                    className={`px-2.5 py-1 rounded text-[11px] font-medium border ${
                       on
                         ? cls === 'hypothetical_replay'
-                          ? 'bg-amber-500/24 text-amber-200'
+                          ? 'bg-amber-500/20 border-amber-400/45 text-amber-200'
                           : cls === 'actual_imported'
-                            ? 'bg-emerald-500/24 text-emerald-200'
-                            : 'bg-purple-500/24 text-purple-200'
-                        : 'bg-white/[0.03] text-slate-400 hover:bg-white/[0.06]'
+                            ? 'bg-emerald-500/20 border-emerald-400/45 text-emerald-200'
+                            : 'bg-purple-500/20 border-purple-400/45 text-purple-200'
+                        : 'bg-white/[0.02] border-white/10 text-slate-400'
                     }`}
                   >
                     {short}
@@ -561,7 +561,7 @@ export const JournalWorkspaceModal: React.FC<JournalWorkspaceModalProps> = ({
             <select
               value={filter.direction}
               onChange={(e) => setFilter((f) => ({ ...f, direction: e.target.value as JournalFilterState['direction'] }))}
-              className="px-2.5 py-1.5 rounded bg-[#080B14]/75 border-0 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] focus:outline-none text-[12px]"
+              className="px-2.5 py-1.5 rounded bg-[#12131A] border border-white/10 text-[12px]"
             >
               <option value="ALL">All Sides</option>
               <option value="long">Long</option>
@@ -570,7 +570,7 @@ export const JournalWorkspaceModal: React.FC<JournalWorkspaceModalProps> = ({
             <select
               value={filter.outcome}
               onChange={(e) => setFilter((f) => ({ ...f, outcome: e.target.value as JournalFilterState['outcome'] }))}
-              className="px-2.5 py-1.5 rounded bg-[#080B14]/75 border-0 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] focus:outline-none text-[12px]"
+              className="px-2.5 py-1.5 rounded bg-[#12131A] border border-white/10 text-[12px]"
             >
               <option value="ALL">All Outcomes</option>
               <option value="win">Win</option>
@@ -582,7 +582,7 @@ export const JournalWorkspaceModal: React.FC<JournalWorkspaceModalProps> = ({
             <select
               value={filter.groupBy}
               onChange={(e) => setFilter((f) => ({ ...f, groupBy: e.target.value as JournalGroupBy }))}
-              className="px-2.5 py-1.5 rounded bg-[#080B14]/75 border-0 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] focus:outline-none text-[12px]"
+              className="px-2.5 py-1.5 rounded bg-[#12131A] border border-white/10 text-[12px]"
             >
               <option value="none">No Grouping</option>
               <option value="strategy">Group: Strategy</option>
@@ -593,7 +593,7 @@ export const JournalWorkspaceModal: React.FC<JournalWorkspaceModalProps> = ({
             <select
               value={filter.sortBy}
               onChange={(e) => setFilter((f) => ({ ...f, sortBy: e.target.value as JournalSortBy }))}
-              className="px-2.5 py-1.5 rounded bg-[#080B14]/75 border-0 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] focus:outline-none text-[12px]"
+              className="px-2.5 py-1.5 rounded bg-[#12131A] border border-white/10 text-[12px]"
             >
               <option value="entryTimestampMs">Sort: Entry Time</option>
               <option value="realizedPnl">Sort: Net PnL</option>
@@ -604,7 +604,7 @@ export const JournalWorkspaceModal: React.FC<JournalWorkspaceModalProps> = ({
             <button
               type="button"
               onClick={() => setFilter((f) => ({ ...f, sortDir: f.sortDir === 'desc' ? 'asc' : 'desc' }))}
-              className="px-2.5 py-1.5 rounded bg-white/[0.05] hover:bg-white/[0.1] border-0 mono text-[12px]"
+              className="px-2.5 py-1.5 rounded bg-[#12131A] border border-white/10 mono text-[12px]"
               title="Toggle sort direction"
             >
               {filter.sortDir === 'desc' ? '↓' : '↑'}
@@ -624,7 +624,7 @@ export const JournalWorkspaceModal: React.FC<JournalWorkspaceModalProps> = ({
 
         {/* CSV Import Preview Panel */}
         {csvPreview && (
-          <div className="mx-4 mt-3 p-3 rounded border-0 shadow-[inset_0_1px_0_rgba(251,191,36,0.35)] bg-amber-500/[0.08] space-y-2 text-[12.5px]">
+          <div className="mx-4 mt-3 p-3 rounded border border-amber-500/40 bg-[#12101A] space-y-2 text-[12.5px]">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <span className="font-semibold text-amber-200">CSV Import Preview</span>
@@ -636,7 +636,7 @@ export const JournalWorkspaceModal: React.FC<JournalWorkspaceModalProps> = ({
                 <select
                   value={csvDefaultClass}
                   onChange={(e) => setCsvDefaultClass(e.target.value as TradeClassification)}
-                  className="px-2.5 py-1 rounded bg-[#080B14]/75 border-0 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] focus:outline-none text-[12px]"
+                  className="px-2.5 py-1 rounded bg-[#14151C] border border-white/10 text-[12px]"
                 >
                   <option value="actual_imported">Tag as Actual Imported</option>
                   <option value="manual_historical">Tag as Manual Historical</option>
@@ -652,7 +652,7 @@ export const JournalWorkspaceModal: React.FC<JournalWorkspaceModalProps> = ({
                     );
                     setCsvPreview(null);
                   }}
-                  className="px-3 py-1 rounded bg-emerald-500/28 hover:bg-emerald-500/38 border-0 text-emerald-100 text-[12px] font-semibold disabled:opacity-40"
+                  className="px-3 py-1 rounded bg-emerald-500/25 border border-emerald-400/50 text-emerald-100 text-[12px] font-semibold disabled:opacity-40"
                 >
                   Commit {csvPreview.validTrades.length} Trades
                 </button>
@@ -816,14 +816,14 @@ export const JournalWorkspaceModal: React.FC<JournalWorkspaceModalProps> = ({
                           key={cell.dateKey}
                           type="button"
                           onClick={() => setSelectedDay(active ? null : cell.dateKey)}
-                          className={`p-2.5 rounded text-left border-0 transition-colors ${
+                          className={`p-2.5 rounded text-left border transition-colors ${
                             active
-                              ? 'bg-amber-500/25 shadow-[inset_0_1px_0_rgba(251,191,36,0.5)]'
+                              ? 'border-amber-400 bg-amber-500/15'
                               : pos
-                                ? 'bg-emerald-500/12 hover:bg-emerald-500/22 shadow-[inset_0_1px_0_rgba(52,211,153,0.22)]'
+                                ? 'border-emerald-500/35 bg-emerald-500/10 hover:bg-emerald-500/20'
                                 : neg
-                                  ? 'bg-rose-500/12 hover:bg-rose-500/22 shadow-[inset_0_1px_0_rgba(251,113,133,0.22)]'
-                                  : 'bg-white/[0.035] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]'
+                                  ? 'border-rose-500/35 bg-rose-500/10 hover:bg-rose-500/20'
+                                  : 'border-white/10 bg-white/[0.03]'
                           }`}
                         >
                           <div className="mono tabular-nums text-[11px] text-slate-400">{cell.dateKey}</div>
@@ -868,7 +868,7 @@ export const JournalWorkspaceModal: React.FC<JournalWorkspaceModalProps> = ({
           {tab === 'analytics' && (
             <div className="space-y-4">
               {analytics.insufficientDataWarning && (
-                <div className="px-3 py-2 rounded bg-purple-500/12 border-0 shadow-[inset_0_1px_0_rgba(167,139,250,0.3)] text-purple-200 text-[12px]">
+                <div className="px-3 py-2 rounded bg-purple-500/10 border border-purple-400/30 text-purple-200 text-[12px]">
                   {analytics.insufficientDataWarning}
                 </div>
               )}
@@ -889,7 +889,7 @@ export const JournalWorkspaceModal: React.FC<JournalWorkspaceModalProps> = ({
                   ['Fees + Funding', `$${(analytics.totalFees + analytics.totalFunding).toFixed(2)}`, 'text-slate-300'],
                   ['Avg Planned R:R', analytics.avgPlannedRR != null ? `${analytics.avgPlannedRR.toFixed(2)}R` : '—', 'text-purple-200'],
                 ].map(([label, val, cls]) => (
-                  <div key={label} className="px-3 py-2.5 rounded bg-white/[0.03] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] border-0">
+                  <div key={label} className="px-3 py-2.5 rounded bg-white/[0.025] border border-white/[0.07]">
                     <div className="text-[11px] text-slate-400 uppercase tracking-wider font-medium">{label}</div>
                     <div className={`mono tabular-nums text-[16px] font-bold mt-1 ${cls}`}>{val}</div>
                   </div>
@@ -899,7 +899,7 @@ export const JournalWorkspaceModal: React.FC<JournalWorkspaceModalProps> = ({
               {/* Equity & Drawdown SVG Curves */}
               {equitySvg && (
                 <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 border-t border-white/[0.08] pt-3">
-                  <div className="rounded bg-white/[0.025] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] border-0 p-3">
+                  <div className="rounded bg-[#0C0D13] border border-white/[0.07] p-3">
                     <div className="flex justify-between text-[11.5px] mb-1">
                       <span className="font-semibold text-slate-300 uppercase tracking-wider">Cumulative Realized PnL</span>
                       <span className={`mono tabular-nums ${equitySvg.lastVal >= 0 ? 'text-emerald-300' : 'text-rose-300'}`}>
@@ -917,7 +917,7 @@ export const JournalWorkspaceModal: React.FC<JournalWorkspaceModalProps> = ({
                       />
                     </svg>
                   </div>
-                  <div className="rounded bg-white/[0.025] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] border-0 p-3">
+                  <div className="rounded bg-[#0C0D13] border border-white/[0.07] p-3">
                     <div className="flex justify-between text-[11.5px] mb-1">
                       <span className="font-semibold text-slate-300 uppercase tracking-wider">Drawdown Curve</span>
                       <span className="mono tabular-nums text-rose-300">Max ${equitySvg.minDd.toFixed(2)}</span>
@@ -966,14 +966,14 @@ export const JournalWorkspaceModal: React.FC<JournalWorkspaceModalProps> = ({
 
           {tab === 'notes' && (
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-              <form onSubmit={handleAddNote} className="space-y-3 rounded bg-white/[0.03] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] border-0 p-3.5 h-fit">
+              <form onSubmit={handleAddNote} className="space-y-3 rounded bg-white/[0.025] border border-white/[0.08] p-3.5 h-fit">
                 <div className="text-[12px] font-semibold uppercase tracking-wider text-purple-200">
                   Add Research Note
                 </div>
                 <select
                   value={noteTargetType}
                   onChange={(e) => setNoteTargetType(e.target.value as JournalNoteTargetType)}
-                  className="w-full px-2.5 py-1.5 rounded bg-[#080B14]/75 border-0 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] focus:outline-none text-[12px]"
+                  className="w-full px-2.5 py-1.5 rounded bg-[#12131A] border border-white/10 text-[12px]"
                 >
                   <option value="general">General Note</option>
                   <option value="replay_session">Replay Session</option>
@@ -986,30 +986,30 @@ export const JournalWorkspaceModal: React.FC<JournalWorkspaceModalProps> = ({
                   value={noteTargetRef}
                   onChange={(e) => setNoteTargetRef(e.target.value)}
                   placeholder="Reference (e.g. BTCUSDT, session ID, CPI)…"
-                  className="w-full px-2.5 py-1.5 rounded bg-[#080B14]/75 border-0 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] focus:outline-none text-[12px]"
+                  className="w-full px-2.5 py-1.5 rounded bg-[#12131A] border border-white/10 text-[12px]"
                 />
                 <input
                   value={noteTitle}
                   onChange={(e) => setNoteTitle(e.target.value)}
                   placeholder="Note headline…"
-                  className="w-full px-2.5 py-1.5 rounded bg-[#080B14]/75 border-0 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] focus:outline-none text-[12px]"
+                  className="w-full px-2.5 py-1.5 rounded bg-[#12131A] border border-white/10 text-[12px]"
                 />
                 <textarea
                   rows={5}
                   value={noteBody}
                   onChange={(e) => setNoteBody(e.target.value)}
                   placeholder="Record objective observations, regime hypotheses, or risk notes…"
-                  className="w-full px-2.5 py-2 rounded bg-[#080B14]/75 border-0 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] focus:outline-none text-[12.5px] leading-relaxed"
+                  className="w-full px-2.5 py-2 rounded bg-[#12131A] border border-white/10 text-[12.5px] leading-relaxed"
                 />
                 <input
                   value={noteTags}
                   onChange={(e) => setNoteTags(e.target.value)}
                   placeholder="Tags (comma-separated)…"
-                  className="w-full px-2.5 py-1.5 rounded bg-[#080B14]/75 border-0 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] focus:outline-none text-[12px]"
+                  className="w-full px-2.5 py-1.5 rounded bg-[#12131A] border border-white/10 text-[12px]"
                 />
                 <button
                   type="submit"
-                  className="w-full py-2 rounded bg-purple-500/24 hover:bg-purple-500/34 border-0 text-purple-100 text-[12.5px] font-semibold"
+                  className="w-full py-2 rounded bg-purple-500/20 hover:bg-purple-500/30 border border-purple-400/45 text-purple-100 text-[12.5px] font-semibold"
                 >
                   Save Note
                 </button>
@@ -1020,7 +1020,7 @@ export const JournalWorkspaceModal: React.FC<JournalWorkspaceModalProps> = ({
                   value={noteSearch}
                   onChange={(e) => setNoteSearch(e.target.value)}
                   placeholder="Search standalone notes & tags…"
-                  className="w-full px-3 py-1.5 rounded bg-[#080B14]/75 border-0 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] focus:outline-none text-[12.5px]"
+                  className="w-full px-3 py-1.5 rounded bg-[#12131A] border border-white/10 text-[12.5px]"
                 />
                 {filteredNotes.length === 0 ? (
                   <div className="text-center py-12 text-slate-400 text-[13px]">No notes recorded.</div>
@@ -1090,10 +1090,10 @@ export const JournalWorkspaceModal: React.FC<JournalWorkspaceModalProps> = ({
                       key={dim}
                       type="button"
                       onClick={() => setCompareDim(dim)}
-                      className={`px-3 py-1.5 rounded text-[12px] border-0 ${
+                      className={`px-3 py-1.5 rounded text-[12px] border ${
                         compareDim === dim
-                          ? 'bg-amber-500/24 text-amber-200 font-semibold shadow-[inset_0_1px_0_rgba(251,191,36,0.35)]'
-                          : 'bg-white/[0.04] text-slate-400 hover:text-slate-200 hover:bg-white/[0.08]'
+                          ? 'bg-amber-500/20 border-amber-400/50 text-amber-200 font-semibold'
+                          : 'bg-white/[0.03] border-white/10 text-slate-400 hover:text-slate-200'
                       }`}
                     >
                       {label}
@@ -1108,7 +1108,7 @@ export const JournalWorkspaceModal: React.FC<JournalWorkspaceModalProps> = ({
                       navigator.clipboard?.writeText(md);
                       onToast('Research comparison report copied as Markdown.');
                     }}
-                    className="px-3 py-1.5 rounded bg-white/[0.06] hover:bg-white/[0.12] border-0 text-[12px]"
+                    className="px-3 py-1.5 rounded bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 text-[12px]"
                   >
                     Copy Markdown
                   </button>
@@ -1121,7 +1121,7 @@ export const JournalWorkspaceModal: React.FC<JournalWorkspaceModalProps> = ({
                         'text/markdown'
                       )
                     }
-                    className="px-3 py-1.5 rounded bg-purple-500/18 hover:bg-purple-500/28 border-0 text-purple-200 text-[12px]"
+                    className="px-3 py-1.5 rounded bg-purple-500/15 hover:bg-purple-500/25 border border-purple-400/35 text-purple-200 text-[12px]"
                   >
                     Download MD
                   </button>
@@ -1134,7 +1134,7 @@ export const JournalWorkspaceModal: React.FC<JournalWorkspaceModalProps> = ({
                         'application/json'
                       )
                     }
-                    className="px-3 py-1.5 rounded bg-white/[0.06] hover:bg-white/[0.12] border-0 text-[12px]"
+                    className="px-3 py-1.5 rounded bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 text-[12px]"
                   >
                     Download JSON
                   </button>

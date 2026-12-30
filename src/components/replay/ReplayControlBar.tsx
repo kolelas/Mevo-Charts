@@ -116,7 +116,7 @@ export const ReplayControlBar: React.FC<ReplayControlBarProps> = ({
   if (!replay.active) return null;
 
   return (
-    <div className="mevo-replay-bar relative flex flex-wrap items-center gap-2 px-3 py-1.5 text-[12px] bg-[#101220]/76 backdrop-blur-xl border-t border-b border-amber-500/35 shadow-[inset_0_1px_0_rgba(255,255,255,0.12),0_-4px_24px_rgba(99,102,241,0.1)]">
+    <div className="mevo-replay-bar relative flex flex-wrap items-center gap-2 px-3 py-1.5 text-[12px] bg-[#0B0C10]/95 border-t border-b border-amber-500/30 shadow-[0_-4px_24px_rgba(124,58,237,0.08)]">
       {/* Replay Identity Badge */}
       <div className="flex items-center gap-2 pr-2 border-r border-white/10">
         <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold tracking-wider text-amber-300 uppercase">
@@ -163,7 +163,7 @@ export const ReplayControlBar: React.FC<ReplayControlBarProps> = ({
           type="button"
           onClick={onPlayPause}
           title={replay.playing ? 'Pause replay (Space)' : 'Play / Resume replay (Space)'}
-          className="px-2.5 py-1 rounded bg-amber-500/24 hover:bg-amber-500/34 border-0 text-amber-200 font-semibold text-[11.5px] min-w-[66px]"
+          className="px-2.5 py-1 rounded bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/50 text-amber-200 font-semibold text-[11.5px] min-w-[66px]"
         >
           {replay.playing ? '❚❚ Pause' : '▶ Play'}
         </button>
@@ -198,7 +198,7 @@ export const ReplayControlBar: React.FC<ReplayControlBarProps> = ({
         value={replay.speedMs}
         onChange={(e) => onSpeedChange(Number(e.target.value))}
         title="Replay playback speed"
-        className="px-2 py-1 rounded bg-[#080B14]/75 border-0 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] focus:outline-none text-amber-200 mono tabular-nums text-[11.5px] cursor-pointer"
+        className="px-2 py-1 rounded bg-[#14151C] border border-white/10 text-amber-200 mono tabular-nums text-[11.5px] cursor-pointer"
       >
         {REPLAY_SPEED_OPTIONS.map((opt) => (
           <option key={opt.intervalMs} value={opt.intervalMs}>
@@ -232,14 +232,14 @@ export const ReplayControlBar: React.FC<ReplayControlBarProps> = ({
       {/* Data Integrity Indicators */}
       {gapsCount > 0 && (
         <span
-          className="mono tabular-nums text-[11px] px-2 py-0.5 rounded bg-amber-500/18 text-amber-300 border-0"
+          className="mono tabular-nums text-[11px] px-2 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/30"
           title="Genuine missing intervals detected in loaded history (missing bars are not fabricated)"
         >
           {gapsCount} GAP{gapsCount > 1 ? 'S' : ''}
         </span>
       )}
       {slice.hasGapBeforeCurrent && (
-        <span className="mono tabular-nums text-[11px] px-2 py-0.5 rounded bg-rose-500/18 text-rose-300 border-0">
+        <span className="mono tabular-nums text-[11px] px-2 py-0.5 rounded bg-rose-500/15 text-rose-300 border border-rose-500/30">
           JUMP {Math.round(slice.currentGapMs / 60000)}m
         </span>
       )}
@@ -248,13 +248,13 @@ export const ReplayControlBar: React.FC<ReplayControlBarProps> = ({
           <button
             type="button"
             onClick={() => setShowWarmupDetail((v) => !v)}
-            className="mono tabular-nums text-[11px] px-2 py-0.5 rounded bg-purple-500/18 text-purple-200 border-0 hover:bg-purple-500/28"
+            className="mono tabular-nums text-[11px] px-2 py-0.5 rounded bg-purple-500/15 text-purple-200 border border-purple-400/30 hover:bg-purple-500/25"
             title="Click to inspect indicators still warming up at current replay bar"
           >
             WARMUP ({unreadyIndicators.length})
           </button>
           {showWarmupDetail && (
-            <div className="absolute bottom-8 left-0 z-40 w-68 rounded bg-[#0A0C16]/90 backdrop-blur-2xl border-0 p-3 shadow-[inset_0_1px_0_rgba(167,139,250,0.3),0_16px_44px_rgba(0,0,0,0.85)] text-[11.5px]">
+            <div className="absolute bottom-8 left-0 z-40 w-68 rounded bg-[#0E0F15] border border-purple-500/40 p-3 shadow-2xl text-[11.5px]">
               <div className="font-semibold text-purple-200 mb-1.5 flex justify-between">
                 <span>Indicator Warm-Up Status</span>
                 <button type="button" onClick={() => setShowWarmupDetail(false)} className="text-slate-400 hover:text-white">×</button>
@@ -280,10 +280,10 @@ export const ReplayControlBar: React.FC<ReplayControlBarProps> = ({
           type="button"
           onClick={onToggleMultiSync}
           title="Synchronize all visible charts to the active replay timestamp"
-          className={`px-2 py-1 rounded text-[11.5px] font-medium border-0 ${
+          className={`px-2 py-1 rounded text-[11.5px] font-medium border ${
             replay.multiChartSync
-              ? 'bg-purple-500/24 text-purple-200'
-              : 'bg-white/[0.04] text-slate-400 hover:bg-white/[0.08]'
+              ? 'bg-purple-500/20 text-purple-200 border-purple-400/40'
+              : 'bg-white/[0.03] text-slate-400 border-white/10'
           }`}
         >
           Sync
@@ -292,10 +292,10 @@ export const ReplayControlBar: React.FC<ReplayControlBarProps> = ({
           type="button"
           onClick={onToggleMarkers}
           title="Show/hide historical journal, annotation, alert & event markers on chart"
-          className={`px-2 py-1 rounded text-[11.5px] font-medium border-0 ${
+          className={`px-2 py-1 rounded text-[11.5px] font-medium border ${
             replay.showMarkers
-              ? 'bg-amber-500/20 text-amber-200'
-              : 'bg-white/[0.04] text-slate-400 hover:bg-white/[0.08]'
+              ? 'bg-amber-500/15 text-amber-200 border-amber-400/40'
+              : 'bg-white/[0.03] text-slate-400 border-white/10'
           }`}
         >
           Markers
@@ -309,7 +309,7 @@ export const ReplayControlBar: React.FC<ReplayControlBarProps> = ({
               setTradeOpen((v) => !v);
               setNoteOpen(false);
             }}
-            className="px-2 py-1 rounded bg-emerald-500/18 hover:bg-emerald-500/28 border-0 text-emerald-200 text-[11.5px] font-semibold"
+            className="px-2 py-1 rounded bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/40 text-emerald-200 text-[11.5px] font-semibold"
             title="Log a HYPOTHETICAL REPLAY trade into the Trading Journal at the current replay bar"
           >
             + Trade
@@ -317,7 +317,7 @@ export const ReplayControlBar: React.FC<ReplayControlBarProps> = ({
           {tradeOpen && (
             <form
               onSubmit={submitQuickTrade}
-              className="absolute bottom-9 right-0 z-40 w-68 rounded bg-[#0A0C16]/90 backdrop-blur-2xl border-0 p-3 shadow-[inset_0_1px_0_rgba(52,211,153,0.3),0_16px_44px_rgba(0,0,0,0.85)] space-y-2"
+              className="absolute bottom-9 right-0 z-40 w-68 rounded bg-[#0E0F15] border border-emerald-500/40 p-3 shadow-2xl space-y-2"
             >
               <div className="flex items-center justify-between">
                 <span className="text-[11px] font-semibold text-emerald-300 uppercase tracking-wider">
@@ -332,10 +332,10 @@ export const ReplayControlBar: React.FC<ReplayControlBarProps> = ({
                 <button
                   type="button"
                   onClick={() => setTradeDir('long')}
-                  className={`flex-1 py-1.5 rounded text-[11.5px] font-semibold border-0 ${
+                  className={`flex-1 py-1.5 rounded text-[11.5px] font-semibold border ${
                     tradeDir === 'long'
-                      ? 'bg-emerald-500/28 text-emerald-200'
-                      : 'bg-white/[0.04] text-slate-400 hover:bg-white/[0.08]'
+                      ? 'bg-emerald-500/25 border-emerald-400/60 text-emerald-200'
+                      : 'bg-white/[0.03] border-white/10 text-slate-400'
                   }`}
                 >
                   LONG
@@ -343,10 +343,10 @@ export const ReplayControlBar: React.FC<ReplayControlBarProps> = ({
                 <button
                   type="button"
                   onClick={() => setTradeDir('short')}
-                  className={`flex-1 py-1.5 rounded text-[11.5px] font-semibold border-0 ${
+                  className={`flex-1 py-1.5 rounded text-[11.5px] font-semibold border ${
                     tradeDir === 'short'
-                      ? 'bg-rose-500/28 text-rose-200'
-                      : 'bg-white/[0.04] text-slate-400 hover:bg-white/[0.08]'
+                      ? 'bg-rose-500/25 border-rose-400/60 text-rose-200'
+                      : 'bg-white/[0.03] border-white/10 text-slate-400'
                   }`}
                 >
                   SHORT
@@ -357,11 +357,11 @@ export const ReplayControlBar: React.FC<ReplayControlBarProps> = ({
                 value={tradeNote}
                 onChange={(e) => setTradeNote(e.target.value)}
                 placeholder="Pre-trade thesis / rationale…"
-                className="w-full px-2.5 py-1.5 rounded bg-[#080B14]/75 border-0 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] focus:outline-none text-[12px] text-slate-100"
+                className="w-full px-2.5 py-1.5 rounded bg-[#14151C] border border-white/10 text-[12px] text-slate-100"
               />
               <button
                 type="submit"
-                className="w-full py-1.5 rounded bg-emerald-500/28 hover:bg-emerald-500/38 border-0 text-emerald-100 text-[12px] font-semibold"
+                className="w-full py-1.5 rounded bg-emerald-500/25 hover:bg-emerald-500/35 border border-emerald-400/50 text-emerald-100 text-[12px] font-semibold"
               >
                 Log to Journal (Hypothetical)
               </button>
@@ -377,7 +377,7 @@ export const ReplayControlBar: React.FC<ReplayControlBarProps> = ({
               setNoteOpen((v) => !v);
               setTradeOpen(false);
             }}
-            className="px-2 py-1 rounded bg-purple-500/18 hover:bg-purple-500/28 border-0 text-purple-200 text-[11.5px] font-semibold"
+            className="px-2 py-1 rounded bg-purple-500/15 hover:bg-purple-500/25 border border-purple-400/40 text-purple-200 text-[11.5px] font-semibold"
             title="Attach a timestamped replay annotation at the current bar"
           >
             + Note
@@ -385,7 +385,7 @@ export const ReplayControlBar: React.FC<ReplayControlBarProps> = ({
           {noteOpen && (
             <form
               onSubmit={submitAnnotation}
-              className="absolute bottom-9 right-0 z-40 w-76 rounded bg-[#0A0C16]/90 backdrop-blur-2xl border-0 p-3 shadow-[inset_0_1px_0_rgba(167,139,250,0.3),0_16px_44px_rgba(0,0,0,0.85)] space-y-2"
+              className="absolute bottom-9 right-0 z-40 w-76 rounded bg-[#0E0F15] border border-purple-500/40 p-3 shadow-2xl space-y-2"
             >
               <div className="flex items-center justify-between">
                 <span className="text-[11px] font-semibold text-purple-300 uppercase tracking-wider">
@@ -396,7 +396,7 @@ export const ReplayControlBar: React.FC<ReplayControlBarProps> = ({
               <select
                 value={noteCat}
                 onChange={(e) => setNoteCat(e.target.value as ReplayAnnotation['category'])}
-                className="w-full px-2.5 py-1.5 rounded bg-[#080B14]/75 border-0 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] focus:outline-none text-[12px] text-slate-100"
+                className="w-full px-2.5 py-1.5 rounded bg-[#14151C] border border-white/10 text-[12px] text-slate-100"
               >
                 <option value="observation">Market Observation</option>
                 <option value="structure">Market Structure</option>
@@ -409,25 +409,25 @@ export const ReplayControlBar: React.FC<ReplayControlBarProps> = ({
                 value={noteTitle}
                 onChange={(e) => setNoteTitle(e.target.value)}
                 placeholder="Headline…"
-                className="w-full px-2.5 py-1.5 rounded bg-[#080B14]/75 border-0 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] focus:outline-none text-[12px] text-slate-100"
+                className="w-full px-2.5 py-1.5 rounded bg-[#14151C] border border-white/10 text-[12px] text-slate-100"
               />
               <textarea
                 rows={3}
                 value={noteBody}
                 onChange={(e) => setNoteBody(e.target.value)}
                 placeholder="Describe observed price action (avoid hindsight bias)…"
-                className="w-full px-2.5 py-1.5 rounded bg-[#080B14]/75 border-0 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] focus:outline-none text-[12px] text-slate-100 resize-none"
+                className="w-full px-2.5 py-1.5 rounded bg-[#14151C] border border-white/10 text-[12px] text-slate-100 resize-none"
               />
               <input
                 type="text"
                 value={noteTags}
                 onChange={(e) => setNoteTags(e.target.value)}
                 placeholder="Tags (comma-separated)…"
-                className="w-full px-2.5 py-1.5 rounded bg-[#080B14]/75 border-0 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] focus:outline-none text-[12px] text-slate-100"
+                className="w-full px-2.5 py-1.5 rounded bg-[#14151C] border border-white/10 text-[12px] text-slate-100"
               />
               <button
                 type="submit"
-                className="w-full py-1.5 rounded bg-purple-500/28 hover:bg-purple-500/38 border-0 text-purple-100 text-[12px] font-semibold"
+                className="w-full py-1.5 rounded bg-purple-500/25 hover:bg-purple-500/35 border border-purple-400/50 text-purple-100 text-[12px] font-semibold"
               >
                 Pin Annotation to Bar
               </button>
@@ -438,7 +438,7 @@ export const ReplayControlBar: React.FC<ReplayControlBarProps> = ({
         <button
           type="button"
           onClick={onSaveSession}
-          className="px-2 py-1 rounded bg-white/[0.05] hover:bg-white/[0.11] border-0 text-slate-200 text-[11.5px]"
+          className="px-2 py-1 rounded bg-white/[0.04] hover:bg-white/[0.1] border border-white/10 text-slate-200 text-[11.5px]"
           title="Save current replay session state"
         >
           Save
@@ -446,7 +446,7 @@ export const ReplayControlBar: React.FC<ReplayControlBarProps> = ({
         <button
           type="button"
           onClick={onOpenSessions}
-          className="px-2 py-1 rounded bg-white/[0.05] hover:bg-white/[0.11] border-0 text-slate-200 text-[11.5px]"
+          className="px-2 py-1 rounded bg-white/[0.04] hover:bg-white/[0.1] border border-white/10 text-slate-200 text-[11.5px]"
           title="Browse, resume, compare, import or export saved replay sessions"
         >
           Sessions
@@ -454,7 +454,7 @@ export const ReplayControlBar: React.FC<ReplayControlBarProps> = ({
         <button
           type="button"
           onClick={onExit}
-          className="px-2.5 py-1 rounded bg-rose-500/18 hover:bg-rose-500/28 border-0 text-rose-200 text-[11.5px] font-semibold"
+          className="px-2.5 py-1 rounded bg-rose-500/15 hover:bg-rose-500/25 border border-rose-400/40 text-rose-200 text-[11.5px] font-semibold"
           title="Exit replay and return to live chart view"
         >
           Exit

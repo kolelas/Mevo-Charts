@@ -330,10 +330,9 @@ export const IndicatorModal: React.FC<IndicatorModalProps> = ({
                             display: 'flex',
                             alignItems: 'center',
                             justifyContent: 'space-between',
-                            background: 'var(--glass-bg-card)',
+                            background: '#0F131B',
                             padding: '8px 12px',
-                            border: 'none',
-                            boxShadow: 'var(--glass-specular-soft)',
+                            border: '1px solid var(--border)',
                             borderRadius: 6,
                           }}
                         >
@@ -424,7 +423,7 @@ export const IndicatorModal: React.FC<IndicatorModalProps> = ({
                           <div style={{ display: 'flex', gap: 6 }}>
                             {isCustom && onOpenScriptStudio && (
                               <button type="button"
-                                style={{ color: '#2EC4B6', background: 'rgba(46,196,182,0.14)', border: 'none' }}
+                                style={{ color: '#2EC4B6', borderColor: 'rgba(46,196,182,0.4)' }}
                                 onClick={() => {
                                   onClose();
                                   onOpenScriptStudio(ind.scriptId);
@@ -446,7 +445,7 @@ export const IndicatorModal: React.FC<IndicatorModalProps> = ({
                               {ind.visible ? 'Shown' : 'Hidden'}
                             </button>
                             <button type="button"
-                              style={{ color: 'var(--bear)', background: 'rgba(224,90,90,0.12)', border: 'none' }}
+                              style={{ color: 'var(--bear)', borderColor: 'rgba(224,90,90,.3)' }}
                               onClick={() => onUpdateIndicators(chart.indicators.filter((_, idx) => idx !== i))}
                             >
                               Remove
@@ -516,8 +515,7 @@ export const IndicatorModal: React.FC<IndicatorModalProps> = ({
                     justifyContent: 'space-between',
                     padding: '14px 16px',
                     background: 'linear-gradient(135deg, rgba(37,99,235,0.18), rgba(46,196,182,0.14))',
-                    border: 'none',
-                    boxShadow: 'var(--glass-specular-soft)',
+                    border: '1px solid rgba(46,196,182,0.35)',
                     borderRadius: 8,
                     marginBottom: 12,
                   }}
@@ -582,9 +580,8 @@ export const IndicatorModal: React.FC<IndicatorModalProps> = ({
                         alignItems: 'center',
                         justifyContent: 'space-between',
                         padding: '8px 12px',
-                        background: 'var(--glass-bg-card)',
-                        border: 'none',
-                        boxShadow: 'var(--glass-specular-soft)',
+                        background: '#0B0F19',
+                        border: '1px solid var(--border)',
                         borderRadius: 6,
                       }}
                     >
@@ -710,9 +707,8 @@ export const IndicatorModal: React.FC<IndicatorModalProps> = ({
                           display: 'flex',
                           alignItems: 'center',
                           justifyContent: 'space-between',
-                          background: 'var(--glass-bg-card)',
-                          border: 'none',
-                          boxShadow: 'var(--glass-specular-soft)',
+                          background: 'rgba(15,23,42,0.7)',
+                          border: '1px solid var(--border)',
                           borderRadius: 5,
                           padding: '6px 10px',
                         }}
@@ -828,7 +824,7 @@ export const IndicatorModal: React.FC<IndicatorModalProps> = ({
                 <div className="p-card" style={{ marginTop: 8, display: 'flex', flexDirection: 'column', gap: 6 }}>
                   <div className="p-title" style={{ marginBottom: 2 }}>
                     <span>Engineering Spec</span>
-                    <span className="na-badge" style={{ color: 'var(--bull)', background: 'rgba(46,196,182,0.14)', border: 'none' }}>
+                    <span className="na-badge" style={{ color: 'var(--bull)', borderColor: 'rgba(46,196,182,.35)' }}>
                       Causal · Non-Repainting
                     </span>
                   </div>

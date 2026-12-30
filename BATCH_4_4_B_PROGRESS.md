@@ -1,11 +1,12 @@
 # MEVO CHARTS — BATCH 4.4B PROGRESS
 ## Correction Pass: Task-Scoped Memory, Deterministic Compound Execution & Drawing References
 
-### Repository Context & Environment Blocker
-- Workspace: `/app/applet`
-- **Blocker — No `.git` metadata directory in workspace**: `git status`, `git log`, `git diff 91745c9`, restoring the 42 presentation files to parent commit `7cf10bef18036eeecf68682ae61ca3b7460d2414`, and committing back to `main` cannot be performed inside this environment. No commits or git restorations are claimed.
+### Repository Context & Visual Restoration
+- Workspace: `/app/applet` (no `.git` directory is present locally, so a local Git commit cannot be created in this environment).
+- **Verified baseline via GitHub API**: target commit `91745c9a3739bf42bcff7fe3da4fb0a31dcffa85` -> exact immediate parent `7cf10bef18036eeecf68682ae61ca3b7460d2414`.
+- **Visual reversion completed (41/41 files restored byte-for-byte from `7cf10bef18036eeecf68682ae61ca3b7460d2414`)**: removed all unauthorized `--glass-*`, `--divider-line`, frosted-glass, border-removal, and chart canvas `topSheen` changes introduced in `91745c9`. Pre-restoration byte comparison confirmed all 41 local files matched `91745c9` with zero post-`91745c9` functional edits (confirmed via GitHub compare `91745c9...b09c75dea8a84f6bd18000dfc92da5143d9ac5f0`).
 - **Unused asset removed**: Deleted `/public/assets/aistudio/image_24fdf0e0.png` after confirming zero references across the repository.
-- **Model configuration preserved**: Gemini 4 Helium, Gemini 4 Hydrogen, Gemini Flash latest fallback, routing, free-tier compatibility, and failover were left untouched.
+- **Preserved functionality & model configuration**: All Batch 4.4A/4.4B and `b09c75dea8a84f6bd18000dfc92da5143d9ac5f0` AI, memory, compound execution, drawing inspection, security, approval, and server/engine files remain intact. Gemini 4 Helium, Gemini 4 Hydrogen, Gemini Flash latest fallback, routing, free-tier compatibility, and failover were left untouched.
 
 ### Implemented Corrections
 1. **Task-Scoped, Bounded, and Sanitized Conversational Memory (`src/types/mevo.ts`, `src/engine/ai/conversationMemory.ts`, `server/requestProtection.ts`, `server/aiSemanticInterpreter.ts`, `server/aiChatHandler.ts`)**

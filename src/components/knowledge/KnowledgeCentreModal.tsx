@@ -166,9 +166,8 @@ export const KnowledgeCentreModal: React.FC<KnowledgeCentreModalProps> = ({
                 width: 28,
                 height: 28,
                 borderRadius: 6,
-                background: 'rgba(139, 92, 246, 0.16)',
-                border: 'none',
-                boxShadow: 'inset 0 1px 0 rgba(167, 139, 250, 0.32)',
+                background: 'rgba(139, 92, 246, 0.14)',
+                border: '1px solid rgba(139, 92, 246, 0.32)',
                 display: 'grid',
                 placeItems: 'center',
                 color: '#A78BFA',
@@ -245,9 +244,8 @@ export const KnowledgeCentreModal: React.FC<KnowledgeCentreModalProps> = ({
                     fontSize: 11.5,
                     fontWeight: isActive ? 600 : 500,
                     cursor: 'pointer',
-                    border: 'none',
-                    background: isActive ? 'rgba(139,92,246,0.22)' : 'rgba(255,255,255,0.03)',
-                    boxShadow: isActive ? 'inset 0 1px 0 rgba(196,181,253,0.38)' : 'var(--glass-specular-soft)',
+                    border: isActive ? '1px solid rgba(139,92,246,0.55)' : '1px solid var(--border)',
+                    background: isActive ? 'rgba(139,92,246,0.16)' : 'transparent',
                     color: isActive ? '#E9D5FF' : 'var(--text-secondary)',
                   }}
                 >
@@ -265,8 +263,7 @@ export const KnowledgeCentreModal: React.FC<KnowledgeCentreModalProps> = ({
               gap: 6,
               padding: '4px 8px',
               borderRadius: 6,
-              border: 'none',
-              boxShadow: 'var(--glass-specular-soft)',
+              border: '1px solid var(--border)',
               background: 'var(--bg-primary)',
               minWidth: 260,
               flex: '0 1 320px',
@@ -325,9 +322,8 @@ export const KnowledgeCentreModal: React.FC<KnowledgeCentreModalProps> = ({
                 style={{
                   padding: '10px 12px',
                   borderRadius: 8,
-                  border: 'none',
-                  boxShadow: 'inset 0 1px 0 rgba(167,139,250,0.3)',
-                  background: 'rgba(139,92,246,0.1)',
+                  border: '1px solid rgba(139,92,246,0.34)',
+                  background: 'rgba(139,92,246,0.08)',
                   display: 'flex',
                   flexDirection: 'column',
                   gap: 5,
@@ -344,8 +340,8 @@ export const KnowledgeCentreModal: React.FC<KnowledgeCentreModalProps> = ({
                         fontSize: 10.5,
                         padding: '2px 7px',
                         borderRadius: 4,
-                        border: 'none',
-                        background: 'rgba(52,211,153,0.14)',
+                        border: '1px solid rgba(52,211,153,0.4)',
+                        background: 'rgba(52,211,153,0.1)',
                         color: '#6EE7B7',
                       }}
                     >
@@ -365,9 +361,8 @@ export const KnowledgeCentreModal: React.FC<KnowledgeCentreModalProps> = ({
                           padding: '3px 8px',
                           borderRadius: 5,
                           fontSize: 11,
-                          background: 'rgba(139,92,246,0.24)',
-                          border: 'none',
-                          boxShadow: 'inset 0 1px 0 rgba(196,181,253,0.3)',
+                          background: 'rgba(139,92,246,0.22)',
+                          border: '1px solid rgba(139,92,246,0.45)',
                           color: '#E9D5FF',
                           cursor: 'pointer',
                         }}
@@ -395,9 +390,8 @@ export const KnowledgeCentreModal: React.FC<KnowledgeCentreModalProps> = ({
                     borderRadius: 5,
                     fontSize: 11,
                     cursor: 'pointer',
-                    border: 'none',
-                    background: selectedDomain === 'all' ? 'rgba(139,92,246,0.22)' : 'var(--surface-card)',
-                    boxShadow: selectedDomain === 'all' ? 'inset 0 1px 0 rgba(196,181,253,0.35)' : 'var(--glass-specular-soft)',
+                    border: selectedDomain === 'all' ? '1px solid #8B5CF6' : '1px solid var(--border)',
+                    background: selectedDomain === 'all' ? 'rgba(139,92,246,0.18)' : 'var(--surface-card)',
                     color: selectedDomain === 'all' ? '#E9D5FF' : 'var(--text-secondary)',
                   }}
                 >
@@ -415,9 +409,8 @@ export const KnowledgeCentreModal: React.FC<KnowledgeCentreModalProps> = ({
                         borderRadius: 5,
                         fontSize: 11,
                         cursor: 'pointer',
-                        border: 'none',
-                        background: active ? 'rgba(139,92,246,0.22)' : 'var(--surface-card)',
-                        boxShadow: active ? 'inset 0 1px 0 rgba(196,181,253,0.35)' : 'var(--glass-specular-soft)',
+                        border: active ? '1px solid #8B5CF6' : '1px solid var(--border)',
+                        background: active ? 'rgba(139,92,246,0.18)' : 'var(--surface-card)',
                         color: active ? '#E9D5FF' : 'var(--text-secondary)',
                       }}
                     >
@@ -443,8 +436,7 @@ export const KnowledgeCentreModal: React.FC<KnowledgeCentreModalProps> = ({
                       style={{
                         padding: '10px 12px',
                         borderRadius: 8,
-                        border: 'none',
-                        boxShadow: 'var(--glass-specular-soft)',
+                        border: '1px solid var(--border)',
                         background: 'var(--surface-card)',
                         display: 'flex',
                         flexDirection: 'column',
@@ -468,7 +460,7 @@ export const KnowledgeCentreModal: React.FC<KnowledgeCentreModalProps> = ({
                             borderRadius: 4,
                             color: badge.color,
                             background: badge.bg,
-                            border: 'none',
+                            border: `1px solid ${badge.color}44`,
                             whiteSpace: 'nowrap',
                           }}
                         >
@@ -508,8 +500,7 @@ export const KnowledgeCentreModal: React.FC<KnowledgeCentreModalProps> = ({
                     style={{
                       padding: 12,
                       borderRadius: 8,
-                      border: 'none',
-                      boxShadow: 'var(--glass-specular-soft)',
+                      border: '1px solid var(--border)',
                       background: 'var(--surface-panel)',
                       display: 'flex',
                       flexDirection: 'column',
@@ -534,9 +525,8 @@ export const KnowledgeCentreModal: React.FC<KnowledgeCentreModalProps> = ({
                             style={{
                               padding: '8px 10px',
                               borderRadius: 6,
-                              border: 'none',
-                              boxShadow: isChartActive ? 'inset 0 1px 0 rgba(46,196,182,0.45)' : 'var(--glass-specular-soft)',
-                              background: isChartActive ? 'rgba(46,196,182,0.08)' : 'var(--surface-card)',
+                              border: isChartActive ? '1px solid rgba(46,196,182,0.55)' : '1px solid var(--border)',
+                              background: 'var(--surface-card)',
                               display: 'flex',
                               flexDirection: 'column',
                               gap: 4,
@@ -562,8 +552,8 @@ export const KnowledgeCentreModal: React.FC<KnowledgeCentreModalProps> = ({
                                     padding: '2px 7px',
                                     borderRadius: 4,
                                     fontSize: 10.5,
-                                    background: 'rgba(46,196,182,0.16)',
-                                    border: 'none',
+                                    background: 'rgba(46,196,182,0.12)',
+                                    border: '1px solid rgba(46,196,182,0.35)',
                                     color: '#5EEAD4',
                                     cursor: 'pointer',
                                   }}
@@ -582,8 +572,8 @@ export const KnowledgeCentreModal: React.FC<KnowledgeCentreModalProps> = ({
                                     padding: '2px 7px',
                                     borderRadius: 4,
                                     fontSize: 10.5,
-                                    background: 'rgba(255,255,255,0.04)',
-                                    border: 'none',
+                                    background: 'transparent',
+                                    border: '1px solid var(--border)',
                                     color: 'var(--text-secondary)',
                                     cursor: 'pointer',
                                   }}
@@ -605,8 +595,7 @@ export const KnowledgeCentreModal: React.FC<KnowledgeCentreModalProps> = ({
                     style={{
                       padding: 12,
                       borderRadius: 8,
-                      border: 'none',
-                      boxShadow: 'var(--glass-specular-soft)',
+                      border: '1px solid var(--border)',
                       background: 'var(--surface-panel)',
                       display: 'flex',
                       flexDirection: 'column',
@@ -623,8 +612,7 @@ export const KnowledgeCentreModal: React.FC<KnowledgeCentreModalProps> = ({
                           style={{
                             padding: '5px 8px',
                             borderRadius: 5,
-                            border: 'none',
-                            boxShadow: 'var(--glass-specular-soft)',
+                            border: '1px solid var(--border)',
                             background: 'var(--surface-card)',
                             fontSize: 11,
                           }}
@@ -643,8 +631,7 @@ export const KnowledgeCentreModal: React.FC<KnowledgeCentreModalProps> = ({
                           style={{
                             padding: '8px 10px',
                             borderRadius: 6,
-                            border: 'none',
-                            boxShadow: 'var(--glass-specular-soft)',
+                            border: '1px solid var(--border)',
                             background: 'var(--surface-card)',
                           }}
                         >
@@ -668,9 +655,7 @@ export const KnowledgeCentreModal: React.FC<KnowledgeCentreModalProps> = ({
                         padding: 24,
                         textAlign: 'center',
                         borderRadius: 8,
-                        border: 'none',
-                        background: 'rgba(255,255,255,0.02)',
-                        boxShadow: 'var(--glass-specular-soft)',
+                        border: '1px dashed var(--border)',
                         color: 'var(--text-tertiary)',
                         fontSize: 12.5,
                       }}
@@ -688,9 +673,8 @@ export const KnowledgeCentreModal: React.FC<KnowledgeCentreModalProps> = ({
                           style={{
                             padding: '10px 12px',
                             borderRadius: 8,
-                            border: 'none',
-                            boxShadow: isSelected ? 'inset 0 1px 0 rgba(167,139,250,0.45)' : 'var(--glass-specular-soft)',
-                            background: isSelected ? 'rgba(139,92,246,0.14)' : 'var(--surface-card)',
+                            border: isSelected ? '1px solid #8B5CF6' : '1px solid var(--border)',
+                            background: isSelected ? 'rgba(139,92,246,0.11)' : 'var(--surface-card)',
                             display: 'flex',
                             flexDirection: 'column',
                             gap: 6,
@@ -725,8 +709,7 @@ export const KnowledgeCentreModal: React.FC<KnowledgeCentreModalProps> = ({
                                   fontSize: 10,
                                   padding: '2px 6px',
                                   borderRadius: 4,
-                                  border: 'none',
-                                  background: 'rgba(255,255,255,0.04)',
+                                  border: '1px solid var(--border)',
                                   color: 'var(--text-tertiary)',
                                 }}
                               >
@@ -767,8 +750,8 @@ export const KnowledgeCentreModal: React.FC<KnowledgeCentreModalProps> = ({
                                   padding: '3px 8px',
                                   borderRadius: 4,
                                   fontSize: 11,
-                                  border: 'none',
-                                  background: 'rgba(255,255,255,0.05)',
+                                  border: '1px solid var(--border)',
+                                  background: 'transparent',
                                   color: 'var(--text-secondary)',
                                   cursor: 'pointer',
                                 }}
@@ -786,8 +769,8 @@ export const KnowledgeCentreModal: React.FC<KnowledgeCentreModalProps> = ({
                                     padding: '3px 8px',
                                     borderRadius: 4,
                                     fontSize: 11,
-                                    border: 'none',
-                                    background: 'rgba(139,92,246,0.18)',
+                                    border: '1px solid rgba(139,92,246,0.4)',
+                                    background: 'rgba(139,92,246,0.12)',
                                     color: '#DDD6FE',
                                     cursor: 'pointer',
                                   }}
@@ -848,8 +831,7 @@ export const KnowledgeCentreModal: React.FC<KnowledgeCentreModalProps> = ({
                       fontSize: 11,
                       padding: '6px 8px',
                       borderRadius: 5,
-                      border: 'none',
-                      boxShadow: 'var(--glass-specular-soft)',
+                      border: '1px solid var(--border)',
                       background: 'var(--bg-primary)',
                       color: '#93C5FD',
                     }}
@@ -871,9 +853,8 @@ export const KnowledgeCentreModal: React.FC<KnowledgeCentreModalProps> = ({
                   style={{
                     padding: '8px 10px',
                     borderRadius: 6,
-                    border: 'none',
-                    boxShadow: 'inset 0 1px 0 rgba(96, 165, 250, 0.28)',
-                    background: 'rgba(96, 165, 250, 0.1)',
+                    border: '1px solid rgba(96, 165, 250, 0.35)',
+                    background: 'rgba(96, 165, 250, 0.08)',
                     fontSize: 11.5,
                     color: '#DBEAFE',
                     lineHeight: 1.45,
@@ -926,8 +907,8 @@ export const KnowledgeCentreModal: React.FC<KnowledgeCentreModalProps> = ({
                         padding: '4px 8px',
                         borderRadius: 5,
                         fontSize: 11,
-                        border: 'none',
-                        background: 'rgba(46,196,182,0.16)',
+                        border: '1px solid rgba(46,196,182,0.4)',
+                        background: 'rgba(46,196,182,0.12)',
                         color: '#5EEAD4',
                         cursor: 'pointer',
                       }}
@@ -956,8 +937,7 @@ export const KnowledgeCentreModal: React.FC<KnowledgeCentreModalProps> = ({
                             padding: '3px 7px',
                             borderRadius: 4,
                             fontSize: 11,
-                            border: 'none',
-                            boxShadow: 'var(--glass-specular-soft)',
+                            border: '1px solid var(--border)',
                             background: 'var(--surface-card)',
                             color: '#DDD6FE',
                             cursor: 'pointer',

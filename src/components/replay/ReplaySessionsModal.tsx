@@ -103,20 +103,20 @@ export const ReplaySessionsModal: React.FC<ReplaySessionsModalProps> = ({
     /* biome-ignore lint/a11y/noStaticElementInteractions: modal backdrop dismisses dialog when clicking outside panel */
     <div
       role="presentation"
-      className="mevo-module-overlay fixed inset-0 z-50 flex items-center justify-center bg-[#04060C]/58 backdrop-blur-md p-4"
+      className="mevo-module-overlay fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="w-full max-w-5xl max-h-[86vh] flex flex-col rounded-xl bg-[#0A0C16]/82 backdrop-blur-2xl border-0 shadow-[inset_0_1px_0_rgba(255,255,255,0.16),0_28px_84px_rgba(0,0,0,0.85),0_0_40px_rgba(124,58,237,0.14)] overflow-hidden text-slate-200">
+      <div className="w-full max-w-5xl max-h-[86vh] flex flex-col rounded-lg bg-[#090A0F] border border-white/10 shadow-[0_24px_80px_rgba(0,0,0,0.85),0_0_40px_rgba(124,58,237,0.12)] overflow-hidden text-slate-200">
         {/* Header */}
-        <div className="flex items-center justify-between px-4 py-3 border-b border-white/[0.1] bg-white/[0.035]">
+        <div className="flex items-center justify-between px-4 py-3 border-b border-white/[0.08] bg-[#0D0E14]">
           <div>
             <div className="flex items-center gap-2.5">
               <h2 className="text-amber-300 font-semibold text-[16px] tracking-tight">
                 Replay Sessions
               </h2>
-              <span className="mono tabular-nums text-[11px] px-2 py-0.5 rounded bg-purple-500/18 text-purple-200 border-0">
+              <span className="mono tabular-nums text-[11px] px-2 py-0.5 rounded bg-purple-500/15 text-purple-200 border border-purple-400/25">
                 {sessions.length} Saved
               </span>
             </div>
@@ -134,14 +134,14 @@ export const ReplaySessionsModal: React.FC<ReplaySessionsModalProps> = ({
                 )
               }
               disabled={!sessions.length}
-              className="px-3 py-1.5 rounded bg-white/[0.05] hover:bg-white/[0.11] border-0 text-[12px] disabled:opacity-40"
+              className="px-3 py-1.5 rounded bg-white/[0.04] hover:bg-white/[0.1] border border-white/10 text-[12px] disabled:opacity-40"
             >
               Export JSON
             </button>
             <button
               type="button"
               onClick={() => fileRef.current?.click()}
-              className="px-3 py-1.5 rounded bg-purple-500/18 hover:bg-purple-500/28 border-0 text-purple-200 text-[12px]"
+              className="px-3 py-1.5 rounded bg-purple-500/15 hover:bg-purple-500/25 border border-purple-400/30 text-purple-200 text-[12px]"
             >
               Import JSON
             </button>
@@ -199,7 +199,7 @@ export const ReplaySessionsModal: React.FC<ReplaySessionsModalProps> = ({
         {tab === 'saved' ? (
           <div className="flex-1 overflow-y-auto p-4 space-y-4">
             {/* Save Current Replay Form */}
-            <div className="rounded-md bg-white/[0.03] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] border-0 p-3.5 space-y-2.5">
+            <div className="rounded-md bg-white/[0.025] border border-white/[0.08] p-3.5 space-y-2.5">
               <div className="flex items-center justify-between">
                 <span className="text-[12px] font-semibold text-amber-200 uppercase tracking-wider">
                   Snapshot Current Chart as Replay Session
@@ -208,7 +208,7 @@ export const ReplaySessionsModal: React.FC<ReplaySessionsModalProps> = ({
                   <button
                     type="button"
                     onClick={onUpdateActive}
-                    className="px-2.5 py-1 rounded bg-amber-500/22 hover:bg-amber-500/32 border-0 text-amber-200 text-[11.5px]"
+                    className="px-2.5 py-1 rounded bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/40 text-amber-200 text-[11.5px]"
                   >
                     Update Active Session
                   </button>
@@ -220,14 +220,14 @@ export const ReplaySessionsModal: React.FC<ReplaySessionsModalProps> = ({
                   value={newName}
                   onChange={(e) => setNewName(e.target.value)}
                   placeholder="Session name (e.g. BTC FOMC Pullback Study)…"
-                  className="px-3 py-1.5 rounded bg-[#080B14]/75 border-0 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] focus:outline-none text-[12.5px] text-slate-100"
+                  className="px-3 py-1.5 rounded bg-[#111218] border border-white/10 text-[12.5px] text-slate-100"
                 />
                 <input
                   type="text"
                   value={newTags}
                   onChange={(e) => setNewTags(e.target.value)}
                   placeholder="Tags (comma-separated)…"
-                  className="px-3 py-1.5 rounded bg-[#080B14]/75 border-0 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] focus:outline-none text-[12.5px] text-slate-100"
+                  className="px-3 py-1.5 rounded bg-[#111218] border border-white/10 text-[12.5px] text-slate-100"
                 />
                 <button
                   type="button"
@@ -245,7 +245,7 @@ export const ReplaySessionsModal: React.FC<ReplaySessionsModalProps> = ({
                     setNewTags('');
                     setNewNotes('');
                   }}
-                  className="px-3 py-1.5 rounded bg-amber-500/24 hover:bg-amber-500/34 border-0 text-amber-100 text-[12.5px] font-semibold"
+                  className="px-3 py-1.5 rounded bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/50 text-amber-100 text-[12.5px] font-semibold"
                 >
                   Save New Session
                 </button>
@@ -255,7 +255,7 @@ export const ReplaySessionsModal: React.FC<ReplaySessionsModalProps> = ({
                 value={newNotes}
                 onChange={(e) => setNewNotes(e.target.value)}
                 placeholder="Research objective / hypothesis (optional)…"
-                className="w-full px-3 py-1.5 rounded bg-[#080B14]/75 border-0 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] focus:outline-none text-[12px] text-slate-200"
+                className="w-full px-3 py-1.5 rounded bg-[#111218] border border-white/10 text-[12px] text-slate-200"
               />
             </div>
 
@@ -266,19 +266,19 @@ export const ReplaySessionsModal: React.FC<ReplaySessionsModalProps> = ({
                 value={filter.search}
                 onChange={(e) => setFilter((f) => ({ ...f, search: e.target.value }))}
                 placeholder="Search name, notes, provider, tag…"
-                className="flex-1 min-w-[200px] px-3 py-1.5 rounded bg-[#080B14]/75 border-0 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] focus:outline-none text-[12.5px]"
+                className="flex-1 min-w-[200px] px-3 py-1.5 rounded bg-[#111218] border border-white/10 text-[12.5px]"
               />
               <input
                 type="text"
                 value={filter.symbol}
                 onChange={(e) => setFilter((f) => ({ ...f, symbol: e.target.value }))}
                 placeholder="Symbol…"
-                className="w-32 px-2.5 py-1.5 rounded bg-[#080B14]/75 border-0 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] focus:outline-none text-[12.5px] mono"
+                className="w-32 px-2.5 py-1.5 rounded bg-[#111218] border border-white/10 text-[12.5px] mono"
               />
               <select
                 value={filter.marketType}
                 onChange={(e) => setFilter((f) => ({ ...f, marketType: e.target.value as MarketType | 'ALL' }))}
-                className="px-2.5 py-1.5 rounded bg-[#080B14]/75 border-0 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] focus:outline-none text-[12.5px]"
+                className="px-2.5 py-1.5 rounded bg-[#111218] border border-white/10 text-[12.5px]"
               >
                 <option value="ALL">All Markets</option>
                 <option value="spot">SPOT</option>
@@ -290,7 +290,7 @@ export const ReplaySessionsModal: React.FC<ReplaySessionsModalProps> = ({
               <select
                 value={filter.timeframe}
                 onChange={(e) => setFilter((f) => ({ ...f, timeframe: e.target.value as Timeframe | 'ALL' }))}
-                className="px-2.5 py-1.5 rounded bg-[#080B14]/75 border-0 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] focus:outline-none text-[12.5px] mono"
+                className="px-2.5 py-1.5 rounded bg-[#111218] border border-white/10 text-[12.5px] mono"
               >
                 <option value="ALL">All TFs</option>
                 {(['1m', '5m', '15m', '30m', '1h', '4h', '1d', '1w'] as Timeframe[]).map((tf) => (
@@ -339,7 +339,7 @@ export const ReplaySessionsModal: React.FC<ReplaySessionsModalProps> = ({
                               }}
                               value={editingName}
                               onChange={(e) => setEditingName(e.target.value)}
-                              className="px-2.5 py-1 rounded bg-[#080B14]/75 border-0 shadow-[inset_0_-1px_0_rgba(251,191,36,0.6)] focus:outline-none text-[12.5px]"
+                              className="px-2.5 py-1 rounded bg-[#14151C] border border-amber-400/50 text-[12.5px]"
                             />
                             <button type="submit" className="text-[11.5px] text-emerald-300 px-2">Save</button>
                             <button type="button" onClick={() => setEditingId(null)} className="text-[11.5px] text-slate-400 px-1.5">Cancel</button>
@@ -379,7 +379,7 @@ export const ReplaySessionsModal: React.FC<ReplaySessionsModalProps> = ({
                         <button
                           type="button"
                           onClick={() => onResumeSession(s)}
-                          className="px-3 py-1 rounded bg-amber-500/22 hover:bg-amber-500/32 border-0 text-amber-200 text-[12px] font-semibold"
+                          className="px-3 py-1 rounded bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/40 text-amber-200 text-[12px] font-semibold"
                         >
                           Resume
                         </button>

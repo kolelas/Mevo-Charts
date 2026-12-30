@@ -925,19 +925,12 @@ export function renderLayer0Background(
       ctx.fillStyle = sheen;
       ctx.fillRect(0, 0, w, Math.min(120, h * 0.35));
     } else {
-      // Smoked obsidian-indigo glossy glass default canvas matching src/index.css
-      bgGrad.addColorStop(0, '#0E101C');
-      bgGrad.addColorStop(0.5, '#090B13');
-      bgGrad.addColorStop(1, '#06070D');
+      // Smoked obsidian-indigo default canvas matching src/index.css
+      bgGrad.addColorStop(0, '#0D0E17');
+      bgGrad.addColorStop(0.5, '#0B0C14');
+      bgGrad.addColorStop(1, '#090A10');
       ctx.fillStyle = bgGrad;
       ctx.fillRect(0, 0, w, h);
-
-      const topSheen = ctx.createLinearGradient(0, 0, 0, Math.min(130, h * 0.34));
-      topSheen.addColorStop(0, 'rgba(165, 180, 252, 0.065)');
-      topSheen.addColorStop(0.45, 'rgba(129, 140, 248, 0.022)');
-      topSheen.addColorStop(1, 'rgba(129, 140, 248, 0)');
-      ctx.fillStyle = topSheen;
-      ctx.fillRect(0, 0, w, Math.min(130, h * 0.34));
     }
   }
 

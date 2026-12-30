@@ -85,7 +85,7 @@ export const ObjectTreePanel: React.FC<ObjectTreePanelProps> = ({
         tabIndex={0}
         className={`flex items-center gap-2 px-2 py-1.5 rounded cursor-pointer text-[12px] group ${
           indented ? 'pl-5' : ''
-        } ${isSel ? 'bg-[var(--brass)]/20' : 'hover:bg-white/5'}`}
+        } ${isSel ? 'bg-[var(--brass)]/20 border border-[var(--brass)]/60' : 'hover:bg-white/5 border border-transparent'}`}
         onClick={(e) => onSelectDrawing(d.id, e.shiftKey)}
         onKeyDown={(e) => {
           if (e.key === 'Enter' || e.key === ' ') {
@@ -112,7 +112,8 @@ export const ObjectTreePanel: React.FC<ObjectTreePanelProps> = ({
               if (e.key === 'Escape') setEditingDrawingId(null);
             }}
             onClick={(e) => e.stopPropagation()}
-            className="flex-1 min-w-0 px-1.5 py-0.5 bg-black/40 border-0 rounded text-[11.5px]"
+            className="flex-1 min-w-0 px-1.5 py-0.5 bg-black/40 border rounded text-[11.5px]"
+            style={{ borderColor: 'var(--brass)' }}
           />
         ) : (
           <span className="flex-1 min-w-0 truncate">{displayName}</span>
@@ -160,7 +161,8 @@ export const ObjectTreePanel: React.FC<ObjectTreePanelProps> = ({
             value={newGroupName}
             onChange={(e) => setNewGroupName(e.target.value)}
             placeholder="New group..."
-            className="flex-1 min-w-0 px-2 py-1 rounded border-0 bg-black/25 text-[11.5px]"
+            className="flex-1 min-w-0 px-2 py-1 rounded border bg-black/25 text-[11.5px]"
+            style={{ borderColor: 'var(--border)' }}
             onKeyDown={(e) => {
               if (e.key === 'Enter' && newGroupName.trim()) {
                 onAddGroup(newGroupName.trim());
@@ -169,7 +171,8 @@ export const ObjectTreePanel: React.FC<ObjectTreePanelProps> = ({
             }}
           />
           <button type="button"
-            className="px-2 py-1 rounded border-0 bg-white/[0.06] text-[11.5px] hover:bg-white/10 flex items-center gap-1"
+            className="px-2 py-1 rounded border text-[11.5px] hover:bg-white/10 flex items-center gap-1"
+            style={{ borderColor: 'var(--border-strong)' }}
             onClick={() => {
               if (newGroupName.trim()) {
                 onAddGroup(newGroupName.trim());
@@ -186,7 +189,7 @@ export const ObjectTreePanel: React.FC<ObjectTreePanelProps> = ({
           {groups.map((g) => {
             const members = drawings.filter((d) => d.groupId === g.id);
             return (
-              <div key={g.id} className="rounded bg-white/[0.03]">
+              <div key={g.id} className="rounded border bg-black/15" style={{ borderColor: 'var(--border)' }}>
                 <div className="flex items-center gap-1 px-2 py-1.5 text-[12px] font-semibold">
                   <button type="button"
                     className="p-0.5 text-[var(--text-muted)]"
@@ -206,7 +209,8 @@ export const ObjectTreePanel: React.FC<ObjectTreePanelProps> = ({
                         if (e.key === 'Enter') commitGroupRename(g.id);
                         if (e.key === 'Escape') setEditingGroupId(null);
                       }}
-                      className="flex-1 min-w-0 px-1 py-0 bg-black/40 border-0 rounded text-[11.5px]"
+                      className="flex-1 min-w-0 px-1 py-0 bg-black/40 border rounded text-[11.5px]"
+                      style={{ borderColor: 'var(--brass)' }}
                     />
                   ) : (
                     /* biome-ignore lint/a11y/useSemanticElements: inline text label supports double-click and Enter-key rename */

@@ -235,8 +235,7 @@ export const mevoEditorTheme = EditorView.theme(
     },
     '.cm-tooltip': {
       backgroundColor: '#0F172A',
-      border: 'none',
-      boxShadow: '0 10px 28px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.08)',
+      border: '1px solid #334155',
       color: '#E2E8F0',
     },
     '.cm-tooltip.cm-tooltip-autocomplete > ul > li[aria-selected]': {
