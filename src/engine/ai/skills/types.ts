@@ -96,9 +96,30 @@ export interface ConflictDecision {
 
 export interface DetectedSelfCorrection {
   detected: boolean;
+  kind?: 'instruction_revision' | 'transcript_correction';
   cuePhrase?: string;
   discardedClause?: string;
   retainedClause: string;
+}
+
+export type CompoundSubtaskKind =
+  | 'inspect'
+  | 'analyze'
+  | 'compare'
+  | 'explain'
+  | 'recommend'
+  | 'draw'
+  | 'chart_mutation'
+  | 'approval_gate';
+
+export interface CompoundSubtask {
+  order: number;
+  clause: string;
+  kind: CompoundSubtaskKind;
+  dependsOn: number[];
+  requiresMutation: boolean;
+  requiresApproval: boolean;
+  readOnlyConstraint: boolean;
 }
 
 export interface VoiceAndNlpNormalization {
@@ -111,6 +132,8 @@ export interface VoiceAndNlpNormalization {
   hasPronounOrOrdinalReference: boolean;
   isCompoundExplainAndAction: boolean;
   compoundSubClauses: string[];
+  compoundSubtasks?: CompoundSubtask[];
+  hasExplicitNoMutationConstraint?: boolean;
   detectedAssetHints: MarketType[];
   ambiguityReasons: string[];
 }
@@ -288,12 +311,20 @@ export interface AuditorChallengeFlag {
   affectedSkillIds: SkillId[];
 }
 
+export interface SpecialistConflict {
+  specialists: string[];
+  topic: string;
+  summary: string;
+  severity: 'info' | 'warning';
+}
+
 export interface StructuredEvidenceSynthesis {
   planId: string;
   primarySkillId: SkillId;
   evidenceSupportLevel: EvidenceSupportLevel;
   specialistPackets: SpecialistCollaborationPacket[];
   auditorChallenges: AuditorChallengeFlag[];
+  specialistConflicts?: SpecialistConflict[];
   facts: string[];
   directObservations: string[];
   calculatedMetrics: string[];

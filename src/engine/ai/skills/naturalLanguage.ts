@@ -7,7 +7,12 @@
  */
 
 import type { MarketType } from '../../../types/mevo.ts';
-import type { DetectedSelfCorrection, VoiceAndNlpNormalization } from './types.ts';
+import type {
+  CompoundSubtask,
+  CompoundSubtaskKind,
+  DetectedSelfCorrection,
+  VoiceAndNlpNormalization,
+} from './types.ts';
 
 const SPOKEN_FILLERS_RE =
   /\b(?:uh+|um+|er+|ah+|you\s+know|basically|literally|sort\s+of|kind\s+of|hey\s+mevo|mevo|please)\b/gi;
@@ -24,13 +29,25 @@ const SPOKEN_NUMBER_WORDS: Record<string, string> = {
   eight: '8',
   nine: '9',
   ten: '10',
+  eleven: '11',
   twelve: '12',
+  thirteen: '13',
   fourteen: '14',
+  fifteen: '15',
   twenty: '20',
   'twenty one': '21',
   'twenty-one': '21',
+  'twenty five': '25',
+  'twenty-five': '25',
+  thirty: '30',
+  'thirty four': '34',
+  'thirty-four': '34',
+  forty: '40',
   fifty: '50',
+  sixty: '60',
   hundred: '100',
+  'one hundred': '100',
+  'one-hundred': '100',
   'two hundred': '200',
   'two-hundred': '200',
 };
@@ -96,6 +113,28 @@ const ACTION_CLAUSE_RE =
 const ADVERBIAL_ACTUALLY_BEFORE_RE = /\b(?:is|are|was|were|be|been|being|do|does|did|can|could|will|would|should|may|might|has|have|had|that|this|which|it|they|really|not)\s*$/i;
 const CORRECTION_FOLLOWS_ACTUALLY_RE = /^\s*(?:make|change|switch|use|add|remove|delete|put|show|hide|draw|plot|set|try|give|let'?s|do\s+it|no|wait|better|just|run|test)\b/i;
 
+const NO_MUTATION_CONSTRAINT_RE =
+  /\b(?:without\s+(?:changing|modifying|altering|touching|updating|editing)\s+(?:my|the|any)?\s*(?:chart|indicators?|drawings?|layout|settings?)|don'?t\s+(?:change|modify|alter|touch|edit)\s+(?:my|the|anything|any)|do\s+not\s+(?:change|modify|alter|touch|edit)\s+(?:my|the|anything|any)|no\s+chart\s+changes|read[\s-]*only|before\s+(?:doing|changing|applying|making)\s+anything|explain\s+(?:that|it|this|what(?:'s|\s+is)\s+happening)\s+before\s+(?:doing|applying|changing|making))\b/i;
+
+const APPROVAL_GATE_CLAUSE_RE =
+  /\b(?:ask\s+me\s+(?:first|before)|confirm\s+with\s+me\s+before|wait\s+for\s+(?:my\s+)?(?:approval|confirmation)|let\s+me\s+approve\s+before|before\s+applying\s+any\s+changes?)\b/i;
+
+const STT_REPEAT_DEDUPE_RE = /\b(the|a|an|my|to|on|in|for|of|and|with|is|add|put|show|remove|check|compare)\s+\1\b/gi;
+
+const SPOKEN_NUMBER_PATTERN = Object.keys(SPOKEN_NUMBER_WORDS)
+  .sort((a, b) => b.length - a.length)
+  .map((k) => k.replace(/\s+/g, '\\s+'))
+  .join('|');
+
+const SPOKEN_BEFORE_UNIT_RE = new RegExp(
+  `\\b(${SPOKEN_NUMBER_PATTERN})[\\s-]+(?=period|length|bar|bars|candle|candles|ema|sma|wma|hma|kama|rsi|atr|bb|moving\\s+average)\\b`,
+  'gi'
+);
+const SPOKEN_AFTER_INDICATOR_RE = new RegExp(
+  `\\b(ema|sma|wma|hma|kama|rsi|atr|bb|period|length|moving\\s+average|to|make\\s+it|set\\s+(?:it\\s+)?to|change\\s+(?:it|that)\\s+to)\\s+(${SPOKEN_NUMBER_PATTERN})\\b`,
+  'gi'
+);
+
 export function detectSelfCorrectionInPrompt(text: string): DetectedSelfCorrection {
   const m = text.match(SELF_CORRECTION_SPLIT_RE);
   if (m && m[2] && m[2].trim().length >= 2) {
@@ -114,17 +153,88 @@ export function detectSelfCorrectionInPrompt(text: string): DetectedSelfCorrecti
         };
       }
     }
+    const discarded = m[1].trim();
+    const retained = m[2].trim();
+    // Distinguish STT/typo wording correction ("i mean MACD not mac d", "not X, Y")
+    // from a genuine instruction revision ("actually make it 50", "scratch that, draw a channel").
+    const looksLikeTranscriptCorrection =
+      /\b(?:i\s+meant?|sorry|typo|speech|transcrib)\b/i.test(cueRaw) &&
+      !/\b(?:make|change|switch|set|add|remove|delete|draw|plot|instead|different)\b/i.test(retained) &&
+      retained.split(/\s+/).length <= 4;
     return {
       detected: true,
+      kind: looksLikeTranscriptCorrection ? 'transcript_correction' : 'instruction_revision',
       cuePhrase: cue,
-      discardedClause: m[1].trim(),
-      retainedClause: m[2].trim(),
+      discardedClause: discarded,
+      retainedClause: retained,
     };
   }
   return {
     detected: false,
     retainedClause: text.trim(),
   };
+}
+
+function classifySubtaskKind(clause: string, hasGlobalReadOnly: boolean): CompoundSubtaskKind {
+  const ql = clause.toLowerCase();
+  if (APPROVAL_GATE_CLAUSE_RE.test(ql)) return 'approval_gate';
+  if (/\b(?:compare|comparison|versus|\bvs\.?\b|which\s+is\s+(?:better|more\s+useful))\b/i.test(ql)) {
+    return 'compare';
+  }
+  if (/\b(?:draw|mark|plot|sketch|highlight|connect)\b/i.test(ql) && !hasGlobalReadOnly) {
+    return 'draw';
+  }
+  if (
+    /\b(?:add|put|enable|turn\s+on|show\s+both|show\s+(?:it|them|on\s+my\s+chart)|apply|remove|delete|hide|change|update|modify|set|switch)\b/i.test(ql) &&
+    !hasGlobalReadOnly
+  ) {
+    return 'chart_mutation';
+  }
+  if (/\b(?:recommend|suggest|improvements?|better\s+alternative)\b/i.test(ql)) {
+    return 'recommend';
+  }
+  if (/\b(?:explain|walk\s+me\s+through|describe|summarize|summarise|tell\s+me|what(?:'s|\s+is)\s+happening)\b/i.test(ql)) {
+    return 'explain';
+  }
+  if (/\b(?:find|inspect|identify|list|locate|check\s+(?:my|the|active))\b/i.test(ql)) {
+    return 'inspect';
+  }
+  return 'analyze';
+}
+
+export function decomposeCompoundRequest(rawOrNormalized: string): CompoundSubtask[] {
+  const text = rawOrNormalized.trim();
+  if (!text) return [];
+  const hasGlobalReadOnly = NO_MUTATION_CONSTRAINT_RE.test(text);
+  const rawClauses = text
+    .split(
+      /\s*(?:,\s*(?=(?:then\b|and\s+(?:then|also)\b|explain\b|mark\b|draw\b|plot\b|compare\b|show\b|add\b|remove\b|identify\b|recommend\b|ask\s+me\b|without\b))|\band\s+also\b|\band\s+then\b|\bthen\b|;|\band\b(?=\s+(?:explain|draw|mark|add|remove|hide|show|plot|calculate|check|audit|compare|tell|identify|recommend|find|ask\s+me|review)))\s*/i
+    )
+    .map((s) => s.replace(/^[,.\s]+|[,.\s]+$/g, '').trim())
+    .filter((s) => s.length >= 4);
+
+  if (rawClauses.length < 2) return [];
+
+  const subtasks: CompoundSubtask[] = [];
+  for (let i = 0; i < rawClauses.length; i++) {
+    const clause = rawClauses[i];
+    const kind = classifySubtaskKind(clause, hasGlobalReadOnly);
+    const requiresMutation = kind === 'draw' || kind === 'chart_mutation';
+    const hasApprovalLater =
+      i < rawClauses.length - 1 &&
+      rawClauses.slice(i + 1).some((c) => APPROVAL_GATE_CLAUSE_RE.test(c));
+    subtasks.push({
+      order: i + 1,
+      clause,
+      kind,
+      dependsOn: i > 0 ? [i] : [],
+      requiresMutation,
+      requiresApproval:
+        requiresMutation && (hasApprovalLater || APPROVAL_GATE_CLAUSE_RE.test(text)),
+      readOnlyConstraint: hasGlobalReadOnly || !requiresMutation,
+    });
+  }
+  return subtasks;
 }
 
 export function detectMultiAssetHints(text: string): MarketType[] {
@@ -168,18 +278,9 @@ export function normalizeConversationalPrompt(
 
   let working = original.replace(/\s+/g, ' ').trim();
 
-  // Replace spoken number words when preceded by indicator/period/timeframe cues or standalone
-  working = working.replace(
-    /\b(two hundred|twenty one|two-hundred|twenty-one|fourteen|twenty|fifty|hundred|twelve|ten|zero|one|two|three|four|five|six|seven|eight|nine)\s+(?=period|ema|sma|wma|hma|kama|rsi|atr|bb|bars?|candles?)\b/gi,
-    (full) => SPOKEN_NUMBER_WORDS[full.trim().toLowerCase()] ? `${SPOKEN_NUMBER_WORDS[full.trim().toLowerCase()]} ` : full
-  );
-  working = working.replace(
-    /\b(ema|sma|wma|hma|kama|rsi|atr|bb|period|length)\s+(two hundred|twenty one|two-hundred|twenty-one|fourteen|twenty|fifty|hundred|twelve|ten|one|two|three|four|five|six|seven|eight|nine)\b/gi,
-    (_full, prefix: string, numWord: string) => {
-      const n = SPOKEN_NUMBER_WORDS[numWord.toLowerCase()];
-      return n ? `${prefix} ${n}` : _full;
-    }
-  );
+  // Deduplicate accidental adjacent repeated words common in voice transcripts
+  // without touching numbers, tickers, or technical terms.
+  working = working.replace(STT_REPEAT_DEDUPE_RE, '$1');
 
   // Strip spoken fillers conservatively
   working = working.replace(SPOKEN_FILLERS_RE, (m) => {
@@ -192,7 +293,8 @@ export function normalizeConversationalPrompt(
     working = original;
   }
 
-  // Canonicalize informal / voice-transcribed financial expressions
+  // Canonicalize informal / voice-transcribed financial expressions BEFORE spoken-number replacement
+  // so spelled-out indicators like "e m a twenty five" become "EMA twenty five" -> "EMA 25".
   for (const map of INFORMAL_TERM_MAPPINGS) {
     if (map.pattern.test(working)) {
       map.pattern.lastIndex = 0;
@@ -201,15 +303,33 @@ export function normalizeConversationalPrompt(
     }
   }
 
-  const selfCorrection = detectSelfCorrectionInPrompt(working);
-  const subClauses = working
-    .split(/\s*(?:\band\s+also\b|\band\s+then\b|\bthen\b|;|\band\b(?=\s+(?:explain|draw|add|remove|hide|show|plot|calculate|check|audit|compare|tell)))\s*/i)
-    .map((s) => s.trim())
-    .filter((s) => s.length > 0);
+  // Replace spoken number words when preceded by indicator/period/timeframe cues or followed by unit cues
+  working = working.replace(SPOKEN_BEFORE_UNIT_RE, (full) => {
+    const key = full.trim().toLowerCase().replace(/-/g, ' ').replace(/\s+/g, ' ');
+    const mapped = SPOKEN_NUMBER_WORDS[key] ?? SPOKEN_NUMBER_WORDS[full.trim().toLowerCase()];
+    return mapped ? `${mapped} ` : full;
+  });
+  working = working.replace(SPOKEN_AFTER_INDICATOR_RE, (_full, prefix: string, numWord: string) => {
+    const key = numWord.trim().toLowerCase().replace(/-/g, ' ').replace(/\s+/g, ' ');
+    const n = SPOKEN_NUMBER_WORDS[key] ?? SPOKEN_NUMBER_WORDS[numWord.trim().toLowerCase()];
+    return n ? `${prefix} ${n}` : _full;
+  });
 
+  const selfCorrection = detectSelfCorrectionInPrompt(working);
+  const compoundSubtasks = decomposeCompoundRequest(working);
+  const subClauses =
+    compoundSubtasks.length >= 2
+      ? compoundSubtasks.map((st) => st.clause)
+      : working
+          .split(/\s*(?:\band\s+also\b|\band\s+then\b|\bthen\b|;|\band\b(?=\s+(?:explain|draw|add|remove|hide|show|plot|calculate|check|audit|compare|tell)))\s*/i)
+          .map((s) => s.trim())
+          .filter((s) => s.length > 0);
+
+  const hasExplicitNoMutationConstraint = NO_MUTATION_CONSTRAINT_RE.test(working);
   const hasExplain = EXPLAIN_CLAUSE_RE.test(working);
   const hasAction = ACTION_CLAUSE_RE.test(working);
-  const isCompoundExplainAndAction = hasExplain && hasAction && subClauses.length >= 2;
+  const isCompoundExplainAndAction =
+    !hasExplicitNoMutationConstraint && hasExplain && hasAction && subClauses.length >= 2;
 
   const ambiguityReasons: string[] = [];
   if (PRONOUN_OR_ORDINAL_RE.test(working)) {
@@ -232,6 +352,8 @@ export function normalizeConversationalPrompt(
     hasPronounOrOrdinalReference: PRONOUN_OR_ORDINAL_RE.test(working),
     isCompoundExplainAndAction,
     compoundSubClauses: subClauses,
+    ...(compoundSubtasks.length >= 2 ? { compoundSubtasks } : {}),
+    ...(hasExplicitNoMutationConstraint ? { hasExplicitNoMutationConstraint: true } : {}),
     detectedAssetHints: detectMultiAssetHints(working),
     ambiguityReasons,
   };

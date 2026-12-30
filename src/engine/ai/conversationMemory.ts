@@ -271,6 +271,73 @@ export function reconcileChartRefsAgainstChart(
   };
 }
 
+export interface StaleChartContextReport {
+  isStale: boolean;
+  symbolChanged: boolean;
+  timeframeChanged: boolean;
+  previousSymbol?: string;
+  previousTimeframe?: string;
+  removedIndicatorUids: string[];
+  removedDrawingIds: number[];
+  reason?: string;
+}
+
+/**
+ * Pure staleness check comparing persisted conversation memory against the live chart.
+ * Used to warn before carrying stale symbol/timeframe proposals or deleted object references forward.
+ */
+export function detectStaleChartContext(
+  memory: ConversationMemoryRecord | null | undefined,
+  chart: ChartConfig
+): StaleChartContextReport {
+  if (!memory) {
+    return {
+      isStale: false,
+      symbolChanged: false,
+      timeframeChanged: false,
+      removedIndicatorUids: [],
+      removedDrawingIds: [],
+    };
+  }
+  const symbolChanged = Boolean(
+    memory.activeSymbol && memory.activeSymbol.toUpperCase() !== chart.symbol.toUpperCase()
+  );
+  const timeframeChanged = Boolean(
+    memory.activeTimeframe && memory.activeTimeframe.toLowerCase() !== chart.tf.toLowerCase()
+  );
+  const removedIndicatorUids: string[] = [];
+  if (
+    memory.chartRefs?.lastIndicatorUid &&
+    !chart.indicators.some((i) => i.uid === memory.chartRefs.lastIndicatorUid)
+  ) {
+    removedIndicatorUids.push(memory.chartRefs.lastIndicatorUid);
+  }
+  const removedDrawingIds: number[] = [];
+  if (
+    memory.chartRefs?.lastDrawingId !== undefined &&
+    !chart.drawings.some((d) => d.id === memory.chartRefs.lastDrawingId)
+  ) {
+    removedDrawingIds.push(memory.chartRefs.lastDrawingId);
+  }
+
+  const reasons: string[] = [];
+  if (symbolChanged) reasons.push(`symbol changed (${memory.activeSymbol} -> ${chart.symbol})`);
+  if (timeframeChanged) reasons.push(`timeframe changed (${memory.activeTimeframe} -> ${chart.tf})`);
+  if (removedIndicatorUids.length > 0) reasons.push('referenced indicator was removed from the chart');
+  if (removedDrawingIds.length > 0) reasons.push('referenced drawing was removed from the chart');
+
+  return {
+    isStale: reasons.length > 0,
+    symbolChanged,
+    timeframeChanged,
+    previousSymbol: memory.activeSymbol,
+    previousTimeframe: memory.activeTimeframe,
+    removedIndicatorUids,
+    removedDrawingIds,
+    ...(reasons.length > 0 ? { reason: reasons.join('; ') } : {}),
+  };
+}
+
 export function extractActionFingerprint(action: Record<string, unknown>): string {
   const type = String(action.type || '').toLowerCase();
   const key =

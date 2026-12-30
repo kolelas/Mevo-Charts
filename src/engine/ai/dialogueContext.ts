@@ -26,6 +26,7 @@ import type {
   DialogueOptionItem,
   DialogueResolutionDecision,
 } from '../../types/mevo';
+import { detectStaleChartContext } from './conversationMemory';
 import { normalizeConversationalPrompt } from './skills/naturalLanguage';
 
 const DIALOGUE_STATE_TTL_MS = 30 * 60 * 1000;
@@ -66,6 +67,30 @@ const BARE_REJECTION_RE = /^(?:no|nope|nah|not\s+that(?:\s+one)?|wrong\s+one|rej
 
 const REPEAT_OR_EXPLAIN_RE =
   /^(?:(?:can\s+you\s+)?(?:repeat|explain|clarify|elaborate|restate|summarize|summarise)(?:\s+(?:that|it|again|this|more))?|what\s+do\s+you\s+mean|why|how\s+so|tell\s+me\s+more)$/i;
+
+const RATIONALE_FOLLOWUP_RE =
+  /^(?:why\s+did\s+you\s+(?:choose|pick|select|recommend|suggest|use|say)\s+(?:that|this|it|those|them)(?:\s+one)?|why\s+(?:that|this)\s+one|what\s+made\s+you\s+(?:choose|pick|recommend|suggest)\s+(?:that|this|it))$/i;
+
+const CLARITY_FOLLOWUP_RE =
+  /^(?:(?:can|could)\s+you\s+(?:make|explain|put)\s+(?:that|this|it)\s+(?:clearer|simpler|in\s+simpler\s+terms|more\s+clearly|plain(?:er|\s+english)?)|make\s+(?:that|it)\s+(?:clearer|simpler)|simplify\s+(?:that|it|this)|in\s+simpler\s+terms|more\s+simply|be\s+more\s+specific)$/i;
+
+const COMPARE_BOTH_RE =
+  /^(?:(?:yes|yeah|yep|yup|sure|ok|okay|alright|please)(?:\s*[,!]?\s*|\s+))*(?:compare\s+(?:both(?:\s+of\s+them)?|the\s+two|both\s+options|them(?:\s+both)?)|check\s+both|analyze\s+both|analyse\s+both|look\s+at\s+both|show\s+both)$/i;
+
+const COMPARATIVE_PREVIOUS_RE =
+  /\bcompare\s+(?:it|that|this(?:\s+one)?)\s+(?:with|to|against)\s+(?:the\s+)?(?:previous|last|earlier|other)\s*(?:one|option|indicator|setup|result)?\b/i;
+
+const STRATEGY_PIVOT_RE =
+  /^(?:let'?s\s+(?:take|try|use)\s+a\s+different\s+(?:approach|angle|direction|method)|try\s+a\s+different\s+(?:approach|angle)|different\s+approach|let'?s\s+approach\s+this\s+differently|switch\s+approaches?)$/i;
+
+const MISUNDERSTANDING_RE =
+  /^(?:that\s+(?:isn'?t|is\s+not|wasn'?t|was\s+not)\s+what\s+i\s+meant|no,?\s+that'?s\s+not\s+(?:it|what\s+i\s+meant)|you\s+misunderstood(?:\s+me)?|not\s+what\s+i\s+(?:meant|asked(?:\s+for)?))(?:\s*[,.:;—-]+\s*(.+))?$/i;
+
+const REUSE_SETTINGS_RE =
+  /^(?:(?:please\s+)?use\s+the\s+same\s+(?:settings?|parameters?|config(?:uration)?|setup)|keep\s+the\s+same\s+(?:settings?|parameters?)|same\s+(?:settings?|parameters?)(?:\s+as\s+before)?)$/i;
+
+const EXPLAIN_BEFORE_ACTION_RE =
+  /\b(?:explain(?:\s+that|\s+it|\s+what\s+you'?d\s+do)?\s+before\s+(?:doing|making|applying|changing)\s+(?:anything|any\s+changes?)|before\s+(?:doing|making|applying|changing)\s+(?:anything|any\s+changes?)[^.?!]{0,40}explain|without\s+(?:changing|modifying|touching|mutating)\s+(?:my\s+|the\s+)?chart|ask\s+me\s+before\s+(?:applying|making|doing)\s+(?:any\s+)?changes?|don'?t\s+(?:change|modify|touch|mutate)\s+(?:anything|my\s+chart|the\s+chart)(?:\s+yet)?)\b/i;
 
 const CONSTRAINT_FOCUS_RE =
   /\b(?:start\s+with|focus\s+on|only(?:\s+on|\s+for|\s+the)?|limit\s+to|restrict\s+to|stick\s+to|keep\s+(?:the\s+)?focus\s+on|specifically|without\s+(?:changing|removing|touching))\s+([^.!?\n]{3,90})/i;
@@ -303,6 +328,47 @@ function extractPresentedChartItems(
 
   found.sort((a, b) => a.pos - b.pos);
   return found.map((entry, idx) => ({ ...entry.item, index: idx }));
+}
+
+const KNOWN_INDICATOR_MENTIONS: ReadonlyArray<{ id: string; label: string; re: RegExp }> = [
+  { id: 'rsi', label: 'RSI', re: /\brsi\b/i },
+  { id: 'macd', label: 'MACD', re: /\bmacd\b/i },
+  { id: 'ema', label: 'EMA', re: /\bema\b/i },
+  { id: 'sma', label: 'SMA', re: /\bsma\b/i },
+  { id: 'vwap', label: 'VWAP', re: /\bvwap\b/i },
+  { id: 'bb', label: 'Bollinger Bands', re: /\b(?:bollinger(?:\s+bands)?|bb)\b/i },
+  { id: 'atr', label: 'ATR', re: /\batr\b/i },
+  { id: 'stoch', label: 'Stochastic', re: /\bstoch(?:astic)?\b/i },
+  { id: 'adx', label: 'ADX', re: /\badx\b/i },
+  { id: 'supertrend', label: 'Supertrend', re: /\bsupertrend\b/i },
+  { id: 'obv', label: 'OBV', re: /\bobv\b/i },
+  { id: 'cvd', label: 'CVD', re: /\bcvd\b/i },
+  { id: 'ichimoku', label: 'Ichimoku', re: /\bichimoku\b/i },
+  { id: 'cci', label: 'CCI', re: /\bcci\b/i },
+  { id: 'mfi', label: 'MFI', re: /\bmfi\b/i },
+  { id: 'kc', label: 'Keltner Channels', re: /\b(?:keltner(?:\s+channels?)?|kc)\b/i },
+  { id: 'dc', label: 'Donchian Channels', re: /\b(?:donchian(?:\s+channels?)?|dc)\b/i },
+];
+
+/**
+ * Extracts distinct indicators mentioned in the previous assistant message so follow-ups
+ * like "Yes, compare both." resolve cleanly even when those indicators are not yet on the chart.
+ */
+function extractMentionedComparisonOptions(text: string): DialogueOptionItem[] {
+  const hits: Array<{ pos: number; id: string; label: string }> = [];
+  for (const spec of KNOWN_INDICATOR_MENTIONS) {
+    const m = text.match(spec.re);
+    if (m && m.index !== undefined) {
+      hits.push({ pos: m.index, id: spec.id, label: spec.label });
+    }
+  }
+  hits.sort((a, b) => a.pos - b.pos);
+  return hits.slice(0, 4).map((h, index) => ({
+    index,
+    label: h.label,
+    objectId: h.id,
+    objectKind: 'option',
+  }));
 }
 
 function extractConstraintsFromMessages(messages: readonly AiMessage[]): string[] {
@@ -662,6 +728,54 @@ export function resolveContextualFollowUp(params: {
   const isCancel = REJECT_OR_CANCEL_RE.test(normalized);
   const isReject = BARE_REJECTION_RE.test(normalized);
   const isRepeatExplain = REPEAT_OR_EXPLAIN_RE.test(normalized);
+  const isRationaleFollowUp = RATIONALE_FOLLOWUP_RE.test(normalized);
+  const isClarityFollowUp = CLARITY_FOLLOWUP_RE.test(normalized);
+  const isCompareBoth = COMPARE_BOTH_RE.test(normalized);
+  const isComparativePrevious = COMPARATIVE_PREVIOUS_RE.test(normalized);
+  const isStrategyPivot = STRATEGY_PIVOT_RE.test(normalized);
+  const misunderstandingMatch = normalized.match(MISUNDERSTANDING_RE);
+  const isReuseSettings = REUSE_SETTINGS_RE.test(normalized);
+  const isExplainBeforeAction = EXPLAIN_BEFORE_ACTION_RE.test(raw);
+  const staleChart = detectStaleChartContext(params.memory, params.chart);
+  const lastAssistantTextForCompare =
+    [...params.conversation.messages]
+      .reverse()
+      .find((m) => m.role === 'assistant' && !m.isContext && !m.id.startsWith('welcome'))?.text ??
+    '';
+
+  // 0. Explain-before-acting / explicit no-mutation guard ("Explain that before doing anything", "without changing my chart")
+  if (isExplainBeforeAction) {
+    const constraintPhrase = 'Explain first; do not modify the chart without explicit approval.';
+    const mergedConstraints = Array.from(
+      new Set([...baseState.conversationConstraints, constraintPhrase])
+    ).slice(-6);
+    const prior =
+      baseState.lastAssistantProposal ||
+      baseState.activeTask ||
+      baseState.lastUserInstruction ||
+      'the current request';
+    return {
+      intent: 'repeat_or_explain',
+      confidence: 'high',
+      authorizationScope: 'explanation',
+      requiresExplicitApproval: true,
+      canAutoAuthorizeExecution: false,
+      shouldRespondLocally: false,
+      enrichedPrompt: [
+        `Read-only explanation requested before any action. Context: "${prior}".`,
+        `User instruction: "${raw}".`,
+        'STRICT CONSTRAINT: Do NOT add, remove, modify, or draw anything on the chart yet. Explain clearly first and ask for explicit approval before preparing chart mutations.',
+      ].join(' '),
+      preservedConstraints: mergedConstraints,
+      reason: 'User explicitly required explanation and approval prior to any chart mutation.',
+      nextDialogueState: {
+        ...baseState,
+        taskStatus: 'awaiting_decision',
+        conversationConstraints: mergedConstraints,
+        updatedAtMs: nowMs,
+      },
+    };
+  }
 
   // 0a. Bulk / cross-chart ambiguous instructions ("Apply that to all of them", "Do the same for the other chart")
   if (isBulkOrOtherChart) {
@@ -1016,8 +1130,208 @@ export function resolveContextualFollowUp(params: {
     };
   }
 
-  // 3. Repeat or explain previous response
-  if (isRepeatExplain) {
+  // 2b. Misunderstanding correction ("That isn't what I meant")
+  if (misunderstandingMatch) {
+    const remainder = misunderstandingMatch[1]?.trim();
+    const prior = baseState.lastAssistantProposal || baseState.activeTask || '';
+    if (remainder && remainder.length >= 4) {
+      return {
+        intent: 'revise_instruction',
+        confidence: 'high',
+        authorizationScope: 'none',
+        requiresExplicitApproval: false,
+        canAutoAuthorizeExecution: false,
+        shouldRespondLocally: false,
+        enrichedPrompt: [
+          'The user clarified that the previous interpretation was not what they meant.',
+          prior ? `Previous context: "${prior}".` : '',
+          `Corrected intent from user: "${remainder}".`,
+          'Follow the corrected intent directly and ask a focused clarifying question if anything remains ambiguous.',
+        ]
+          .filter(Boolean)
+          .join(' '),
+        preservedConstraints: baseState.conversationConstraints,
+        reason: 'User flagged a misunderstanding and supplied corrected intent.',
+        nextDialogueState: {
+          ...baseState,
+          activeTask: remainder.slice(0, 220),
+          pendingOptions: [],
+          lastAssistantProposal: undefined,
+          taskStatus: 'active',
+          updatedAtMs: nowMs,
+        },
+      };
+    }
+    return {
+      intent: 'ambiguous_intent',
+      confidence: 'medium',
+      authorizationScope: 'none',
+      requiresExplicitApproval: false,
+      canAutoAuthorizeExecution: false,
+      shouldRespondLocally: true,
+      clarificationMessage:
+        'Got it — sorry for missing the mark. What would you like me to focus on or change instead?',
+      preservedConstraints: baseState.conversationConstraints,
+      reason: 'User flagged a misunderstanding without specifying the replacement request.',
+      nextDialogueState: {
+        ...baseState,
+        pendingOptions: [],
+        lastAssistantProposal: undefined,
+        taskStatus: 'active',
+        updatedAtMs: nowMs,
+      },
+    };
+  }
+
+  // 2c. Strategy pivot ("Let's take a different approach.")
+  if (isStrategyPivot) {
+    const priorGoal = baseState.activeTask || params.chart.symbol;
+    return {
+      intent: 'revise_instruction',
+      confidence: 'high',
+      authorizationScope: 'research_task',
+      requiresExplicitApproval: false,
+      canAutoAuthorizeExecution: false,
+      shouldRespondLocally: false,
+      enrichedPrompt: [
+        `User wants to pivot to a different analytical approach for: "${priorGoal}" on ${params.chart.symbol} (${params.chart.tf}).`,
+        'Propose distinct alternative angles grounded in available chart telemetry without discarding the underlying goal or modifying the chart.',
+      ].join(' '),
+      preservedConstraints: baseState.conversationConstraints,
+      reason: 'Strategy pivot preserves active goal/symbol context while inviting alternative methods.',
+      nextDialogueState: {
+        ...baseState,
+        pendingOptions: [],
+        lastAssistantProposal: undefined,
+        taskStatus: 'active',
+        updatedAtMs: nowMs,
+      },
+    };
+  }
+
+  // 2d. Reuse settings ("Use the same settings.")
+  if (isReuseSettings) {
+    const lastMod = params.memory?.chartRefs.lastModifiedIndicator;
+    const recentExecuted = [...(params.memory?.executedActions || [])]
+      .reverse()
+      .find((a) => a.status === 'applied');
+    const sourceDesc = lastMod
+      ? `${lastMod.name || lastMod.id}${lastMod.period ? ` (period=${lastMod.period})` : ''}`
+      : recentExecuted
+        ? `${recentExecuted.summary || recentExecuted.toolName}`
+        : baseState.lastAssistantProposal;
+    if (!sourceDesc) {
+      return {
+        intent: 'ambiguous_intent',
+        confidence: 'low',
+        authorizationScope: 'none',
+        requiresExplicitApproval: false,
+        canAutoAuthorizeExecution: false,
+        shouldRespondLocally: true,
+        clarificationMessage:
+          'I do not have a previous indicator or parameter set recorded in this conversation. Which settings would you like me to reuse?',
+        preservedConstraints: baseState.conversationConstraints,
+        reason: 'No prior settings or configuration found in conversation memory to reuse.',
+        nextDialogueState: baseState,
+      };
+    }
+    return {
+      intent: 'revise_instruction',
+      confidence: 'high',
+      authorizationScope: 'chart_modification',
+      requiresExplicitApproval: true,
+      canAutoAuthorizeExecution: false,
+      shouldRespondLocally: false,
+      enrichedPrompt: `Reuse the exact prior settings from "${sourceDesc}" for the requested follow-up on ${params.chart.symbol} (${params.chart.tf}). Validate target compatibility and pass any chart mutation through approval and verification gates.`,
+      preservedConstraints: baseState.conversationConstraints,
+      reason: `Bound settings-reuse request to prior configuration ("${sourceDesc}").`,
+      nextDialogueState: {
+        ...baseState,
+        taskStatus: 'active',
+        updatedAtMs: nowMs,
+      },
+    };
+  }
+
+  // 2e. Named-pair comparison resolution ("Yes, compare both." -> e.g. RSI & MACD)
+  if (isCompareBoth) {
+    const mentioned = extractMentionedComparisonOptions(lastAssistantTextForCompare);
+    const pool =
+      baseState.pendingOptions.length >= 2
+        ? baseState.pendingOptions
+        : baseState.presentedChartItems.length >= 2
+          ? baseState.presentedChartItems
+          : mentioned;
+    if (pool.length >= 2) {
+      const pair = pool.slice(0, 2);
+      const staleNote =
+        staleChart.isStale && staleChart.reason
+          ? ` Note: chart context changed since the previous turn (${staleChart.reason}) — evaluate against live ${params.chart.symbol} (${params.chart.tf}) data.`
+          : '';
+      return {
+        intent: 'select_option',
+        confidence: 'high',
+        authorizationScope: 'research_task',
+        requiresExplicitApproval: false,
+        canAutoAuthorizeExecution: false,
+        shouldRespondLocally: false,
+        enrichedPrompt: `Compare both previously referenced options side by side on ${params.chart.symbol} (${params.chart.tf}): "${pair[0].label}" and "${pair[1].label}". Keep this comparison read-only (do not mutate the chart). Ground findings strictly in available telemetry and Knowledge Centre specs.${staleNote}`,
+        preservedConstraints: baseState.conversationConstraints,
+        reason: `Resolved "compare both" to pair (${pair[0].label}, ${pair[1].label}).`,
+        nextDialogueState: {
+          ...baseState,
+          pendingOptions: [],
+          taskStatus: 'active',
+          updatedAtMs: nowMs,
+        },
+      };
+    }
+    return {
+      intent: 'ambiguous_intent',
+      confidence: 'low',
+      authorizationScope: 'none',
+      requiresExplicitApproval: false,
+      canAutoAuthorizeExecution: false,
+      shouldRespondLocally: true,
+      clarificationMessage: 'Which two indicators or options would you like me to compare?',
+      preservedConstraints: baseState.conversationConstraints,
+      reason: 'Could not identify two prior options to compare.',
+      nextDialogueState: baseState,
+    };
+  }
+
+  // 2f. Comparative follow-up against previous item ("Compare it with the previous one.")
+  if (isComparativePrevious) {
+    const pool =
+      baseState.presentedChartItems.length >= 2
+        ? baseState.presentedChartItems
+        : baseState.pendingOptions.length >= 2
+          ? baseState.pendingOptions
+          : extractMentionedComparisonOptions(lastAssistantTextForCompare);
+    if (pool.length >= 2) {
+      const a = pool[0];
+      const b = pool[1];
+      return {
+        intent: 'select_option',
+        confidence: 'high',
+        authorizationScope: 'research_task',
+        requiresExplicitApproval: false,
+        canAutoAuthorizeExecution: false,
+        shouldRespondLocally: false,
+        enrichedPrompt: `Compare "${a.label}" against "${b.label}" side by side on ${params.chart.symbol} (${params.chart.tf}) in read-only mode, highlighting differences in signal characteristics, parameters, and limitations.`,
+        preservedConstraints: baseState.conversationConstraints,
+        reason: `Resolved comparative follow-up to (${a.label} vs ${b.label}).`,
+        nextDialogueState: {
+          ...baseState,
+          taskStatus: 'active',
+          updatedAtMs: nowMs,
+        },
+      };
+    }
+  }
+
+  // 3. Repeat, explain, rationale ("Why did you choose that?"), or clarity ("Can you make that clearer?")
+  if (isRepeatExplain || isRationaleFollowUp || isClarityFollowUp) {
     const prior = baseState.lastAssistantProposal || baseState.pendingQuestion || baseState.activeTask;
     if (!prior) {
       return {
@@ -1033,6 +1347,11 @@ export function resolveContextualFollowUp(params: {
         nextDialogueState: baseState,
       };
     }
+    const modeNote = isRationaleFollowUp
+      ? 'Explain the concrete rationale, observed chart evidence, trade-offs, and limitations behind the previous recommendation or choice.'
+      : isClarityFollowUp
+        ? 'Rewrite the previous explanation in clearer, simpler, concise plain language while preserving factual accuracy.'
+        : 'Explain or clarify the previous point clearly.';
     return {
       intent: 'repeat_or_explain',
       confidence: 'high',
@@ -1040,9 +1359,13 @@ export function resolveContextualFollowUp(params: {
       requiresExplicitApproval: false,
       canAutoAuthorizeExecution: false,
       shouldRespondLocally: false,
-      enrichedPrompt: `Please explain or clarify the previous point in the context of: "${prior}". User message: "${raw}".`,
+      enrichedPrompt: `${modeNote} Active context: "${prior}". User message: "${raw}". Keep this response strictly read-only (do not mutate the chart).`,
       preservedConstraints: baseState.conversationConstraints,
-      reason: 'User asked to repeat or explain the active conversational context.',
+      reason: isRationaleFollowUp
+        ? 'User asked for the rationale behind the previous recommendation.'
+        : isClarityFollowUp
+          ? 'User asked for a clearer/simpler explanation of the previous response.'
+          : 'User asked to repeat or explain the active conversational context.',
       nextDialogueState: baseState,
     };
   }
@@ -1146,6 +1469,35 @@ export function resolveContextualFollowUp(params: {
     };
   }
 
+  // 4b. Ambiguous demonstrative chart mutation ("Remove that one.", "Delete this indicator.") when multiple targets exist
+  const isAmbiguousDemonstrativeMutation =
+    /^(?:please\s+)?(?:remove|delete|drop|hide|change|modify|update|toggle)\s+(?:that|this)(?:\s+(?:one|indicator|drawing|line|item))?$/i.test(
+      normalized
+    );
+  if (isAmbiguousDemonstrativeMutation) {
+    const candidatePool =
+      baseState.pendingOptions.length >= 2
+        ? baseState.pendingOptions
+        : baseState.presentedChartItems.length >= 2
+          ? baseState.presentedChartItems
+          : [];
+    if (candidatePool.length >= 2) {
+      const list = candidatePool.map((o, i) => `${i + 1}. ${o.label}`).join('\n');
+      return {
+        intent: 'ambiguous_intent',
+        confidence: 'low',
+        authorizationScope: 'none',
+        requiresExplicitApproval: false,
+        canAutoAuthorizeExecution: false,
+        shouldRespondLocally: true,
+        clarificationMessage: `Which item did you mean?\n${list}`,
+        preservedConstraints: baseState.conversationConstraints,
+        reason: 'Demonstrative reference ("that one") is ambiguous across multiple candidates.',
+        nextDialogueState: baseState,
+      };
+    }
+  }
+
   // 5. Short continuation / confirmation / next-step / same-as-before follow-ups
   if (isContinuation || isResumeInterrupted || isBareAffirmative || isNextStep || isSameOrPrev) {
     // Safety gate: never interpret vague "yes"/"proceed" as approval when multiple chart actions are pending
@@ -1220,6 +1572,30 @@ export function resolveContextualFollowUp(params: {
         preservedConstraints: baseState.conversationConstraints,
         reason: 'Conversational confirmation does not bypass explicit action approval controls.',
         nextDialogueState: baseState,
+      };
+    }
+
+    // Stale symbol/timeframe guard before silently reusing an old chart proposal
+    if (
+      (staleChart.symbolChanged || staleChart.timeframeChanged) &&
+      (baseState.lastAssistantProposal || baseState.currentWorkflowStage || baseState.pendingQuestion)
+    ) {
+      const targetHint = baseState.lastAssistantProposal || baseState.currentWorkflowStage || baseState.activeTask;
+      return {
+        intent: 'ambiguous_intent',
+        confidence: 'low',
+        authorizationScope: 'none',
+        requiresExplicitApproval: false,
+        canAutoAuthorizeExecution: false,
+        shouldRespondLocally: true,
+        clarificationMessage: `The active chart changed since our earlier turn (${staleChart.reason}). Before continuing with "${targetHint}", would you like me to re-evaluate on ${params.chart.symbol} (${params.chart.tf}) or start fresh?`,
+        preservedConstraints: baseState.conversationConstraints,
+        reason: `Stale chart context detected (${staleChart.reason}); refused to silently apply old proposal to new symbol/timeframe.`,
+        nextDialogueState: {
+          ...baseState,
+          taskStatus: 'awaiting_decision',
+          updatedAtMs: nowMs,
+        },
       };
     }
 

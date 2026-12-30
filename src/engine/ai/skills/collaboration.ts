@@ -26,6 +26,7 @@ import type {
   SkillExecutionPlan,
   SkillId,
   SpecialistCollaborationPacket,
+  SpecialistConflict,
   SpecialistEngineId,
   SpecialistExecutionState,
   SpecialistValidationStatus,
@@ -662,6 +663,143 @@ export function runAuditorCrossChecks(
   return flags;
 }
 
+/**
+ * Detects substantive disagreements across deterministic specialist findings and stats
+ * (e.g. bullish trend vs cooling momentum, breakout vs weak volume/unavailable flow,
+ * detected pattern vs non-significant t-test, strong IS vs degraded OOS backtest).
+ */
+export function detectSpecialistConflicts(
+  packets: readonly SpecialistCollaborationPacket[],
+  quantReport?: Partial<QuantAnalysisReport> | null
+): SpecialistConflict[] {
+  const conflicts: SpecialistConflict[] = [];
+  const joinedBySkill = (id: SkillId, engineId?: SpecialistEngineId): string => {
+    const parts: string[] = [];
+    const p = packets.find((x) => x.skillId === id);
+    if (p) parts.push(...p.findings);
+    if (engineId && quantReport?.specialists?.length) {
+      for (const sp of quantReport.specialists) {
+        if (resolveSpecialistEngineId(sp) === engineId) {
+          parts.push(...sp.findings);
+        }
+      }
+    }
+    return parts.join(' ').toLowerCase();
+  };
+
+  const chartText = joinedBySkill('chart_intelligence', 'chart_intelligence_engine');
+  const structureText = joinedBySkill('market_structure_price_action', 'market_structure_engine');
+  const indText = joinedBySkill('technical_indicator_engineering', 'indicator_engineering_engine');
+  const flowText = joinedBySkill('volume_order_flow', 'order_flow_engine');
+  const trendText = `${chartText} ${structureText}`;
+
+  const bullishTrend = /\b(uptrend|bullish|higher highs|above ema|positive slope|breakout\s+up)\b/i.test(trendText);
+  const bearishTrend = /\b(downtrend|bearish|lower lows|below ema|negative slope|breakdown)\b/i.test(trendText);
+  const bearishMomentum = /\b(bearish\s+divergence|overbought|cooling\s+momentum|weakening\s+momentum|negative\s+delta|rsi\s+(?:falling|declining|below\s+4[05]))\b/i.test(
+    `${indText} ${flowText} ${chartText}`
+  );
+  const bullishMomentum = /\b(bullish\s+divergence|oversold|rising\s+momentum|positive\s+delta|rsi\s+(?:rising|above\s+5[5-9]|above\s+60))\b/i.test(
+    `${indText} ${flowText} ${chartText}`
+  );
+
+  if (bullishTrend && bearishMomentum) {
+    conflicts.push({
+      specialists: ['Chart Intelligence / Market Structure', 'Indicators / Order Flow'],
+      topic: 'trend_vs_momentum',
+      summary:
+        'Structural trend signals lean bullish while momentum or divergence indicators show cooling/bearish pressure; weigh both rather than presenting a one-sided directional conclusion.',
+      severity: 'warning',
+    });
+  } else if (bearishTrend && bullishMomentum) {
+    conflicts.push({
+      specialists: ['Chart Intelligence / Market Structure', 'Indicators / Order Flow'],
+      topic: 'trend_vs_momentum',
+      summary:
+        'Structural trend signals lean bearish while momentum or divergence indicators show emerging bullish/oversold counter-pressure.',
+      severity: 'warning',
+    });
+  }
+
+  const breakoutDetected = /\b(bos|breakout|break\s+of\s+structure|range\s+expansion)\b/i.test(structureText);
+  const weakOrUnavailableFlow =
+    /\b(low\s+volume|declining\s+volume|weak\s+volume|volume\s+divergence|unavailable|no\s+taker)\b/i.test(
+      flowText
+    ) ||
+    packets.some(
+      (p) => p.skillId === 'volume_order_flow' && (p.validationStatus === 'unavailable' || p.executionState === 'unavailable')
+    );
+  if (breakoutDetected && weakOrUnavailableFlow) {
+    conflicts.push({
+      specialists: ['Market Structure & Price Action', 'Volume & Order Flow'],
+      topic: 'breakout_vs_volume_confirmation',
+      summary:
+        'Structure indicates a breakout or BOS, but confirming volume/order-flow evidence is weak or unavailable on this feed; treat breakout confirmation cautiously.',
+      severity: 'warning',
+    });
+  }
+
+  const pVal = quantReport?.stats?.twoSidedPValue;
+  const hasPatterns = (quantReport?.stats?.mlClustering?.patterns?.length ?? 0) > 0;
+  if (hasPatterns && typeof pVal === 'number' && Number.isFinite(pVal) && pVal > DEFAULT_SIGNIFICANCE_ALPHA) {
+    conflicts.push({
+      specialists: ['Market Structure & Price Action', 'Quantitative Mathematics'],
+      topic: 'pattern_vs_statistical_significance',
+      summary: `Retrospective chart pattern(s) were detected, but the sample return t-test is not statistically significant at α=${DEFAULT_SIGNIFICANCE_ALPHA.toFixed(2)} (p=${pVal.toFixed(3)}).`,
+      severity: 'warning',
+    });
+  }
+
+  const inSharpe = quantReport?.backtest?.inSample?.sharpeApprox;
+  const oosSharpe = quantReport?.backtest?.outOfSample?.sharpeApprox;
+  if (
+    typeof inSharpe === 'number' &&
+    typeof oosSharpe === 'number' &&
+    inSharpe > 0.5 &&
+    oosSharpe < inSharpe * 0.45
+  ) {
+    conflicts.push({
+      specialists: ['Strategy Research', 'Validation & Quality Auditor'],
+      topic: 'in_sample_vs_out_of_sample',
+      summary: `In-sample Sharpe (${inSharpe.toFixed(2)}) contrasts sharply with out-of-sample Sharpe (${oosSharpe.toFixed(2)}), indicating potential overfitting or regime shift.`,
+      severity: 'warning',
+    });
+  }
+
+  return conflicts;
+}
+
+/**
+ * Formats a compact 5-tier epistemic provenance summary for grounded model reasoning:
+ * (1) Actually available chart data, (2) Deterministic engine calculations,
+ * (3) Knowledge Centre specifications, (4) Inferred interpretations w/ limitations,
+ * (5) Unavailable information.
+ */
+export function formatEpistemicGroundingSummary(
+  synthesis: StructuredEvidenceSynthesis
+): string {
+  const lines: string[] = [];
+  if (synthesis.directObservations.length > 0) {
+    lines.push(`1. Available Chart State: ${synthesis.directObservations.slice(0, 3).join(' | ')}`);
+  }
+  if (synthesis.calculatedMetrics.length > 0) {
+    lines.push(`2. Deterministic Calculations: ${synthesis.calculatedMetrics.slice(0, 3).join(' | ')}`);
+  }
+  if (synthesis.facts.length > 0) {
+    lines.push(`3. Knowledge Centre Specs: ${synthesis.facts.slice(0, 3).join(' | ')}`);
+  }
+  if (synthesis.interpretations.length > 0) {
+    lines.push(
+      `4. Interpretations (with limitations): ${synthesis.interpretations.slice(0, 2).join(' | ')}`
+    );
+  }
+  if (synthesis.unavailableInformation.length > 0) {
+    lines.push(
+      `5. Unavailable Data (DO NOT fabricate): ${synthesis.unavailableInformation.slice(0, 3).join(' | ')}`
+    );
+  }
+  return lines.join('\n');
+}
+
 export function synthesizeSpecialistEvidence(
   input: SpecialistSynthesisInput
 ): StructuredEvidenceSynthesis {
@@ -673,6 +811,7 @@ export function synthesizeSpecialistEvidence(
 
   const specialistPackets = skillsToRun.map((s) => buildPacketForSkill(s, input));
   const auditorChallenges = runAuditorCrossChecks(input);
+  const specialistConflicts = detectSpecialistConflicts(specialistPackets, input.quantReport);
 
   const facts: string[] = [];
   const directObservations: string[] = [];
@@ -786,6 +925,7 @@ export function synthesizeSpecialistEvidence(
     evidenceSupportLevel,
     specialistPackets,
     auditorChallenges,
+    ...(specialistConflicts.length > 0 ? { specialistConflicts } : {}),
     facts: Array.from(new Set(facts)),
     directObservations: Array.from(new Set(directObservations)),
     calculatedMetrics: Array.from(new Set(calculatedMetrics)),

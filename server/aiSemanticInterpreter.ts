@@ -85,9 +85,18 @@ const MUTATION_PRIMARY_INTENTS = new Set<SemanticInterpretation['primaryIntent']
  * Returns true for pure educational, analytical, or advisory questions that do not
  * contain an imperative request to mutate the chart.
  */
+const EXPLICIT_NO_MUTATION_RE =
+  /\b(?:without\s+(?:changing|modifying|touching|mutating|altering)\s+(?:my\s+|the\s+)?chart|don'?t\s+(?:change|modify|touch|mutate|alter)\s+(?:anything|my\s+chart|the\s+chart)|explain(?:\s+that|\s+it)?\s+before\s+(?:doing|making|applying|changing)\s+(?:anything|any\s+changes?)|ask\s+me\s+before\s+(?:applying|making|doing)\s+(?:any\s+)?changes?)\b/i;
+
+const READONLY_FOLLOWUP_RE =
+  /^(?:why\s+did\s+you\s+(?:choose|pick|select|recommend|suggest|use)\s+(?:that|this|it)|(?:can|could)\s+you\s+(?:make|put|explain)\s+(?:that|this|it)\s+(?:clearer|simpler|in\s+simpler\s+terms)|make\s+(?:that|it)\s+(?:clearer|simpler)|(?:(?:yes|yeah|sure|ok|okay)\s*[,!]?\s*)?compare\s+both(?:\s+of\s+them)?)[.!?]*$/i;
+
 export function isAdvisoryOrEducationalPrompt(prompt: string): boolean {
   const ql = prompt.trim().toLowerCase();
   if (!ql) return false;
+  if (EXPLICIT_NO_MUTATION_RE.test(ql) || READONLY_FOLLOWUP_RE.test(ql)) {
+    return true;
+  }
   const hasAdvisoryPattern =
     /^(why|would|should|could\s+you\s+(explain|recommend|suggest|advise|compare)|can\s+you\s+(explain|recommend|suggest|advise|compare)|what(?:['’]?s|\s+is|\s+are|\s+does|\s+would|\s+do)|how\s+(does|do|to\s+read)|explain|define|describe|compare|tell\s+me\s+about|is\s+.+\s+(useful|worth|good|different))\b/i.test(
       ql
@@ -383,6 +392,26 @@ export function interpretUserPromptDeterministic(ctx: InterpretHeuristicContext)
     };
   }
 
+  // Explicit no-mutation / explain-before-acting / rationale / compare-both turns must remain strictly read-only
+  if (
+    EXPLICIT_NO_MUTATION_RE.test(rawPrompt) ||
+    normalizedNlp.hasExplicitNoMutationConstraint ||
+    READONLY_FOLLOWUP_RE.test(ql)
+  ) {
+    const needsAnalysis = /\b(compare|here|this chart|current|market|price|trend|setup|structure|rsi|macd|ema)\b/i.test(ql);
+    return {
+      primaryIntent: needsAnalysis ? 'analyze' : 'explain',
+      requiresChartMutation: false,
+      requiresToolCall: false,
+      shouldClarify: false,
+      ambiguousReferences: [],
+      targetObjects: [],
+      requestedOperations: [],
+      confidence: 0.91,
+      reasoningSummary: 'Explicit read-only, no-mutation, or rationale/comparison follow-up constraint.',
+    };
+  }
+
   // Pure discussion / advisory / comparative / educational questions
   const asksAdvisoryOrWhy =
     (/^(why|would|should|could|what(?:['’]?s|\s+is|\s+are|\s+does|\s+would|\s+do)|how\s+(?:does|do|to\s+read)|explain|compare|define|describe)\b/i.test(ql) ||
@@ -552,7 +581,7 @@ export function shouldUseStructuredInterpreter(params: {
   const hasConversationalPhrase =
     params.deterministic.ambiguousReferences.length > 0 ||
     ql.includes('?') ||
-    /\b(on here|let's|as well|other one|that line|actually|those two|keep the chart|extra indicator|recommend|suggest|weaker|stronger|same changes|why|would|should|could)\b/i.test(
+    /\b(on here|let's|as well|other one|that line|actually|those two|keep the chart|extra indicator|recommend|suggest|weaker|stronger|same changes|why|would|should|could|compare both|different approach|what i meant|same settings|before doing anything|without changing)\b/i.test(
       ql
     );
 

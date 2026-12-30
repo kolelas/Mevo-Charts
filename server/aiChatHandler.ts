@@ -985,11 +985,53 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
           ? `\nVoiceNormalizationTrace: original="${skillPlan.normalization.originalPrompt.slice(0, 140)}" -> normalized="${skillPlan.normalization.normalizedPrompt.slice(0, 140)}"`
           : '';
 
+      const compoundSubtasks = skillPlan.normalization.compoundSubtasks ?? [];
+      const compoundPlanNote =
+        compoundSubtasks.length >= 2
+          ? `\nCompoundRequestPlan (${compoundSubtasks.length} ordered stages — address each in order without skipping):\n${compoundSubtasks
+              .map(
+                (st) =>
+                  `${st.order}. [${st.kind}${st.readOnlyConstraint ? ', read-only' : st.requiresApproval ? ', approval-gated' : ''}] ${st.clause}`
+              )
+              .join('\n')}`
+          : '';
+
+      const specialistConflicts = specialistSynthesis.specialistConflicts ?? [];
+      const specialistConflictNote =
+        specialistConflicts.length > 0
+          ? `\nSpecialistConflicts (surface these disagreements honestly instead of forcing a one-sided conclusion):\n${specialistConflicts
+              .map((cf) => `- [${cf.topic}] ${cf.summary}`)
+              .join('\n')}`
+          : '';
+
+      const memSymbol =
+        typeof conversationMemory?.activeSymbol === 'string'
+          ? conversationMemory.activeSymbol.trim()
+          : '';
+      const memTf =
+        typeof conversationMemory?.activeTimeframe === 'string'
+          ? conversationMemory.activeTimeframe.trim()
+          : '';
+      const staleParts: string[] = [];
+      if (memSymbol && activeSymbol && memSymbol.toUpperCase() !== activeSymbol.toUpperCase()) {
+        staleParts.push(`symbol changed ${memSymbol} -> ${activeSymbol}`);
+      }
+      if (memTf && activeTimeframe && memTf.toLowerCase() !== activeTimeframe.toLowerCase()) {
+        staleParts.push(`timeframe changed ${memTf} -> ${activeTimeframe}`);
+      }
+      const staleContextNote =
+        staleParts.length > 0
+          ? `\nStaleContextWarning: Active chart differs from prior conversation memory (${staleParts.join('; ')}). Ground analysis strictly in the LIVE chart telemetry and do not silently carry old symbol/timeframe proposals forward.`
+          : '';
+
       const systemInstruction = isActionRequest
         ? [
             CONCISE_ACTION_SYSTEM_PROMPT,
             `\n${skillPlan.promptGuidanceBlock}`,
             blockerAuditorNote ? `\nAuditor Safeguards:\n${blockerAuditorNote}` : '',
+            compoundPlanNote,
+            specialistConflictNote,
+            staleContextNote,
             voiceTraceNote,
             memorySummaryBlock ? `\nConversation Memory:\n${memorySummaryBlock}` : '',
             chartContext ? `\nActive Chart State & Telemetry:\n${chartContext}` : '',
@@ -1006,6 +1048,9 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
             QUANT_SPECIALIST_SYSTEM_PROMPT.trim(),
             `\n${skillPlan.promptGuidanceBlock}`,
             blockerAuditorNote ? `\nAuditor Safeguards:\n${blockerAuditorNote}` : '',
+            compoundPlanNote,
+            specialistConflictNote,
+            staleContextNote,
             specialistSynthesis.unavailableInformation.length > 0
               ? `\nUnavailable Data Guardrails:\n${specialistSynthesis.unavailableInformation.slice(0, 3).join(' ; ')}`
               : '',
