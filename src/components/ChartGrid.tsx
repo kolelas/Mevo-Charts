@@ -1551,7 +1551,6 @@ const ChartCell: React.FC<ChartCellProps> = React.memo(({
                 fontSize: 10,
                 padding: '0 5px',
                 color: '#F59E0B',
-                borderColor: 'rgba(245,158,11,0.55)',
                 background: 'rgba(245,158,11,0.12)',
                 fontWeight: 600,
               }}
@@ -1561,7 +1560,7 @@ const ChartCell: React.FC<ChartCellProps> = React.memo(({
             </span>
           )}
           {transformedLabel && (
-            <span className="na-badge" style={{ fontSize: 11, padding: '0 4px', color: '#E2A856', borderColor: 'rgba(226,168,86,0.4)' }} title={transformedLabel}>
+            <span className="na-badge" style={{ fontSize: 11, padding: '0 4px', color: '#E2A856' }} title={transformedLabel}>
               DERIVED
             </span>
           )}
@@ -1572,9 +1571,9 @@ const ChartCell: React.FC<ChartCellProps> = React.memo(({
                 fontSize: 11,
                 padding: '0 4px',
                 ...(fpQuality.connectionState === 'live-sync'
-                  ? { color: '#38BDF8', borderColor: 'rgba(56,189,248,0.4)' }
+                  ? { color: '#38BDF8' }
                   : fpQuality.completeness === 'partial'
-                    ? { color: '#F59E0B', borderColor: 'rgba(245,158,11,0.4)' }
+                    ? { color: '#F59E0B' }
                     : undefined),
               }}
               title={fpQuality.notes[0] || `Footprint data quality: ${fpQuality.connectionState}`}
@@ -1757,7 +1756,6 @@ const ChartCell: React.FC<ChartCellProps> = React.memo(({
                 fontWeight: 600,
                 color: 'rgba(245, 158, 11, 0.92)',
                 background: 'rgba(11, 17, 30, 0.78)',
-                border: '1px solid rgba(245, 158, 11, 0.35)',
                 borderRadius: 4,
                 padding: '2px 8px',
               }}
@@ -1768,7 +1766,7 @@ const ChartCell: React.FC<ChartCellProps> = React.memo(({
         )}
         {hoveredAlertTip && !ctxMenu && (
           <div
-            className="pointer-events-none absolute z-20 rounded border border-amber-500/40 bg-[#0B1221]/95 px-2.5 py-1 text-[11px] text-slate-200 shadow-lg mono"
+            className="pointer-events-none absolute z-20 rounded-md bg-[#0B1221]/92 backdrop-blur-md px-2.5 py-1 text-[11px] text-slate-200 shadow-lg mono"
             style={{
               left: Math.max(8, Math.min(hoveredAlertTip.x - 140, 420)),
               top: Math.max(8, hoveredAlertTip.y - 30),
@@ -1779,7 +1777,7 @@ const ChartCell: React.FC<ChartCellProps> = React.memo(({
         )}
         {hoveredEventTip && !ctxMenu && (
           <div
-            className="pointer-events-none absolute z-20 rounded border border-rose-500/40 bg-[#0B1221]/95 px-3 py-2 text-[11.5px] text-slate-200 shadow-xl whitespace-pre-line font-sans leading-snug max-w-xs"
+            className="pointer-events-none absolute z-20 rounded-md bg-[#0B1221]/92 backdrop-blur-md px-3 py-2 text-[11.5px] text-slate-200 shadow-xl whitespace-pre-line font-sans leading-snug max-w-xs"
             style={{
               left: Math.max(8, Math.min(hoveredEventTip.x - 120, 380)),
               top: Math.max(8, hoveredEventTip.y - 48),
@@ -1791,7 +1789,7 @@ const ChartCell: React.FC<ChartCellProps> = React.memo(({
         )}
         {hoveredReplayTip && !ctxMenu && (
           <div
-            className="pointer-events-none absolute z-20 rounded border border-amber-400/45 bg-[#0C0B14]/95 px-3 py-2 text-[11.5px] text-slate-200 shadow-xl whitespace-pre-line font-sans leading-snug max-w-xs"
+            className="pointer-events-none absolute z-20 rounded-md bg-[#0C0B14]/92 backdrop-blur-md px-3 py-2 text-[11.5px] text-slate-200 shadow-xl whitespace-pre-line font-sans leading-snug max-w-xs"
             style={{
               left: Math.max(8, Math.min(hoveredReplayTip.x - 100, 420)),
               top: Math.max(8, hoveredReplayTip.y - 54),
@@ -1804,10 +1802,10 @@ const ChartCell: React.FC<ChartCellProps> = React.memo(({
           <div
             role="menu"
             onMouseDown={(e) => e.stopPropagation()}
-            className="absolute z-30 w-56 rounded border border-[var(--border-strong)] bg-[var(--bg-panel)] p-1 shadow-xl text-[12px]"
+            className="absolute z-30 w-56 rounded-lg bg-[var(--surface-modal)] backdrop-blur-xl p-1 shadow-[var(--glass-specular-soft),var(--glass-shadow-deep)] text-[12px]"
             style={{ left: ctxMenu.x, top: ctxMenu.y }}
           >
-            <div className="px-2 py-1 text-[11px] font-semibold uppercase tracking-wider text-slate-400 border-b border-[var(--border)] mb-1 flex justify-between">
+            <div className="px-2 py-1 text-[11px] font-semibold uppercase tracking-wider text-slate-400 border-b border-[var(--divider-line)] mb-1 flex justify-between">
               <span>{chart.symbol} Alert Level</span>
               <span className="mono text-amber-300">
                 {fmtPx(ctxMenu.price, chart.symbol, priceDecOverride)}
@@ -1836,7 +1834,7 @@ const ChartCell: React.FC<ChartCellProps> = React.memo(({
               <span className="mono text-[11px]">{fmtPx(ctxMenu.price, chart.symbol, priceDecOverride)}</span>
             </button>
             <button type="button"
-              className="w-full text-left px-2 py-1.5 rounded hover:bg-[var(--bg-hover)] text-sky-300 border-t border-[var(--border)] mt-1 pt-1.5"
+              className="w-full text-left px-2 py-1.5 rounded hover:bg-[var(--bg-hover)] text-sky-300 border-t border-[var(--divider-line)] mt-1 pt-1.5"
               onClick={() => {
                 const px = ctxMenu.price;
                 setCtxMenu(null);

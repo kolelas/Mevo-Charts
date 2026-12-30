@@ -2103,6 +2103,16 @@ export function resolveClarificationSelection<
     }
   }
 
+  // 2b. Single-candidate explicit confirmation ("Yes, that's the one.", "That's the one.")
+  if (
+    candidates.length === 1 &&
+    /^(?:(?:yes|yeah|yep|yup|sure|ok|okay)\s*[,!]?\s*)?(?:that'?s\s+(?:the\s+one|right|it)|use\s+that|yes|proceed|go\s+ahead)$/i.test(
+      reply
+    )
+  ) {
+    return candidates[0];
+  }
+
   // 3. Ordinals and positional references (e.g. "The first one.", "Use the second EMA.", "the third one")
   if (
     /^(the\s+)?(former|first(\s+one)?|number\s+(one|1)|#1|1|option\s+1)$/i.test(reply) ||

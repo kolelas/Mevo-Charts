@@ -29,24 +29,24 @@ export const MarketHeatmap: React.FC<{
   const usable = validRows.slice(0, 36);
   if (!usable.length) {
     return (
-      <div className="rounded border border-[#1E293B] bg-[#060911] p-4 text-center text-xs text-slate-500">
+      <div className="rounded border-0 bg-[#060911]/85 shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] p-4 text-center text-xs text-slate-500">
         No resolved scanned instruments available for heatmap.
       </div>
     );
   }
   const colorFor = (pct: number | null) => {
-    if (pct == null || !Number.isFinite(pct)) return 'bg-[#0F172A] text-slate-400 border-[#1E293B]';
-    if (pct >= 6) return 'bg-emerald-700/80 text-white border-emerald-500/50';
-    if (pct >= 2) return 'bg-emerald-800/70 text-emerald-100 border-emerald-600/40';
-    if (pct > 0) return 'bg-emerald-950/75 text-emerald-300 border-emerald-700/35';
-    if (pct <= -6) return 'bg-rose-700/80 text-white border-rose-500/50';
-    if (pct <= -2) return 'bg-rose-800/70 text-rose-100 border-rose-600/40';
-    if (pct < 0) return 'bg-rose-950/75 text-rose-300 border-rose-700/35';
-    return 'bg-[#111827] text-slate-300 border-[#1E293B]';
+    if (pct == null || !Number.isFinite(pct)) return 'bg-[#0F172A]/85 text-slate-400';
+    if (pct >= 6) return 'bg-emerald-700/80 text-white';
+    if (pct >= 2) return 'bg-emerald-800/70 text-emerald-100';
+    if (pct > 0) return 'bg-emerald-950/75 text-emerald-300';
+    if (pct <= -6) return 'bg-rose-700/80 text-white';
+    if (pct <= -2) return 'bg-rose-800/70 text-rose-100';
+    if (pct < 0) return 'bg-rose-950/75 text-rose-300';
+    return 'bg-[#111827]/85 text-slate-300';
   };
 
   return (
-    <div className="rounded border border-[#1E293B] bg-[#060911] p-2.5">
+    <div className="rounded border-0 bg-[#060911]/85 shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] p-2.5">
       <div className="mb-2 flex items-center justify-between text-[11px] font-mono tabular-nums uppercase tracking-wider text-slate-400">
         <span>Market Heatmap (24h / Bar Change %)</span>
         <span>Showing {usable.length} of {validRows.length} resolved</span>
@@ -60,7 +60,7 @@ export const MarketHeatmap: React.FC<{
               type="button"
               onClick={() => onSelect(r)}
               title={`${r.metrics.symbol} (${r.metrics.marketType}) · Score ${r.score.overallScore} · ${r.regimeAssessment.label}`}
-              className={`rounded border px-1.5 py-2 text-center font-mono transition-transform hover:scale-[1.03] ${colorFor(chg)}`}
+              className={`rounded border-0 px-1.5 py-2 text-center font-mono transition-transform hover:scale-[1.03] ${colorFor(chg)}`}
             >
               <div className="truncate text-[11px] font-semibold">
                 {r.metrics.symbol.replace('USDT', '').replace('SYNTH-', '')}
@@ -86,7 +86,7 @@ export const MomentumVolatilityScatter: React.FC<{
   );
   if (pts.length < 2) {
     return (
-      <div className="rounded border border-[#1E293B] bg-[#060911] p-4 text-center text-xs text-slate-500 h-[190px] flex items-center justify-center">
+      <div className="rounded border-0 bg-[#060911]/85 shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] p-4 text-center text-xs text-slate-500 h-[190px] flex items-center justify-center">
         Need ≥ 2 instruments with loaded bars (ROC & ATR%) for Momentum vs Volatility scatter.
       </div>
     );
@@ -111,7 +111,7 @@ export const MomentumVolatilityScatter: React.FC<{
   const yOf = (v: number) => padT + ((yMax - v) / Math.max(1e-6, yMax - yMin)) * plotH;
 
   return (
-    <div className="rounded border border-[#1E293B] bg-[#060911] p-2">
+    <div className="rounded border-0 bg-[#060911]/85 shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] p-2">
       <div className="mb-1 flex items-center justify-between text-[11px] font-mono uppercase tracking-wider text-slate-400">
         <span>Momentum (ROC10%) vs Volatility (ATR%)</span>
         <span>n={pts.length}</span>
@@ -179,7 +179,7 @@ export const RegimeDistributionBars: React.FC<{ breadth: BreadthSummary }> = ({ 
   const total = Math.max(1, denom);
 
   return (
-    <div className="rounded border border-[#1E293B] bg-[#060911] p-2.5 space-y-2">
+    <div className="rounded border-0 bg-[#060911]/85 shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] p-2.5 space-y-2">
       <div className="flex items-center justify-between text-[11px] font-mono uppercase tracking-wider text-slate-400">
         <span>Regime Distribution</span>
         <span>n={denom} resolved</span>
@@ -229,7 +229,7 @@ export const RelativeStrengthChart: React.FC<{
 
   if (!display.length) {
     return (
-      <div className="rounded border border-[#1E293B] bg-[#060911] p-4 text-center text-xs text-slate-500">
+      <div className="rounded border-0 bg-[#060911]/85 shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] p-4 text-center text-xs text-slate-500">
         No benchmark-aligned relative strength values computed (enable historical bar loading).
       </div>
     );
@@ -237,7 +237,7 @@ export const RelativeStrengthChart: React.FC<{
   const maxAbs = Math.max(1, ...display.map((r) => Math.abs(r.metrics.relativeStrengthPct!)));
 
   return (
-    <div className="rounded border border-[#1E293B] bg-[#060911] p-2.5 space-y-1.5">
+    <div className="rounded border-0 bg-[#060911]/85 shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] p-2.5 space-y-1.5">
       <div className="text-[11px] font-mono uppercase tracking-wider text-slate-400">
         Relative Strength Leaders &amp; Laggards vs {benchmark}
       </div>

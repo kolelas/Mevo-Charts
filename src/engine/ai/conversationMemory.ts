@@ -72,6 +72,26 @@ export function normalizeConversationMemory(
     previousCorrections: Array.isArray(existing.previousCorrections)
       ? existing.previousCorrections.slice(-16)
       : [],
+    lastInspectedObject:
+      existing.lastInspectedObject && typeof existing.lastInspectedObject === 'object'
+        ? { ...existing.lastInspectedObject }
+        : undefined,
+    lastRequestedParameters:
+      existing.lastRequestedParameters && typeof existing.lastRequestedParameters === 'object'
+        ? { ...existing.lastRequestedParameters }
+        : undefined,
+    incompleteCompoundTask:
+      existing.incompleteCompoundTask && typeof existing.incompleteCompoundTask === 'object'
+        ? {
+            ...existing.incompleteCompoundTask,
+            completedClauses: Array.isArray(existing.incompleteCompoundTask.completedClauses)
+              ? existing.incompleteCompoundTask.completedClauses.slice(-10)
+              : [],
+            remainingClauses: Array.isArray(existing.incompleteCompoundTask.remainingClauses)
+              ? existing.incompleteCompoundTask.remainingClauses.slice(-10)
+              : [],
+          }
+        : null,
     voiceTurnContext: existing.voiceTurnContext,
     knowledgeRefs: existing.knowledgeRefs,
     activeSkillPlan: existing.activeSkillPlan,
@@ -356,17 +376,31 @@ export function extractActionFingerprint(action: Record<string, unknown>): strin
   return key.toLowerCase();
 }
 
-export function extractModifiedParamsFromPrompt(q: string): Record<string, unknown> {
+export function extractModifiedParamsFromPrompt(
+  q: string,
+  currentPeriod?: number
+): Record<string, unknown> {
   const params: Record<string, unknown> = {};
   const ql = q.toLowerCase();
 
   const periodMatch =
-    q.match(/\b(?:period|length|to|it|at)\s+(\d{1,3})\b/i) ||
+    q.match(/\b(?:period|length|to|it|at|use)\s+(\d{1,3})\b/i) ||
+    q.match(/\b(\d{1,3})\s+instead\b/i) ||
     q.match(/^(?:make\s+it|actually|instead|set\s+to|change\s+to)?\s*(\d{1,3})$/i);
   if (periodMatch) {
     const val = Number(periodMatch[1]);
     if (Number.isFinite(val) && val >= 1 && val <= 500) {
       params.period = val;
+    }
+  } else if (
+    typeof currentPeriod === 'number' &&
+    Number.isFinite(currentPeriod) &&
+    currentPeriod >= 2
+  ) {
+    if (/\b(?:slower|longer\s+period|higher\s+period)\b/i.test(ql)) {
+      params.period = Math.min(500, Math.max(currentPeriod + 2, Math.round(currentPeriod * 1.4)));
+    } else if (/\b(?:faster|quicker|shorter\s+period|lower\s+period)\b/i.test(ql)) {
+      params.period = Math.max(2, Math.min(currentPeriod - 1, Math.round(currentPeriod * 0.7)));
     }
   }
 
@@ -686,16 +720,29 @@ export function resolveFollowUpWithMemory(
     }
   }
 
-  // 2. Handle conversational follow-up corrections ("Actually, make it 50", "Change its period to 21", "Change it back")
+  // 2. Handle conversational follow-up corrections ("Actually, make it 50", "Actually, use 21 instead", "Make that one a little slower", "Change it back")
   const ql = q.toLowerCase();
   const isRevertPhrase = /\b(change|switch|put|revert|go)\s+(it\s+)?back\b|\bundo\s+(that|last)\b/i.test(ql);
+  const isRelativeSpeedPhrase = /\b(?:a\s+little\s+|slightly\s+)?(?:slower|faster|quicker|longer\s+period|shorter\s+period)\b/i.test(ql);
   const isCorrectionPhrase =
-    /^(actually|instead|make\s+it|change\s+it|set\s+it|switch\s+it)\b/i.test(ql) ||
-    /\b(change|modify|update|set)\s+(its|it|that)\b/i.test(ql) ||
+    /^(actually|instead|make\s+it|make\s+that|change\s+it|change\s+that|set\s+it|switch\s+it|use\s+\d)\b/i.test(ql) ||
+    /\b(change|modify|update|set|make)\s+(its|it|that|that\s+one)\b/i.test(ql) ||
+    /\b\d+\s+instead\b/i.test(ql) ||
+    isRelativeSpeedPhrase ||
     isRevertPhrase;
 
   if (isCorrectionPhrase) {
-    const params = extractModifiedParamsFromPrompt(q);
+    const targetUid = memory.chartRefs.lastModifiedIndicator?.uid || memory.chartRefs.lastIndicatorUid;
+    const targetId = memory.chartRefs.lastModifiedIndicator?.id || memory.chartRefs.lastIndicatorId;
+    const liveByUid = targetUid ? chart.indicators.find((i) => i.uid === targetUid) : undefined;
+    const fallbackSingleInd =
+      !liveByUid && !targetId && chart.indicators.length === 1 ? chart.indicators[0] : undefined;
+    const currentPeriod =
+      liveByUid?.period ??
+      memory.chartRefs.lastModifiedIndicator?.period ??
+      fallbackSingleInd?.period;
+
+    const params = extractModifiedParamsFromPrompt(q, currentPeriod);
     const hasParam =
       params.period !== undefined ||
       params.color !== undefined ||
@@ -728,40 +775,38 @@ export function resolveFollowUpWithMemory(
     }
 
     if (hasParam) {
-      const targetUid = memory.chartRefs.lastModifiedIndicator?.uid || memory.chartRefs.lastIndicatorUid;
-      const targetId = memory.chartRefs.lastModifiedIndicator?.id || memory.chartRefs.lastIndicatorId;
-      const liveByUid = targetUid ? chart.indicators.find((i) => i.uid === targetUid) : undefined;
-
-      if (liveByUid) {
+      const directTarget = liveByUid ?? fallbackSingleInd;
+      if (directTarget) {
         const previousSnapshot: Record<string, unknown> = {
-          period: liveByUid.period,
-          color: liveByUid.color,
-          width: liveByUid.width,
-          visible: liveByUid.visible,
+          period: directTarget.period,
+          color: directTarget.color,
+          width: directTarget.width,
+          visible: directTarget.visible,
         };
         const corrAction: Record<string, unknown> = {
           type: 'modify_indicator',
-          uid: liveByUid.uid,
-          indicatorId: liveByUid.id,
+          uid: directTarget.uid,
+          indicatorId: directTarget.id,
           ...params,
-          label: `Update ${liveByUid.id.toUpperCase()}`,
+          label: `Update ${directTarget.id.toUpperCase()}`,
         };
         return {
           kind: 'action',
           action: corrAction,
-          resolvedLabel: liveByUid.scriptName || liveByUid.id.toUpperCase(),
-          note: `Follow-up adjustment applied to ${liveByUid.id.toUpperCase()}`,
+          resolvedLabel: directTarget.scriptName || directTarget.id.toUpperCase(),
+          note: `Follow-up adjustment applied to ${directTarget.id.toUpperCase()}`,
           clearPendingClarification: false,
           localFollowUpToken: mintLocalFollowUpToken(corrAction),
           nextMemory: {
             ...memory,
+            lastRequestedParameters: params,
             previousCorrections: [
               ...memory.previousCorrections.slice(-15),
               {
                 timestamp: Date.now(),
                 userText: q,
                 resolvedToolName: 'modify_indicator',
-                targetObjectUid: liveByUid.uid,
+                targetObjectUid: directTarget.uid,
                 updatedParameters: previousSnapshot,
               },
             ],
@@ -782,11 +827,15 @@ export function resolveFollowUpWithMemory(
             width: ind.width,
             visible: ind.visible,
           };
+          const indParams =
+            params.period === undefined && isRelativeSpeedPhrase && typeof ind.period === 'number'
+              ? extractModifiedParamsFromPrompt(q, ind.period)
+              : params;
           const corrAction: Record<string, unknown> = {
             type: 'modify_indicator',
             uid: ind.uid,
             indicatorId: ind.id,
-            ...params,
+            ...indParams,
             label: `Update ${ind.id.toUpperCase()}`,
           };
           return {
@@ -798,6 +847,7 @@ export function resolveFollowUpWithMemory(
             localFollowUpToken: mintLocalFollowUpToken(corrAction),
             nextMemory: {
               ...memory,
+              lastRequestedParameters: indParams,
               chartRefs: {
                 ...memory.chartRefs,
                 lastIndicatorUid: ind.uid,
@@ -1106,6 +1156,18 @@ export function recordExecutionInMemory(
     .slice(-5)
     .map((a) => a.summary);
 
+  const extractedRequestedParams: Record<string, unknown> = {};
+  if (rawAction) {
+    for (const key of ['indicatorId', 'period', 'color', 'width', 'tool', 'levelMode', 'swingPair', 'timeframe', 'chartType', 'overlay', 'enabled']) {
+      if (rawAction[key] !== undefined) extractedRequestedParams[key] = rawAction[key];
+    }
+  }
+
+  const lastDrawingLabel =
+    params.status === 'applied' && (actionType === 'add_drawing' || actionType === 'modify_drawing')
+      ? params.summary
+      : memory.chartRefs.lastDrawingLabel;
+
   return {
     ...memory,
     activeSymbol: chartAfter.symbol,
@@ -1120,8 +1182,12 @@ export function recordExecutionInMemory(
       lastModifiedIndicator,
       lastDrawingId: updatedRefs.lastDrawingId,
       lastDrawingTool: updatedRefs.lastDrawingTool,
+      ...(lastDrawingLabel ? { lastDrawingLabel } : {}),
       lastReferencedObjectLabel: params.summary,
     },
+    ...(Object.keys(extractedRequestedParams).length > 0
+      ? { lastRequestedParameters: extractedRequestedParams }
+      : {}),
     executedActions: nextExecuted,
     completedActionIds: completedIds,
     updatedAtMs: Date.now(),

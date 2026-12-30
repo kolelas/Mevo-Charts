@@ -1010,57 +1010,58 @@ export function classifyUserIntent(prompt: string, hasAttachment = false): AiReq
     return 'draw_object';
   }
 
-  // Conversational educational / advisory / comparative questions that do NOT request a chart change
+  // Conversational chart-inspection & read-only analysis phrases ("What's happening here?", "Can you show me where the previous move started?", "Compare that with the 4h chart.")
   if (
-    (/^(what(?:['’]?s|\s+is|\s+are|\s+does|\s+would)|explain|define|how\s+(?:does|do|to\s+read)|tell\s+me\s+about|describe|compare|why\s+(?:is|does|are|did|do)|would\b|should\s+i|could\s+you\s+(explain|recommend|suggest|compare)|can\s+you\s+(explain|recommend|suggest|compare)|is\s+.+\s+(useful|worth|good|different))\b/i.test(ql) ||
+    (/\b(?:show\s+me\s+where\b|what(?:'s|\s+is)\s+happening\s+(?:here|on\s+(?:the\s+|this\s+)?chart)|where\s+(?:the\s+)?(?:previous|last|current)\s+(?:move|leg|swing|rally|drop|trend)\s+started)\b/i.test(ql) ||
+      /^(what(?:['’]?s|\s+is|\s+are|\s+does|\s+would)|explain|define|how\s+(?:does|do|to\s+read)|tell\s+me\s+about|describe|compare|why\s+(?:is|does|are|did|do)|would\b|should\s+i|could\s+you\s+(explain|recommend|suggest|compare)|can\s+you\s+(explain|recommend|suggest|compare|show\s+me\s+where)|is\s+.+\s+(useful|worth|good|different))\b/i.test(ql) ||
       /\b(why is|why does|difference between|different reading|what do you see|what is happening|would you recommend|what would you recommend|what should i add|would .* be useful|good for this|useful here|looking weaker|looking stronger)\b/i.test(ql)) &&
     !/\b((?:and|then)\s+(add|put|remove|drop|draw|plot|show|hide|change|switch|mark|set)|please\s+(add|put|remove|draw|plot|change|switch))\b/i.test(ql) &&
     !/^(draw|add|put|remove|delete|drop|change|switch|set|hide|show|open)\b/i.test(ql)
   ) {
-    return /\b(here|this chart|current|regime|setup|trend|looking|price action|structure)\b/i.test(ql) ? 'analyze' : 'explain';
+    return /\b(here|this chart|current|regime|setup|trend|looking|price action|structure|move|4h|1h|15m|1d|1w|four-hour|daily|weekly|compare)\b/i.test(ql) ? 'analyze' : 'explain';
   }
 
   // Explicit or conversational drawing commands
   if (
     /\b(draw|mark|plot|place|add|put|sketch|connect|delete|remove|clear|erase|undo|drop|make)\b.*\b(trend\s*line|line|hline|vline|ray|fib|fibonacci|retracement|extension|rectangle|rect|box|zone|channel|annotation|callout|text|label|support|resistance|s\/r|drawing|drawings|swing|lows|highs)\b/i.test(ql) ||
-    /\b(delete|remove|drop)\s+(the\s+)?(last|that|this)\s+(line|trend\s*line|drawing|fib|box|zone|rect|channel)\b/i.test(ql)
+    /\b(delete|remove|drop)\s+(the\s+)?(last|that|this|old|new|first|second|other)\s+(line|trend\s*line|drawing|fib|box|zone|rect|channel)\b/i.test(ql)
   ) {
     return 'draw_object';
   }
 
-  // Explicit or conversational follow-up indicator modification ("actually make it 50", "change its period to 21", "make that yellow")
+  // Explicit or conversational follow-up indicator modification ("actually make it 50", "change its period to 21", "make that one a little slower", "actually use 21 instead")
   if (
-    /\b(change|update|modify|set|adjust|switch|make|bump|lower|raise|revert)\b.*\b(period|length|colou?r|width|thickness|ema|sma|wma|hma|kama|rsi|macd|bb|bollinger|stoch|stochastic|atr|adx|cci|mfi|obv|kc|keltner|dc|donchian|supertrend|ichimoku|vwap|cvd|its|it|that|back|50|20|14|200)\b/i.test(ql) &&
-    !/\b(timeframe|tf|symbol|4h|1h|15m|5m|1d|candlestick|candle|line chart|heikin)\b/i.test(ql)
+    (/\b(change|update|modify|set|adjust|switch|make|bump|lower|raise|revert|use)\b.*\b(period|length|colou?r|width|thickness|slower|faster|quicker|longer|shorter|ema|sma|wma|hma|kama|rsi|macd|bb|bollinger|stoch|stochastic|atr|adx|cci|mfi|obv|kc|keltner|dc|donchian|supertrend|ichimoku|vwap|cvd|its|it|that|that\s+one|back|\d+)\b/i.test(ql) &&
+      !/\b(timeframe|tf|symbol|4h|1h|15m|5m|1d|1w|daily|weekly|candlestick|candle|line chart|heikin)\b/i.test(ql))
   ) {
     return 'modify_indicator';
   }
 
-  // Conversational & explicit chart operations (including casual phrasings: "put the rsi on here", "let's add the 200 moving average", "get rid of the other one", "keep the chart clean and remove extra indicators", "make the same changes")
+  // Conversational & explicit chart operations (including casual phrasings: "put the rsi on there", "do the same thing on ETH", "I said the daily chart, not weekly")
   if (
-    (/\b(add|put|throw\s+on|insert|attach|enable|apply|remove|delete|drop|get\s+rid\s+of|clean\s+up|keep\s+the\s+chart\s+clean|without|clear|hide|show|toggle|turn\s+on|turn\s+off|disable|switch|change|check|zoom\s+out|move\s+to|go\s+to|flip\s+to|make)\b/i.test(ql) &&
-      /\b(indicator|indicators|moving\s+average|ma|rsi|macd|ema|sma|wma|hma|kama|vwap|avwap|bollinger|bb|bbands|keltner|kc|donchian|dc|supertrend|ichimoku|pivots|structure|smc|cci|adx|atr|stoch|stochastic|obv|mfi|cvd|bardelta|delta|vp|volume\s+profile|sessions?|footprint|events|drawings?|log\s*scale|logarithmic|auto\s*scale|linear|timeframe|tf|symbol|chart|candle|candles|hollow|ohlc|line|area|baseline|heikin|renko|range|replay|script|key\s+levels|daily|weekly|hourly|other\s+one|same\s+changes|\d+\s*(s|m|h|d|w))\b/i.test(ql)) ||
-    /\b(get\s+rid\s+of|remove|drop)\s+(the\s+)?(other|extra|remaining)\b/i.test(ql) ||
-    /\b(same\s+changes)\b/i.test(ql)
+    (/\b(add|put|throw\s+on|insert|attach|enable|apply|remove|delete|drop|get\s+rid\s+of|clean\s+up|keep\s+the\s+chart\s+clean|without|clear|hide|show|toggle|turn\s+on|turn\s+off|disable|switch|change|check|zoom\s+out|move\s+to|go\s+to|flip\s+to|make|use|said)\b/i.test(ql) &&
+      /\b(indicator|indicators|moving\s+average|ma|rsi|macd|ema|sma|wma|hma|kama|vwap|avwap|bollinger|bb|bbands|keltner|kc|donchian|dc|supertrend|ichimoku|pivots|structure|smc|cci|adx|atr|stoch|stochastic|obv|mfi|cvd|bardelta|delta|vp|volume\s+profile|sessions?|footprint|events|drawings?|log\s*scale|logarithmic|auto\s*scale|linear|timeframe|tf|symbol|chart|candle|candles|hollow|ohlc|line|area|baseline|heikin|renko|range|replay|script|key\s+levels|daily|weekly|hourly|other\s+one|same\s+changes|on\s+there|\d+\s*(s|m|h|d|w))\b/i.test(ql)) ||
+    /\b(get\s+rid\s+of|remove|drop)\s+(the\s+)?(other|extra|remaining|that|this)\b/i.test(ql) ||
+    /\b(same\s+changes|do\s+the\s+same(?:\s+thing)?)\b/i.test(ql)
   ) {
     return 'chart_action';
   }
 
-  // Explicit conversational reference action ("remove that indicator", "hide it", "change it to 50", "actually make it 50", "change it back")
+  // Explicit conversational reference action ("explain it first, then add it", "remove that indicator", "hide it", "change it to 50", "actually make it 50", "change it back")
   if (
-    /\b(remove|delete|drop|hide|show|toggle|change|update|modify|make|revert|undo|swap)\s+(that|this|it|the\s+last|the\s+same)\b/i.test(ql) ||
+    /\b(add|put|apply|remove|delete|drop|hide|show|toggle|change|update|modify|make|revert|undo|swap)\s+(that|this|it|the\s+last|the\s+same)\b/i.test(ql) ||
     /^(actually|instead|make\s+it|change\s+it|switch\s+it|back\s+to)\b/i.test(ql)
   ) {
-    return /\b(period|\d+|color|width|back)\b/i.test(ql) ? 'modify_indicator' : 'chart_action';
+    return /\b(period|\d+|color|width|back|slower|faster)\b/i.test(ql) ? 'modify_indicator' : 'chart_action';
   }
 
   // Ordinal and follow-up clarification responses
   if (
     /^(the\s+)?(later|latter|former|first(\s+one)?|second(\s+one)?|other(\s+one)?|last(\s+one)?|that\s+one|number\s+(one|two|1|2)|#1|#2|1|2)$/i.test(ql) ||
     /^(swing\s+(lows|highs)|connect\s+swing\s+(lows|highs)|lows|highs)$/i.test(ql) ||
-    /\b(the\s+)?(later|latter|former|first\s+one|second\s+one|other\s+one|last\s+one)\b/i.test(ql)
+    /\b(the\s+)?(later|latter|former|first\s+one|second\s+one|other\s+one|last\s+one|other\s+line|second\s+line|first\s+line|old\s+line|new\s+line)\b/i.test(ql)
   ) {
-    if (/highs|lows/i.test(ql)) return 'draw_object';
+    if (/highs|lows|line|drawing/i.test(ql)) return 'draw_object';
     return 'chart_action';
   }
 
@@ -1128,8 +1129,10 @@ TRENDLINE INTELLIGENCE:
 
 CLARIFICATION & CONVERSATIONAL MEMORY:
 - If multiple indicators/drawings match an ambiguous command, invoke \`ask_clarification\` with exact candidate objects and preserve any pendingParameters (e.g. period/color).
-- Resolve conversational follow-ups ("the later", "the former", "the second one", "actually make it 50", "change it back") using ActiveIndicators, LastRef, PendingClarification, and ConversationMemory.
+- Resolve conversational follow-ups ("the later", "the former", "the second one", "the other line", "actually make it 50", "use 21 instead", "a little slower", "change it back") using ActiveIndicators, LastRef, PendingClarification, and ConversationMemory.
+- Respect explicit negations and exclusions ("leave the moving average", "not weekly", "drop MACD"): NEVER modify or delete protected targets or re-apply discarded self-correction clauses.
 - For custom scripts (e.g. "10am Open Key Levels"), pass the script name into indicatorId/name or exact uid. NEVER delete all indicators when a single indicator is requested.
 - For support/resistance horizontal lines, set \`levelMode\` ("nearest_support", "nearest_resistance", "recent_high", or "recent_low") or use an actual observed price from telemetry.
 - Base your final explanation strictly on verified \`function_result\` outcomes: never claim a change succeeded if a tool reported failure or awaiting approval.
+- NEVER mention internal skill IDs, routing scores, specialist plan IDs, or internal context machinery labels in user-facing responses. Speak naturally as a chart-terminal assistant.
 `.trim();

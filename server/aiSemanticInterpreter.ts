@@ -9,7 +9,7 @@
  *    that enriches the main execution turn with resolved references and safety checks.
  */
 
-import type { SemanticInterpretation } from '../src/types/mevo.ts';
+import type { ConversationalIntentCategory, SemanticInterpretation } from '../src/types/mevo.ts';
 import {
   checkMevoScriptClarificationNeed,
   normalizeConversationalPrompt,
@@ -29,6 +29,25 @@ const VALID_PRIMARY_INTENTS = new Set<SemanticInterpretation['primaryIntent']>([
   'analyze',
 ]);
 
+const VALID_CONVERSATIONAL_INTENTS = new Set<ConversationalIntentCategory>([
+  'general_conversation',
+  'educational_explanation',
+  'chart_inspection',
+  'market_analysis',
+  'historical_research',
+  'comparison',
+  'recommendation',
+  'chart_mutation',
+  'indicator_operation',
+  'drawing_operation',
+  'workspace_operation',
+  'clarification',
+  'approval',
+  'correction',
+  'cancellation',
+  'compound_task',
+]);
+
 export const SEMANTIC_INTERPRETATION_SCHEMA = {
   type: 'object',
   properties: {
@@ -36,12 +55,23 @@ export const SEMANTIC_INTERPRETATION_SCHEMA = {
       type: 'string',
       enum: Array.from(VALID_PRIMARY_INTENTS),
     },
+    conversationalIntent: {
+      type: 'string',
+      enum: Array.from(VALID_CONVERSATIONAL_INTENTS),
+    },
+    secondaryIntents: {
+      type: 'array',
+      items: { type: 'string', enum: Array.from(VALID_CONVERSATIONAL_INTENTS) },
+    },
+    normalizedMeaning: { type: 'string' },
     requiresChartMutation: { type: 'boolean' },
     requiresToolCall: { type: 'boolean' },
     shouldClarify: { type: 'boolean' },
+    readOnlyIntent: { type: 'boolean' },
     ambiguousReferences: { type: 'array', items: { type: 'string' } },
     targetObjects: { type: 'array', items: { type: 'string' } },
     requestedOperations: { type: 'array', items: { type: 'string' } },
+    inheritedReferences: { type: 'array', items: { type: 'string' } },
     confidence: { type: 'number' },
     reasoningSummary: { type: 'string' },
   },
@@ -89,7 +119,7 @@ const EXPLICIT_NO_MUTATION_RE =
   /\b(?:without\s+(?:changing|modifying|touching|mutating|altering)\s+(?:my\s+|the\s+)?chart|don'?t\s+(?:change|modify|touch|mutate|alter)\s+(?:anything|my\s+chart|the\s+chart)|explain(?:\s+that|\s+it)?\s+before\s+(?:doing|making|applying|changing)\s+(?:anything|any\s+changes?)|ask\s+me\s+before\s+(?:applying|making|doing)\s+(?:any\s+)?changes?)\b/i;
 
 const READONLY_FOLLOWUP_RE =
-  /^(?:why\s+did\s+you\s+(?:choose|pick|select|recommend|suggest|use)\s+(?:that|this|it)|(?:can|could)\s+you\s+(?:make|put|explain)\s+(?:that|this|it)\s+(?:clearer|simpler|in\s+simpler\s+terms)|make\s+(?:that|it)\s+(?:clearer|simpler)|(?:(?:yes|yeah|sure|ok|okay)\s*[,!]?\s*)?compare\s+both(?:\s+of\s+them)?)[.!?]*$/i;
+  /^(?:why\s+did\s+you\s+(?:choose|pick|select|recommend|suggest|use)\s+(?:that|this|it)|(?:can|could)\s+you\s+(?:make|put|explain)\s+(?:that|this|it)\s+(?:clearer|simpler|in\s+simpler\s+terms)|make\s+(?:that|it)\s+(?:clearer|simpler)|(?:(?:yes|yeah|sure|ok|okay)\s*[,!]?\s*)?compare\s+both(?:\s+of\s+them)?|what(?:'s|\s+is)\s+happening\s+here|can\s+you\s+show\s+me\s+where\s+(?:the\s+)?(?:previous|last|current)\s+(?:move|leg|swing|rally|drop|trend)\s+started)[.!?]*$/i;
 
 export function isAdvisoryOrEducationalPrompt(prompt: string): boolean {
   const ql = prompt.trim().toLowerCase();
@@ -98,14 +128,14 @@ export function isAdvisoryOrEducationalPrompt(prompt: string): boolean {
     return true;
   }
   const hasAdvisoryPattern =
-    /^(why|would|should|could\s+you\s+(explain|recommend|suggest|advise|compare)|can\s+you\s+(explain|recommend|suggest|advise|compare)|what(?:['’]?s|\s+is|\s+are|\s+does|\s+would|\s+do)|how\s+(does|do|to\s+read)|explain|define|describe|compare|tell\s+me\s+about|is\s+.+\s+(useful|worth|good|different))\b/i.test(
+    /^(why|would|should|could\s+you\s+(explain|recommend|suggest|advise|compare)|can\s+you\s+(explain|recommend|suggest|advise|compare|show\s+me\s+where)|what(?:['’]?s|\s+is|\s+are|\s+does|\s+would|\s+do)|how\s+(does|do|to\s+read)|explain|define|describe|compare|tell\s+me\s+about|is\s+.+\s+(useful|worth|good|different))\b/i.test(
       ql
     ) ||
     /\b(useful here|good here|help on this|would you recommend|what would you recommend|what should i add|would .* be useful|looking weaker|looking stronger|difference between|different reading|what do you see)\b/i.test(
       ql
     );
   const hasImperativeMutation =
-    /\b(and\s+(add|put|remove|drop|delete|draw|plot|show|hide|change|switch|mark|set)|please\s+(add|put|remove|drop|delete|draw|plot|change|switch|mark|set)|go\s+ahead\s+and\s+(add|put|remove|drop|delete|draw|change|switch|set))\b/i.test(
+    /\b(and\s+(add|put|remove|drop|delete|draw|plot|show|hide|change|switch|mark|set)|then\s+(add|put|remove|drop|delete|draw|plot|show|hide|change|switch|mark|set)|please\s+(add|put|remove|drop|delete|draw|plot|change|switch|mark|set)|go\s+ahead\s+and\s+(add|put|remove|drop|delete|draw|change|switch|set))\b/i.test(
       ql
     ) ||
     /^(add|put|throw\s+on|attach|apply|remove|drop|delete|draw|plot|mark|change|switch|set|hide|show|make)\b/i.test(
@@ -263,15 +293,31 @@ export function validateSemanticInterpretation(raw: unknown): SemanticInterpreta
 
   const confRaw = typeof obj.confidence === 'number' && Number.isFinite(obj.confidence) ? obj.confidence : 0.7;
   const confidence = Math.max(0, Math.min(1, confRaw));
+  const convIntentRaw = String(obj.conversationalIntent || '').trim() as ConversationalIntentCategory;
+  const conversationalIntent = VALID_CONVERSATIONAL_INTENTS.has(convIntentRaw) ? convIntentRaw : undefined;
+  const secondaryIntents = Array.isArray(obj.secondaryIntents)
+    ? obj.secondaryIntents
+        .map((x) => String(x || '').trim() as ConversationalIntentCategory)
+        .filter((x) => VALID_CONVERSATIONAL_INTENTS.has(x))
+    : undefined;
 
   const candidate: SemanticInterpretation = {
     primaryIntent,
+    ...(conversationalIntent ? { conversationalIntent } : {}),
+    ...(secondaryIntents && secondaryIntents.length > 0 ? { secondaryIntents } : {}),
+    ...(typeof obj.normalizedMeaning === 'string' && obj.normalizedMeaning.trim()
+      ? { normalizedMeaning: obj.normalizedMeaning.trim().slice(0, 300) }
+      : {}),
     requiresChartMutation: Boolean(obj.requiresChartMutation),
     requiresToolCall: Boolean(obj.requiresToolCall),
     shouldClarify: Boolean(obj.shouldClarify),
+    ...(typeof obj.readOnlyIntent === 'boolean' ? { readOnlyIntent: obj.readOnlyIntent } : {}),
     ambiguousReferences: toStringList(obj.ambiguousReferences),
     targetObjects: toStringList(obj.targetObjects),
     requestedOperations: toStringList(obj.requestedOperations),
+    ...(Array.isArray(obj.inheritedReferences)
+      ? { inheritedReferences: toStringList(obj.inheritedReferences) }
+      : {}),
     confidence,
     reasoningSummary:
       typeof obj.reasoningSummary === 'string' && obj.reasoningSummary.trim()
@@ -299,13 +345,125 @@ export function isClarificationAnswerPattern(text: string): boolean {
   const ql = text.trim().toLowerCase().replace(/[.!?,;:]+$/, '');
   if (!ql) return false;
   return (
-    /^(the\s+)?(former|later|latter|first(\s+one)?|second(\s+one)?|third(\s+one)?|other(\s+one)?|last(\s+one)?|1|2|3|#1|#2|#3|option\s+[1-3]|swing\s+(lows|highs))$/i.test(ql) ||
-    /\b(the\s+)?(former|later|latter|first\s+one|second\s+one|third\s+one|other\s+one)\b/i.test(ql) ||
+    /^(the\s+)?(former|later|latter|first(\s+one)?|second(\s+one)?|third(\s+one)?|other(\s+one)?|last(\s+one)?|1|2|3|#1|#2|#3|option\s+[1-3]|swing\s+(lows|highs)|that(?:'s|\s+is)\s+the\s+one|yes,?\s*that(?:'s|\s+is)\s+the\s+one)$/i.test(ql) ||
+    /\b(the\s+)?(former|later|latter|first\s+one|second\s+one|third\s+one|other\s+one|other\s+line)\b/i.test(ql) ||
     /^(use\s+)?(the\s+)?(first|second|third|other)\s+(one|ema|sma|indicator|line|drawing|level)\b/i.test(ql) ||
     /\b(the\s+one\s+with\s+(the\s+)?\d+(\s+period)?|with\s+(the\s+)?\d+(\s+period)?|period\s+\d+)\b/i.test(ql) ||
     /\b(no,?\s+)?(i\s+meant\s+)?the\s+[a-z]+\s+(line|drawing|ema|indicator|one)\b/i.test(ql) ||
     /\b(leave\s+that\s+one\s+alone\s+and\s+change\s+the\s+other(\s+one)?|change\s+the\s+other(\s+one)?)\b/i.test(ql)
   );
+}
+
+const VERBAL_APPROVAL_RE =
+  /^(?:proceed|go\s+ahead|yes(?:\s*,?\s*(?:proceed|go\s+ahead|do\s+it|that'?s\s+(?:right|the\s+one)|confirm))?|do\s+it|continue|that'?s\s+right|yes)$/i;
+const GENERAL_CONVERSATION_RE =
+  /^(?:hi|hello|hey|yo|sup|good\s+(?:morning|afternoon|evening)|thanks?|thank\s+you|ok(?:ay)?|cool|got\s+it|bye|how\s+are\s+you)[.!?]*$/i;
+const TIMEFRAME_TOKEN_RE = /\b(1s|1m|2m|3m|5m|10m|15m|30m|45m|1h|90m|2h|4h|6h|8h|12h|1d|3d|1w)\b/i;
+const SYMBOL_ON_RE = /\bon\s+(?:the\s+)?([A-Z]{2,10}(?:USDT|USD|EUR|GBP|JPY|ZAR)?)\b/i;
+
+function extractTargetChartOrWorkspace(
+  prompt: string
+): SemanticInterpretation['targetChartOrWorkspace'] | undefined {
+  const tfMatch = prompt.match(TIMEFRAME_TOKEN_RE);
+  const symMatch = prompt.match(SYMBOL_ON_RE);
+  let symbol: string | undefined;
+  if (symMatch?.[1]) {
+    const candidate = symMatch[1].toUpperCase();
+    if (!['THE', 'THIS', 'THERE', 'HERE', 'CHART', 'LINE', 'DAILY', 'WEEKLY'].includes(candidate)) {
+      symbol = candidate;
+    }
+  }
+  const workspaceAction = /\b(workspace|dock|undock|popout|template|settings|preferences|layout)\b/i.test(prompt)
+    ? 'workspace_or_settings'
+    : undefined;
+  if (!symbol && !tfMatch && !workspaceAction) return undefined;
+  return {
+    ...(symbol ? { symbol } : {}),
+    ...(tfMatch ? { timeframe: tfMatch[1].toLowerCase() } : {}),
+    ...(workspaceAction ? { workspaceAction } : {}),
+  };
+}
+
+function deriveConversationalIntent16(params: {
+  primaryIntent: SemanticInterpretation['primaryIntent'];
+  prompt: string;
+  ql: string;
+  hasCompound: boolean;
+  isSelfCorrection: boolean;
+  hasPendingClarification: boolean;
+}): {
+  conversationalIntent: ConversationalIntentCategory;
+  secondaryIntents: ConversationalIntentCategory[];
+} {
+  const { primaryIntent, ql, hasCompound, isSelfCorrection, hasPendingClarification } = params;
+  const secondary: ConversationalIntentCategory[] = [];
+
+  if (/\b(?:cancel|never\s*mind|forget\s+it|dismiss|stop|abort)\b/i.test(ql) && primaryIntent !== 'chart_action') {
+    return { conversationalIntent: 'cancellation', secondaryIntents: [] };
+  }
+  if (VERBAL_APPROVAL_RE.test(ql.replace(/[.!?,;:]+$/, ''))) {
+    return {
+      conversationalIntent: hasPendingClarification ? 'clarification' : 'approval',
+      secondaryIntents: [],
+    };
+  }
+  if (hasCompound) {
+    if (/\b(explain|why|how)\b/i.test(ql)) secondary.push('educational_explanation');
+    if (/\b(compare|versus|\bvs\b)\b/i.test(ql)) secondary.push('comparison');
+    if (/\b(draw|mark|plot|line|trendline|support|resistance|fib)\b/i.test(ql)) secondary.push('drawing_operation');
+    if (/\b(add|put|remove|change|modify|ema|rsi|macd|sma|vwap|bollinger)\b/i.test(ql)) {
+      secondary.push('indicator_operation');
+    }
+    return { conversationalIntent: 'compound_task', secondaryIntents: secondary };
+  }
+  if (primaryIntent === 'follow_up_clarification') {
+    return { conversationalIntent: 'clarification', secondaryIntents: [] };
+  }
+  if (primaryIntent === 'follow_up_correction' || isSelfCorrection) {
+    return { conversationalIntent: 'correction', secondaryIntents: [] };
+  }
+  if (GENERAL_CONVERSATION_RE.test(ql)) {
+    return { conversationalIntent: 'general_conversation', secondaryIntents: [] };
+  }
+  if (primaryIntent === 'open_module' || /\b(workspace|dock|undock|popout|template|settings|preferences)\b/i.test(ql)) {
+    return { conversationalIntent: 'workspace_operation', secondaryIntents: [] };
+  }
+  if (primaryIntent === 'draw_object') {
+    return { conversationalIntent: 'drawing_operation', secondaryIntents: [] };
+  }
+  if (primaryIntent === 'modify_indicator') {
+    return { conversationalIntent: 'indicator_operation', secondaryIntents: [] };
+  }
+  if (
+    primaryIntent === 'chart_action' &&
+    /\b(rsi|ema|sma|wma|hma|kama|macd|vwap|avwap|bollinger|bb|keltner|donchian|supertrend|ichimoku|stoch|atr|adx|cci|mfi|obv|cvd|moving\s+average|indicator)\b/i.test(ql) &&
+    !/\b(timeframe|tf|symbol|switch\s+to|do\s+the\s+same)\b/i.test(ql)
+  ) {
+    return { conversationalIntent: 'indicator_operation', secondaryIntents: [] };
+  }
+  if (primaryIntent === 'chart_action' || primaryIntent === 'create_alert') {
+    return { conversationalIntent: 'chart_mutation', secondaryIntents: [] };
+  }
+  if (/\b(compare|comparison|versus|\bvs\.?\b|difference\s+between)\b/i.test(ql)) {
+    return { conversationalIntent: 'comparison', secondaryIntents: [] };
+  }
+  if (/\b(recommend|suggest|what\s+should\s+i|would\s+.*\s+be\s+useful|should\s+i\s+add)\b/i.test(ql)) {
+    return { conversationalIntent: 'recommendation', secondaryIntents: [] };
+  }
+  if (/\b(historical|backtest|analogues?|signal\s+history|worked\s+historically|in\s+the\s+past)\b/i.test(ql)) {
+    return { conversationalIntent: 'historical_research', secondaryIntents: [] };
+  }
+  if (
+    /\b(what(?:'s|\s+is)\s+happening|show\s+me\s+where|what\s+is\s+on\s+(?:my|the)\s+chart|inspect|where\s+(?:the\s+)?(?:previous|last)\s+move\s+started)\b/i.test(
+      ql
+    )
+  ) {
+    return { conversationalIntent: 'chart_inspection', secondaryIntents: [] };
+  }
+  if (primaryIntent === 'analyze' || /\b(regime|structure|order\s+flow|trend|setup|looking)\b/i.test(ql)) {
+    return { conversationalIntent: 'market_analysis', secondaryIntents: [] };
+  }
+  return { conversationalIntent: 'educational_explanation', secondaryIntents: [] };
 }
 
 /**
@@ -336,6 +494,66 @@ export function interpretUserPromptDeterministic(ctx: InterpretHeuristicContext)
     mem.chartRefs && typeof mem.chartRefs === 'object' ? (mem.chartRefs as Record<string, unknown>) : {};
   const hasRecentIndicator = Boolean(chartRefs.lastIndicatorUid || chartRefs.lastIndicatorId);
   const hasRecentDrawing = Boolean(chartRefs.lastDrawingId !== undefined || chartRefs.lastDrawingTool);
+  const targetChartOrWorkspace = extractTargetChartOrWorkspace(prompt);
+  const requestedParameters: Record<string, unknown> = {};
+  const periodNumMatch = prompt.match(/\b(\d{1,3})\b/);
+  if (periodNumMatch && !/\b\d+[smhdw]\b/i.test(periodNumMatch[0])) {
+    requestedParameters.period = Number(periodNumMatch[1]);
+  }
+  if (normalizedNlp.relativeAdjustments && normalizedNlp.relativeAdjustments.length > 0) {
+    requestedParameters.relativeAdjustment = normalizedNlp.relativeAdjustments[0];
+  }
+  if (normalizedNlp.negatedTargets && normalizedNlp.negatedTargets.length > 0) {
+    requestedParameters.excludedTargets = normalizedNlp.negatedTargets;
+  }
+  if (targetChartOrWorkspace?.timeframe) {
+    requestedParameters.timeframe = targetChartOrWorkspace.timeframe;
+  }
+  if (targetChartOrWorkspace?.symbol) {
+    requestedParameters.symbol = targetChartOrWorkspace.symbol;
+  }
+
+  const subtaskDependencies =
+    normalizedNlp.compoundSubtasks && normalizedNlp.compoundSubtasks.length >= 2
+      ? normalizedNlp.compoundSubtasks.map((st) => ({
+          order: st.order,
+          action: st.clause,
+          readOnly: st.readOnlyConstraint,
+          dependsOn: st.dependsOn,
+        }))
+      : undefined;
+
+  const inheritedReferences: string[] = [];
+  if (/\b(?:that\s+one|the\s+other\s+one|the\s+other\s+line|same\s+thing|same\s+settings|same\s+changes)\b/i.test(ql)) {
+    inheritedReferences.push(ql.match(/\b(?:that\s+one|the\s+other\s+one|the\s+other\s+line|same\s+thing|same\s+settings|same\s+changes)\b/i)![0]);
+  } else if (/\b(it|that|this|its)\b/i.test(ql)) {
+    inheritedReferences.push(ql.match(/\b(it|that|this|its)\b/i)![0]);
+  }
+
+  const buildBaseExtras = (
+    primaryIntent: SemanticInterpretation['primaryIntent'],
+    readOnlyIntent: boolean
+  ): Partial<SemanticInterpretation> => {
+    const { conversationalIntent, secondaryIntents } = deriveConversationalIntent16({
+      primaryIntent,
+      prompt,
+      ql,
+      hasCompound: Boolean(subtaskDependencies && subtaskDependencies.length >= 2),
+      isSelfCorrection: normalizedNlp.selfCorrection.detected,
+      hasPendingClarification: hasValidPendingClarification,
+    });
+    return {
+      originalPrompt: rawPrompt,
+      normalizedMeaning: prompt,
+      conversationalIntent,
+      ...(secondaryIntents.length > 0 ? { secondaryIntents } : {}),
+      readOnlyIntent,
+      ...(targetChartOrWorkspace ? { targetChartOrWorkspace } : {}),
+      ...(Object.keys(requestedParameters).length > 0 ? { requestedParameters } : {}),
+      ...(inheritedReferences.length > 0 ? { inheritedReferences } : {}),
+      ...(subtaskDependencies ? { subtaskDependencies } : {}),
+    };
+  };
 
   // Cancellation of pending clarification ("cancel", "nevermind", "forget it", "dismiss", "stop")
   if (
@@ -344,6 +562,8 @@ export function interpretUserPromptDeterministic(ctx: InterpretHeuristicContext)
   ) {
     return {
       primaryIntent: 'explain',
+      ...buildBaseExtras('explain', true),
+      conversationalIntent: 'cancellation',
       requiresChartMutation: false,
       requiresToolCall: false,
       shouldClarify: false,
@@ -359,6 +579,7 @@ export function interpretUserPromptDeterministic(ctx: InterpretHeuristicContext)
   if (hasValidPendingClarification && isClarificationAnswerPattern(prompt)) {
     return {
       primaryIntent: 'follow_up_clarification',
+      ...buildBaseExtras('follow_up_clarification', false),
       requiresChartMutation: true,
       requiresToolCall: true,
       shouldClarify: false,
@@ -370,25 +591,54 @@ export function interpretUserPromptDeterministic(ctx: InterpretHeuristicContext)
     };
   }
 
-  // Follow-up parameter correction ("Actually, make it 50", "Actually, change it to 50", "change it back")
+  // Standalone short verbal approval ("Proceed.", "Go ahead.", "Do it.", "Continue.") without bypassing ApprovalLifecycleController
+  if (VERBAL_APPROVAL_RE.test(ql.replace(/[.!?,;:]+$/, ''))) {
+    return {
+      primaryIntent: hasValidPendingClarification ? 'follow_up_clarification' : 'explain',
+      ...buildBaseExtras(hasValidPendingClarification ? 'follow_up_clarification' : 'explain', !hasValidPendingClarification),
+      conversationalIntent: hasValidPendingClarification ? 'clarification' : 'approval',
+      requiresChartMutation: false,
+      requiresToolCall: false,
+      shouldClarify: !hasValidPendingClarification,
+      ambiguousReferences: hasValidPendingClarification ? [prompt] : ['pending_approval_or_action'],
+      targetObjects: [],
+      requestedOperations: ['confirm_or_proceed'],
+      confidence: 0.85,
+      reasoningSummary: 'Short approval/continuation phrase requires active pending context and explicit confirmation policy.',
+    };
+  }
+
+  // Follow-up parameter correction ("Actually, make it 50", "Actually, use 21 instead", "Make that one a little slower", "change it back")
   if (
-    (hasRecentIndicator || hasRecentDrawing) &&
-    (/^(actually|instead|nevermind that|oops|make\s+it|change\s+it|switch\s+it|back\s+to)\b/i.test(ql) ||
-      /\b(change|update|modify|set|make|revert)\s+(it|that|that\s+line|its\s+period|that\s+indicator)\b/i.test(ql))
+    /^(?:actually,?\s*)?(?:use\s+\d+(?:\s+instead)?|make\s+(?:it|that(?:\s+one)?)\s+(?:\d+|(?:a\s+little\s+|slightly\s+)?(?:slower|faster|quicker)))$/i.test(
+      ql.replace(/[.!?]+$/, '')
+    ) ||
+    ((hasRecentIndicator || hasRecentDrawing) &&
+      (/^(actually|instead|nevermind that|oops|make\s+it|change\s+it|switch\s+it|back\s+to|use\s+\d+)\b/i.test(ql) ||
+        /\b(change|update|modify|set|make|revert)\s+(it|that|that\s+one|that\s+line|its\s+period|that\s+indicator)\b/i.test(ql)))
   ) {
-    const targetId = hasRecentDrawing && /\bline|trend|drawing\b/i.test(ql)
+    const isDrawingTarget = hasRecentDrawing && /\bline|trend|drawing\b/i.test(ql);
+    const targetId = isDrawingTarget
       ? String(chartRefs.lastDrawingTool || `drawing#${String(chartRefs.lastDrawingId ?? '')}`)
-      : String(chartRefs.lastIndicatorId || chartRefs.lastIndicatorUid || 'recent_indicator');
+      : hasRecentIndicator
+        ? String(chartRefs.lastIndicatorId || chartRefs.lastIndicatorUid || 'recent_indicator')
+        : 'referenced_indicator';
+    const needsClarifyMissingTarget = !hasRecentIndicator && !hasRecentDrawing;
     return {
       primaryIntent: 'follow_up_correction',
-      requiresChartMutation: true,
+      ...buildBaseExtras('follow_up_correction', needsClarifyMissingTarget),
+      requiresChartMutation: !needsClarifyMissingTarget,
       requiresToolCall: true,
-      shouldClarify: false,
-      ambiguousReferences: [/\bthat\s+line\b/i.test(ql) ? 'that line' : 'it'],
-      targetObjects: [targetId],
+      shouldClarify: needsClarifyMissingTarget,
+      ambiguousReferences: needsClarifyMissingTarget
+        ? ['referenced_target']
+        : [/\bthat\s+line\b/i.test(ql) ? 'that line' : 'it'],
+      targetObjects: needsClarifyMissingTarget ? [] : [targetId],
       requestedOperations: ['modify'],
-      confidence: 0.85,
-      reasoningSummary: `Conversational follow-up correction targeting recent object (${targetId}).`,
+      confidence: needsClarifyMissingTarget ? 0.65 : 0.85,
+      reasoningSummary: needsClarifyMissingTarget
+        ? 'Follow-up parameter adjustment lacks a clear recent target object; clarification needed.'
+        : `Conversational follow-up correction targeting recent object (${targetId}).`,
     };
   }
 
@@ -398,9 +648,12 @@ export function interpretUserPromptDeterministic(ctx: InterpretHeuristicContext)
     normalizedNlp.hasExplicitNoMutationConstraint ||
     READONLY_FOLLOWUP_RE.test(ql)
   ) {
-    const needsAnalysis = /\b(compare|here|this chart|current|market|price|trend|setup|structure|rsi|macd|ema)\b/i.test(ql);
+    const needsAnalysis = /\b(compare|here|this chart|current|market|price|trend|setup|structure|rsi|macd|ema|move|4h|1h|15m|1d|1w)\b/i.test(
+      ql
+    );
     return {
       primaryIntent: needsAnalysis ? 'analyze' : 'explain',
+      ...buildBaseExtras(needsAnalysis ? 'analyze' : 'explain', true),
       requiresChartMutation: false,
       requiresToolCall: false,
       shouldClarify: false,
@@ -408,7 +661,7 @@ export function interpretUserPromptDeterministic(ctx: InterpretHeuristicContext)
       targetObjects: [],
       requestedOperations: [],
       confidence: 0.91,
-      reasoningSummary: 'Explicit read-only, no-mutation, or rationale/comparison follow-up constraint.',
+      reasoningSummary: 'Explicit read-only, no-mutation, inspection, or rationale/comparison follow-up constraint.',
     };
   }
 
@@ -418,9 +671,10 @@ export function interpretUserPromptDeterministic(ctx: InterpretHeuristicContext)
       /\b(useful here|good here|help on this|would you recommend|what would you recommend|what should i add|would .* be useful|looking weaker|looking stronger|difference between|different reading|what do you see)\b/i.test(ql)) &&
     !/\b(add|put|throw\s+on|attach|apply|remove|drop|delete|draw|plot|mark|change|switch|set|hide|show|make)\b/i.test(ql);
   if (asksAdvisoryOrWhy) {
-    const needsAnalysis = /\b(here|this chart|current|market|price|4h|1h|15m|trend|setup|looking|structure|price action)\b/i.test(ql);
+    const needsAnalysis = /\b(here|this chart|current|market|price|4h|1h|15m|1d|1w|trend|setup|looking|structure|price action|move)\b/i.test(ql);
     return {
       primaryIntent: needsAnalysis ? 'analyze' : 'explain',
+      ...buildBaseExtras(needsAnalysis ? 'analyze' : 'explain', true),
       requiresChartMutation: false,
       requiresToolCall: false,
       shouldClarify: false,
@@ -451,6 +705,7 @@ export function interpretUserPromptDeterministic(ctx: InterpretHeuristicContext)
   if (baseIntent === 'script_or_strategy' && scriptClarification.needsClarification) {
     return {
       primaryIntent: 'script_or_strategy',
+      ...buildBaseExtras('script_or_strategy', true),
       requiresChartMutation: false,
       requiresToolCall: true,
       shouldClarify: true,
@@ -468,30 +723,41 @@ export function interpretUserPromptDeterministic(ctx: InterpretHeuristicContext)
     baseIntent === 'draw_object' ||
     baseIntent === 'open_module';
 
+  const negatedSet = new Set((normalizedNlp.negatedTargets ?? []).map((t) => t.toLowerCase()));
+  const isTargetProtected = (candidate: string) => {
+    const cl = candidate.toLowerCase();
+    for (const neg of negatedSet) {
+      if (neg === cl || neg.includes(cl) || cl.includes(neg)) return true;
+    }
+    return false;
+  };
+
   const targetObjects: string[] = [];
   for (const ind of [
     'rsi', 'macd', 'ema', 'sma', 'moving average', 'vwap', 'bollinger', 'bollinger bands', 'bb', 'atr',
     'stoch', 'supertrend', '10am open key levels', 'indicators', 'extra indicators',
   ]) {
-    if (ql.includes(ind)) targetObjects.push(ind);
+    if (ql.includes(ind) && !isTargetProtected(ind)) targetObjects.push(ind);
   }
   for (const obj of ['trendline', 'line', 'support', 'resistance', 'fibonacci', 'fib', 'rectangle', 'hline', 'lows', 'highs']) {
-    if (ql.includes(obj)) targetObjects.push(obj);
+    if (ql.includes(obj) && !isTargetProtected(obj)) targetObjects.push(obj);
   }
 
   const requestedOperations: string[] = [];
   if (/\b(add|put|throw|attach|apply|enable|show)\b/i.test(ql)) requestedOperations.push('add');
   if (/\b(remove|delete|drop|get rid of|hide|disable|clean)\b/i.test(ql)) requestedOperations.push('remove');
-  if (/\b(change|modify|update|set|adjust|make)\b/i.test(ql)) requestedOperations.push('modify');
+  if (/\b(change|modify|update|set|adjust|make|use)\b/i.test(ql)) requestedOperations.push('modify');
   if (/\b(draw|mark|plot|connect|sketch)\b/i.test(ql)) requestedOperations.push('draw');
   if (/\b(explain|what you changed|summarize|summarise|tell me)\b/i.test(ql)) requestedOperations.push('explain');
+  if (/\b(do\s+the\s+same|same\s+thing|same\s+changes)\b/i.test(ql)) requestedOperations.push('replay_previous_operation');
 
   const isCompoundExplainAndDraw =
     normalizedNlp.isCompoundExplainAndAction && baseIntent === 'draw_object';
   const ambiguousReferences: string[] = [];
   if (/\b(the\s+other\s+one)\b/i.test(ql)) ambiguousReferences.push('the other one');
+  else if (/\b(the\s+other\s+line)\b/i.test(ql)) ambiguousReferences.push('the other line');
   else if (/\b(that\s+line)\b/i.test(ql)) ambiguousReferences.push('that line');
-  else if (/\b(same\s+changes)\b/i.test(ql)) ambiguousReferences.push('same changes');
+  else if (/\b(same\s+changes|do\s+the\s+same(?:\s+thing)?)\b/i.test(ql)) ambiguousReferences.push('same changes');
   else if (/\b(extra\s+indicators)\b/i.test(ql)) ambiguousReferences.push('extra indicators');
   else if (
     !isCompoundExplainAndDraw &&
@@ -513,15 +779,22 @@ export function interpretUserPromptDeterministic(ctx: InterpretHeuristicContext)
   if (isGenericIndTarget) ambiguousReferences.push('unspecified_indicator');
   if (isGenericLineTarget) ambiguousReferences.push('unspecified_drawing');
 
+  const hasAnyPriorActionOrParams = Boolean(
+    (Array.isArray(mem.executedActions) && mem.executedActions.length > 0) ||
+      (mem.lastRequestedParameters && typeof mem.lastRequestedParameters === 'object') ||
+      hasRecentIndicator ||
+      hasRecentDrawing
+  );
+
   const isAmbiguousChartTarget =
     ambiguousReferences.includes('the other one') ||
+    ambiguousReferences.includes('the other line') ||
     ambiguousReferences.includes('extra indicators') ||
     ambiguousReferences.includes('unspecified_indicator') ||
     ambiguousReferences.includes('unspecified_drawing') ||
     (ambiguousReferences.includes('pronoun_or_ordinal') && !hasRecentIndicator && !hasRecentDrawing) ||
     (ambiguousReferences.includes('that line') && !hasRecentDrawing) ||
-    (ambiguousReferences.includes('same changes') &&
-      (!Array.isArray(mem.executedActions) || mem.executedActions.length === 0));
+    (ambiguousReferences.includes('same changes') && !hasAnyPriorActionOrParams);
 
   const shouldClarify = isAmbiguousChartTarget && requiresMutation && !isCompoundExplainAndDraw;
 
@@ -536,6 +809,7 @@ export function interpretUserPromptDeterministic(ctx: InterpretHeuristicContext)
 
   return {
     primaryIntent: baseIntent,
+    ...buildBaseExtras(baseIntent, !requiresMutation),
     requiresChartMutation: shouldClarify ? false : requiresMutation,
     requiresToolCall: shouldClarify ? true : requiresMutation || baseIntent === 'create_alert',
     shouldClarify,
@@ -789,9 +1063,28 @@ export function formatConversationMemoryContext(mem?: Record<string, unknown> | 
       );
     }
     if (refs.lastDrawingId !== undefined || refs.lastDrawingTool) {
-      refItems.push(`lastDrawing=#${String(refs.lastDrawingId ?? '')}(${String(refs.lastDrawingTool || '')})`);
+      refItems.push(
+        `lastDrawing=#${String(refs.lastDrawingId ?? '')}(${String(refs.lastDrawingTool || '')}${refs.lastDrawingLabel ? `,label=${String(refs.lastDrawingLabel)}` : ''})`
+      );
     }
     if (refItems.length) parts.push(`ActiveReferences: ${refItems.join(', ')}`);
+  }
+  if (mem.lastInspectedObject && typeof mem.lastInspectedObject === 'object') {
+    const ins = mem.lastInspectedObject as Record<string, unknown>;
+    parts.push(
+      `LastInspectedObject: ${String(ins.kind || 'chart')}:${String(ins.label || ins.id || ins.uid || '')}`
+    );
+  }
+  if (mem.lastRequestedParameters && typeof mem.lastRequestedParameters === 'object') {
+    parts.push(`LastRequestedParameters: ${JSON.stringify(mem.lastRequestedParameters)}`);
+  }
+  if (mem.incompleteCompoundTask && typeof mem.incompleteCompoundTask === 'object') {
+    const ct = mem.incompleteCompoundTask as Record<string, unknown>;
+    const completed = Array.isArray(ct.completedClauses) ? ct.completedClauses.map(String) : [];
+    const remaining = Array.isArray(ct.remainingClauses) ? ct.remainingClauses.map(String) : [];
+    parts.push(
+      `IncompleteCompoundTask: "${String(ct.taskText || '').slice(0, 120)}" | completed=[${completed.join('; ')}] | remaining=[${remaining.join('; ')}]`
+    );
   }
   if (mem.pendingClarification && typeof mem.pendingClarification === 'object') {
     const pc = mem.pendingClarification as Record<string, unknown>;

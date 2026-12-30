@@ -1024,11 +1024,73 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
           ? `\nStaleContextWarning: Active chart differs from prior conversation memory (${staleParts.join('; ')}). Ground analysis strictly in the LIVE chart telemetry and do not silently carry old symbol/timeframe proposals forward.`
           : '';
 
+      const negatedTargets = skillPlan.normalization.negatedTargets ?? [];
+      const relativeAdjustments = skillPlan.normalization.relativeAdjustments ?? [];
+      const retainedValidSubtasks = skillPlan.normalization.retainedValidSubtasks ?? [];
+      const requestedParamPairs = Object.entries(semantic.requestedParameters ?? {}).filter(
+        ([, v]) => v !== undefined && v !== null && String(v).trim() !== ''
+      );
+      const semanticDeps = semantic.subtaskDependencies ?? [];
+
+      const understandingParts: string[] = [];
+      if (semantic.conversationalIntent) {
+        understandingParts.push(
+          `intent=${semantic.conversationalIntent}${semantic.secondaryIntents?.length ? ` (secondary: ${semantic.secondaryIntents.join(', ')})` : ''}`
+        );
+      }
+      if (semantic.normalizedMeaning && semantic.normalizedMeaning !== prompt.trim()) {
+        understandingParts.push(`normalizedMeaning="${semantic.normalizedMeaning.slice(0, 180)}"`);
+      }
+      if (semantic.readOnlyIntent || isReadOnlyQuestion) {
+        understandingParts.push('readOnly=true (do not mutate chart)');
+      }
+      if (semantic.targetChartOrWorkspace) {
+        const tgtParts = [
+          semantic.targetChartOrWorkspace.symbol ? `symbol=${semantic.targetChartOrWorkspace.symbol}` : '',
+          semantic.targetChartOrWorkspace.timeframe ? `timeframe=${semantic.targetChartOrWorkspace.timeframe}` : '',
+          semantic.targetChartOrWorkspace.workspaceAction ? `workspace=${semantic.targetChartOrWorkspace.workspaceAction}` : '',
+        ].filter(Boolean);
+        if (tgtParts.length > 0) {
+          understandingParts.push(`targetContext={${tgtParts.join(', ')}}`);
+        }
+      }
+      if (requestedParamPairs.length > 0) {
+        understandingParts.push(
+          `requestedParameters={${requestedParamPairs.map(([k, v]) => `${k}:${String(v)}`).join(', ')}}`
+        );
+      }
+      if (relativeAdjustments.length > 0) {
+        understandingParts.push(
+          `relativeAdjustments=[${relativeAdjustments.map((r) => `${r.target}.${r.parameter}:${r.direction}`).join('; ')}]`
+        );
+      }
+      if (semantic.inheritedReferences?.length) {
+        understandingParts.push(`inheritedRefs=[${semantic.inheritedReferences.join(', ')}]`);
+      }
+      if (negatedTargets.length > 0) {
+        understandingParts.push(
+          `DO_NOT_TOUCH / EXCLUDED=[${negatedTargets.join('; ')}]`
+        );
+      }
+      if (retainedValidSubtasks.length > 0) {
+        understandingParts.push(`retainedSubtasks=[${retainedValidSubtasks.join('; ')}]`);
+      }
+      if (semanticDeps.length >= 2) {
+        understandingParts.push(
+          `orderedDependencies=[${semanticDeps.map((d) => `${d.order}.${d.action}${d.readOnly ? '(read-only)' : ''}`).join(' -> ')}]`
+        );
+      }
+      const conversationalUnderstandingNote =
+        understandingParts.length > 0
+          ? `\nConversationalUnderstanding: ${understandingParts.join(' | ')}\nOutputHygiene: Reply in natural trader language only. NEVER expose internal skill IDs, routing scores, plan IDs, JSON field names, or internal context tag labels to the user.`
+          : '\nOutputHygiene: Reply in natural trader language only. NEVER expose internal skill IDs, routing scores, plan IDs, JSON field names, or internal context tag labels to the user.';
+
       const systemInstruction = isActionRequest
         ? [
             CONCISE_ACTION_SYSTEM_PROMPT,
             `\n${skillPlan.promptGuidanceBlock}`,
             blockerAuditorNote ? `\nAuditor Safeguards:\n${blockerAuditorNote}` : '',
+            conversationalUnderstandingNote,
             compoundPlanNote,
             specialistConflictNote,
             staleContextNote,
@@ -1048,6 +1110,7 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
             QUANT_SPECIALIST_SYSTEM_PROMPT.trim(),
             `\n${skillPlan.promptGuidanceBlock}`,
             blockerAuditorNote ? `\nAuditor Safeguards:\n${blockerAuditorNote}` : '',
+            conversationalUnderstandingNote,
             compoundPlanNote,
             specialistConflictNote,
             staleContextNote,

@@ -1097,6 +1097,24 @@ export interface ActionLedgerEntry {
   detail?: string;
 }
 
+export type ConversationalIntentCategory =
+  | 'general_conversation'
+  | 'educational_explanation'
+  | 'chart_inspection'
+  | 'market_analysis'
+  | 'historical_research'
+  | 'comparison'
+  | 'recommendation'
+  | 'chart_mutation'
+  | 'indicator_operation'
+  | 'drawing_operation'
+  | 'workspace_operation'
+  | 'clarification'
+  | 'approval'
+  | 'correction'
+  | 'cancellation'
+  | 'compound_task';
+
 export interface SemanticInterpretation {
   primaryIntent:
     | 'chart_action'
@@ -1109,12 +1127,30 @@ export interface SemanticInterpretation {
     | 'follow_up_correction'
     | 'explain'
     | 'analyze';
+  conversationalIntent?: ConversationalIntentCategory;
+  secondaryIntents?: ConversationalIntentCategory[];
+  originalPrompt?: string;
+  normalizedMeaning?: string;
   requiresChartMutation: boolean;
   requiresToolCall: boolean;
   shouldClarify: boolean;
+  readOnlyIntent?: boolean;
   ambiguousReferences: string[];
   targetObjects: string[];
   requestedOperations: string[];
+  targetChartOrWorkspace?: {
+    symbol?: string;
+    timeframe?: string;
+    workspaceAction?: string;
+  };
+  requestedParameters?: Record<string, unknown>;
+  inheritedReferences?: string[];
+  subtaskDependencies?: Array<{
+    order: number;
+    action: string;
+    readOnly: boolean;
+    dependsOn: number[];
+  }>;
   confidence: number;
   reasoningSummary: string;
 }
@@ -1409,6 +1445,7 @@ export interface ConversationDialogueState {
 
 export interface DialogueResolutionDecision {
   intent: DialogueFollowUpIntent;
+  conversationalIntent?: ConversationalIntentCategory;
   confidence: DialogueConfidenceBand;
   authorizationScope: DialogueAuthorizationScope;
   requiresExplicitApproval: boolean;
@@ -1426,6 +1463,7 @@ export interface DialogueResolutionDecision {
   };
   preservedConstraints: string[];
   revisedParameters?: Record<string, unknown>;
+  inheritedParameters?: Record<string, unknown>;
   reason: string;
   nextDialogueState: ConversationDialogueState;
 }
@@ -1450,8 +1488,24 @@ export interface ConversationMemoryRecord {
     };
     lastDrawingId?: number;
     lastDrawingTool?: DrawingTool;
+    lastDrawingLabel?: string;
     lastReferencedObjectLabel?: string;
   };
+  lastInspectedObject?: {
+    kind: 'indicator' | 'drawing' | 'chart';
+    uid?: string;
+    id?: string;
+    drawingId?: number;
+    label: string;
+    updatedAtMs: number;
+  };
+  lastRequestedParameters?: Record<string, unknown>;
+  incompleteCompoundTask?: {
+    taskText: string;
+    completedClauses: string[];
+    remainingClauses: string[];
+    updatedAtMs: number;
+  } | null;
   pendingClarification: PendingClarification | null;
   dialogueState?: ConversationDialogueState;
   executedActions: ConversationExecutedActionSummary[];

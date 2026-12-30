@@ -169,7 +169,8 @@ export const NotificationCentre: React.FC<NotificationCentreProps> = ({
                     <div
                       key={n.id}
                       style={{
-                        border: `1px solid ${n.read ? 'var(--border)' : 'rgba(96, 165, 250, 0.45)'}`,
+                        border: 'none',
+                        boxShadow: n.read ? 'var(--glass-specular-soft)' : 'inset 0 1px 0 rgba(96,165,250,0.35)',
                         borderRadius: 5,
                         padding: '8px 12px',
                         background: n.read ? 'rgba(9, 13, 22, 0.5)' : 'rgba(37, 99, 235, 0.08)',
@@ -187,7 +188,7 @@ export const NotificationCentre: React.FC<NotificationCentreProps> = ({
                               fontWeight: 600,
                               padding: '1px 6px',
                               borderRadius: 3,
-                              border: `1px solid ${prioColor(n.priority)}`,
+                              background: 'rgba(255,255,255,0.07)',
                               color: prioColor(n.priority),
                             }}
                           >
@@ -393,7 +394,8 @@ export const NotificationCentre: React.FC<NotificationCentreProps> = ({
                 <div
                   key={p.id}
                   style={{
-                    border: '1px solid var(--border)',
+                    border: 'none',
+                    boxShadow: 'var(--glass-specular-soft)',
                     borderRadius: 5,
                     padding: '10px 12px',
                     background: 'rgba(9, 13, 22, 0.6)',
@@ -405,9 +407,9 @@ export const NotificationCentre: React.FC<NotificationCentreProps> = ({
                       className="na-badge"
                       style={
                         p.implemented && p.configured
-                          ? { color: 'var(--bull)', borderColor: 'rgba(46,196,182,0.4)', background: 'var(--bull-soft)' }
+                          ? { color: 'var(--bull)', background: 'var(--bull-soft)' }
                           : !p.implemented
-                            ? { color: 'var(--warn)', borderColor: 'rgba(226,168,86,0.4)' }
+                            ? { color: 'var(--warn)', background: 'rgba(226,168,86,0.14)' }
                             : undefined
                       }
                     >

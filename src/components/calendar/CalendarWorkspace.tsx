@@ -167,21 +167,21 @@ export const CalendarWorkspace: React.FC<CalendarWorkspaceProps> = ({
   const CURRENCIES = ['USD', 'EUR', 'GBP', 'JPY', 'CAD', 'AUD', 'NZD', 'CHF', 'ZAR', 'CNY', 'CRYPTO'];
 
   return (
-    <div className="flex flex-col h-full w-full bg-[#0A0B12] text-white select-none overflow-hidden">
+    <div className="flex flex-col h-full w-full bg-[#090B15]/78 backdrop-blur-xl text-white select-none overflow-hidden">
       {/* Top Filter Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-2.5 px-3 py-2 border-b border-white/[0.07] bg-[#0D0E17]">
+      <div className="flex flex-wrap items-center justify-between gap-2.5 px-3 py-2 border-b border-white/[0.1] bg-white/[0.03] shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]">
         {/* Left: Time range & search */}
         <div className="flex items-center gap-2 flex-wrap">
           {/* Time range selector */}
-          <div className="flex items-center bg-[#10111B] p-0.5 rounded border border-white/[0.07] text-xs">
+          <div className="flex items-center bg-[#080A14]/70 p-0.5 rounded-md text-xs shadow-[inset_0_1px_0_rgba(255,255,255,0.05)]">
             {(['today', 'tomorrow', 'this_week', 'next_week'] as TimeRangeOption[]).map(tr => (
               <button type="button"
                 key={tr}
                 onClick={() => handleTimeRangeChange(tr)}
                 className={`px-2.5 py-1 rounded-sm font-medium transition-all ${
                   filters.timeRange === tr
-                    ? 'bg-indigo-500/20 text-indigo-200 border border-indigo-400/30'
-                    : 'text-white/60 hover:text-white border border-transparent'
+                    ? 'bg-indigo-500/25 text-indigo-100 shadow-[inset_0_1px_0_rgba(255,255,255,0.16)]'
+                    : 'text-white/60 hover:text-white'
                 }`}
               >
                 {tr === 'today' ? 'Today' : tr === 'tomorrow' ? 'Tomorrow' : tr === 'this_week' ? 'This Week' : 'Next Week'}
@@ -193,30 +193,30 @@ export const CalendarWorkspace: React.FC<CalendarWorkspaceProps> = ({
           <div className="flex items-center gap-1">
             <button type="button"
               onClick={() => toggleImpact('high')}
-              className={`px-2 py-0.5 rounded text-xs font-semibold uppercase tracking-wider border transition-all ${
+              className={`px-2 py-0.5 rounded text-xs font-semibold uppercase tracking-wider transition-all ${
                 filters.impacts.includes('high')
-                  ? 'bg-rose-500/20 text-rose-400 border-rose-500/40 shadow-sm'
-                  : 'bg-white/5 text-white/30 border-white/5'
+                  ? 'bg-rose-500/20 text-rose-400 shadow-sm'
+                  : 'bg-white/5 text-white/30'
               }`}
             >
               High
             </button>
             <button type="button"
               onClick={() => toggleImpact('medium')}
-              className={`px-2 py-0.5 rounded text-xs font-semibold uppercase tracking-wider border transition-all ${
+              className={`px-2 py-0.5 rounded text-xs font-semibold uppercase tracking-wider transition-all ${
                 filters.impacts.includes('medium')
-                  ? 'bg-amber-500/20 text-amber-400 border-amber-500/40 shadow-sm'
-                  : 'bg-white/5 text-white/30 border-white/5'
+                  ? 'bg-amber-500/20 text-amber-400 shadow-sm'
+                  : 'bg-white/5 text-white/30'
               }`}
             >
               Med
             </button>
             <button type="button"
               onClick={() => toggleImpact('low')}
-              className={`px-2 py-0.5 rounded text-xs font-semibold uppercase tracking-wider border transition-all ${
+              className={`px-2 py-0.5 rounded text-xs font-semibold uppercase tracking-wider transition-all ${
                 filters.impacts.includes('low')
-                  ? 'bg-slate-500/20 text-slate-300 border-slate-500/40 shadow-sm'
-                  : 'bg-white/5 text-white/30 border-white/5'
+                  ? 'bg-slate-500/20 text-slate-300 shadow-sm'
+                  : 'bg-white/5 text-white/30'
               }`}
             >
               Low
@@ -231,7 +231,7 @@ export const CalendarWorkspace: React.FC<CalendarWorkspaceProps> = ({
               placeholder="Filter releases (CPI, Rate, NFP)..."
               value={filters.search}
               onChange={e => setFilters(prev => ({ ...prev, search: e.target.value }))}
-              className="pl-8 pr-3 py-1 bg-[#10111B] border border-white/[0.08] rounded text-xs text-white placeholder-white/30 focus:outline-none focus:border-indigo-400/60 w-44"
+              className="pl-8 pr-3 py-1 bg-[#080A14]/70 rounded-md text-xs text-white placeholder-white/30 focus:outline-none shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] focus:shadow-[inset_0_-1px_0_rgba(99,102,241,0.65)] w-44"
             />
           </div>
         </div>
@@ -241,10 +241,10 @@ export const CalendarWorkspace: React.FC<CalendarWorkspaceProps> = ({
           {/* Active symbol toggle */}
           <button type="button"
             onClick={() => setFilterSymbolOnly(p => !p)}
-            className={`px-2.5 py-1 text-xs rounded border flex items-center gap-1.5 transition-all ${
+            className={`px-2.5 py-1 text-xs rounded flex items-center gap-1.5 transition-all ${
               filterSymbolOnly
-                ? 'bg-indigo-500/20 text-indigo-300 border-indigo-400/40'
-                : 'bg-white/[0.04] text-white/60 border-white/[0.08] hover:text-white'
+                ? 'bg-indigo-500/20 text-indigo-300 shadow-[inset_0_1px_0_rgba(255,255,255,0.12)]'
+                : 'bg-white/[0.04] text-white/60 hover:text-white'
             }`}
           >
             <Layers className="w-3.5 h-3.5" />
@@ -254,10 +254,10 @@ export const CalendarWorkspace: React.FC<CalendarWorkspaceProps> = ({
           {/* Surprise toggle */}
           <button type="button"
             onClick={() => setOnlySurprise(p => !p)}
-            className={`px-2.5 py-1 text-xs rounded border flex items-center gap-1.5 transition-all ${
+            className={`px-2.5 py-1 text-xs rounded flex items-center gap-1.5 transition-all ${
               onlySurprise
-                ? 'bg-emerald-500/20 text-emerald-300 border-emerald-400/40'
-                : 'bg-white/[0.04] text-white/60 border-white/[0.08] hover:text-white'
+                ? 'bg-emerald-500/20 text-emerald-300 shadow-[inset_0_1px_0_rgba(255,255,255,0.12)]'
+                : 'bg-white/[0.04] text-white/60 hover:text-white'
             }`}
           >
             <TrendingUp className="w-3.5 h-3.5" />
@@ -268,7 +268,7 @@ export const CalendarWorkspace: React.FC<CalendarWorkspaceProps> = ({
           <button type="button"
             onClick={handleRefresh}
             disabled={isLoading}
-            className="p-1.5 rounded bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] text-white/70 hover:text-white transition-all disabled:opacity-50"
+            className="p-1.5 rounded bg-white/[0.04] hover:bg-white/[0.08] text-white/70 hover:text-white transition-all disabled:opacity-50"
             title="Refresh macro releases"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin text-indigo-400' : ''}`} />
@@ -277,7 +277,7 @@ export const CalendarWorkspace: React.FC<CalendarWorkspaceProps> = ({
           {/* Export CSV */}
           <button type="button"
             onClick={handleExportCsv}
-            className="p-1.5 rounded bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] text-white/70 hover:text-white transition-all"
+            className="p-1.5 rounded bg-white/[0.04] hover:bg-white/[0.08] text-white/70 hover:text-white transition-all"
             title="Export view to CSV"
           >
             <Download className="w-3.5 h-3.5" />
@@ -296,8 +296,8 @@ export const CalendarWorkspace: React.FC<CalendarWorkspaceProps> = ({
               onClick={() => toggleCurrency(curr)}
               className={`px-2 py-0.5 text-[11.5px] font-mono rounded shrink-0 transition-all ${
                 isSelected
-                  ? 'bg-white/15 text-white font-medium border border-white/20'
-                  : 'bg-white/[0.03] text-white/45 hover:text-white/75 border border-white/5'
+                  ? 'bg-white/15 text-white font-medium shadow-[inset_0_1px_0_rgba(255,255,255,0.14)]'
+                  : 'bg-white/[0.03] text-white/45 hover:text-white/75'
               }`}
             >
               {curr}
@@ -308,16 +308,16 @@ export const CalendarWorkspace: React.FC<CalendarWorkspaceProps> = ({
         {/* Stats summary & feed health badge */}
         <div className="ml-auto text-[11.5px] text-white/55 shrink-0 flex items-center gap-2.5 tabular-nums">
           <span
-            className={`px-2 py-0.5 rounded border text-[11px] font-mono uppercase tracking-wider ${
+            className={`px-2 py-0.5 rounded text-[11px] font-mono uppercase tracking-wider ${
               feedHealth.status === 'live'
-                ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/30'
+                ? 'bg-emerald-500/15 text-emerald-300'
                 : feedHealth.status === 'cached_fresh'
-                ? 'bg-cyan-500/10 text-cyan-300 border-cyan-500/30'
+                ? 'bg-cyan-500/15 text-cyan-300'
                 : feedHealth.status === 'cached_stale'
-                ? 'bg-amber-500/10 text-amber-300 border-amber-500/30'
+                ? 'bg-amber-500/15 text-amber-300'
                 : feedHealth.status === 'historical_only'
-                ? 'bg-amber-500/10 text-amber-200 border-amber-500/30'
-                : 'bg-rose-500/10 text-rose-300 border-rose-500/30'
+                ? 'bg-amber-500/15 text-amber-200'
+                : 'bg-rose-500/15 text-rose-300'
             }`}
             title={
               `Macro Events Feed: ${feedHealth.status}` +
@@ -430,7 +430,7 @@ export const CalendarWorkspace: React.FC<CalendarWorkspaceProps> = ({
 
                     {/* Currency */}
                     <td className="py-2.5 px-2">
-                      <span className="font-mono font-medium px-1.5 py-0.5 rounded bg-white/5 border border-white/10 text-white/85 text-[11.5px]">
+                      <span className="font-mono font-medium px-1.5 py-0.5 rounded bg-white/[0.07] text-white/85 text-[11.5px]">
                         {event.currency}
                       </span>
                     </td>
@@ -438,12 +438,12 @@ export const CalendarWorkspace: React.FC<CalendarWorkspaceProps> = ({
                     {/* Impact */}
                     <td className="py-2.5 px-2">
                       <span
-                        className={`text-[11px] font-semibold uppercase tracking-wider px-2 py-0.5 rounded border ${
+                        className={`text-[11px] font-semibold uppercase tracking-wider px-2 py-0.5 rounded ${
                           isHigh
-                            ? 'text-rose-400 bg-rose-500/10 border-rose-500/20'
+                            ? 'text-rose-400 bg-rose-500/15'
                             : isMed
-                            ? 'text-amber-400 bg-amber-500/10 border-amber-500/20'
-                            : 'text-slate-400 bg-slate-500/10 border-slate-500/20'
+                            ? 'text-amber-400 bg-amber-500/15'
+                            : 'text-slate-400 bg-slate-500/15'
                         }`}
                       >
                         {event.impact}
@@ -460,17 +460,17 @@ export const CalendarWorkspace: React.FC<CalendarWorkspaceProps> = ({
                         <span>•</span>
                         <span>{event.provider}</span>
                         {event.provenance === 'cached_stale' && (
-                          <span className="px-1.5 py-0 rounded bg-amber-500/15 text-amber-300 border border-amber-500/30">
+                          <span className="px-1.5 py-0 rounded bg-amber-500/15 text-amber-300">
                             Stale Cache
                           </span>
                         )}
                         {event.provenance === 'cached_fresh' && (
-                          <span className="px-1.5 py-0 rounded bg-cyan-500/10 text-cyan-300 border border-cyan-500/20">
+                          <span className="px-1.5 py-0 rounded bg-cyan-500/15 text-cyan-300">
                             Cached
                           </span>
                         )}
                         {event.provenance === 'historical_verified' && (
-                          <span className="px-1.5 py-0 rounded bg-white/5 text-white/55 border border-white/10">
+                          <span className="px-1.5 py-0 rounded bg-white/[0.06] text-white/60">
                             Historical
                           </span>
                         )}
@@ -512,10 +512,10 @@ export const CalendarWorkspace: React.FC<CalendarWorkspaceProps> = ({
                         <span
                           className={`inline-block px-1.5 py-0.5 rounded text-[11px] font-mono font-bold ${
                             event.surprise.direction === 'positive'
-                              ? 'text-emerald-400 bg-emerald-500/10 border border-emerald-500/20'
+                              ? 'text-emerald-400 bg-emerald-500/15'
                               : event.surprise.direction === 'negative'
-                              ? 'text-rose-400 bg-rose-500/10 border border-rose-500/20'
-                              : 'text-slate-300 bg-slate-500/10 border border-slate-500/20'
+                              ? 'text-rose-400 bg-rose-500/15'
+                              : 'text-slate-300 bg-slate-500/15'
                           }`}
                         >
                           {event.surprise.formattedDiff}

@@ -676,7 +676,35 @@ export async function runIterativeAiTurn(
 
         if (evt.type === 'meta') {
           if (evt.intent) streamIntent = evt.intent;
-          if (evt.semantic) semantic = evt.semantic;
+          if (evt.semantic) {
+            semantic = evt.semantic;
+            if (evt.semantic.requestedParameters && Object.keys(evt.semantic.requestedParameters).length > 0) {
+              workingMemory = {
+                ...workingMemory,
+                lastRequestedParameters: {
+                  ...(workingMemory.lastRequestedParameters || {}),
+                  ...evt.semantic.requestedParameters,
+                },
+              };
+            }
+            if (
+              evt.semantic.conversationalIntent === 'compound_task' ||
+              (evt.semantic.subtaskDependencies && evt.semantic.subtaskDependencies.length >= 2)
+            ) {
+              const clauses = evt.semantic.subtaskDependencies?.length
+                ? evt.semantic.subtaskDependencies.map((d) => d.action).slice(0, 6)
+                : [params.prompt.trim().slice(0, 140)];
+              workingMemory = {
+                ...workingMemory,
+                incompleteCompoundTask: {
+                  taskText: (evt.semantic.originalPrompt || params.prompt).trim().slice(0, 220),
+                  completedClauses: [],
+                  remainingClauses: clauses,
+                  updatedAtMs: Date.now(),
+                },
+              };
+            }
+          }
           if (evt.interpreterSource) interpreterSource = evt.interpreterSource;
           if (typeof evt.usedStructuredInterpreter === 'boolean') {
             usedStructuredInterpreter = evt.usedStructuredInterpreter;
@@ -760,6 +788,36 @@ export async function runIterativeAiTurn(
             params.getOverlays(),
             evt.payload as { scope?: string; filterName?: string }
           );
+          const filterHint =
+            typeof evt.payload?.filterName === 'string' ? evt.payload.filterName.trim().toLowerCase() : '';
+          const matchedInd = filterHint
+            ? liveChart.indicators.find(
+                (i) =>
+                  i.id.toLowerCase().includes(filterHint) ||
+                  (i.scriptName || '').toLowerCase().includes(filterHint)
+              )
+            : liveChart.indicators.length === 1
+              ? liveChart.indicators[0]
+              : undefined;
+          workingMemory = {
+            ...workingMemory,
+            lastInspectedObject: matchedInd
+              ? {
+                  kind: 'indicator',
+                  uid: matchedInd.uid,
+                  id: matchedInd.id,
+                  label:
+                    matchedInd.scriptName ||
+                    `${matchedInd.id.toUpperCase()}${matchedInd.period ? ` (${matchedInd.period})` : ''}`,
+                  updatedAtMs: Date.now(),
+                }
+              : {
+                  kind: 'chart',
+                  id: `${liveChart.symbol}_${liveChart.tf}`,
+                  label: `${liveChart.symbol} (${liveChart.tf}) chart state`,
+                  updatedAtMs: Date.now(),
+                },
+          };
           const ledgerEntry = createActionLedgerEntry({
             requestId: params.requestId,
             conversationId: params.conversationId,
@@ -900,6 +958,17 @@ export async function runIterativeAiTurn(
                 actualResult: { summary: out.summary },
               });
               liveLedger.push(ledgerEntry);
+              if (out.ok) {
+                workingMemory = {
+                  ...workingMemory,
+                  lastInspectedObject: {
+                    kind: toolName.includes('indicator') ? 'indicator' : 'chart',
+                    id: toolName,
+                    label: `${toolName.replace(/_/g, ' ')} on ${liveChart.symbol} (${liveChart.tf})`,
+                    updatedAtMs: Date.now(),
+                  },
+                };
+              }
               pushRoundToolResultOnce({
                 callId: resId,
                 name: toolName,
@@ -1600,6 +1669,49 @@ export async function runIterativeAiTurn(
   const finishedWorkedMs = Math.max(0, Date.now() - startedAtMs);
   const combinedResults = [...liveActionResults, ...streamActionErrors];
   const finalCapabilityReadiness = syncCapabilityReadiness() ?? capabilityReadinessMeta;
+
+  if (workingMemory.incompleteCompoundTask) {
+    const appliedLabels = combinedResults
+      .filter((r) => r.status === 'applied')
+      .map((r) => r.label);
+    const awaitingOrFailedLabels = combinedResults
+      .filter(
+        (r) =>
+          r.status === 'awaiting_approval' ||
+          r.status === 'awaiting_clarification' ||
+          r.status === 'failed'
+      )
+      .map((r) => `${r.label} (${r.status})`);
+    const existingCompleted = workingMemory.incompleteCompoundTask.completedClauses;
+    const completedClauses = Array.from(
+      new Set([
+        ...existingCompleted,
+        ...(accumulatedAssistantText.trim().length > 0 &&
+        semantic?.secondaryIntents?.includes('educational_explanation')
+          ? ['explained requested concept/state']
+          : []),
+        ...appliedLabels,
+      ])
+    ).slice(0, 8);
+    const remainingClauses = awaitingOrFailedLabels.slice(0, 8);
+    workingMemory = {
+      ...workingMemory,
+      incompleteCompoundTask:
+        remainingClauses.length > 0 || hitMaxIterations
+          ? {
+              taskText: workingMemory.incompleteCompoundTask.taskText,
+              completedClauses,
+              remainingClauses:
+                remainingClauses.length > 0
+                  ? remainingClauses
+                  : workingMemory.incompleteCompoundTask.remainingClauses.filter(
+                      (c) => !completedClauses.includes(c)
+                    ),
+              updatedAtMs: Date.now(),
+            }
+          : null,
+    };
+  }
 
   return {
     aborted: params.signal.aborted,

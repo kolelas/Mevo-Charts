@@ -152,12 +152,12 @@ function triggerDownload(filename: string, content: string, mime: string) {
 function provenanceBadge(p: CostProvenance) {
   const cls =
     p === 'provider'
-      ? 'border-emerald-500/40 bg-emerald-950/40 text-emerald-300'
+      ? 'bg-emerald-950/45 text-emerald-300'
       : p === 'user'
-        ? 'border-blue-500/40 bg-blue-950/40 text-blue-300'
-        : 'border-amber-500/40 bg-amber-950/40 text-amber-300';
+        ? 'bg-blue-950/45 text-blue-300'
+        : 'bg-amber-950/45 text-amber-300';
   return (
-    <span className={`rounded border px-1.5 py-0.5 text-[11px] font-mono uppercase ${cls}`}>
+    <span className={`rounded border-0 px-1.5 py-0.5 text-[11px] font-mono uppercase ${cls}`}>
       {p}
     </span>
   );
@@ -210,7 +210,7 @@ const KpiCard: React.FC<{ label: string; value: string; tone?: 'pos' | 'neg' | '
           ? 'text-amber-300'
           : 'text-slate-100';
   return (
-    <div className="rounded border border-[#1E293B] bg-[#080E1A] px-3 py-2.5">
+    <div className="rounded-lg border-0 bg-white/[0.03] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] px-3 py-2.5">
       <div className="text-[11px] font-mono uppercase tracking-wider text-slate-400">{label}</div>
       <div className={`text-[17px] font-mono tabular-nums font-semibold mt-1 leading-tight ${cls}`}>{value}</div>
       {sub && <div className="text-[11px] font-mono tabular-nums text-slate-400 mt-1">{sub}</div>}
@@ -219,13 +219,13 @@ const KpiCard: React.FC<{ label: string; value: string; tone?: 'pos' | 'neg' | '
 };
 
 const BreakdownTable: React.FC<{ title: string; rows: BreakdownRow[] }> = ({ title, rows }) => (
-  <div className="rounded border border-[#1E293B] bg-[#060911] p-3 overflow-x-auto">
+  <div className="rounded-lg border-0 bg-white/[0.025] shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] p-3 overflow-x-auto">
     <div className="mb-1.5 text-[11px] font-mono uppercase tracking-wider text-slate-300">{title}</div>
     {rows.length === 0 ? (
       <div className="text-xs text-slate-400">No entries.</div>
     ) : (
       <table className="w-full text-[11.5px] font-mono tabular-nums text-left">
-        <thead className="text-slate-400 border-b border-[#1E293B]">
+        <thead className="text-slate-400 border-b border-white/[0.08]">
           <tr>
             <th className="py-1.5 pr-2">Bucket</th>
             <th className="py-1.5 pr-2 text-right">Trades</th>
@@ -235,7 +235,7 @@ const BreakdownTable: React.FC<{ title: string; rows: BreakdownRow[] }> = ({ tit
             <th className="py-1.5 text-right">Exp(R)</th>
           </tr>
         </thead>
-        <tbody className="divide-y divide-[#1E293B]/50">
+        <tbody className="divide-y divide-white/[0.06]">
           {rows.map((r) => (
             <tr key={r.key} className={r.insufficientSample ? 'opacity-70' : ''}>
               <td className="py-1.5 pr-2 text-slate-200">
@@ -1066,22 +1066,22 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
   const compareCompatibility = evaluateComparisonCompatibility(compareItems);
 
   const numInputCls =
-    'w-full rounded border border-[#1E293B] bg-[#0B1120] px-2.5 py-1.5 text-xs font-mono tabular-nums text-slate-100 focus:border-[#2EC4B6] focus:outline-none';
+    'w-full rounded-md border-0 bg-[#080B14]/75 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] px-2.5 py-1.5 text-xs font-mono tabular-nums text-slate-100 focus:shadow-[inset_0_-1px_0_rgba(46,196,182,0.6)] focus:outline-none';
   const lblCls = 'block text-[11px] font-mono uppercase tracking-wider text-slate-400 mb-1';
 
   return (
-    <div className="mevo-module-overlay fixed inset-0 z-[1200] flex items-center justify-center bg-black/75 p-2 md:p-4">
-      <div className="flex h-[94vh] w-full max-w-[1440px] flex-col overflow-hidden rounded-lg border border-[#1E293B] bg-[#070B14] text-slate-100 shadow-2xl">
+    <div className="mevo-module-overlay fixed inset-0 z-[1200] flex items-center justify-center bg-[#04060C]/58 backdrop-blur-md p-2 md:p-4">
+      <div className="flex h-[94vh] w-full max-w-[1440px] flex-col overflow-hidden rounded-xl border-0 bg-[#0A0D18]/82 backdrop-blur-2xl text-slate-100 shadow-[inset_0_1px_0_rgba(255,255,255,0.16),0_28px_84px_rgba(0,0,0,0.82)]">
         {/* Top Modal Header */}
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#1E293B] bg-[#090F1C] px-4 py-3">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.08] bg-white/[0.035] px-4 py-3">
           <div className="flex items-center gap-3">
-            <div className="flex h-8 w-8 items-center justify-center rounded border border-[#2EC4B6]/40 bg-[#2EC4B6]/10 text-[#2EC4B6]">
+            <div className="flex h-8 w-8 items-center justify-center rounded border-0 bg-[#2EC4B6]/15 text-[#2EC4B6] shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]">
               <BarChart3 className="h-4 w-4" />
             </div>
             <div>
               <div className="flex items-center gap-2 text-base font-semibold tracking-tight text-slate-100">
                 MEVO Quant Research Lab
-                <span className="rounded border border-[#1E293B] bg-[#0B1120] px-2 py-0.5 text-[11px] font-mono tabular-nums text-[#2EC4B6]">
+                <span className="rounded border-0 bg-white/[0.06] px-2 py-0.5 text-[11px] font-mono tabular-nums text-[#2EC4B6]">
                   v{QUANT_ENGINE_VERSION}
                 </span>
               </div>
@@ -1100,7 +1100,7 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
               <button
                 type="button"
                 onClick={() => onAskAi(buildAiResearchSummaryPrompt(lastRun))}
-                className="flex items-center gap-1 rounded border border-[#2563EB]/60 bg-[#2563EB]/20 px-2.5 py-1 text-xs font-medium text-blue-200 hover:bg-[#2563EB]/30"
+                className="flex items-center gap-1 rounded border-0 bg-[#2563EB]/25 px-2.5 py-1 text-xs font-medium text-blue-200 hover:bg-[#2563EB]/35"
               >
                 <Sparkles className="h-3.5 w-3.5" /> Ask MEVO AI
               </button>
@@ -1112,7 +1112,7 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
                 if (jobBusy) quantJobRunner.cancelActive();
                 onClose();
               }}
-              className="rounded p-1.5 text-slate-400 hover:bg-[#1E293B] hover:text-white"
+              className="rounded p-1.5 text-slate-400 hover:bg-white/10 hover:text-white"
               title="Close Quant Lab"
             >
               <X className="h-4 w-4" />
@@ -1121,16 +1121,16 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
         </div>
 
         {/* Navigation Tabs */}
-        <div className="flex items-center gap-1 overflow-x-auto border-b border-[#1E293B] bg-[#080D18] px-3 py-1.5">
+        <div className="flex items-center gap-1 overflow-x-auto border-b border-white/[0.08] bg-white/[0.02] px-3 py-1.5">
           {TABS.map(({ id, label, icon: Icon }) => (
             <button
               key={id}
               type="button"
               onClick={() => setTab(id)}
-              className={`flex shrink-0 items-center gap-1.5 rounded px-2.5 py-1.5 text-xs font-medium transition-colors ${
+              className={`flex shrink-0 items-center gap-1.5 rounded-md border-0 px-2.5 py-1.5 text-xs font-medium transition-colors ${
                 tab === id
-                  ? 'bg-[#1E293B] text-[#2EC4B6] border border-[#2EC4B6]/40'
-                  : 'text-slate-400 hover:bg-[#0F172A] hover:text-slate-200 border border-transparent'
+                  ? 'bg-[#2EC4B6]/20 text-[#2EC4B6] shadow-[inset_0_1px_0_rgba(255,255,255,0.1)]'
+                  : 'text-slate-400 hover:bg-white/[0.06] hover:text-slate-200'
               }`}
             >
               <Icon className="h-3.5 w-3.5" />
@@ -1149,20 +1149,20 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
 
         {/* Job Progress / Lifecycle Status / Error Banner */}
         {(jobBusy || jobStatus === 'cancelled' || jobError) && (
-          <div className="border-b border-[#1E293B] bg-[#0A1120] px-4 py-2 space-y-1">
+          <div className="border-b border-white/[0.08] bg-white/[0.025] px-4 py-2 space-y-1">
             {jobBusy && (
               <div className="flex items-center gap-3">
                 <div className="flex-1">
                   <div className="mb-1 flex justify-between text-[11px] font-mono tabular-nums text-[#2EC4B6]">
                     <span className="flex items-center gap-2">
-                      <span className="rounded border border-[#2EC4B6]/40 bg-[#2EC4B6]/10 px-1.5 py-0.5 text-[11px] uppercase">
+                      <span className="rounded border-0 bg-[#2EC4B6]/15 px-1.5 py-0.5 text-[11px] uppercase">
                         {jobStatus}
                       </span>
                       {jobMessage || 'Running research job...'}
                     </span>
                     <span>{jobPct}%</span>
                   </div>
-                  <div className="h-1.5 w-full overflow-hidden rounded bg-[#1E293B]">
+                  <div className="h-1.5 w-full overflow-hidden rounded bg-white/[0.08]">
                     <div
                       className="h-full bg-[#2EC4B6] transition-all duration-150"
                       style={{ width: `${Math.max(4, Math.min(100, jobPct))}%` }}
@@ -1173,7 +1173,7 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
                   type="button"
                   disabled={jobStatus === 'cancelling'}
                   onClick={() => quantJobRunner.cancelActive()}
-                  className="flex items-center gap-1 rounded border border-rose-500/50 bg-rose-500/15 px-2.5 py-1 text-xs font-mono text-rose-300 hover:bg-rose-500/25 disabled:opacity-50"
+                  className="flex items-center gap-1 rounded border-0 bg-rose-500/20 px-2.5 py-1 text-xs font-mono text-rose-300 hover:bg-rose-500/30 disabled:opacity-50"
                 >
                   <Square className="h-3 w-3" /> {jobStatus === 'cancelling' ? 'Cancelling...' : 'Cancel'}
                 </button>
@@ -1244,21 +1244,21 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
                           selectStrategy(s);
                         }
                       }}
-                      className={`cursor-pointer rounded border p-3 transition-colors ${
+                      className={`cursor-pointer rounded-lg border-0 p-3 transition-colors ${
                         selected
-                          ? 'border-[#2EC4B6] bg-[#0D1729]'
-                          : 'border-[#1E293B] bg-[#090F1C] hover:border-slate-600'
+                          ? 'bg-[#2EC4B6]/12 shadow-[inset_0_1px_0_rgba(46,196,182,0.35)]'
+                          : 'bg-white/[0.03] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] hover:bg-white/[0.05]'
                       }`}
                     >
                       <div className="flex items-start justify-between gap-2">
                         <div>
                           <div className="text-[13px] font-semibold text-slate-100">{s.name}</div>
                           <div className="mt-1 flex flex-wrap gap-1 text-[11px] font-mono uppercase">
-                            <span className="rounded bg-[#1E293B] px-1.5 py-0.5 text-slate-300">{s.category}</span>
-                            <span className="rounded bg-[#1E293B] px-1.5 py-0.5 text-slate-300">{s.directionMode}</span>
-                            <span className="rounded bg-[#1E293B] px-1.5 py-0.5 text-slate-300">v{s.version}</span>
+                            <span className="rounded bg-white/[0.06] px-1.5 py-0.5 text-slate-300">{s.category}</span>
+                            <span className="rounded bg-white/[0.06] px-1.5 py-0.5 text-slate-300">{s.directionMode}</span>
+                            <span className="rounded bg-white/[0.06] px-1.5 py-0.5 text-slate-300">v{s.version}</span>
                             {s.isPreset && (
-                              <span className="rounded bg-[#2563EB]/20 px-1.5 py-0.5 text-blue-300">preset</span>
+                              <span className="rounded bg-[#2563EB]/25 px-1.5 py-0.5 text-blue-300">preset</span>
                             )}
                           </div>
                         </div>
@@ -1272,7 +1272,7 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
                             selectStrategy(s);
                             setTab('builder');
                           }}
-                          className="rounded border border-[#1E293B] bg-[#0F172A] px-2.5 py-1 text-[11px] text-slate-200 hover:border-[#2EC4B6]"
+                          className="rounded border-0 bg-white/[0.05] px-2.5 py-1 text-[11px] text-slate-200 hover:bg-white/[0.09] hover:text-[#2EC4B6]"
                         >
                           Edit
                         </button>
@@ -1283,7 +1283,7 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
                             selectStrategy(s);
                             setTab('backtest');
                           }}
-                          className="rounded border border-[#2EC4B6]/40 bg-[#2EC4B6]/10 px-2.5 py-1 text-[11px] font-medium text-[#2EC4B6] hover:bg-[#2EC4B6]/20"
+                          className="rounded border-0 bg-[#2EC4B6]/15 px-2.5 py-1 text-[11px] font-medium text-[#2EC4B6] hover:bg-[#2EC4B6]/25"
                         >
                           Backtest
                         </button>
@@ -1293,7 +1293,7 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
                             e.stopPropagation();
                             handleDuplicate(s);
                           }}
-                          className="rounded border border-[#1E293B] px-2.5 py-1 text-[11px] text-slate-300 hover:text-slate-100"
+                          className="rounded border-0 bg-white/[0.05] px-2.5 py-1 text-[11px] text-slate-300 hover:bg-white/[0.09] hover:text-slate-100"
                         >
                           Copy
                         </button>
@@ -1316,7 +1316,7 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
               </div>
 
               {/* AI Strategy JSON Draft Importer */}
-              <div className="rounded border border-[#1E293B] bg-[#090F1C] p-3 space-y-2">
+              <div className="rounded-lg border-0 bg-white/[0.03] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] p-3 space-y-2">
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-semibold text-slate-200">Import AI Strategy Draft (Validated JSON)</span>
                   <button
@@ -1334,7 +1334,7 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
                 <textarea
                   rows={4}
                   placeholder="Paste a ```mevo-strategy ... ``` JSON draft generated by MEVO AI..."
-                  className="w-full rounded border border-[#1E293B] bg-[#060911] p-2 text-[11px] font-mono text-slate-200 focus:border-[#2EC4B6] focus:outline-none"
+                  className="w-full rounded border-0 bg-[#080B14]/75 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] p-2 text-[11px] font-mono text-slate-200 focus:shadow-[inset_0_-1px_0_rgba(46,196,182,0.6)] focus:outline-none"
                   value={aiDraftText}
                   onChange={(e) => setAiDraftText(e.target.value)}
                 />
@@ -1343,7 +1343,7 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
                   type="button"
                   disabled={!aiDraftText.trim()}
                   onClick={handleImportAiDraft}
-                  className="rounded border border-[#2EC4B6]/50 bg-[#2EC4B6]/15 px-3 py-1 text-xs font-medium text-[#2EC4B6] hover:bg-[#2EC4B6]/25 disabled:opacity-40"
+                  className="rounded border-0 bg-[#2EC4B6]/20 px-3 py-1 text-xs font-medium text-[#2EC4B6] hover:bg-[#2EC4B6]/30 disabled:opacity-40"
                 >
                   Validate & Load into Builder
                 </button>
@@ -1369,7 +1369,7 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
           {tab === 'backtest' && (
             <div className="space-y-3">
               {/* Execution & Cost Provenance Panel */}
-              <div className="rounded border border-[#1E293B] bg-[#090F1C] p-3 space-y-3">
+              <div className="rounded-lg border-0 bg-white/[0.03] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] p-3 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <div className="text-[13px] font-semibold text-slate-100">
@@ -1399,7 +1399,7 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
                               }
                             )
                           }
-                          className="rounded border border-[#1E293B] bg-[#0F172A] px-2.5 py-1.5 text-xs text-slate-200 hover:border-[#2EC4B6]"
+                          className="rounded border-0 bg-white/[0.05] px-2.5 py-1.5 text-xs text-slate-200 hover:bg-white/[0.09] hover:text-[#2EC4B6]"
                         >
                           + Compare
                         </button>
@@ -1412,7 +1412,7 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
                               'text/csv'
                             )
                           }
-                          className="flex items-center gap-1 rounded border border-[#1E293B] bg-[#0F172A] px-2.5 py-1.5 text-xs text-slate-200 hover:border-[#2EC4B6]"
+                          className="flex items-center gap-1 rounded border-0 bg-white/[0.05] px-2.5 py-1.5 text-xs text-slate-200 hover:bg-white/[0.09] hover:text-[#2EC4B6]"
                         >
                           <Download className="h-3 w-3" /> Trades CSV
                         </button>
@@ -1422,14 +1422,14 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
                       type="button"
                       disabled={jobBusy}
                       onClick={() => void handleRunBacktest()}
-                      className="flex items-center gap-1.5 rounded bg-[#2EC4B6] px-3 py-1.5 text-xs font-semibold text-[#041016] hover:bg-[#3ad4c5] disabled:opacity-40"
+                      className="flex items-center gap-1.5 rounded border-0 bg-[#2EC4B6] px-3 py-1.5 text-xs font-semibold text-[#041016] hover:bg-[#3ad4c5] disabled:opacity-40"
                     >
                       <Play className="h-3.5 w-3.5" /> Run Backtest
                     </button>
                   </div>
                 </div>
 
-                <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2 pt-2 border-t border-[#1E293B]">
+                <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2 pt-2 border-t border-white/[0.08]">
                   <label className="block">
                     <span className={lblCls}>Starting Capital ($)</span>
                     <input
@@ -1538,13 +1538,13 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
               </div>
 
               {!btReport ? (
-                <div className="rounded border border-dashed border-[#1E293B] p-8 text-center text-xs text-slate-500">
+                <div className="rounded-lg border-0 bg-white/[0.02] shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] p-8 text-center text-xs text-slate-500">
                   Configure assumptions above and click <strong className="text-slate-300">Run Backtest</strong> to compute real causal simulation metrics on {activeChart.symbol}.
                 </div>
               ) : (
                 <>
                   {/* Provenance & Execution Realism Disclosures */}
-                  <div className="rounded border border-[#1E293B] bg-[#080E1A] px-3 py-2 text-[11px] font-mono tabular-nums text-slate-400 flex flex-wrap gap-x-4 gap-y-1">
+                  <div className="rounded-lg border-0 bg-white/[0.03] shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] px-3 py-2 text-[11px] font-mono tabular-nums text-slate-400 flex flex-wrap gap-x-4 gap-y-1">
                     <span>Provider: <strong className="text-slate-200">{btReport.datasetInfo.provider}</strong></span>
                     <span>Source: <strong className="text-slate-200">{btReport.datasetInfo.sourceKind || 'unknown'}</strong></span>
                     {btReport.datasetInfo.quoteAsset && (
@@ -1563,7 +1563,7 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
 
                   {/* Warnings / Limitations / Cancellation */}
                   {btReport.cancelled && (
-                    <div className="rounded border border-amber-500/50 bg-amber-950/30 px-3 py-2 text-[11px] font-mono text-amber-200 flex items-center gap-2">
+                    <div className="rounded-lg border-0 bg-amber-950/35 shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] px-3 py-2 text-[11px] font-mono text-amber-200 flex items-center gap-2">
                       <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
                       <span>
                         PARTIAL BACKTEST (CANCELLED): Processed {btReport.barsProcessed ?? btReport.datasetInfo.closedBarCount}
@@ -1572,7 +1572,7 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
                     </div>
                   )}
                   {(btReport.insufficientSampleFlags.length > 0 || btReport.datasetInfo.missingBarCount > 0) && (
-                    <div className="rounded border border-amber-500/40 bg-amber-950/25 px-3 py-2 text-[11px] text-amber-200 space-y-1">
+                    <div className="rounded-lg border-0 bg-amber-950/30 shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] px-3 py-2 text-[11px] text-amber-200 space-y-1">
                       {btReport.insufficientSampleFlags.map((f) => (
                         <div key={f} className="flex items-center gap-1.5">
                           <AlertTriangle className="h-3 w-3 shrink-0" /> {f}
@@ -1642,7 +1642,7 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
                   </div>
 
                   {/* Backtest Sub-views */}
-                  <div className="flex gap-1 border-b border-[#1E293B] pb-1">
+                  <div className="flex gap-1 border-b border-white/[0.08] pb-1">
                     {(
                       [
                         ['overview', 'Curves & Matrix'],
@@ -1656,7 +1656,7 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
                         type="button"
                         onClick={() => setBtSubView(id)}
                         className={`rounded px-2.5 py-1 text-[11px] font-mono ${
-                          btSubView === id ? 'bg-[#1E293B] text-[#2EC4B6]' : 'text-slate-400 hover:text-slate-200'
+                          btSubView === id ? 'bg-[#2EC4B6]/20 text-[#2EC4B6]' : 'text-slate-400 hover:bg-white/[0.04] hover:text-slate-200'
                         }`}
                       >
                         {label}
@@ -1671,7 +1671,7 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
                         <BarHistogramChart bins={btReport.returnHistogram} title="Trade Return Distribution (%)" />
                         <MonthlyMatrix monthly={btReport.monthlyReturns} yearly={btReport.yearlyReturns} />
                       </div>
-                      <div className="rounded border border-[#1E293B] bg-[#060911] p-3 text-[11.5px] font-mono text-slate-400 space-y-1">
+                      <div className="rounded-lg border-0 bg-white/[0.025] shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] p-3 text-[11.5px] font-mono text-slate-400 space-y-1">
                         <div className="font-semibold text-slate-200">Disclosed Simulation Limitations</div>
                         {btReport.limitations.map((l) => (
                           <div key={l}>• {l}</div>
@@ -1695,9 +1695,9 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
                   )}
 
                   {btSubView === 'trades' && (
-                    <div className="rounded border border-[#1E293B] bg-[#060911] overflow-x-auto max-h-[360px]">
+                    <div className="rounded-lg border-0 bg-white/[0.025] shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] overflow-x-auto max-h-[360px]">
                       <table className="w-full text-[11.5px] font-mono tabular-nums text-left">
-                        <thead className="sticky top-0 bg-[#0B1120] text-slate-400 border-b border-[#1E293B]">
+                        <thead className="sticky top-0 bg-[#0A0F1B]/95 text-slate-400 border-b border-white/[0.08]">
                           <tr>
                             <th className="p-2">#</th>
                             <th className="p-2">Side</th>
@@ -1713,9 +1713,9 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
                             <th className="p-2">Regime</th>
                           </tr>
                         </thead>
-                        <tbody className="divide-y divide-[#1E293B]/50">
+                        <tbody className="divide-y divide-white/[0.06]">
                           {btReport.trades.map((t) => (
-                            <tr key={t.id} className="hover:bg-[#0D1526]">
+                            <tr key={t.id} className="hover:bg-white/[0.03]">
                               <td className="p-2 text-slate-400">{t.id}</td>
                               <td className={`p-2 font-semibold ${t.side === 'LONG' ? 'text-emerald-400' : 'text-rose-400'}`}>
                                 {t.side}
@@ -1742,9 +1742,9 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
                   )}
 
                   {btSubView === 'risk' && (
-                    <div className="rounded border border-[#1E293B] bg-[#060911] overflow-x-auto max-h-[320px]">
+                    <div className="rounded-lg border-0 bg-white/[0.025] shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] overflow-x-auto max-h-[320px]">
                       <table className="w-full text-[11.5px] font-mono tabular-nums text-left">
-                        <thead className="sticky top-0 bg-[#0B1120] text-slate-400 border-b border-[#1E293B]">
+                        <thead className="sticky top-0 bg-[#0A0F1B]/95 text-slate-400 border-b border-white/[0.08]">
                           <tr>
                             <th className="p-2">Time UTC</th>
                             <th className="p-2">Side</th>
@@ -1754,7 +1754,7 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
                             <th className="p-2">Reason</th>
                           </tr>
                         </thead>
-                        <tbody className="divide-y divide-[#1E293B]/50">
+                        <tbody className="divide-y divide-white/[0.06]">
                           {btReport.riskDecisions.map((d) => (
                             <tr key={`${d.ts}_${d.side}_${d.requestedQty}_${d.reason}`}>
                               <td className="p-2 text-slate-400">{fmtDate(d.ts)}</td>
@@ -1779,7 +1779,7 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
           {/* 4. GENERAL-PURPOSE OPTIMIZER */}
           {tab === 'optimizer' && (
             <div className="space-y-3">
-              <div className="rounded border border-[#1E293B] bg-[#090F1C] p-3 space-y-3">
+              <div className="rounded-lg border-0 bg-white/[0.03] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] p-3 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <h3 className="text-[13px] font-semibold text-slate-100">Strategy Optimizer — {draftStrategy.name}</h3>
@@ -1791,7 +1791,7 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
                     type="button"
                     disabled={jobBusy || paramSpecs.filter((p) => p.enabled).length === 0}
                     onClick={() => void handleRunOptimizer()}
-                    className="flex items-center gap-1.5 rounded bg-[#2EC4B6] px-3 py-1.5 text-xs font-semibold text-[#041016] hover:bg-[#3ad4c5] disabled:opacity-40"
+                    className="flex items-center gap-1.5 rounded border-0 bg-[#2EC4B6] px-3 py-1.5 text-xs font-semibold text-[#041016] hover:bg-[#3ad4c5] disabled:opacity-40"
                   >
                     <Play className="h-3.5 w-3.5" /> Run Optimizer
                   </button>
@@ -1875,7 +1875,7 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
                 </div>
 
                 {/* Param Search Space Table */}
-                <div className="overflow-x-auto border-t border-[#1E293B] pt-2">
+                <div className="overflow-x-auto border-t border-white/[0.08] pt-2">
                   <table className="w-full text-[11px] font-mono text-left">
                     <thead className="text-slate-500">
                       <tr>
@@ -1905,7 +1905,7 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
                             <input
                               type="number"
                               step="any"
-                              className="w-20 rounded border border-[#1E293B] bg-[#0B1120] px-1.5 py-0.5 text-slate-200"
+                              className="w-20 rounded border-0 bg-[#080B14]/75 shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] px-1.5 py-0.5 text-slate-200 focus:outline-none"
                               value={ps.min}
                               onChange={(e) => {
                                 const next = paramSpecs.slice();
@@ -1918,7 +1918,7 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
                             <input
                               type="number"
                               step="any"
-                              className="w-20 rounded border border-[#1E293B] bg-[#0B1120] px-1.5 py-0.5 text-slate-200"
+                              className="w-20 rounded border-0 bg-[#080B14]/75 shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] px-1.5 py-0.5 text-slate-200 focus:outline-none"
                               value={ps.max}
                               onChange={(e) => {
                                 const next = paramSpecs.slice();
@@ -1931,7 +1931,7 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
                             <input
                               type="number"
                               step="any"
-                              className="w-20 rounded border border-[#1E293B] bg-[#0B1120] px-1.5 py-0.5 text-slate-200"
+                              className="w-20 rounded border-0 bg-[#080B14]/75 shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] px-1.5 py-0.5 text-slate-200 focus:outline-none"
                               value={ps.step}
                               onChange={(e) => {
                                 const next = paramSpecs.slice();
@@ -1958,9 +1958,9 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
 
                   {optReport.surface2D && <Heatmap2DChart surface={optReport.surface2D} />}
 
-                  <div className="rounded border border-[#1E293B] bg-[#060911] overflow-x-auto max-h-[300px]">
+                  <div className="rounded-lg border-0 bg-white/[0.025] shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] overflow-x-auto max-h-[300px]">
                     <table className="w-full text-[11.5px] font-mono tabular-nums text-left">
-                      <thead className="sticky top-0 bg-[#0B1120] text-slate-400 border-b border-[#1E293B]">
+                      <thead className="sticky top-0 bg-[#0A0F1B]/95 text-slate-400 border-b border-white/[0.08]">
                         <tr>
                           <th className="p-2">Rank</th>
                           <th className="p-2">Parameters</th>
@@ -1973,9 +1973,9 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
                           <th className="p-2" />
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-[#1E293B]/50">
+                      <tbody className="divide-y divide-white/[0.06]">
                         {optReport.candidates.slice(0, 30).map((c) => (
-                          <tr key={c.rank} className="hover:bg-[#0D1526]">
+                          <tr key={c.rank} className="hover:bg-white/[0.03]">
                             <td className="p-2 text-slate-400">#{c.rank}</td>
                             <td className="p-2 text-slate-200">
                               {Object.entries(c.params)
@@ -1998,7 +1998,7 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
                               <button
                                 type="button"
                                 onClick={() => handleApplyCandidateParams(c.params)}
-                                className="rounded border border-[#2EC4B6]/40 px-2 py-0.5 text-[11px] text-[#2EC4B6] hover:bg-[#2EC4B6]/20"
+                                className="rounded border-0 bg-[#2EC4B6]/15 px-2 py-0.5 text-[11px] text-[#2EC4B6] hover:bg-[#2EC4B6]/25"
                               >
                                 Apply
                               </button>
@@ -2016,7 +2016,7 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
           {/* 5. WALK-FORWARD ANALYSIS */}
           {tab === 'walkforward' && (
             <div className="space-y-3">
-              <div className="rounded border border-[#1E293B] bg-[#090F1C] p-3 space-y-3">
+              <div className="rounded-lg border-0 bg-white/[0.03] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] p-3 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <h3 className="text-[13px] font-semibold text-slate-100">Chronological Walk-Forward Analysis</h3>
@@ -2030,7 +2030,7 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
                     type="button"
                     disabled={jobBusy}
                     onClick={() => void handleRunWalkForward()}
-                    className="flex items-center gap-1.5 rounded bg-[#2EC4B6] px-3 py-1.5 text-xs font-semibold text-[#041016] hover:bg-[#3ad4c5] disabled:opacity-40"
+                    className="flex items-center gap-1.5 rounded border-0 bg-[#2EC4B6] px-3 py-1.5 text-xs font-semibold text-[#041016] hover:bg-[#3ad4c5] disabled:opacity-40"
                   >
                     <Play className="h-3.5 w-3.5" /> Run Walk-Forward
                   </button>
@@ -2070,7 +2070,7 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
               {wfReport && (
                 <div className="space-y-3">
                   {wfReport.cancelled && (
-                    <div className="rounded border border-amber-500/50 bg-amber-950/30 px-3 py-2 text-[11px] font-mono text-amber-200 flex items-center gap-2">
+                    <div className="rounded-lg border-0 bg-amber-950/35 shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] px-3 py-2 text-[11px] font-mono text-amber-200 flex items-center gap-2">
                       <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
                       <span>
                         WALK-FORWARD CANCELLED: {wfReport.completedFolds ?? wfReport.folds.length} of{' '}
@@ -2079,10 +2079,10 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
                     </div>
                   )}
                   <div
-                    className={`rounded border px-3 py-2 text-[11px] flex items-center gap-2 ${
+                    className={`rounded-lg border-0 shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] px-3 py-2 text-[11px] flex items-center gap-2 ${
                       wfReport.overfitWarning
-                        ? 'border-rose-500/50 bg-rose-950/30 text-rose-200'
-                        : 'border-emerald-500/40 bg-emerald-950/20 text-emerald-200'
+                        ? 'bg-rose-950/35 text-rose-200'
+                        : 'bg-emerald-950/25 text-emerald-200'
                     }`}
                   >
                     <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
@@ -2099,9 +2099,9 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
 
                   <EquityDrawdownChart curve={wfReport.combinedOosReport.equityCurve} startingCapital={startingCapital} height={210} />
 
-                  <div className="rounded border border-[#1E293B] bg-[#060911] overflow-x-auto">
+                  <div className="rounded-lg border-0 bg-white/[0.025] shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] overflow-x-auto">
                     <table className="w-full text-[11.5px] font-mono tabular-nums text-left">
-                      <thead className="bg-[#0B1120] text-slate-400 border-b border-[#1E293B]">
+                      <thead className="bg-[#0A0F1B]/95 text-slate-400 border-b border-white/[0.08]">
                         <tr>
                           <th className="p-2">Fold</th>
                           <th className="p-2">Test Window (UTC)</th>
@@ -2113,7 +2113,7 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
                           <th className="p-2">Selected Params</th>
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-[#1E293B]/50">
+                      <tbody className="divide-y divide-white/[0.06]">
                         {wfReport.folds.map((f) => (
                           <tr key={f.fold}>
                             <td className="p-2 text-slate-300">#{f.fold}</td>
@@ -2135,7 +2135,7 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
                   </div>
 
                   {wfReport.parameterStability.length > 0 && (
-                    <div className="rounded border border-[#1E293B] bg-[#060911] p-3 text-[11px] font-mono tabular-nums">
+                    <div className="rounded-lg border-0 bg-white/[0.025] shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] p-3 text-[11px] font-mono tabular-nums">
                       <div className="mb-1 text-slate-400 uppercase">Parameter Stability Across Folds (CV)</div>
                       <div className="flex flex-wrap gap-3">
                         {wfReport.parameterStability.map((ps) => (
@@ -2154,7 +2154,7 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
           {/* 6. MONTE CARLO & ROBUSTNESS */}
           {tab === 'montecarlo' && (
             <div className="space-y-3">
-              <div className="rounded border border-[#1E293B] bg-[#090F1C] p-3 space-y-3">
+              <div className="rounded-lg border-0 bg-white/[0.03] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] p-3 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <h3 className="text-[13px] font-semibold text-slate-100">Monte Carlo & Robustness Stress Testing</h3>
@@ -2221,7 +2221,7 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
               {mcReport && (
                 <div className="space-y-3">
                   {mcReport.cancelled && (
-                    <div className="rounded border border-amber-500/50 bg-amber-950/30 px-3 py-2 text-[11px] font-mono text-amber-200 flex items-center gap-2">
+                    <div className="rounded-lg border-0 bg-amber-950/35 shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] px-3 py-2 text-[11px] font-mono text-amber-200 flex items-center gap-2">
                       <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
                       <span>
                         MONTE CARLO CANCELLED: {mcReport.iterationsCompleted}
@@ -2249,7 +2249,7 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
           {/* 7. PORTFOLIO & MULTI-INSTRUMENT */}
           {tab === 'portfolio' && (
             <div className="space-y-3">
-              <div className="rounded border border-[#1E293B] bg-[#090F1C] p-3 space-y-3">
+              <div className="rounded-lg border-0 bg-white/[0.03] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] p-3 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <h3 className="text-[13px] font-semibold text-slate-100">Portfolio & Multi-Instrument Research</h3>
@@ -2274,7 +2274,7 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
                           },
                         ])
                       }
-                      className="flex items-center gap-1 rounded border border-[#1E293B] bg-[#0F172A] px-2.5 py-1.5 text-xs text-slate-200 hover:border-[#2EC4B6]"
+                      className="flex items-center gap-1 rounded border-0 bg-white/[0.05] px-2.5 py-1.5 text-xs text-slate-200 hover:bg-white/[0.09] hover:text-[#2EC4B6]"
                     >
                       <Plus className="h-3.5 w-3.5" /> Add Sleeve
                     </button>
@@ -2282,7 +2282,7 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
                       type="button"
                       disabled={jobBusy}
                       onClick={() => void handleRunPortfolio()}
-                      className="flex items-center gap-1.5 rounded bg-[#2EC4B6] px-3 py-1.5 text-xs font-semibold text-[#041016] hover:bg-[#3ad4c5] disabled:opacity-40"
+                      className="flex items-center gap-1.5 rounded border-0 bg-[#2EC4B6] px-3 py-1.5 text-xs font-semibold text-[#041016] hover:bg-[#3ad4c5] disabled:opacity-40"
                     >
                       <Play className="h-3.5 w-3.5" /> Run Portfolio
                     </button>
@@ -2291,7 +2291,7 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
 
                 <div className="overflow-x-auto">
                   <table className="w-full text-[11px] font-mono text-left">
-                    <thead className="text-slate-500 border-b border-[#1E293B]">
+                    <thead className="text-slate-500 border-b border-white/[0.08]">
                       <tr>
                         <th className="py-1 pr-2">On</th>
                         <th className="py-1 pr-2">Strategy</th>
@@ -2302,7 +2302,7 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
                         <th className="py-1" />
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-[#1E293B]/50">
+                    <tbody className="divide-y divide-white/[0.06]">
                       {allocations.map((a, idx) => (
                         <tr key={a.id}>
                           <td className="py-1 pr-2">
@@ -2318,7 +2318,7 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
                           </td>
                           <td className="py-1 pr-2">
                             <select
-                              className="rounded border border-[#1E293B] bg-[#0B1120] px-1.5 py-0.5 text-slate-200"
+                              className="rounded border-0 bg-[#080B14]/75 shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] px-1.5 py-0.5 text-slate-200 focus:outline-none"
                               value={a.strategyId}
                               onChange={(e) => {
                                 const next = allocations.slice();
@@ -2336,7 +2336,7 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
                           <td className="py-1 pr-2">
                             <input
                               type="text"
-                              className="w-24 rounded border border-[#1E293B] bg-[#0B1120] px-1.5 py-0.5 text-slate-200 uppercase"
+                              className="w-24 rounded border-0 bg-[#080B14]/75 shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] px-1.5 py-0.5 text-slate-200 uppercase focus:outline-none"
                               value={a.symbol}
                               onChange={(e) => {
                                 const next = allocations.slice();
@@ -2347,7 +2347,7 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
                           </td>
                           <td className="py-1 pr-2">
                             <select
-                              className="rounded border border-[#1E293B] bg-[#0B1120] px-1.5 py-0.5 text-slate-200"
+                              className="rounded border-0 bg-[#080B14]/75 shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] px-1.5 py-0.5 text-slate-200 focus:outline-none"
                               value={a.marketType}
                               onChange={(e) => {
                                 const next = allocations.slice();
@@ -2363,7 +2363,7 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
                           </td>
                           <td className="py-1 pr-2">
                             <select
-                              className="rounded border border-[#1E293B] bg-[#0B1120] px-1.5 py-0.5 text-slate-200"
+                              className="rounded border-0 bg-[#080B14]/75 shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] px-1.5 py-0.5 text-slate-200 focus:outline-none"
                               value={a.timeframe}
                               onChange={(e) => {
                                 const next = allocations.slice();
@@ -2382,7 +2382,7 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
                             <input
                               type="number"
                               min={0}
-                              className="w-16 rounded border border-[#1E293B] bg-[#0B1120] px-1.5 py-0.5 text-slate-200"
+                              className="w-16 rounded border-0 bg-[#080B14]/75 shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] px-1.5 py-0.5 text-slate-200 focus:outline-none"
                               value={a.capitalWeightPct}
                               onChange={(e) => {
                                 const next = allocations.slice();
@@ -2406,7 +2406,7 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
                   </table>
                 </div>
                 {/* Shared-Account Portfolio Risk Limits */}
-                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 border-t border-[#1E293B] pt-2">
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 border-t border-white/[0.08] pt-2">
                   <label className="block">
                     <span className={lblCls}>Base Currency</span>
                     <input
@@ -2505,7 +2505,7 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
               {portfolioReport && (
                 <div className="space-y-3">
                   {portfolioReport.cancelled && (
-                    <div className="rounded border border-amber-500/50 bg-amber-950/30 px-3 py-2 text-[11px] font-mono text-amber-200 flex items-center gap-2">
+                    <div className="rounded-lg border-0 bg-amber-950/35 shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] px-3 py-2 text-[11px] font-mono text-amber-200 flex items-center gap-2">
                       <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
                       <span>
                         {portfolioReport.alignmentSummary.totalTimestamps > 0 && portfolioReport.combinedTotalsValid !== false
@@ -2515,7 +2515,7 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
                     </div>
                   )}
                   {portfolioReport.combinedTotalsValid === false && (
-                    <div className="rounded border border-rose-500/60 bg-rose-950/35 px-3 py-2.5 text-[11px] text-rose-200 space-y-1">
+                    <div className="rounded-lg border-0 bg-rose-950/40 shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] px-3 py-2.5 text-[11px] text-rose-200 space-y-1">
                       <div className="flex items-center gap-1.5 font-mono font-semibold uppercase">
                         <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
                         Combined Portfolio Totals Blocked ({portfolioReport.fxAffectedSymbols?.join(', ') || 'Cross-currency FX missing'})
@@ -2526,7 +2526,7 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
                     </div>
                   )}
                   {portfolioReport.currencyWarnings.length > 0 && portfolioReport.combinedTotalsValid !== false && (
-                    <div className="rounded border border-amber-500/50 bg-amber-950/30 px-3 py-2 text-xs text-amber-200">
+                    <div className="rounded-lg border-0 bg-amber-950/35 shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] px-3 py-2 text-xs text-amber-200">
                       {portfolioReport.currencyWarnings.join(' · ')}
                     </div>
                   )}
@@ -2570,21 +2570,21 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
                     );
                   })()}
                   {portfolioReport.fxNotes && portfolioReport.fxNotes.length > 0 && (
-                    <div className="rounded border border-[#1E293B] bg-[#080E1A] px-3 py-1.5 text-[11px] font-mono text-slate-400">
+                    <div className="rounded-lg border-0 bg-white/[0.03] shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] px-3 py-1.5 text-[11px] font-mono text-slate-400">
                       {portfolioReport.fxNotes.join(' · ')}
                     </div>
                   )}
                   {portfolioReport.combinedTotalsValid === false ? (
-                    <div className="rounded border border-dashed border-rose-500/40 bg-[#060911] p-5 text-center text-xs font-mono text-rose-200/80">
+                    <div className="rounded-lg border-0 bg-rose-950/20 shadow-[inset_0_1px_0_rgba(244,63,94,0.2)] p-5 text-center text-xs font-mono text-rose-200/80">
                       Combined portfolio curve withheld because cross-currency conversion to {portfolioRiskConfig.baseCurrency} is unavailable or stale. Same-currency sleeve returns and dimensionless return correlations remain inspectable below.
                     </div>
                   ) : (
                     <EquityDrawdownChart curve={portfolioReport.combinedCurve} startingCapital={portfolioReport.startingCapital} />
                   )}
                   {portfolioReport.members.length > 0 && (
-                    <div className="rounded border border-[#1E293B] bg-[#060911] overflow-x-auto">
+                    <div className="rounded-lg border-0 bg-white/[0.025] shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] overflow-x-auto">
                       <table className="w-full text-[11.5px] font-mono tabular-nums text-left">
-                        <thead className="bg-[#0B1120] text-slate-400 border-b border-[#1E293B]">
+                        <thead className="bg-[#0A0F1B]/95 text-slate-400 border-b border-white/[0.08]">
                           <tr>
                             <th className="p-2">Sleeve</th>
                             <th className="p-2">Quote / FX</th>
@@ -2594,7 +2594,7 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
                             <th className="p-2 text-right">Live-Sized / Blocked</th>
                           </tr>
                         </thead>
-                        <tbody className="divide-y divide-[#1E293B]/50">
+                        <tbody className="divide-y divide-white/[0.06]">
                           {portfolioReport.members.map((m) => {
                             const blocked = portfolioReport.combinedTotalsValid === false;
                             return (
@@ -2608,7 +2608,7 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
                                         ? 'bg-rose-950/60 text-rose-300'
                                         : m.fxStatus === 'aligned'
                                           ? 'bg-emerald-950/60 text-emerald-300'
-                                          : 'bg-[#1E293B] text-slate-300'
+                                          : 'bg-white/[0.06] text-slate-300'
                                     }`}
                                   >
                                     {m.fxStatus || 'base'}
@@ -2632,7 +2632,7 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
                     </div>
                   )}
                   {portfolioReport.correlations.length > 0 && (
-                    <div className="rounded border border-[#1E293B] bg-[#060911] p-3 text-[11.5px] font-mono tabular-nums">
+                    <div className="rounded-lg border-0 bg-white/[0.025] shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] p-3 text-[11.5px] font-mono tabular-nums">
                       <div className="mb-1 uppercase text-slate-400">Pairwise Return Correlations (Overlapping Bars Only)</div>
                       <div className="space-y-1">
                         {portfolioReport.correlations.map((c) => (
@@ -2667,7 +2667,7 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
                   <button
                     type="button"
                     onClick={() => setCompareItems([])}
-                    className="rounded border border-[#1E293B] px-2.5 py-1 text-xs text-slate-400 hover:text-rose-300"
+                    className="rounded border-0 bg-white/[0.05] px-2.5 py-1 text-xs text-slate-400 hover:bg-white/[0.09] hover:text-rose-300"
                   >
                     Clear All
                   </button>
@@ -2676,12 +2676,12 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
 
               {compareItems.length >= 2 && (
                 <div
-                  className={`rounded border px-3 py-2 text-xs space-y-1 ${
+                  className={`rounded-lg border-0 shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] px-3 py-2 text-xs space-y-1 ${
                     compareCompatibility.verdict === 'not_directly_comparable'
-                      ? 'border-rose-500/50 bg-rose-950/30 text-rose-200'
+                      ? 'bg-rose-950/35 text-rose-200'
                       : compareCompatibility.verdict === 'comparable_with_warnings'
-                        ? 'border-amber-500/50 bg-amber-950/30 text-amber-200'
-                        : 'border-emerald-500/40 bg-emerald-950/20 text-emerald-200'
+                        ? 'bg-amber-950/35 text-amber-200'
+                        : 'bg-emerald-950/25 text-emerald-200'
                   }`}
                 >
                   <div className="flex items-center gap-2 font-mono text-[11px] uppercase">
@@ -2703,7 +2703,7 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
               )}
 
               {compareItems.length === 0 ? (
-                <div className="rounded border border-dashed border-[#1E293B] p-8 text-center text-xs text-slate-500">
+                <div className="rounded-lg border-0 bg-white/[0.02] shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] p-8 text-center text-xs text-slate-500">
                   Run backtests and click <strong className="text-slate-300">+ Compare</strong> (or load from Run History) to compare strategies side-by-side.
                 </div>
               ) : (
@@ -2715,9 +2715,9 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
                       curve: c.report.equityCurve,
                     }))}
                   />
-                  <div className="rounded border border-[#1E293B] bg-[#060911] overflow-x-auto">
+                  <div className="rounded-lg border-0 bg-white/[0.025] shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] overflow-x-auto">
                     <table className="w-full text-[11px] font-mono text-left">
-                      <thead className="bg-[#0B1120] text-slate-400 border-b border-[#1E293B]">
+                      <thead className="bg-[#0A0F1B]/95 text-slate-400 border-b border-white/[0.08]">
                         <tr>
                           <th className="p-2">Strategy</th>
                           <th className="p-2">Dataset</th>
@@ -2730,7 +2730,7 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
                           <th className="p-2" />
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-[#1E293B]/50">
+                      <tbody className="divide-y divide-white/[0.06]">
                         {compareItems.map((c) => (
                           <tr key={c.id}>
                             <td className="p-2 text-slate-100">{c.strategyName} v{c.strategyVersion}</td>
@@ -2783,19 +2783,19 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
                   <button
                     type="button"
                     onClick={() => runImportFileRef.current?.click()}
-                    className="flex items-center gap-1 rounded border border-[#2EC4B6]/40 bg-[#2EC4B6]/10 px-2.5 py-1 text-[11px] font-mono text-[#2EC4B6] hover:bg-[#2EC4B6]/20"
+                    className="flex items-center gap-1 rounded border-0 bg-[#2EC4B6]/15 px-2.5 py-1 text-[11px] font-mono text-[#2EC4B6] hover:bg-[#2EC4B6]/25"
                   >
                     <Upload className="h-3 w-3" /> Import Run JSON
                   </button>
                 </div>
               </div>
               {runImportError && (
-                <div className="rounded border border-rose-500/50 bg-rose-950/30 px-3 py-1.5 text-[11px] font-mono text-rose-200">
+                <div className="rounded-lg border-0 bg-rose-950/35 shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] px-3 py-1.5 text-[11px] font-mono text-rose-200">
                   Import failed: {runImportError}
                 </div>
               )}
               {runs.length === 0 ? (
-                <div className="rounded border border-dashed border-[#1E293B] p-8 text-center text-xs text-slate-500">
+                <div className="rounded-lg border-0 bg-white/[0.02] shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] p-8 text-center text-xs text-slate-500">
                   No saved research runs yet.
                 </div>
               ) : (
@@ -2803,25 +2803,25 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
                   {runs.map((r) => (
                     <div
                       key={r.id}
-                      className="flex flex-wrap items-center justify-between gap-2 rounded border border-[#1E293B] bg-[#090F1C] p-3"
+                      className="flex flex-wrap items-center justify-between gap-2 rounded-lg border-0 bg-white/[0.03] shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] p-3"
                     >
                       <div>
                         <div className="flex flex-wrap items-center gap-2 text-[12.5px] font-medium text-slate-100">
-                          <span className="rounded bg-[#1E293B] px-1.5 py-0.5 text-[11px] font-mono uppercase text-[#2EC4B6]">
+                          <span className="rounded bg-white/[0.06] px-1.5 py-0.5 text-[11px] font-mono uppercase text-[#2EC4B6]">
                             {r.runType.replace('_', ' ')}
                           </span>
                           {(r.cancelled || r.status === 'cancelled') && (
-                            <span className="rounded border border-rose-500/40 bg-rose-950/50 px-1.5 py-0.5 text-[11px] font-mono uppercase text-rose-300">
+                            <span className="rounded border-0 bg-rose-950/55 px-1.5 py-0.5 text-[11px] font-mono uppercase text-rose-300">
                               CANCELLED
                             </span>
                           )}
                           {!(r.cancelled || r.status === 'cancelled') && (r.status === 'partially_completed' || r.isPartial) && (
-                            <span className="rounded border border-amber-500/40 bg-amber-950/50 px-1.5 py-0.5 text-[11px] font-mono uppercase text-amber-300">
+                            <span className="rounded border-0 bg-amber-950/55 px-1.5 py-0.5 text-[11px] font-mono uppercase text-amber-300">
                               PARTIAL
                             </span>
                           )}
                           {r.status === 'failed' && (
-                            <span className="rounded border border-rose-500/60 bg-rose-950/70 px-1.5 py-0.5 text-[11px] font-mono uppercase text-rose-200">
+                            <span className="rounded border-0 bg-rose-950/75 px-1.5 py-0.5 text-[11px] font-mono uppercase text-rose-200">
                               FAILED
                             </span>
                           )}
@@ -2849,7 +2849,7 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
                         <button
                           type="button"
                           onClick={() => handleRestoreSavedRun(r)}
-                          className="rounded border border-[#2EC4B6]/40 px-2.5 py-1 text-[11px] text-[#2EC4B6] hover:bg-[#2EC4B6]/15"
+                          className="rounded border-0 bg-[#2EC4B6]/15 px-2.5 py-1 text-[11px] text-[#2EC4B6] hover:bg-[#2EC4B6]/25"
                         >
                           View
                         </button>
@@ -2866,7 +2866,7 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
                               );
                               setTab('compare');
                             }}
-                            className="rounded border border-[#1E293B] px-2.5 py-1 text-[11px] text-slate-300 hover:border-[#2EC4B6]"
+                            className="rounded border-0 bg-white/[0.05] px-2.5 py-1 text-[11px] text-slate-300 hover:bg-white/[0.09] hover:text-[#2EC4B6]"
                           >
                             + Compare
                           </button>
@@ -2874,7 +2874,7 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
                         <button
                           type="button"
                           onClick={() => onAskAi(buildAiResearchSummaryPrompt(r))}
-                          className="flex items-center gap-1 rounded border border-[#2563EB]/40 bg-[#2563EB]/10 px-2.5 py-1 text-[11px] text-blue-300 hover:bg-[#2563EB]/20"
+                          className="flex items-center gap-1 rounded border-0 bg-[#2563EB]/20 px-2.5 py-1 text-[11px] text-blue-300 hover:bg-[#2563EB]/30"
                         >
                           <Sparkles className="h-3 w-3" /> Analyze
                         </button>
@@ -2883,7 +2883,7 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
                           onClick={() =>
                             triggerDownload(`mevo_run_${r.id}.json`, exportResearchRunJson(r), 'application/json')
                           }
-                          className="flex items-center gap-1 rounded border border-[#1E293B] px-2.5 py-1 text-[11px] text-slate-300 hover:border-slate-500"
+                          className="flex items-center gap-1 rounded border-0 bg-white/[0.05] px-2.5 py-1 text-[11px] text-slate-300 hover:bg-white/[0.09] hover:text-slate-100"
                         >
                           <Download className="h-3 w-3" /> JSON
                         </button>
@@ -2893,7 +2893,7 @@ export const QuantLabModal: React.FC<QuantLabModalProps> = ({
                             onClick={() =>
                               triggerDownload(`mevo_trades_${r.id}.csv`, exportTradesCsv(r.report!), 'text/csv')
                             }
-                            className="flex items-center gap-1 rounded border border-[#1E293B] px-2.5 py-1 text-[11px] text-slate-300 hover:border-slate-500"
+                            className="flex items-center gap-1 rounded border-0 bg-white/[0.05] px-2.5 py-1 text-[11px] text-slate-300 hover:bg-white/[0.09] hover:text-slate-100"
                           >
                             <Download className="h-3 w-3" /> CSV
                           </button>

@@ -143,6 +143,14 @@ export interface VoiceAndNlpNormalization {
   isVoiceTranscript: boolean;
   strippedFillers: string[];
   expandedInformalTerms: Array<{ informal: string; canonical: string }>;
+  spokenTimeframes?: string[];
+  negatedTargets?: string[];
+  relativeAdjustments?: Array<{
+    target: string;
+    parameter: string;
+    direction: 'increase' | 'decrease';
+  }>;
+  retainedValidSubtasks?: string[];
   selfCorrection: DetectedSelfCorrection;
   hasPronounOrOrdinalReference: boolean;
   isCompoundExplainAndAction: boolean;

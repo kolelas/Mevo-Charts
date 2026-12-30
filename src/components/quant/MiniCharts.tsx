@@ -38,7 +38,7 @@ export const EquityDrawdownChart: React.FC<{
 }> = ({ curve, startingCapital, height = 250 }) => {
   if (!curve || curve.length < 2) {
     return (
-      <div className="flex items-center justify-center rounded border border-[#1E293B] bg-[#060911] text-xs text-slate-500 h-[180px]">
+      <div className="flex items-center justify-center rounded border-0 bg-[#060911]/85 shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] text-xs text-slate-500 h-[180px]">
         No equity curve points to display.
       </div>
     );
@@ -86,7 +86,7 @@ export const EquityDrawdownChart: React.FC<{
   const tickIndices = [0, 0.25, 0.5, 0.75, 1];
 
   return (
-    <div className="rounded border border-[#1E293B] bg-[#060911] p-2">
+    <div className="rounded border-0 bg-[#060911]/85 shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] p-2">
       <div className="mb-1 flex items-center justify-between text-[11px] font-mono tabular-nums text-slate-400">
         <div className="flex items-center gap-3">
           <span className="flex items-center gap-1">
@@ -172,7 +172,7 @@ export const BarHistogramChart: React.FC<{
 }> = ({ bins, title, colorPositive = '#10B981', colorNegative = '#EF4444', height = 135 }) => {
   if (!bins || bins.length === 0) {
     return (
-      <div className="flex items-center justify-center rounded border border-[#1E293B] bg-[#060911] p-3 text-xs text-slate-500 h-[120px]">
+      <div className="flex items-center justify-center rounded border-0 bg-[#060911]/85 shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] p-3 text-xs text-slate-500 h-[120px]">
         No distribution samples.
       </div>
     );
@@ -188,7 +188,7 @@ export const BarHistogramChart: React.FC<{
   const bw = plotW / bins.length;
 
   return (
-    <div className="rounded border border-[#1E293B] bg-[#060911] p-2">
+    <div className="rounded border-0 bg-[#060911]/85 shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] p-2">
       <div className="mb-1 text-[11px] font-mono uppercase tracking-wider text-slate-400">{title}</div>
       <svg viewBox={`0 0 ${W} ${height}`} className="w-full h-auto">
         <title>{title}</title>
@@ -239,7 +239,7 @@ export const MonteCarloFanChart: React.FC<{
 }> = ({ samplePaths, startingCapital, height = 210 }) => {
   if (!samplePaths || samplePaths.length === 0) {
     return (
-      <div className="flex items-center justify-center rounded border border-[#1E293B] bg-[#060911] text-xs text-slate-500 h-[160px]">
+      <div className="flex items-center justify-center rounded border-0 bg-[#060911]/85 shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] text-xs text-slate-500 h-[160px]">
         No Monte Carlo paths available.
       </div>
     );
@@ -285,7 +285,7 @@ export const MonteCarloFanChart: React.FC<{
   }
 
   return (
-    <div className="rounded border border-[#1E293B] bg-[#060911] p-2">
+    <div className="rounded border-0 bg-[#060911]/85 shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] p-2">
       <div className="mb-1 flex items-center justify-between text-[11px] font-mono text-slate-400">
         <span>Simulated Equity Fan ({samplePaths.length} sampled paths)</span>
         <span className="text-[#2EC4B6]">Highlighted = Sample Median</span>
@@ -354,7 +354,7 @@ export const Heatmap2DChart: React.FC<{
   };
 
   return (
-    <div className="rounded border border-[#1E293B] bg-[#060911] p-2.5 overflow-x-auto">
+    <div className="rounded border-0 bg-[#060911]/85 shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] p-2.5 overflow-x-auto">
       <div className="mb-1.5 flex items-center justify-between text-[11px] font-mono text-slate-400">
         <span>
           2D Surface: <strong className="text-slate-200">{surface.xParamId}</strong> (X) vs{' '}
@@ -364,7 +364,7 @@ export const Heatmap2DChart: React.FC<{
           Range: {minS.toFixed(2)} → {maxS.toFixed(2)}
         </span>
       </div>
-      <table className="border-collapse text-[11px] font-mono">
+      <table className="border-separate border-spacing-[1px] text-[11px] font-mono">
         <thead>
           <tr>
             <th className="p-1 text-left text-slate-500">{surface.yParamId}\{surface.xParamId}</th>
@@ -385,7 +385,7 @@ export const Heatmap2DChart: React.FC<{
                   <td
                     key={`${String(xv)}_${String(yv)}`}
                     title={`${surface.xParamId}=${xv}, ${surface.yParamId}=${yv}: ${sc != null ? sc.toFixed(3) : 'N/A'}`}
-                    className="h-7 min-w-[44px] border border-[#0B1120] text-center text-[11px] font-mono tabular-nums text-white/90"
+                    className="h-7 min-w-[44px] border-0 rounded-[2px] text-center text-[11px] font-mono tabular-nums text-white/90"
                     style={{ backgroundColor: colorFor(sc) }}
                   >
                     {sc != null ? sc.toFixed(1) : '—'}
@@ -438,7 +438,7 @@ export const ComparisonOverlayChart: React.FC<{
   const yOf = (pct: number) => padT + ((yMax - pct) / Math.max(1e-6, yMax - yMin)) * plotH;
 
   return (
-    <div className="rounded border border-[#1E293B] bg-[#060911] p-2">
+    <div className="rounded border-0 bg-[#060911]/85 shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] p-2">
       <div className="mb-1 flex flex-wrap items-center gap-3 text-[11px] font-mono text-slate-300">
         {series.map((s, idx) => (
           <span key={s.label} className="flex items-center gap-1.5">
@@ -501,7 +501,7 @@ export const MonthlyMatrix: React.FC<{
 }> = ({ monthly, yearly }) => {
   if (!monthly.length) {
     return (
-      <div className="rounded border border-[#1E293B] bg-[#060911] p-3 text-xs text-slate-500">
+      <div className="rounded border-0 bg-[#060911]/85 shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] p-3 text-xs text-slate-500">
         No closed monthly observations yet.
       </div>
     );
@@ -522,14 +522,14 @@ export const MonthlyMatrix: React.FC<{
   };
 
   return (
-    <div className="rounded border border-[#1E293B] bg-[#060911] p-2 overflow-x-auto">
+    <div className="rounded border-0 bg-[#060911]/85 shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] p-2 overflow-x-auto">
       <div className="mb-1 flex items-center justify-between text-[11px] font-mono uppercase tracking-wider text-slate-400">
         <span>Monthly Returns Matrix (%)</span>
         {hasAnyPartial && (
           <span className="text-[11px] normal-case text-amber-300/90">* partial period (mid-month/year boundary)</span>
         )}
       </div>
-      <table className="w-full border-collapse text-[11px] font-mono">
+      <table className="w-full border-separate border-spacing-[1px] text-[11px] font-mono">
         <thead>
           <tr className="text-slate-500">
             <th className="p-1 text-left">Year</th>
@@ -558,7 +558,7 @@ export const MonthlyMatrix: React.FC<{
                           ? `${MONTHS[mIdx]} ${yr}: ${c.returnPct.toFixed(2)}% (${c.trades} trades)${partial ? ' — Partial month' : ''}`
                           : 'No data'
                       }
-                      className={`p-1 text-center border ${partial ? 'border-amber-500/40' : 'border-[#060911]'} ${cellStyle(c?.returnPct)}`}
+                      className={`p-1 text-center border-0 rounded-[2px] ${partial ? 'shadow-[inset_0_-1px_0_rgba(251,191,36,0.6)]' : ''} ${cellStyle(c?.returnPct)}`}
                     >
                       {c ? `${c.returnPct >= 0 ? '+' : ''}${c.returnPct.toFixed(1)}${partial ? '*' : ''}` : '·'}
                     </td>

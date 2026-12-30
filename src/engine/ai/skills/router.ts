@@ -84,7 +84,7 @@ const INDICATOR_ENGINEERING_RE =
   /\b(rsi|ema|sma|wma|hma|kama|macd|bollinger|bb|keltner|kc|donchian|dc|supertrend|ichimoku|kumo|pivot|stoch(?:astic)?|cci|adx|atr|obv|mfi|moving\s+averages?|indicator|different\s+reading|tradingview|warmup|population\s+std)\b/i;
 
 const MTF_SESSION_RE =
-  /\b(multi-?timeframe|mtf|higher\s+timeframe|htf|lower\s+timeframe|ltf|top-?down|session|tokyo|asia|london|new\s+york|ny\s+open|overlap|dst|lookahead|resampl(?:e|ed))\b/i;
+  /\b(multi-?timeframe|mtf|higher\s+timeframe|htf|lower\s+timeframe|ltf|top-?down|session|tokyo|asia|london|new\s+york|ny\s+open|overlap|dst|lookahead|resampl(?:e|ed))\b|\bcompare\b.*\b(?:1m|5m|15m|30m|1h|2h|4h|6h|12h|1d|1w|timeframe|chart)\b|\b(?:4h|1h|15m|1d|1w)\s+(?:chart|timeframe)\b/i;
 
 const MULTI_ASSET_RE =
   /\b(forex|fx|eur\/?usd|gbp\/?usd|usd\/?jpy|usd\/?zar|eur\/?zar|gbp\/?zar|aud\/?usd|stock|stocks|equit(?:y|ies)|etf|indices|index|commodit(?:y|ies)|gold|xau|oil|wti|nyse|nasdaq|jse|lse|euronext|tsx|hkex|alpha\s+vantage|frankfurter|coin-m|usd-m|dividend|split|delayed|end\s+of\s+day|eod)\b/i;
@@ -321,11 +321,11 @@ function scoreSkills(
 
   // Specific chart intelligence fallback signal (before measuring direct vs context signal strength)
   if (
-    /\b(chart|what'?s happening|overview|summarize|summarise|latest bar|price|replay|journal)\b/i.test(
+    /\b(chart|what'?s\s+happening|overview|summarize|summarise|latest\s+bar|price|replay|journal|previous\s+move\s+started|where\s+the\s+move)\b/i.test(
       normText
     )
   ) {
-    bump('chart_intelligence', 3.4, 'chart_situation_query', 'context');
+    bump('chart_intelligence', 3.6, 'chart_situation_query', 'context');
   }
 
   // Strong explicit direct prompt overrides weak prior conversation topic so topic switches stay clean
@@ -701,15 +701,18 @@ function resolveConflictsAndTools(params: {
 export function computeNormalizationSummary(normalization: VoiceAndNlpNormalization): string | undefined {
   const normNotes: string[] = [];
   if (normalization.isVoiceTranscript) {
-    normNotes.push('Voice transcript normalized cleanly');
+    normNotes.push('Voice normalized');
   }
   if (normalization.selfCorrection.detected) {
     normNotes.push(
-      `Self-correction applied ("${normalization.selfCorrection.cuePhrase}" -> "${normalization.selfCorrection.retainedClause}")`
+      `Self-correction (${normalization.selfCorrection.cuePhrase} -> ${normalization.selfCorrection.retainedClause.slice(0, 48)})`
     );
   }
+  if (normalization.negatedTargets && normalization.negatedTargets.length > 0) {
+    normNotes.push(`Protected/excluded: ${normalization.negatedTargets.slice(0, 3).join(', ')}`);
+  }
   if (normalization.isCompoundExplainAndAction) {
-    normNotes.push('Compound explain+action turn coordinated');
+    normNotes.push('Compound explain+action coordinated');
   }
   return normNotes.join('; ') || undefined;
 }

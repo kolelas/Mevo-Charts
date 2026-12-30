@@ -326,7 +326,7 @@ export const BottomDock: React.FC<BottomDockProps> = ({
                 className="na-badge"
                 style={
                   liveBook.syncStatus === 'synchronized'
-                    ? { color: 'var(--bull)', borderColor: 'rgba(46,196,182,.35)' }
+                    ? { color: 'var(--bull)' }
                     : undefined
                 }
               >
@@ -422,7 +422,7 @@ export const BottomDock: React.FC<BottomDockProps> = ({
                 {captureStatus.storageBackend === 'indexeddb' ? 'IDB' : 'MEM'} · {captureStatus.sliceCount}s ({(captureStatus.approxBytes / 1024).toFixed(1)}KB)
               </span>
               {isRecoveredOnReload && (
-                <span className="na-badge" style={{ fontSize: 11, color: '#38BDF8', borderColor: 'rgba(56,189,248,.4)' }}>
+                <span className="na-badge" style={{ fontSize: 11, color: '#38BDF8' }}>
                   RECOVERED ON RELOAD
                 </span>
               )}
@@ -455,7 +455,7 @@ export const BottomDock: React.FC<BottomDockProps> = ({
               />
             </div>
           </div>
-          <div style={{ flex: 1, minHeight: 74, position: 'relative', borderRadius: 4, overflow: 'hidden', border: '1px solid var(--border)' }}>
+          <div style={{ flex: 1, minHeight: 74, position: 'relative', borderRadius: 4, overflow: 'hidden', background: 'var(--glass-bg-inset)' }}>
             <canvas ref={heatmapCanvasRef} style={{ width: '100%', height: '100%', display: 'block' }} />
           </div>
         </div>
@@ -477,7 +477,7 @@ export const BottomDock: React.FC<BottomDockProps> = ({
                     gridTemplateColumns: '32px 1fr 48px',
                     gap: 4,
                     fontSize: 11,
-                    borderBottom: '1px solid rgba(31,38,48,0.45)',
+                    borderBottom: 'none',
                     paddingBottom: 2,
                   }}
                 >
@@ -574,7 +574,7 @@ export const BottomDock: React.FC<BottomDockProps> = ({
                       className="na-badge"
                       style={
                         a.status === 'TRIGGERED'
-                          ? { color: 'var(--bull)', borderColor: 'rgba(46,196,182,.4)', background: 'var(--bull-soft)' }
+                          ? { color: 'var(--bull)', background: 'var(--bull-soft)' }
                           : undefined
                       }
                     >
@@ -762,7 +762,7 @@ export const BottomDock: React.FC<BottomDockProps> = ({
           ))}
         </div>
         <div className="tb-group">
-          <span className="mono muted" style={{ fontSize: 11 }}>
+          <span className="mono muted" style={{ fontSize: 11, whiteSpace: 'nowrap' }}>
             Adapter: {meta.status}
           </span>
           <button type="button" onClick={onCreateAlert} style={{ fontSize: 11, color: 'var(--brass-bright)' }}>

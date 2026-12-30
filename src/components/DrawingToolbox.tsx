@@ -470,20 +470,24 @@ export const DrawingToolbox: React.FC<DrawingToolboxProps> = ({
 
   return (
     <div
-      className="fixed left-[48px] top-[52px] z-50 w-[396px] max-w-[calc(100vw-58px)] max-h-[calc(100vh-68px)] flex flex-col rounded-lg border shadow-2xl overflow-hidden"
+      className="fixed left-[48px] top-[52px] z-50 w-[396px] max-w-[calc(100vw-58px)] max-h-[calc(100vh-68px)] flex flex-col rounded-xl overflow-hidden"
       role="dialog"
       aria-label="Drawing Toolbox"
       style={{
-        backgroundColor: '#0D0E14',
-        borderColor: 'rgba(255, 255, 255, 0.1)',
+        background: 'var(--surface-modal)',
+        backdropFilter: 'var(--glass-blur-heavy)',
+        WebkitBackdropFilter: 'var(--glass-blur-heavy)',
         color: '#E6EAF2',
-        boxShadow: '0 22px 54px rgba(0, 0, 0, 0.72), 0 0 0 1px rgba(167, 139, 250, 0.12)',
+        boxShadow: 'var(--glass-specular-soft), var(--glass-shadow-deep)',
       }}
     >
       {/* Header */}
       <div
         className="flex items-center justify-between px-4 py-3 border-b shrink-0"
-        style={{ borderColor: 'rgba(255, 255, 255, 0.07)' }}
+        style={{
+          borderColor: 'rgba(255, 255, 255, 0.09)',
+          background: 'linear-gradient(180deg, rgba(255, 255, 255, 0.045) 0%, transparent 100%)',
+        }}
       >
         <div className="min-w-0">
           <div className="text-[15px] font-semibold tracking-tight text-slate-100 leading-none">
@@ -507,10 +511,10 @@ export const DrawingToolbox: React.FC<DrawingToolboxProps> = ({
       {/* Search */}
       <div className="px-4 pt-3 pb-2 shrink-0">
         <div
-          className="flex items-center gap-2 px-2.5 py-1.5 rounded-md border"
+          className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg"
           style={{
-            backgroundColor: '#08090E',
-            borderColor: 'rgba(255, 255, 255, 0.08)',
+            background: 'var(--glass-bg-inset)',
+            boxShadow: 'inset 0 1px 2px rgba(0, 0, 0, 0.3), inset 0 -1px 0 rgba(255, 255, 255, 0.08)',
           }}
         >
           <Search size={13} className="text-slate-500 shrink-0" />
@@ -579,11 +583,11 @@ export const DrawingToolbox: React.FC<DrawingToolboxProps> = ({
                     setActiveCategory(cat.id);
                     setOverflowId(null);
                   }}
-                  className="px-3 py-1.5 rounded-md text-[12px] font-medium whitespace-nowrap shrink-0 border transition-colors"
+                  className="px-3 py-1.5 rounded-md text-[12px] font-medium whitespace-nowrap shrink-0 transition-colors"
                   style={{
-                    backgroundColor: isActive ? 'rgba(167, 139, 250, 0.16)' : 'transparent',
+                    backgroundColor: isActive ? 'rgba(167, 139, 250, 0.2)' : 'transparent',
                     color: isActive ? '#F3E8FF' : '#9CA3B4',
-                    borderColor: isActive ? 'rgba(167, 139, 250, 0.45)' : 'transparent',
+                    boxShadow: isActive ? 'inset 0 1px 0 rgba(255, 255, 255, 0.14)' : 'none',
                   }}
                 >
                   {cat.id === 'favorites' ? (
@@ -663,18 +667,16 @@ export const DrawingToolbox: React.FC<DrawingToolboxProps> = ({
                       }
                     }}
                     title={`${entry.name}${entry.shortcut ? ` (${entry.shortcut})` : ''} — ${entry.description}`}
-                    className="w-full h-[74px] px-2 py-2 rounded-lg border flex flex-col items-center justify-center gap-1.5 text-center transition-colors whitespace-normal hover:bg-white/[0.06]"
+                    className="w-full h-[74px] px-2 py-2 rounded-lg flex flex-col items-center justify-center gap-1.5 text-center transition-colors whitespace-normal hover:bg-white/[0.06]"
                     style={{
-                      backgroundColor: isKeepDrawActive
+                      background: isKeepDrawActive
                         ? '#E9D5FF'
                         : isActive
-                          ? 'rgba(167, 139, 250, 0.16)'
-                          : '#15161F',
-                      borderColor: isKeepDrawActive
-                        ? '#C084FC'
-                        : isActive
-                          ? 'rgba(167, 139, 250, 0.62)'
-                          : 'rgba(255, 255, 255, 0.07)',
+                          ? 'linear-gradient(180deg, rgba(167, 139, 250, 0.26) 0%, rgba(139, 92, 246, 0.14) 100%)'
+                          : 'var(--glass-bg-card)',
+                      boxShadow: isKeepDrawActive
+                        ? 'none'
+                        : 'var(--glass-specular-soft)',
                       color: isKeepDrawActive
                         ? '#0D0E14'
                         : isActive
@@ -754,10 +756,12 @@ export const DrawingToolbox: React.FC<DrawingToolboxProps> = ({
                   {/* Overflow popover menu */}
                   {entry.hasOverflow && overflowId === entry.id && (
                     <div
-                      className={`absolute ${alignPopoverLeft ? 'left-0' : 'right-0'} top-7 z-50 w-[204px] rounded-md border p-2.5 shadow-2xl space-y-2 text-[11.5px]`}
+                      className={`absolute ${alignPopoverLeft ? 'left-0' : 'right-0'} top-7 z-50 w-[204px] rounded-lg p-2.5 space-y-2 text-[11.5px]`}
                       style={{
-                        backgroundColor: '#151621',
-                        borderColor: 'rgba(167, 139, 250, 0.25)',
+                        background: 'var(--surface-modal)',
+                        backdropFilter: 'var(--glass-blur-heavy)',
+                        WebkitBackdropFilter: 'var(--glass-blur-heavy)',
+                        boxShadow: 'var(--glass-specular-soft), var(--glass-shadow-deep)',
                         color: '#E6EAF2',
                       }}
                     >
@@ -770,10 +774,9 @@ export const DrawingToolbox: React.FC<DrawingToolboxProps> = ({
                                 key={m}
                                 type="button"
                                 onClick={() => onChangeMagnetMode(m)}
-                                className="py-1 rounded border text-[11px] capitalize font-medium justify-center"
+                                className="py-1 rounded text-[11px] capitalize font-medium justify-center"
                                 style={{
-                                  borderColor: magnetMode === m ? 'rgba(167, 139, 250, 0.65)' : 'rgba(255,255,255,0.08)',
-                                  backgroundColor: magnetMode === m ? 'rgba(167, 139, 250, 0.18)' : 'transparent',
+                                  backgroundColor: magnetMode === m ? 'rgba(167, 139, 250, 0.24)' : 'rgba(255,255,255,0.05)',
                                   color: magnetMode === m ? '#F8FAFC' : '#9CA3B4',
                                 }}
                               >
@@ -886,7 +889,7 @@ export const DrawingToolbox: React.FC<DrawingToolboxProps> = ({
             <button
               type="button"
               onClick={() => setConfirmClearOpen(false)}
-              className="px-2.5 py-1 rounded border border-white/15 text-slate-200 hover:bg-white/10 text-[11.5px]"
+              className="px-2.5 py-1 rounded bg-white/[0.08] text-slate-200 hover:bg-white/15 text-[11.5px]"
             >
               Cancel
             </button>
@@ -908,8 +911,8 @@ export const DrawingToolbox: React.FC<DrawingToolboxProps> = ({
       <div
         className="flex items-center justify-between px-4 py-2.5 border-t text-[11px] text-slate-400 shrink-0"
         style={{
-          borderColor: 'rgba(255, 255, 255, 0.07)',
-          backgroundColor: '#0D0E16',
+          borderColor: 'var(--border)',
+          background: 'rgba(10, 12, 22, 0.45)',
         }}
       >
         <span className="mono">

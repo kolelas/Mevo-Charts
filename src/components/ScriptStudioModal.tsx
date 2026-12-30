@@ -669,10 +669,10 @@ ${trimmedUserPrompt}`,
   if (!isOpen) return null;
 
   return (
-    <div className="mevo-module-overlay fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-3">
-      <div className="flex h-[92vh] w-[95vw] max-w-[1550px] flex-col rounded-lg border border-slate-700/80 bg-[#070B16] shadow-2xl overflow-hidden text-slate-200">
+    <div className="mevo-module-overlay fixed inset-0 z-50 flex items-center justify-center bg-[#04060C]/58 backdrop-blur-md p-3">
+      <div className="flex h-[92vh] w-[95vw] max-w-[1550px] flex-col rounded-xl border-0 bg-[#080C17]/84 backdrop-blur-2xl shadow-[inset_0_1px_0_rgba(255,255,255,0.16),0_28px_90px_rgba(0,0,0,0.85)] overflow-hidden text-slate-200">
         {/* Top Control Bar */}
-        <div className="flex h-12 items-center justify-between border-b border-slate-800 bg-[#090E1B] px-4 text-[12.5px] select-none">
+        <div className="flex h-12 items-center justify-between border-b border-white/[0.1] bg-white/[0.035] px-4 text-[12.5px] select-none">
           {/* Title & Name */}
           <div className="flex items-center gap-3">
             <div className="flex items-center gap-2">
@@ -702,7 +702,7 @@ ${trimmedUserPrompt}`,
           <div className="flex items-center gap-2">
             {compiled ? (
               compiled.isValid ? (
-                <div className="flex items-center gap-1.5 rounded bg-emerald-950/80 border border-emerald-500/40 px-2 py-1 text-emerald-400 font-mono text-[11px]">
+                <div className="flex items-center gap-1.5 rounded bg-emerald-950/80 px-2 py-1 text-emerald-400 font-mono text-[11px]">
                   <span>✓</span>
                   <span>Compiled OK</span>
                   {compiled.diagnostics.length > 0 && (
@@ -710,7 +710,7 @@ ${trimmedUserPrompt}`,
                   )}
                 </div>
               ) : (
-                <div className="flex items-center gap-1.5 rounded bg-rose-950/80 border border-rose-500/40 px-2 py-1 text-rose-400 font-mono text-[11px]">
+                <div className="flex items-center gap-1.5 rounded bg-rose-950/80 px-2 py-1 text-rose-400 font-mono text-[11px]">
                   <span>⚠</span>
                   <span>
                     {compiled.diagnostics.filter((d) => d.severity === 'error').length} Error(s)
@@ -721,14 +721,14 @@ ${trimmedUserPrompt}`,
 
             {compiled?.repaintAudit && (
               <div
-                className={`flex items-center gap-1.5 rounded border px-2 py-1 font-mono text-[11px] ${
+                className={`flex items-center gap-1.5 rounded px-2 py-1 font-mono text-[11px] ${
                   compiled.repaintAudit.rating === 'CONFIRMED_CAUSAL'
-                    ? 'border-teal-500/40 bg-teal-950/60 text-teal-400'
+                    ? 'bg-teal-950/60 text-teal-400'
                     : compiled.repaintAudit.rating === 'DEVELOPING_CURRENT_BAR'
-                    ? 'border-blue-500/40 bg-blue-950/60 text-blue-400'
+                    ? 'bg-blue-950/60 text-blue-400'
                     : compiled.repaintAudit.rating === 'DELAYED_CONFIRMATION'
-                    ? 'border-purple-500/40 bg-purple-950/60 text-purple-400'
-                    : 'border-rose-500/40 bg-rose-950/60 text-rose-400'
+                    ? 'bg-purple-950/60 text-purple-400'
+                    : 'bg-rose-950/60 text-rose-400'
                 }`}
                 title={compiled.repaintAudit.summary}
               >
@@ -856,7 +856,7 @@ ${trimmedUserPrompt}`,
                 placeholder="Search scripts..."
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                className="w-full rounded bg-slate-900 border border-slate-800 px-2 py-1 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-teal-500"
+                className="w-full rounded bg-slate-900/90 border-0 px-2 py-1 text-xs text-white placeholder-slate-500 focus:outline-none focus:shadow-[inset_0_-1px_0_rgba(45,212,191,0.65)]"
               />
 
               {/* Folder Filter Chips */}
@@ -867,7 +867,7 @@ ${trimmedUserPrompt}`,
                     onClick={() => setFolderFilter(f)}
                     className={`rounded px-2 py-0.5 text-[11px] uppercase font-medium transition-colors ${
                       folderFilter === f
-                        ? 'bg-slate-700 text-teal-400 border border-teal-500/30'
+                        ? 'bg-slate-700/90 text-teal-400'
                         : 'text-slate-400 hover:text-slate-200'
                     }`}
                   >
@@ -904,7 +904,7 @@ ${trimmedUserPrompt}`,
                       <div className="flex items-center gap-1.5 truncate">
                         <span className="truncate font-medium text-[12.5px]">{s.name}</span>
                         {s.isStarter && (
-                          <span className="rounded bg-blue-950/80 text-blue-300 border border-blue-800/40 text-[11px] px-1.5 font-mono">
+                          <span className="rounded bg-blue-950/80 text-blue-300 text-[11px] px-1.5 font-mono">
                             PRO
                           </span>
                         )}
@@ -1046,19 +1046,19 @@ ${trimmedUserPrompt}`,
               {activeBottomTab === 'diagnostics' && (
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4 h-full">
                   {/* Left: Repaint & Causality Audit Card */}
-                  <div className="rounded border border-slate-800 bg-[#080D1A] p-3 space-y-2 overflow-y-auto">
+                  <div className="rounded bg-[#080D1A]/90 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] p-3 space-y-2 overflow-y-auto">
                     <div className="flex items-center justify-between">
                       <div className="flex items-center gap-2">
                         <span className="font-semibold text-slate-200">Repaint & Lookahead Audit</span>
                         <span
                           className={`rounded px-2 py-0.5 font-mono tabular-nums text-[11px] font-semibold ${
                             compiled?.repaintAudit.rating === 'CONFIRMED_CAUSAL'
-                              ? 'bg-teal-950 text-teal-400 border border-teal-500/40'
+                              ? 'bg-teal-950/80 text-teal-400'
                               : compiled?.repaintAudit.rating === 'DEVELOPING_CURRENT_BAR'
-                              ? 'bg-blue-950 text-blue-400 border border-blue-500/40'
+                              ? 'bg-blue-950/80 text-blue-400'
                               : compiled?.repaintAudit.rating === 'DELAYED_CONFIRMATION'
-                              ? 'bg-purple-950 text-purple-400 border border-purple-500/40'
-                              : 'bg-rose-950 text-rose-400 border border-rose-500/40'
+                              ? 'bg-purple-950/80 text-purple-400'
+                              : 'bg-rose-950/80 text-rose-400'
                           }`}
                         >
                           {compiled?.repaintAudit.rating || 'CONFIRMED_CAUSAL'} (Score: {compiled?.repaintAudit.score ?? 100}/100)
@@ -1083,7 +1083,7 @@ ${trimmedUserPrompt}`,
                   </div>
 
                   {/* Right: Compiler Diagnostics List */}
-                  <div className="rounded border border-slate-800 bg-[#080D1A] p-3 overflow-y-auto">
+                  <div className="rounded bg-[#080D1A]/90 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] p-3 overflow-y-auto">
                     <div className="font-semibold text-slate-200 mb-2">
                       Compiler Diagnostics ({compiled?.diagnostics.length || 0})
                     </div>
@@ -1094,10 +1094,10 @@ ${trimmedUserPrompt}`,
                             key={`${d.severity}_${d.line}_${d.col}_${d.message}`}
                             className={`flex items-start gap-2 p-1.5 rounded ${
                               d.severity === 'error'
-                                ? 'bg-rose-950/40 text-rose-300 border border-rose-800/40'
+                                ? 'bg-rose-950/45 text-rose-300'
                                 : d.severity === 'warning'
-                                ? 'bg-amber-950/40 text-amber-300 border border-amber-800/40'
-                                : 'bg-slate-900 text-slate-300 border border-slate-800'
+                                ? 'bg-amber-950/45 text-amber-300'
+                                : 'bg-slate-900/90 text-slate-300'
                             }`}
                           >
                             <span className="font-bold">
@@ -1129,7 +1129,7 @@ ${trimmedUserPrompt}`,
               {/* Tab 2: Interactive Live Preview */}
               {activeBottomTab === 'preview' && (
                 <div className="flex h-full gap-4">
-                  <div className="flex-1 relative rounded border border-slate-800 overflow-hidden bg-[#090E1B]">
+                  <div className="flex-1 relative rounded overflow-hidden bg-[#090E1B]">
                     <canvas
                       ref={liveCanvasRef}
                       width={900}
@@ -1147,7 +1147,7 @@ ${trimmedUserPrompt}`,
                   {compiled?.inputs && compiled.inputs.length > 0 ? (
                     <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
                       {compiled.inputs.map((inp) => (
-                        <div key={inp.id} className="rounded border border-slate-800 bg-[#080D1A] p-2 space-y-1">
+                        <div key={inp.id} className="rounded bg-[#080D1A]/90 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] p-2 space-y-1">
                           <div className="block text-[11px] font-medium text-slate-300">
                             {inp.name} <span className="text-slate-500 font-mono">({inp.id})</span>
                           </div>
@@ -1159,7 +1159,7 @@ ${trimmedUserPrompt}`,
                                 onChange={(e) =>
                                   setParamOverrides({ ...paramOverrides, [inp.id]: e.target.checked })
                                 }
-                                className="rounded border-slate-700 bg-slate-900 text-teal-500 focus:ring-0"
+                                className="rounded border-0 bg-slate-900 text-teal-500 focus:ring-0"
                               />
                               <span className="text-slate-400 text-xs">Enabled</span>
                             </label>
@@ -1180,7 +1180,7 @@ ${trimmedUserPrompt}`,
                                     : raw;
                                 setParamOverrides({ ...paramOverrides, [inp.id]: val });
                               }}
-                              className="w-full rounded bg-slate-900 border border-slate-700 px-2 py-1 text-xs text-white focus:outline-none focus:border-teal-500"
+                              className="w-full rounded bg-slate-900/90 border-0 px-2 py-1 text-xs text-white focus:outline-none focus:shadow-[inset_0_-1px_0_rgba(45,212,191,0.65)]"
                             />
                           )}
                           {inp.tooltip && (
@@ -1206,7 +1206,7 @@ ${trimmedUserPrompt}`,
                       placeholder="Search functions..."
                       value={docSearchQuery}
                       onChange={(e) => setDocSearchQuery(e.target.value)}
-                      className="w-full rounded bg-slate-900 border border-slate-800 px-2 py-1 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-teal-500"
+                      className="w-full rounded bg-slate-900/90 border-0 px-2 py-1 text-xs text-white placeholder-slate-500 focus:outline-none focus:shadow-[inset_0_-1px_0_rgba(45,212,191,0.65)]"
                     />
                     <div className="space-y-0.5">
                       {['all', 'ta', 'math', 'builtins', 'plot', 'input', 'color'].map((cat) => (
@@ -1227,10 +1227,10 @@ ${trimmedUserPrompt}`,
 
                   <div className="flex-1 overflow-y-auto space-y-2 pr-2">
                     {filteredDocs.map((doc) => (
-                      <div key={doc.name} className="rounded border border-slate-800 bg-[#080D1A] p-3 space-y-1.5">
+                      <div key={doc.name} className="rounded bg-[#080D1A]/90 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] p-3 space-y-1.5">
                         <div className="flex items-center justify-between">
                           <span className="font-mono font-semibold text-[12.5px] text-teal-400">{doc.signature}</span>
-                          <span className="rounded bg-slate-900 border border-slate-700 px-1.5 py-0.5 text-[11px] text-slate-300 font-mono">
+                          <span className="rounded bg-slate-900 px-1.5 py-0.5 text-[11px] text-slate-300 font-mono">
                             {doc.returnType}
                           </span>
                         </div>
@@ -1292,14 +1292,14 @@ ${trimmedUserPrompt}`,
                     </button>
                   </div>
 
-                  <div className="flex-1 overflow-y-auto space-y-2 p-2 rounded border border-slate-800 bg-[#080D1A]">
+                  <div className="flex-1 overflow-y-auto space-y-2 p-2 rounded bg-[#080D1A]/90 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]">
                     {aiMessages.length === 0 ? (
                       <div className="text-slate-500 text-xs py-2 text-center">
                         Ask MEVO AI to generate custom indicators, diagnose compilation errors, or explain technical formulas.
                       </div>
                     ) : (
                       aiMessages.map((m) => (
-                        <div key={`${m.role}_${m.text.slice(0, 40)}_${m.draftScript?.slice(0, 20) || ''}`} className={`p-3 rounded text-[13px] leading-relaxed ${m.role === 'user' ? 'bg-slate-800 text-white ml-8' : 'bg-slate-900 text-slate-200 mr-8 border border-slate-700/60'}`}>
+                        <div key={`${m.role}_${m.text.slice(0, 40)}_${m.draftScript?.slice(0, 20) || ''}`} className={`p-3 rounded text-[13px] leading-relaxed ${m.role === 'user' ? 'bg-slate-800 text-white ml-8' : 'bg-slate-900/90 text-slate-200 mr-8 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]'}`}>
                           <div className="font-semibold text-[11px] tracking-wider text-teal-400 mb-1">
                             {m.role === 'user' ? 'YOU' : 'MEVO AI SCRIPT ASSISTANT'}
                           </div>
@@ -1325,7 +1325,7 @@ ${trimmedUserPrompt}`,
                       value={aiPrompt}
                       onChange={(e) => setAiPrompt(e.target.value)}
                       onKeyDown={(e) => e.key === 'Enter' && handleSendAiPrompt()}
-                      className="flex-1 rounded bg-slate-900 border border-slate-700 px-3 py-1.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-teal-500"
+                      className="flex-1 rounded bg-slate-900/90 border-0 px-3 py-1.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:shadow-[inset_0_-1px_0_rgba(45,212,191,0.65)]"
                     />
                     <button type="button"
                       onClick={() => handleSendAiPrompt()}
@@ -1344,7 +1344,7 @@ ${trimmedUserPrompt}`,
         {/* Version History Modal */}
         {showHistoryModal && currentScript && (
           <div className="absolute inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
-            <div className="w-full max-w-lg rounded-lg border border-slate-700 bg-[#090E1B] p-4 text-xs shadow-2xl space-y-3">
+            <div className="w-full max-w-lg rounded-lg border-0 bg-[#090E1B]/90 backdrop-blur-2xl p-4 text-xs shadow-[inset_0_1px_0_rgba(255,255,255,0.14),0_24px_64px_rgba(0,0,0,0.8)] space-y-3">
               <div className="flex items-center justify-between border-b border-slate-800 pb-2">
                 <span className="font-semibold text-white">Version History — {currentScript.name}</span>
                 <button type="button"
@@ -1360,7 +1360,7 @@ ${trimmedUserPrompt}`,
                   currentScript.history.map((h) => (
                     <div
                       key={h.version}
-                      className="flex items-center justify-between p-2 rounded border border-slate-800 bg-[#060913]"
+                      className="flex items-center justify-between p-2 rounded bg-[#060913]/90 shadow-[inset_0_1px_0_rgba(255,255,255,0.05)]"
                     >
                       <div>
                         <div className="font-mono text-slate-200">Version {h.version}</div>

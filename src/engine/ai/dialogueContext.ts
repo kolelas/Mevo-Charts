@@ -38,7 +38,7 @@ const RESUME_INTERRUPTED_RE =
   /\b(?:where\s+we\s+left\s+off|what\s+we\s+were\s+doing|previous\s+task|unfinished\s+task|back\s+to\s+our\s+audit|back\s+to\s+the\s+audit)\b/i;
 
 const BARE_AFFIRMATIVE_RE =
-  /^(?:yes|yeah|yep|yup|sure|ok|okay|alright|that'?s\s+fine|fine|sounds\s+good|looks\s+good|agreed|confirmed|affirmative|go)$/i;
+  /^(?:yes|yeah|yep|yup|sure|ok|okay|alright|that'?s\s+fine|that'?s\s+the\s+(?:right\s+)?one|the\s+right\s+one|fine|sounds\s+good|looks\s+good|agreed|confirmed|affirmative|go)$/i;
 
 const NEXT_STEP_RE = /^(?:next|next\s+step|what'?s\s+next|move\s+to\s+the\s+next(?:\s+step)?|continue\s+to\s+the\s+next(?:\s+step)?)$/i;
 
@@ -96,12 +96,12 @@ const CONSTRAINT_FOCUS_RE =
   /\b(?:start\s+with|focus\s+on|only(?:\s+on|\s+for|\s+the)?|limit\s+to|restrict\s+to|stick\s+to|keep\s+(?:the\s+)?focus\s+on|specifically|without\s+(?:changing|removing|touching))\s+([^.!?\n]{3,90})/i;
 
 const OPTION_ORDINAL_MAP: Array<{ pattern: RegExp; indexFromStart?: number; fromEnd?: number; isOther?: boolean }> = [
-  { pattern: /\b(?:first(?:\s+(?:one|option|choice|item|indicator|drawing))?|option\s*1|#1|\b1st\b)(?!\s+(?:time|bar|candle|day|week|hour|minute|step|turn|message))\b/i, indexFromStart: 0 },
-  { pattern: /\b(?:second(?:\s+(?:one|option|choice|item|indicator|drawing))?|option\s*2|#2|\b2nd\b)(?!\s+(?:time|bar|candle|day|week|hour|minute|step|turn|message))\b/i, indexFromStart: 1 },
-  { pattern: /\b(?:third(?:\s+(?:one|option|choice|item|indicator|drawing))?|option\s*3|#3|\b3rd\b)(?!\s+(?:time|bar|candle|day|week|hour|minute|step|turn|message))\b/i, indexFromStart: 2 },
-  { pattern: /\b(?:fourth(?:\s+(?:one|option|choice|item|indicator|drawing))?|option\s*4|#4|\b4th\b)(?!\s+(?:time|bar|candle|day|week|hour|minute|step|turn|message))\b/i, indexFromStart: 3 },
-  { pattern: /\b(?:(?:last|final)\s+(?:one|option|choice|item)|latter)\b/i, fromEnd: 1 },
-  { pattern: /\b(?:the\s+)?other(?:\s+(?:one|option|choice|item|indicator|drawing))?(?!\s+(?:chart|symbol|pair|tab|window|market|timeframe|panel|screen|strategy))\b/i, isOther: true },
+  { pattern: /\b(?:first(?:\s+(?:one|option|choice|item|indicator|drawing|line))?|old(?:er)?\s+(?:one|line|drawing|indicator)|earlier\s+(?:one|line|drawing|indicator)|option\s*1|#1|\b1st\b)(?!\s+(?:time|bar|candle|day|week|hour|minute|step|turn|message))\b/i, indexFromStart: 0 },
+  { pattern: /\b(?:second(?:\s+(?:one|option|choice|item|indicator|drawing|line))?|option\s*2|#2|\b2nd\b)(?!\s+(?:time|bar|candle|day|week|hour|minute|step|turn|message))\b/i, indexFromStart: 1 },
+  { pattern: /\b(?:third(?:\s+(?:one|option|choice|item|indicator|drawing|line))?|option\s*3|#3|\b3rd\b)(?!\s+(?:time|bar|candle|day|week|hour|minute|step|turn|message))\b/i, indexFromStart: 2 },
+  { pattern: /\b(?:fourth(?:\s+(?:one|option|choice|item|indicator|drawing|line))?|option\s*4|#4|\b4th\b)(?!\s+(?:time|bar|candle|day|week|hour|minute|step|turn|message))\b/i, indexFromStart: 3 },
+  { pattern: /\b(?:(?:last|final|new(?:er)?|latest)\s+(?:one|option|choice|item|line|drawing)|latter)\b/i, fromEnd: 1 },
+  { pattern: /\b(?:the\s+)?other(?:\s+(?:one|option|choice|item|indicator|drawing|line))?(?!\s+(?:chart|symbol|pair|tab|window|market|timeframe|panel|screen|strategy))\b/i, isOther: true },
 ];
 
 const SPOKEN_PARAM_NUMBERS: Record<string, string> = {
@@ -595,7 +595,8 @@ export function deriveDialogueStateFromConversation(
 
 function resolveOptionFromUtterance(
   normalizedText: string,
-  options: readonly DialogueOptionItem[]
+  options: readonly DialogueOptionItem[],
+  excludeUid?: string
 ): { option: DialogueOptionItem | null; ambiguous: boolean } {
   if (options.length === 0) return { option: null, ambiguous: false };
   const lower = normalizedText.toLowerCase();
@@ -614,7 +615,12 @@ function resolveOptionFromUtterance(
   for (const rule of OPTION_ORDINAL_MAP) {
     if (!rule.pattern.test(lower)) continue;
     if (rule.isOther) {
-      if (options.length === 2) return { option: options[1], ambiguous: false };
+      if (options.length === 2) {
+        if (excludeUid && options[1].objectUid === excludeUid) {
+          return { option: options[0], ambiguous: false };
+        }
+        return { option: options[1], ambiguous: false };
+      }
       return { option: null, ambiguous: true };
     }
     if (rule.fromEnd !== undefined) {
@@ -637,17 +643,29 @@ function extractInlineParameterRevision(text: string): Record<string, unknown> {
   const normalized = normalizeSpokenParamWords(text);
   const params: Record<string, unknown> = {};
   const periodMatch =
-    normalized.match(/\b(?:make|change|set|switch|update)\s+(?:it|that|this|the\s+\w+)?\s*(?:to\s+)?(\d{1,3})\b/i) ||
+    normalized.match(/\b(?:make|change|set|switch|update)\s+(?:it|that(?:\s+one)?|this|the\s+\w+)?\s*(?:to\s+)?(\d{1,3})\b/i) ||
     normalized.match(/\b(?:make\s+it|set\s+(?:it\s+)?to|use)\s+(\d{1,3})\b/i) ||
+    normalized.match(/\b(\d{1,3})\s+instead\b/i) ||
     normalized.match(/^(?:no[,\s]+)?(\d{1,3})$/i);
   if (periodMatch?.[1]) {
     const num = Number(periodMatch[1]);
     if (Number.isFinite(num) && num >= 1 && num <= 500) {
       params.period = num;
     }
+  } else if (/\b(?:a\s+little\s+|slightly\s+)?(?:slower|longer\s+period|higher\s+period)\b/i.test(normalized)) {
+    params.relativeAdjustment = { parameter: 'period', direction: 'increase' };
+  } else if (/\b(?:a\s+little\s+|slightly\s+)?(?:faster|quicker|shorter\s+period|lower\s+period)\b/i.test(normalized)) {
+    params.relativeAdjustment = { parameter: 'period', direction: 'decrease' };
   }
   return params;
 }
+
+const COMPARATIVE_TIMEFRAME_RE =
+  /\bcompare\s+(?:it|that|this(?:\s+one)?)\s+(?:with|to|against)\s+(?:the\s+)?(1m|3m|5m|15m|30m|1h|2h|4h|6h|12h|1d|1w)(?:\s+(?:chart|timeframe|tf))?\b/i;
+const DO_SAME_ON_SYMBOL_RE =
+  /^(?:please\s+)?(?:do\s+the\s+same(?:\s+thing)?|apply\s+(?:that|it|the\s+same(?:\s+thing)?)|repeat\s+(?:that|the\s+same(?:\s+thing)?))\s+(?:on|for|to)\s+([A-Za-z]{2,10}(?:USDT|USD)?)$/i;
+const REMOVE_WITH_LEAVE_RE =
+  /^(?:please\s+)?(?:remove|delete|drop)\s+(.+?)\s*(?:,\s*)?(?:and|but)\s+(?:leave|keep|preserve)\s+(?:the\s+|my\s+)?(.+?)$/i;
 
 function validateChartObjectExists(
   item: DialogueOptionItem,
@@ -998,6 +1016,226 @@ export function resolveContextualFollowUp(params: {
     };
   }
 
+  // 0f. Comparative timeframe follow-up ("Compare that with the four-hour chart.")
+  const compareTfMatch = normalized.match(COMPARATIVE_TIMEFRAME_RE);
+  if (compareTfMatch?.[1]) {
+    const targetTf = compareTfMatch[1].toLowerCase();
+    const subject =
+      params.memory?.lastInspectedObject?.label ||
+      params.memory?.chartRefs.lastModifiedIndicator?.name ||
+      baseState.lastAssistantProposal ||
+      baseState.activeTask ||
+      params.chart.symbol;
+    return {
+      intent: 'continue_task',
+      conversationalIntent: 'comparison',
+      confidence: 'high',
+      authorizationScope: 'research_task',
+      requiresExplicitApproval: false,
+      canAutoAuthorizeExecution: false,
+      shouldRespondLocally: false,
+      enrichedPrompt: `Compare "${subject}" on the current ${params.chart.symbol} (${params.chart.tf}) chart with the ${targetTf} timeframe in strictly read-only mode. Do NOT switch or mutate the active chart.`,
+      preservedConstraints: baseState.conversationConstraints,
+      reason: `Resolved comparative timeframe follow-up against ${targetTf} while preserving subject "${subject}".`,
+      nextDialogueState: {
+        ...baseState,
+        taskStatus: 'active',
+        updatedAtMs: nowMs,
+      },
+    };
+  }
+
+  // 0g. Cross-symbol replay ("Do the same thing on ETH.")
+  const doSameOnSymbolMatch = normalized.match(DO_SAME_ON_SYMBOL_RE);
+  if (doSameOnSymbolMatch?.[1]) {
+    const targetSymbol = doSameOnSymbolMatch[1].toUpperCase();
+    const appliedFromMsgs = params.conversation.messages
+      .slice(-8)
+      .flatMap((m) => (m.actionResults || []).filter((ar) => ar.status === 'applied'));
+    const recentExecuted = [...(params.memory?.executedActions || [])]
+      .reverse()
+      .filter((a) => a.status === 'applied');
+    const lastMod = params.memory?.chartRefs.lastModifiedIndicator;
+    const priorDesc =
+      recentExecuted[0]?.summary ||
+      appliedFromMsgs[appliedFromMsgs.length - 1]?.label ||
+      (lastMod ? `${lastMod.name || lastMod.id}${lastMod.period ? ` (${lastMod.period})` : ''}` : undefined) ||
+      baseState.lastAssistantProposal;
+    if (!priorDesc) {
+      return {
+        intent: 'ambiguous_intent',
+        conversationalIntent: 'clarification',
+        confidence: 'low',
+        authorizationScope: 'chart_modification',
+        requiresExplicitApproval: true,
+        canAutoAuthorizeExecution: false,
+        shouldRespondLocally: true,
+        clarificationMessage: `Which action or setup from this conversation would you like me to apply on ${targetSymbol}?`,
+        preservedConstraints: baseState.conversationConstraints,
+        reason: `No prior action or setup found to replay onto ${targetSymbol}.`,
+        nextDialogueState: baseState,
+      };
+    }
+    return {
+      intent: 'continue_task',
+      conversationalIntent: 'chart_mutation',
+      confidence: 'high',
+      authorizationScope: 'chart_modification',
+      requiresExplicitApproval: true,
+      canAutoAuthorizeExecution: false,
+      shouldRespondLocally: false,
+      inheritedParameters: params.memory?.lastRequestedParameters,
+      enrichedPrompt: `Apply the same prior setup ("${priorDesc}") targeting ${targetSymbol}. Check chart symbol context first and pass any chart mutation through standard approval and verification gates.`,
+      preservedConstraints: baseState.conversationConstraints,
+      reason: `Resolved cross-symbol replay onto ${targetSymbol} using prior action "${priorDesc}".`,
+      nextDialogueState: {
+        ...baseState,
+        taskStatus: 'active',
+        updatedAtMs: nowMs,
+      },
+    };
+  }
+
+  // 0h. Negation-protected removal ("Remove that and leave the moving average.", "Remove the old line, but leave the new one.")
+  const removeLeaveMatch = normalized.match(REMOVE_WITH_LEAVE_RE);
+  if (removeLeaveMatch?.[1] && removeLeaveMatch?.[2]) {
+    const removeClause = removeLeaveMatch[1].trim().toLowerCase();
+    const protectedTarget = removeLeaveMatch[2].trim().toLowerCase();
+    const protectedConstraint = `Do not remove or modify protected target: ${protectedTarget}`;
+    const mergedConstraints = Array.from(
+      new Set([...baseState.conversationConstraints, protectedConstraint])
+    ).slice(-6);
+
+    const isProtectedInd = (ind: ChartConfig['indicators'][number]) => {
+      const label = `${ind.id} ${ind.scriptName || ''} ${ind.period || ''}`.toLowerCase();
+      if (protectedTarget.includes('moving average') && /^(?:ema|sma|wma|hma|kama)$/i.test(ind.id)) {
+        return true;
+      }
+      return label.includes(protectedTarget) || protectedTarget.includes(ind.id.toLowerCase());
+    };
+
+    const mentionsLineOrDrawing = /\b(?:line|trendline|drawing|hline|vline|ray)\b/i.test(removeClause) ||
+      /\b(?:new\s+one|old\s+one)\b/i.test(`${removeClause} ${protectedTarget}`);
+
+    if (mentionsLineOrDrawing && params.chart.drawings.length > 0) {
+      const sortedDrawings = [...params.chart.drawings].sort((a, b) => a.id - b.id);
+      const protectedIds = new Set<number>();
+      if (/\b(?:new(?:er)?|latest|second|last)\s+(?:one|line|drawing)\b/i.test(protectedTarget) && sortedDrawings.length >= 2) {
+        protectedIds.add(sortedDrawings[sortedDrawings.length - 1].id);
+      } else if (/\b(?:old(?:er)?|first|earlier)\s+(?:one|line|drawing)\b/i.test(protectedTarget) && sortedDrawings.length >= 2) {
+        protectedIds.add(sortedDrawings[0].id);
+      } else {
+        for (const d of sortedDrawings) {
+          const dLabel = `${d.tool} ${d.name || ''}`.toLowerCase();
+          if (dLabel.includes(protectedTarget)) protectedIds.add(d.id);
+        }
+      }
+      const candidates = sortedDrawings.filter((d) => !protectedIds.has(d.id));
+      let chosenDrawing: ChartConfig['drawings'][number] | undefined;
+      if (candidates.length === 1) {
+        chosenDrawing = candidates[0];
+      } else if (/\b(?:old(?:er)?|first|earlier)\b/i.test(removeClause) && candidates.length >= 1) {
+        chosenDrawing = candidates[0];
+      }
+      if (chosenDrawing) {
+        const label = chosenDrawing.name || `${chosenDrawing.tool} #${chosenDrawing.id}`;
+        const chosenIdx = sortedDrawings.findIndex((d) => d.id === chosenDrawing.id);
+        return {
+          intent: 'select_option',
+          conversationalIntent: 'drawing_operation',
+          confidence: 'high',
+          authorizationScope: 'destructive_action',
+          requiresExplicitApproval: true,
+          canAutoAuthorizeExecution: false,
+          shouldRespondLocally: false,
+          selectedOption: {
+            index: chosenIdx >= 0 ? chosenIdx : 0,
+            label,
+            objectUid: String(chosenDrawing.id),
+            objectId: chosenDrawing.tool,
+            objectKind: 'drawing',
+          },
+          resolvedChartTarget: {
+            uid: String(chosenDrawing.id),
+            id: chosenDrawing.tool,
+            label,
+            kind: 'drawing',
+          },
+          enrichedPrompt: `Remove drawing "${label}" (drawingId=${chosenDrawing.id}) while leaving protected target "${protectedTarget}" untouched.`,
+          preservedConstraints: mergedConstraints,
+          reason: `Resolved removal to "${label}" while protecting "${protectedTarget}".`,
+          nextDialogueState: {
+            ...baseState,
+            taskStatus: 'active',
+            conversationConstraints: mergedConstraints,
+            updatedAtMs: nowMs,
+          },
+        };
+      }
+    }
+
+    const unprotectedInds = params.chart.indicators.filter((ind) => !isProtectedInd(ind));
+    if (unprotectedInds.length === 1 && /\b(?:that|it|other|one)\b/i.test(removeClause)) {
+      const only = unprotectedInds[0];
+      const label = only.scriptName || `${only.id.toUpperCase()}${only.period ? ` (${only.period})` : ''}`;
+      return {
+        intent: 'select_option',
+        conversationalIntent: 'indicator_operation',
+        confidence: 'high',
+        authorizationScope: 'destructive_action',
+        requiresExplicitApproval: true,
+        canAutoAuthorizeExecution: false,
+        shouldRespondLocally: false,
+        selectedOption: {
+          index: 0,
+          label,
+          objectUid: only.uid,
+          objectId: only.id,
+          objectKind: 'indicator',
+        },
+        resolvedChartTarget: {
+          uid: only.uid,
+          id: only.id,
+          label,
+          kind: 'indicator',
+        },
+        enrichedPrompt: `Remove "${label}" (uid=${only.uid}) while leaving protected "${protectedTarget}" untouched.`,
+        preservedConstraints: mergedConstraints,
+        reason: `Resolved negation-protected removal to "${label}" while leaving "${protectedTarget}" untouched.`,
+        nextDialogueState: {
+          ...baseState,
+          taskStatus: 'active',
+          conversationConstraints: mergedConstraints,
+          updatedAtMs: nowMs,
+        },
+      };
+    }
+
+    const list = unprotectedInds
+      .map((i, idx) => `${idx + 1}. ${i.scriptName || i.id.toUpperCase()}${i.period ? ` (${i.period})` : ''}`)
+      .join('\n');
+    return {
+      intent: 'ambiguous_intent',
+      conversationalIntent: 'clarification',
+      confidence: 'low',
+      authorizationScope: 'destructive_action',
+      requiresExplicitApproval: true,
+      canAutoAuthorizeExecution: false,
+      shouldRespondLocally: true,
+      clarificationMessage:
+        unprotectedInds.length >= 2
+          ? `I will leave "${protectedTarget}" untouched. Which of the remaining indicators did you want removed?\n${list}`
+          : `I will leave "${protectedTarget}" untouched. Which specific item did you want me to remove?`,
+      preservedConstraints: mergedConstraints,
+      reason: `Removal target "${removeClause}" is ambiguous while "${protectedTarget}" is explicitly protected.`,
+      nextDialogueState: {
+        ...baseState,
+        conversationConstraints: mergedConstraints,
+        updatedAtMs: nowMs,
+      },
+    };
+  }
+
   // 1. Rejection / Cancellation of current pending proposal or task
   if (isCancel || isReject) {
     const hasPending =
@@ -1021,6 +1259,7 @@ export function resolveContextualFollowUp(params: {
         .join(' ');
       return {
         intent: 'revise_instruction',
+        conversationalIntent: 'correction',
         confidence: 'high',
         authorizationScope: classifyAuthorizationScope(targetContext, false),
         requiresExplicitApproval: CHART_ACTION_VERB_RE.test(targetContext),
@@ -1041,6 +1280,7 @@ export function resolveContextualFollowUp(params: {
     if (hasPending) {
       return {
         intent: isCancel ? 'cancel_task' : 'reject_proposal',
+        conversationalIntent: 'cancellation',
         confidence: 'high',
         authorizationScope: 'none',
         requiresExplicitApproval: false,
@@ -1064,38 +1304,69 @@ export function resolveContextualFollowUp(params: {
     }
   }
 
-  // 2. Inline revision without explicit "no": e.g. "Actually, make it 50", "Change it to 34", "use 20", "uh no wait actually use 50"
+  // 2. Inline revision without explicit "no": e.g. "Actually, make it 50", "Actually, use 21 instead", "Make that one a little slower."
   const inlineRevision = extractInlineParameterRevision(raw);
   const hasOrdinalOrOtherRef = OPTION_ORDINAL_MAP.some((r) => r.pattern.test(normalized));
   const hasConcreteParam = Object.keys(inlineRevision).length > 0;
   const looksLikeRevision =
     (!hasOrdinalOrOtherRef || hasConcreteParam) &&
-    (/^(?:no[,\s]+|actually[,\s]+|instead[,\s]+|wait[,\s]+|make\s+it|change\s+it|set\s+it|switch\s+it|use\s+\d)\b/i.test(
+    (/^(?:no[,\s]+|actually[,\s]+|instead[,\s]+|wait[,\s]+|make\s+it|make\s+that|change\s+it|change\s+that|set\s+it|switch\s+it|use\s+\d)\b/i.test(
       normalized
     ) ||
-      (hasConcreteParam && /\b(?:use|make|change|set|switch)\b/i.test(normalized) && raw.split(/\s+/).length <= 10) ||
+      (hasConcreteParam && /\b(?:use|make|change|set|switch)\b/i.test(normalized) && raw.split(/\s+/).length <= 12) ||
       (/\bchange\s+(?:it|that)\b/i.test(normalized) && raw.split(/\s+/).length <= 6));
-  if (looksLikeRevision && (baseState.lastAssistantProposal || baseState.activeTask || params.memory?.chartRefs.lastModifiedIndicator)) {
-    const targetsChartIndicator = Boolean(
-      params.memory?.chartRefs.lastModifiedIndicator &&
-        !baseState.lastAssistantProposal
-    );
+  if (
+    looksLikeRevision &&
+    (baseState.lastAssistantProposal ||
+      baseState.activeTask ||
+      params.memory?.chartRefs.lastModifiedIndicator ||
+      params.chart.indicators.length > 0)
+  ) {
+    const lastMod = params.memory?.chartRefs.lastModifiedIndicator;
+    const singleChartInd = params.chart.indicators.length === 1 ? params.chart.indicators[0] : undefined;
+    const targetInd =
+      (lastMod?.uid ? params.chart.indicators.find((i) => i.uid === lastMod.uid) : undefined) ||
+      singleChartInd;
+
+    const resolvedRevision: Record<string, unknown> = { ...inlineRevision };
+    if (
+      resolvedRevision.period === undefined &&
+      resolvedRevision.relativeAdjustment &&
+      typeof resolvedRevision.relativeAdjustment === 'object'
+    ) {
+      const rel = resolvedRevision.relativeAdjustment as { direction?: 'increase' | 'decrease' };
+      const curPeriod = targetInd?.period ?? lastMod?.period;
+      if (typeof curPeriod === 'number' && Number.isFinite(curPeriod)) {
+        resolvedRevision.period =
+          rel.direction === 'increase'
+            ? Math.min(500, Math.max(curPeriod + 2, Math.round(curPeriod * 1.4)))
+            : Math.max(2, Math.min(curPeriod - 1, Math.round(curPeriod * 0.7)));
+      }
+    }
+
+    const targetsChartIndicator = Boolean(lastMod || targetInd);
     const prior =
       baseState.lastAssistantProposal ||
-      params.memory?.chartRefs.lastModifiedIndicator?.name ||
+      lastMod?.name ||
+      targetInd?.scriptName ||
+      targetInd?.id.toUpperCase() ||
       baseState.activeTask ||
       '';
-    if (!hasConcreteParam) {
+    if (!hasConcreteParam || (inlineRevision.relativeAdjustment && resolvedRevision.period === undefined)) {
       return {
         intent: 'revise_instruction',
+        conversationalIntent: 'clarification',
         confidence: 'medium',
         authorizationScope: 'none',
         requiresExplicitApproval: false,
         canAutoAuthorizeExecution: false,
         shouldRespondLocally: true,
-        clarificationMessage: `What would you like to change${prior ? ` about "${prior}"` : ''}?`,
+        clarificationMessage:
+          inlineRevision.relativeAdjustment && params.chart.indicators.length >= 2 && !lastMod
+            ? `Which indicator should I adjust (${params.chart.indicators.map((i) => i.scriptName || i.id.toUpperCase()).join(', ')})?`
+            : `What exact parameter or period change should I apply${prior ? ` to "${prior}"` : ''}?`,
         preservedConstraints: baseState.conversationConstraints,
-        reason: 'Revision phrase detected without specifying the new parameter or value.',
+        reason: 'Revision phrase detected without an unambiguous target or numeric parameter.',
         nextDialogueState: baseState,
       };
     }
@@ -1105,6 +1376,7 @@ export function resolveContextualFollowUp(params: {
         : classifyAuthorizationScope(prior, false);
     return {
       intent: 'revise_instruction',
+      conversationalIntent: 'correction',
       confidence: 'high',
       authorizationScope: revScope,
       requiresExplicitApproval: revScope === 'chart_modification' || revScope === 'destructive_action',
@@ -1115,12 +1387,12 @@ export function resolveContextualFollowUp(params: {
         baseState.conversationConstraints.length
           ? `Preserved constraints: ${baseState.conversationConstraints.join('; ')}.`
           : '',
-        `User said: "${raw}". Replace only the specified parameter(s) ${JSON.stringify(inlineRevision)}.`,
+        `User said: "${raw}". Replace only the specified parameter(s) ${JSON.stringify(resolvedRevision)}.`,
       ]
         .filter(Boolean)
         .join(' '),
       preservedConstraints: baseState.conversationConstraints,
-      revisedParameters: inlineRevision,
+      revisedParameters: resolvedRevision,
       reason: 'Concrete parameter revision bound to previous proposal/target.',
       nextDialogueState: {
         ...baseState,
@@ -1370,20 +1642,45 @@ export function resolveContextualFollowUp(params: {
     };
   }
 
-  // 4. Reference / option selection ("the second one", "the other one", "use that one", "remove the second one")
+  // 4. Reference / option selection ("the second one", "the other one", "use that one", "remove the second one", "No, I meant the other line.")
   const hasPositionalRef = OPTION_ORDINAL_MAP.some((r) => r.pattern.test(normalized));
   const isChartRefCommand = hasPositionalRef && CHART_ACTION_VERB_RE.test(normalized);
+  const mentionsDrawingLine = /\b(?:line|trendline|drawing|ray|hline|vline)\b/i.test(normalized);
+  const liveDrawingPool: DialogueOptionItem[] =
+    mentionsDrawingLine && params.chart.drawings.length >= 2
+      ? [...params.chart.drawings]
+          .sort((a, b) => a.id - b.id)
+          .map((d, idx) => ({
+            index: idx,
+            label: d.name || d.text || `${d.tool.toUpperCase()} line #${d.id}`,
+            objectUid: String(d.id),
+            objectId: d.tool,
+            objectKind: 'drawing' as const,
+          }))
+      : [];
   if (
-    (hasPositionalRef && (baseState.pendingOptions.length > 0 || baseState.presentedChartItems.length > 0)) ||
+    (hasPositionalRef &&
+      (baseState.pendingOptions.length > 0 ||
+        baseState.presentedChartItems.length > 0 ||
+        liveDrawingPool.length >= 2)) ||
     (isChartRefCommand && baseState.presentedChartItems.length > 0)
   ) {
     const candidatePool =
-      baseState.pendingOptions.length > 0 && !isChartRefCommand
+      baseState.pendingOptions.length >= 2 && !isChartRefCommand
         ? baseState.pendingOptions
-        : baseState.presentedChartItems.length > 0
-          ? baseState.presentedChartItems
-          : baseState.pendingOptions;
-    const match = resolveOptionFromUtterance(normalized, candidatePool);
+        : mentionsDrawingLine && liveDrawingPool.length >= 2 && baseState.presentedChartItems.length < 2
+          ? liveDrawingPool
+          : baseState.presentedChartItems.length > 0
+            ? baseState.presentedChartItems
+            : baseState.pendingOptions.length > 0
+              ? baseState.pendingOptions
+              : liveDrawingPool;
+    const excludeUid = mentionsDrawingLine
+      ? params.memory?.chartRefs.lastDrawingId !== undefined
+        ? String(params.memory.chartRefs.lastDrawingId)
+        : undefined
+      : params.memory?.chartRefs.lastIndicatorUid;
+    const match = resolveOptionFromUtterance(normalized, candidatePool, excludeUid);
 
     if (match.ambiguous || !match.option) {
       const list = candidatePool.map((o, i) => `${i + 1}. ${o.label}`).join('\n');
@@ -1572,6 +1869,41 @@ export function resolveContextualFollowUp(params: {
         preservedConstraints: baseState.conversationConstraints,
         reason: 'Conversational confirmation does not bypass explicit action approval controls.',
         nextDialogueState: baseState,
+      };
+    }
+
+    // Single narrowed clarification option confirmed ("Yes, that's the one.")
+    if (baseState.pendingOptions.length === 1 && (isBareAffirmative || isSameOrPrev)) {
+      const onlyOpt = baseState.pendingOptions[0];
+      const optScope = classifyAuthorizationScope(onlyOpt.label, false);
+      return {
+        intent: 'select_option',
+        conversationalIntent: 'clarification',
+        confidence: 'high',
+        authorizationScope: optScope,
+        requiresExplicitApproval: optScope === 'chart_modification' || optScope === 'destructive_action',
+        canAutoAuthorizeExecution: false,
+        shouldRespondLocally: false,
+        selectedOption: onlyOpt,
+        ...(onlyOpt.objectKind === 'indicator' || onlyOpt.objectKind === 'drawing'
+          ? {
+              resolvedChartTarget: {
+                uid: onlyOpt.objectUid,
+                id: onlyOpt.objectId,
+                label: onlyOpt.label,
+                kind: onlyOpt.objectKind,
+              },
+            }
+          : {}),
+        enrichedPrompt: `User confirmed the narrowed option "${onlyOpt.label}"${onlyOpt.objectUid ? ` (uid=${onlyOpt.objectUid})` : ''}. Proceed only through standard validation and approval gates.`,
+        preservedConstraints: baseState.conversationConstraints,
+        reason: `Confirmed single candidate option "${onlyOpt.label}".`,
+        nextDialogueState: {
+          ...baseState,
+          taskStatus: 'active',
+          pendingOptions: [],
+          updatedAtMs: nowMs,
+        },
       };
     }
 

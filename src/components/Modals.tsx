@@ -295,7 +295,7 @@ export const CompareModal: React.FC<CompareModalProps> = ({ open, catalogSymbols
               Add Overlay
             </button>
             <button type="button"
-              style={{ border: '1px solid var(--border)' }}
+              style={{ border: 'none', background: 'rgba(255, 255, 255, 0.06)' }}
               onClick={() => {
                 onApply(null);
                 onClose();
@@ -417,9 +417,8 @@ export const ShortcutsModal: React.FC<ShortcutsModalProps> = ({
                         style={{
                           padding: '6px 8px',
                           borderRadius: 4,
-                          border: isConflict
-                            ? '1px solid rgba(224,90,90,0.5)'
-                            : '1px solid rgba(148,180,230,0.08)',
+                          border: 'none',
+                          background: isConflict ? 'rgba(224,90,90,0.08)' : 'rgba(255,255,255,0.025)',
                         }}
                       >
                         <span style={{ fontSize: 12.5 }}>{s.label}</span>
@@ -431,11 +430,12 @@ export const ShortcutsModal: React.FC<ShortcutsModalProps> = ({
                             style={{
                               fontSize: 11.5,
                               padding: '2px 8px',
-                              border: isCapturing
-                                ? '1px solid var(--brass)'
+                              border: 'none',
+                              background: isCapturing
+                                ? 'rgba(245, 158, 11, 0.16)'
                                 : isConflict
-                                  ? '1px solid var(--bear)'
-                                  : '1px solid var(--border)',
+                                  ? 'rgba(224, 90, 90, 0.16)'
+                                  : 'rgba(255, 255, 255, 0.06)',
                               color: isCapturing
                                 ? 'var(--brass)'
                                 : isConflict
@@ -471,7 +471,7 @@ export const ShortcutsModal: React.FC<ShortcutsModalProps> = ({
           {onResetShortcuts && (
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingTop: 8, borderTop: '1px solid var(--border)' }}>
               <button type="button"
-                style={{ border: '1px solid var(--border)', fontSize: 12 }}
+                style={{ border: 'none', background: 'rgba(255,255,255,0.06)', fontSize: 12 }}
                 onClick={() => {
                   setCapturingId(null);
                   onResetShortcuts();
@@ -604,7 +604,7 @@ export const WorkspaceManagerModal: React.FC<WorkspaceManagerModalProps> = ({
                 style={{ flex: 1 }}
               />
               <button type="button"
-                style={{ border: '1px solid var(--border-strong)' }}
+                style={{ border: 'none', background: 'rgba(255,255,255,0.08)' }}
                 onClick={() => {
                   const label = newName.trim() || `Workspace ${workspaces.length + 1}`;
                   onSaveAsNew(label);
@@ -614,7 +614,7 @@ export const WorkspaceManagerModal: React.FC<WorkspaceManagerModalProps> = ({
                 Save As New
               </button>
               <button type="button"
-                style={{ border: '1px solid var(--border)' }}
+                style={{ border: 'none', background: 'rgba(255,255,255,0.05)' }}
                 onClick={() => {
                   const label = newName.trim() || `Fresh Desk ${workspaces.length + 1}`;
                   onCreateNew(label);
@@ -640,7 +640,7 @@ export const WorkspaceManagerModal: React.FC<WorkspaceManagerModalProps> = ({
                     alignItems: 'center',
                     justifyContent: 'space-between',
                     gap: 8,
-                    borderColor: isActive ? 'rgba(96,165,250,0.45)' : undefined,
+                    background: isActive ? 'rgba(96,165,250,0.08)' : undefined,
                   }}
                 >
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 4, minWidth: 0, flex: 1 }}>
@@ -655,7 +655,7 @@ export const WorkspaceManagerModal: React.FC<WorkspaceManagerModalProps> = ({
                           }}
                         />
                         <button type="button"
-                          style={{ border: '1px solid var(--border-strong)' }}
+                          style={{ border: 'none', background: 'rgba(255,255,255,0.08)' }}
                           onClick={() => {
                             if (renameVal.trim()) onRename(ws.id, renameVal.trim());
                             setRenamingId(null);
@@ -687,7 +687,7 @@ export const WorkspaceManagerModal: React.FC<WorkspaceManagerModalProps> = ({
                     {!isConfirmDel ? (
                       <>
                         <button type="button"
-                          style={{ border: '1px solid var(--border-strong)' }}
+                          style={{ border: 'none', background: 'rgba(255,255,255,0.08)' }}
                           onClick={() => {
                             onLoad(ws);
                             onClose();
@@ -717,7 +717,7 @@ export const WorkspaceManagerModal: React.FC<WorkspaceManagerModalProps> = ({
                       <>
                         <span style={{ fontSize: 11.5, color: 'var(--bear)' }}>Delete?</span>
                         <button type="button"
-                          style={{ border: '1px solid var(--bear)', color: 'var(--bear)' }}
+                          style={{ border: 'none', background: 'rgba(224,90,90,0.16)', color: 'var(--bear)' }}
                           onClick={() => {
                             onDelete(ws.id);
                             setConfirmDeleteId(null);
