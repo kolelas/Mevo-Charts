@@ -120,6 +120,14 @@ export interface CandleEvidence {
   isClosed: boolean;
 }
 
+export type FreshnessBand =
+  | 'within_expected_interval'
+  | 'one_to_three_intervals_old'
+  | 'older_than_three_intervals'
+  | 'unavailable';
+
+export type FreshnessReference = 'forming_bar' | 'latest_completed_bar' | 'unavailable';
+
 export interface MarketDataEvidence {
   barCount: number;
   closedBarCount: number;
@@ -137,7 +145,21 @@ export interface MarketDataEvidence {
   completedSeriesDigest: string;
   source: string;
   feedStatus: string;
+  /** Volatile exact millisecond bar-age lag. Excluded from canonical `snapshotId`. */
   freshnessLagMs: number | null;
+  /**
+   * Deterministic observed bar-age classification relative to the active timeframe interval.
+   * Boundaries (using `auditMarketDataIntegrity().freshnessLagMs` vs `TF_MS[tf]`):
+   *  - `within_expected_interval`: lag <= 1x interval
+   *  - `one_to_three_intervals_old`: 1x < lag <= 3x interval
+   *  - `older_than_three_intervals`: lag > 3x interval
+   *  - `unavailable`: no bars or non-finite lag
+   * Note: This classifies observed candle age only and does NOT prove exchange
+   * disconnection or market open/closed session state (session-aware freshness is unavailable).
+   */
+  freshnessBand: FreshnessBand;
+  /** Reference candle used for observed bar-age calculation. */
+  freshnessReference: FreshnessReference;
   missingBars: number;
   gapIntervalCount: number;
   duplicateTimestamps: number;
@@ -196,6 +218,18 @@ export interface DrawingEvidenceEntry {
   targetPrice: number | null;
 }
 
+export interface ResamplingOriginProvenance {
+  originalSymbol: string;
+  originalMarketType: MarketType;
+  originalExchange: string;
+  originalProvider: string;
+  originalTimeframe: Timeframe;
+  originalSource: string;
+  originalSourceLayer: 'archive' | 'rest' | 'ws';
+  /** Must not be true; fails closed if any imported or synthetic bar entered the chain. */
+  hasImportedOrSyntheticOrigin?: boolean;
+}
+
 export interface HigherTimeframeEvidenceInput {
   symbol: string;
   marketType: MarketType;
@@ -207,6 +241,8 @@ export interface HigherTimeframeEvidenceInput {
   meta?: Partial<AdapterMeta>;
   /** Explicit provenance source identifier (e.g. provider feed or resampled source). */
   source?: string;
+  /** Required when any HTF bar has `sourceLayer: 'resampled'` to prove exchange origin. */
+  resamplingOrigin?: ResamplingOriginProvenance | null;
 }
 
 export interface HigherTimeframeConfluenceEvidence {
@@ -339,17 +375,31 @@ export interface BuildChartEvidenceSnapshotParams {
 }
 
 const VALID_TIMEFRAME_SET = new Set<string>(ALL_TIMEFRAMES);
-const TRUSTED_BAR_SOURCE_LAYERS = new Set<NonNullable<Bar['sourceLayer']>>([
+const DIRECT_VERIFIED_BAR_SOURCE_LAYERS = new Set<NonNullable<Bar['sourceLayer']>>([
   'archive',
   'rest',
   'ws',
-  'csv',
-  'resampled',
 ]);
 const UNKNOWN_IDENTITY_RE = /^(?:|unknown|n\/a|none|none\s*\(disconnected\)|unavailable)$/i;
 const SYNTHETIC_STATUS_RE = /\b(demo|sample|preview|synthetic|mock|fake)\b/i;
+const IMPORTED_SOURCE_RE =
+  /\b(csv|json[\s_-]*import|local[\s_-]*csv|local[\s_-]*file|user[\s_-]*file|file[\s_-]*import|imported)\b/i;
 const UNVERIFIED_PROVENANCE_RE = /\b(unverified|unknown|disconnected|error|demo|sample|preview|synthetic|mock|fake|estimated)\b/i;
 const COMPLETED_HTF_MIN_BARS = 11; // pivotRadius(3) * 2 + 5
+
+function classifyFreshnessBand(
+  freshnessLagMs: number | null,
+  timeframe: Timeframe,
+  hasBars: boolean
+): FreshnessBand {
+  if (!hasBars || freshnessLagMs === null || !Number.isFinite(freshnessLagMs)) {
+    return 'unavailable';
+  }
+  const expectedIntervalMs = TF_MS[timeframe] || 3_600_000;
+  if (freshnessLagMs <= expectedIntervalMs) return 'within_expected_interval';
+  if (freshnessLagMs <= expectedIntervalMs * 3) return 'one_to_three_intervals_old';
+  return 'older_than_three_intervals';
+}
 
 const SHA256_K = new Uint32Array([
   0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
@@ -582,10 +632,18 @@ function resolveVolumeSemantics(params: {
   const distinctVolClasses = new Set(explicitVolClasses);
 
   // Synthetic / demo data must never be labelled as verified exchange volume.
+  const hasAnySyntheticBar = bars.some(
+    (b) =>
+      b.marketType === 'synthetic' ||
+      b.volumeClass === 'SYNTHETIC_DEMO' ||
+      b.deltaProvenance === 'SYNTHETIC' ||
+      b.sourceLayer === 'synthetic'
+  );
   if (
     marketType === 'synthetic' ||
+    meta.marketType === 'synthetic' ||
     SYNTHETIC_STATUS_RE.test(combinedContext) ||
-    (allBarsHaveVolClass && distinctVolClasses.size === 1 && distinctVolClasses.has('SYNTHETIC_DEMO'))
+    hasAnySyntheticBar
   ) {
     return {
       unit: 'synthetic_demo_units',
@@ -596,11 +654,19 @@ function resolveVolumeSemantics(params: {
   }
 
   // Imported CSV/JSON files remain unverified unless explicitly verified upstream.
+  const hasAnyImportedBar = bars.some(
+    (b) =>
+      b.marketType === 'csv' ||
+      b.volumeClass === 'IMPORTED_FILE' ||
+      b.deltaProvenance === 'IMPORTED_TAKER_BASE' ||
+      b.sourceLayer === 'csv'
+  );
   if (
     marketType === 'csv' ||
+    meta.marketType === 'csv' ||
     exchangeNorm === 'user-file' ||
-    /\bcsv\b|\blocal csv\b|\bfile import\b/i.test(providerNorm) ||
-    (allBarsHaveVolClass && distinctVolClasses.size === 1 && distinctVolClasses.has('IMPORTED_FILE'))
+    IMPORTED_SOURCE_RE.test(providerNorm) ||
+    hasAnyImportedBar
   ) {
     return {
       unit: 'imported_units_unverified',
@@ -633,7 +699,32 @@ function resolveVolumeSemantics(params: {
     };
   }
 
+  // Reject contradictory marketType between adapter metadata, bar metadata, and active chart.
+  const hasConflictingMetaMarketType = Boolean(meta.marketType && meta.marketType !== marketType);
+  const hasConflictingBarMarketType = bars.some((b) => b.marketType && b.marketType !== marketType);
+  if (hasConflictingMetaMarketType || hasConflictingBarMarketType) {
+    return {
+      unit: 'provider_reported_units_unverified',
+      provenance: 'Provider-reported units, not independently verified (conflicting marketType metadata)',
+      source: 'unverified_provider_fallback',
+      verified: false,
+    };
+  }
+
   // Priority 1: Explicit adapter metadata (`meta.volumeUnit`).
+  const isVerifiedBinanceSpotPair =
+    marketType === 'spot' &&
+    exchangeNorm === 'binance-spot' &&
+    providerNorm === normalizeIdentityToken('Binance Spot Public Market Data');
+  const isVerifiedBinanceUsdmPair =
+    marketType === 'usdm' &&
+    exchangeNorm === 'binance-usdm' &&
+    providerNorm === normalizeIdentityToken('Binance USDⓈ-M Futures Public Data');
+  const isVerifiedBinanceCoinmPair =
+    marketType === 'coinm' &&
+    exchangeNorm === 'binance-coinm' &&
+    providerNorm === normalizeIdentityToken('Binance COIN-M Futures Public Data');
+
   const rawMetaUnit = meta.volumeUnit?.trim();
   if (rawMetaUnit) {
     const low = rawMetaUnit.toLowerCase();
@@ -670,6 +761,14 @@ function resolveVolumeSemantics(params: {
       };
     }
     if (/^base[\s_-]*(asset)?\b/i.test(low)) {
+      if (isVerifiedBinanceCoinmPair) {
+        return {
+          unit: 'provider_reported_units_unverified',
+          provenance: 'Provider-reported units, not independently verified (conflicting adapter volumeUnit for COIN-M)',
+          source: 'unverified_provider_fallback',
+          verified: false,
+        };
+      }
       return {
         unit: 'base_asset',
         provenance: 'Verified base-asset volume (quote-asset volume tracked separately)',
@@ -678,6 +777,14 @@ function resolveVolumeSemantics(params: {
       };
     }
     if (/^quote[\s_-]*(asset)?\b/i.test(low)) {
+      if (isVerifiedBinanceSpotPair || isVerifiedBinanceUsdmPair || isVerifiedBinanceCoinmPair) {
+        return {
+          unit: 'provider_reported_units_unverified',
+          provenance: 'Provider-reported units, not independently verified (conflicting adapter volumeUnit)',
+          source: 'unverified_provider_fallback',
+          verified: false,
+        };
+      }
       return {
         unit: 'quote_asset',
         provenance: 'Verified quote-asset volume',
@@ -686,6 +793,14 @@ function resolveVolumeSemantics(params: {
       };
     }
     if (/^contract/i.test(low)) {
+      if (isVerifiedBinanceSpotPair || isVerifiedBinanceUsdmPair) {
+        return {
+          unit: 'provider_reported_units_unverified',
+          provenance: 'Provider-reported units, not independently verified (conflicting adapter volumeUnit for Spot/USD-M)',
+          source: 'unverified_provider_fallback',
+          verified: false,
+        };
+      }
       return {
         unit: 'contracts',
         provenance: 'Verified contract volume (base-asset volume tracked separately)',
@@ -703,11 +818,9 @@ function resolveVolumeSemantics(params: {
     }
   }
 
-  // Priority 2: Explicitly documented & verified provider-specific mappings in this repository.
-  const isVerifiedBinanceSpot =
-    marketType === 'spot' &&
-    (exchangeNorm === 'binance-spot' || providerNorm === 'binance spot public market data');
-  if (isVerifiedBinanceSpot) {
+  // Priority 2: Explicitly documented & verified Binance provider+exchange pairs.
+  // Both exact normalized exchange AND exact normalized provider AND matching marketType are required.
+  if (isVerifiedBinanceSpotPair) {
     return {
       unit: 'base_asset',
       provenance: 'Verified base-asset volume (Binance Spot kline specification)',
@@ -715,10 +828,7 @@ function resolveVolumeSemantics(params: {
       verified: true,
     };
   }
-  const isVerifiedBinanceUsdm =
-    marketType === 'usdm' &&
-    (exchangeNorm === 'binance-usdm' || providerNorm === 'binance usdⓈ-m futures public data');
-  if (isVerifiedBinanceUsdm) {
+  if (isVerifiedBinanceUsdmPair) {
     return {
       unit: 'base_asset',
       provenance: 'Verified base-asset volume (Binance USD-M kline specification)',
@@ -726,10 +836,7 @@ function resolveVolumeSemantics(params: {
       verified: true,
     };
   }
-  const isVerifiedBinanceCoinm =
-    marketType === 'coinm' &&
-    (exchangeNorm === 'binance-coinm' || providerNorm === 'binance coin-m futures public data');
-  if (isVerifiedBinanceCoinm) {
+  if (isVerifiedBinanceCoinmPair) {
     return {
       unit: 'contracts',
       provenance: 'Verified contract volume (Binance COIN-M kline specification)',
@@ -1405,6 +1512,10 @@ function verifyHigherTimeframeInput(params: {
     return reject('Synthetic demo market data cannot establish verified higher-timeframe confluence.');
   }
 
+  if (activeMarketType === 'csv') {
+    return reject('Imported CSV/file market data cannot establish verified exchange higher-timeframe confluence.');
+  }
+
   const htfExchange = normalizeIdentityToken(higherTfData.exchange);
   const actExchange = normalizeIdentityToken(activeExchange);
   const htfProvider = normalizeIdentityToken(higherTfData.provider);
@@ -1415,6 +1526,13 @@ function verifyHigherTimeframeInput(params: {
   }
   if (UNKNOWN_IDENTITY_RE.test(actExchange) || UNKNOWN_IDENTITY_RE.test(actProvider)) {
     return reject('Active chart exchange/provider identity is missing or unknown.');
+  }
+  if (
+    htfExchange === 'user-file' ||
+    IMPORTED_SOURCE_RE.test(htfProvider) ||
+    IMPORTED_SOURCE_RE.test(actProvider)
+  ) {
+    return reject('Imported CSV/local-file data cannot qualify as verified exchange higher-timeframe provenance.');
   }
   if (htfExchange !== actExchange || htfProvider !== actProvider) {
     return reject(
@@ -1437,8 +1555,8 @@ function verifyHigherTimeframeInput(params: {
   // Provenance verification (never rely on a caller boolean alone).
   const meta = higherTfData.meta;
   const sourceText = normalizeIdentityToken(higherTfData.source);
-  if (sourceText && UNVERIFIED_PROVENANCE_RE.test(sourceText)) {
-    return reject(`Higher-timeframe source "${higherTfData.source}" is unverified or synthetic.`);
+  if (sourceText && (UNVERIFIED_PROVENANCE_RE.test(sourceText) || IMPORTED_SOURCE_RE.test(sourceText))) {
+    return reject(`Higher-timeframe source "${higherTfData.source}" is imported, unverified, or synthetic.`);
   }
 
   if (meta) {
@@ -1457,8 +1575,18 @@ function verifyHigherTimeframeInput(params: {
         `Higher-timeframe adapter metadata provider "${meta.provider}" conflicts with "${higherTfData.provider}".`
       );
     }
+    if (
+      (meta.exchange && normalizeIdentityToken(meta.exchange) === 'user-file') ||
+      (meta.provider && IMPORTED_SOURCE_RE.test(normalizeIdentityToken(meta.provider))) ||
+      (meta.volumeUnit && IMPORTED_SOURCE_RE.test(normalizeIdentityToken(meta.volumeUnit)))
+    ) {
+      return reject('Higher-timeframe adapter metadata identifies imported CSV/local-file data.');
+    }
+    if (meta.layersLoaded?.some((l) => IMPORTED_SOURCE_RE.test(l) || UNVERIFIED_PROVENANCE_RE.test(l))) {
+      return reject('Higher-timeframe adapter layersLoaded includes imported, synthetic, or unverified sources.');
+    }
     const metaStatus = normalizeIdentityToken(meta.status);
-    if (metaStatus && UNVERIFIED_PROVENANCE_RE.test(metaStatus)) {
+    if (metaStatus && (UNVERIFIED_PROVENANCE_RE.test(metaStatus) || IMPORTED_SOURCE_RE.test(metaStatus))) {
       return reject(`Higher-timeframe adapter status "${meta.status}" is not a verified feed state.`);
     }
     if (meta.resolution) {
@@ -1468,6 +1596,30 @@ function verifyHigherTimeframeInput(params: {
           `Higher-timeframe adapter resolution "${resTrimmed}" conflicts with declared timeframe "${higherTfData.timeframe}".`
         );
       }
+    }
+  }
+
+  // Reject any synthetic or imported classification anywhere in the supplied HTF array
+  // before checking adapter metadata (trusted metadata must never override imported/synthetic bars).
+  for (let i = 0; i < higherTfData.bars.length; i++) {
+    const b = higherTfData.bars[i];
+    if (
+      b.sourceLayer === 'csv' ||
+      b.volumeClass === 'IMPORTED_FILE' ||
+      b.deltaProvenance === 'IMPORTED_TAKER_BASE' ||
+      b.marketType === 'csv'
+    ) {
+      return reject(
+        `Higher-timeframe bar #${i} is classified as imported/CSV data and cannot qualify as verified exchange HTF provenance.`
+      );
+    }
+    if (
+      b.volumeClass === 'SYNTHETIC_DEMO' ||
+      b.deltaProvenance === 'SYNTHETIC' ||
+      b.sourceLayer === 'synthetic' ||
+      b.marketType === 'synthetic'
+    ) {
+      return reject(`Higher-timeframe bar #${i} is synthetic demo data.`);
     }
   }
 
@@ -1487,7 +1639,7 @@ function verifyHigherTimeframeInput(params: {
     );
   }
 
-  // Validate timestamps, chronological ordering, OHLCV sanity, and bar-level provenance.
+  // Validate timestamps, chronological ordering, OHLCV sanity, and bar marketType.
   for (let i = 0; i < completedHtfBars.length; i++) {
     const b = completedHtfBars[i];
     if (
@@ -1506,9 +1658,6 @@ function verifyHigherTimeframeInput(params: {
     if (i > 0 && b.t <= completedHtfBars[i - 1].t) {
       return reject('Higher-timeframe timestamps are not strictly ascending (out-of-order or duplicate).');
     }
-    if (b.volumeClass === 'SYNTHETIC_DEMO' || b.deltaProvenance === 'SYNTHETIC' || b.sourceLayer === 'synthetic') {
-      return reject('Higher-timeframe series contains synthetic demo bars.');
-    }
     if (b.marketType && b.marketType !== activeMarketType) {
       return reject(
         `Higher-timeframe bar #${i} marketType "${b.marketType}" conflicts with active "${activeMarketType}".`
@@ -1516,19 +1665,86 @@ function verifyHigherTimeframeInput(params: {
     }
   }
 
-  const hasTrustedMeta = Boolean(
-    meta?.provider &&
-      meta.exchange &&
-      meta.status &&
-      !UNKNOWN_IDENTITY_RE.test(normalizeIdentityToken(meta.provider)) &&
-      !UNKNOWN_IDENTITY_RE.test(normalizeIdentityToken(meta.exchange)) &&
-      !UNVERIFIED_PROVENANCE_RE.test(normalizeIdentityToken(meta.status))
-  );
-  const hasVerifiedBarSourceLayers = completedHtfBars.every(
-    (b) => b.sourceLayer !== undefined && TRUSTED_BAR_SOURCE_LAYERS.has(b.sourceLayer)
-  );
-  if (!hasTrustedMeta && !hasVerifiedBarSourceLayers) {
-    return reject('Higher-timeframe bars lack verified adapter metadata or bar-level sourceLayer provenance.');
+  // Resampled bars require an explicit, matching, non-imported/non-synthetic original-source chain.
+  const hasResampledBars =
+    completedHtfBars.some((b) => b.sourceLayer === 'resampled' || b.isResampled === true) ||
+    Boolean(meta?.layersLoaded?.some((l) => /\bresampled\b/i.test(l)));
+
+  if (hasResampledBars) {
+    const origin = higherTfData.resamplingOrigin;
+    if (!origin) {
+      return reject(
+        'Resampled higher-timeframe bars lack an explicit original-source provenance chain (resamplingOrigin).'
+      );
+    }
+    if (origin.hasImportedOrSyntheticOrigin === true) {
+      return reject('Resampled higher-timeframe provenance chain contains imported or synthetic data.');
+    }
+    if (!DIRECT_VERIFIED_BAR_SOURCE_LAYERS.has(origin.originalSourceLayer)) {
+      return reject(
+        `Resampled originalSourceLayer "${origin.originalSourceLayer}" is not a verified direct exchange source (archive, rest, ws).`
+      );
+    }
+    const origSym = normalizeSymbolToken(origin.originalSymbol);
+    const origEx = normalizeIdentityToken(origin.originalExchange);
+    const origProv = normalizeIdentityToken(origin.originalProvider);
+    const origSrc = normalizeIdentityToken(origin.originalSource);
+    if (!origSym || origSym !== actSym) {
+      return reject(
+        `Resampled originalSymbol "${origin.originalSymbol}" does not match active symbol "${activeSymbol}".`
+      );
+    }
+    if (origin.originalMarketType !== activeMarketType) {
+      return reject(
+        `Resampled originalMarketType "${origin.originalMarketType}" does not match active "${activeMarketType}".`
+      );
+    }
+    if (
+      UNKNOWN_IDENTITY_RE.test(origEx) ||
+      UNKNOWN_IDENTITY_RE.test(origProv) ||
+      origEx !== actExchange ||
+      origProv !== actProvider ||
+      origEx === 'user-file' ||
+      IMPORTED_SOURCE_RE.test(origProv) ||
+      UNVERIFIED_PROVENANCE_RE.test(origProv)
+    ) {
+      return reject('Resampled original exchange/provider does not match the active verified exchange/provider.');
+    }
+    if (!origSrc || IMPORTED_SOURCE_RE.test(origSrc) || UNVERIFIED_PROVENANCE_RE.test(origSrc)) {
+      return reject(`Resampled originalSource "${origin.originalSource}" is missing, imported, synthetic, or unverified.`);
+    }
+    if (!VALID_TIMEFRAME_SET.has(origin.originalTimeframe) || !(TF_MS[origin.originalTimeframe] < htfMs)) {
+      return reject(
+        `Resampled originalTimeframe "${origin.originalTimeframe}" is not a valid lower base timeframe for "${higherTfData.timeframe}".`
+      );
+    }
+    const allResampledOrDirect = completedHtfBars.every(
+      (b) =>
+        b.sourceLayer === 'resampled' ||
+        (b.sourceLayer !== undefined && DIRECT_VERIFIED_BAR_SOURCE_LAYERS.has(b.sourceLayer))
+    );
+    if (!allResampledOrDirect) {
+      return reject('Resampled higher-timeframe series includes bars without verified direct or resampled sourceLayer.');
+    }
+  } else {
+    const hasTrustedMeta = Boolean(
+      meta?.provider &&
+        meta.exchange &&
+        meta.status &&
+        !UNKNOWN_IDENTITY_RE.test(normalizeIdentityToken(meta.provider)) &&
+        !UNKNOWN_IDENTITY_RE.test(normalizeIdentityToken(meta.exchange)) &&
+        !UNVERIFIED_PROVENANCE_RE.test(normalizeIdentityToken(meta.status)) &&
+        !IMPORTED_SOURCE_RE.test(normalizeIdentityToken(meta.provider)) &&
+        !IMPORTED_SOURCE_RE.test(normalizeIdentityToken(meta.status))
+    );
+    const hasVerifiedBarSourceLayers = completedHtfBars.every(
+      (b) => b.sourceLayer !== undefined && DIRECT_VERIFIED_BAR_SOURCE_LAYERS.has(b.sourceLayer)
+    );
+    if (!hasTrustedMeta && !hasVerifiedBarSourceLayers) {
+      return reject(
+        'Higher-timeframe bars lack verified adapter metadata or direct bar-level sourceLayer provenance (archive, rest, ws).'
+      );
+    }
   }
 
   // Ensure observed bar cadence is not faster than the declared higher timeframe.
@@ -1651,6 +1867,14 @@ export function buildChartEvidenceSnapshot(
   else if (meta.wsConnected === true || /\blive\b/i.test(meta.status || '')) mode = 'live';
   else mode = 'historical';
 
+  const freshnessLagMs = finiteOrNull(integrityAudit.freshnessLagMs);
+  const freshnessBand = classifyFreshnessBand(freshnessLagMs, chart.tf, bars.length > 0);
+  const freshnessReference: FreshnessReference = !bars.length
+    ? 'unavailable'
+    : trailingIsIncomplete
+      ? 'forming_bar'
+      : 'latest_completed_bar';
+
   const marketData: MarketDataEvidence = {
     barCount: bars.length,
     closedBarCount,
@@ -1666,7 +1890,9 @@ export function buildChartEvidenceSnapshot(
     completedSeriesDigest: computeBarsSeriesDigest(completedBars),
     source: meta.provider || meta.exchange || 'unknown',
     feedStatus: meta.status || 'unknown',
-    freshnessLagMs: finiteOrNull(integrityAudit.freshnessLagMs),
+    freshnessLagMs,
+    freshnessBand,
+    freshnessReference,
     missingBars,
     gapIntervalCount: integrityAudit.gapIntervals.length,
     duplicateTimestamps: integrityAudit.duplicateTimestamps,
@@ -1898,6 +2124,7 @@ export interface ChartEvidenceDiff {
     | 'chartType'
     | 'mode'
     | 'replay'
+    | 'freshness'
     | 'bars'
     | 'completedBar'
     | 'formingBar'
@@ -1946,9 +2173,17 @@ export function compareChartEvidenceSnapshots(
   if (prev.identity.chartType !== next.identity.chartType) changed.push('chartType');
   if (prev.marketData.mode !== next.marketData.mode) changed.push('mode');
   if (prev.marketData.isReplay !== next.marketData.isReplay) changed.push('replay');
+  if (
+    prev.marketData.freshnessBand !== next.marketData.freshnessBand ||
+    prev.marketData.freshnessReference !== next.marketData.freshnessReference
+  ) {
+    changed.push('freshness');
+  }
 
   const {
     freshnessLagMs: _pLag,
+    freshnessBand: _pBand,
+    freshnessReference: _pRef,
     latestCompletedBar: _pLcb,
     priorCompletedBar: _pPcb,
     incompleteBar: _pInc,
@@ -1958,6 +2193,8 @@ export function compareChartEvidenceSnapshots(
   } = prev.marketData;
   const {
     freshnessLagMs: _nLag,
+    freshnessBand: _nBand,
+    freshnessReference: _nRef,
     latestCompletedBar: _nLcb,
     priorCompletedBar: _nPcb,
     incompleteBar: _nInc,
