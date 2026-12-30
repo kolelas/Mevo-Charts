@@ -4,7 +4,7 @@
 
 | Sub-Batch | Scope | Status |
 |---|---|---|
-| **Batch 4.5A** | Deterministic Structured Chart Evidence Snapshot (**4.5A.1** integrity hardening + **4.5A.2** HTF provenance, freshness identity & provider verification + **4.5A.3** trusted market-data provenance & volume verification + **4.5A.4** WebSocket provenance trust gap closure) | **Pending acceptance (awaiting next source-level review)** |
+| **Batch 4.5A** | Deterministic Structured Chart Evidence Snapshot (**4.5A.1** integrity hardening + **4.5A.2** HTF provenance, freshness identity & provider verification + **4.5A.3** trusted market-data provenance & volume verification + **4.5A.4** WebSocket provenance trust gap closure + **4.5A.5** complete WebSocket series & contract identity enforcement) | **Pending acceptance (awaiting next source-level review)** |
 | Batch 4.5B | Claim-to-Evidence Verification | Not started (pending next instruction) |
 | Batch 4.5C | Specialist Evidence Coordination | Not started (pending next instruction) |
 | Batch 4.5D | Stale Evidence & Chart-Change Protection | Not started (pending next instruction) |
@@ -14,9 +14,9 @@
 
 ## Repository Baseline & Git Status
 
-- **Starting remote GitHub HEAD (`main`) for Batch 4.5A.4:** `5014e309a6689fed82f87c806989ffbc6609d8c1` (Batch 4.5A.3)
-- **Prior Batch 4.5A.2 baseline HEAD:** `729a811cb85a2d70cc4812eeaa4e1e1dd4109bbb`
-- **New commit SHA / CI run URL:** Not created inside this container because `/app/applet` contains no `.git` directory. Changes for Batch 4.5A.4 must be committed (`fix(ai): close websocket provenance trust gap`) and pushed to `main` from an environment with the GitHub repository checkout; CI run URL will be available only after that push.
+- **Starting remote GitHub HEAD (`main`) for Batch 4.5A.5:** `fac2316cb53da9906e93bdb921f2423dd4b790e2` (Batch 4.5A.4; GitHub Actions CI run `https://github.com/kolelas/Mevo-Charts/actions/runs/52834654691`, 522 passed / 0 failed)
+- **Prior audited baselines:** `5014e309a6689fed82f87c806989ffbc6609d8c1` (Batch 4.5A.3), `729a811cb85a2d70cc4812eeaa4e1e1dd4109bbb` (Batch 4.5A.2)
+- **Batch 4.5A.5 commit SHA / CI run URL:** Not created inside this container because `/app/applet` contains no `.git` directory. Changes for Batch 4.5A.5 must be committed (`fix(ai): enforce complete websocket series identity`) and pushed to `main` from an environment with the GitHub repository checkout; CI run URL will be available only after that push.
 
 ---
 
@@ -41,28 +41,30 @@
 2. Wired direct and resampled provenance through `src/engine/binanceAdapters.ts`, `src/engine/marketData.ts`, and `src/engine/multiAssetAdapter.ts`.
 3. Linked resampled series to exact registered parent base arrays (`DERIVED_PARENT_ARRAY_REFS`), deprecated caller-supplied `resamplingOrigin`, and bound volume verification strictly to registered Binance specs (keeping multi-asset `evidenceEligible: true`, arbitrary `AdapterMeta.volumeUnit`, and bar `volumeClass` unverified).
 
-#### Batch 4.5A.4 — Close the WebSocket Provenance Trust Gap (this pass, on baseline `5014e309a6689fed82f87c806989ffbc6609d8c1`)
-1. **Removed caller-controlled WebSocket trust:**
-   - Removed `fromTrustedWsClient` from the public `applyLiveBarUpdate()` options in `src/engine/binanceWs.ts` and removed its callsite in `src/engine/marketData.ts`.
-   - No replacement boolean, string, object, or metadata flag was introduced.
-2. **Identity-based WebSocket origin tracking (`src/engine/binanceWs.ts`):**
-   - Added module-private, non-exported `TRUSTED_WS_BAR_ORIGINS` (`WeakMap<Bar, VerifiedWsBarOrigin>`) storing exact validated stream identity (`marketType`, `symbol`, `pair`, `timeframe`, `seriesType`, `contractType`, `streamHost`) plus the bar's SHA-256 digest (`computeBarsSeriesDigest([bar])`) at parse time.
-   - Marked bars strictly inside `BinanceWsStreamClient`'s `ws.onmessage` path only after validating: canonical Binance `wss://` host/port (`stream.binance.com`, `fstream.binance.com`, `dstream.binance.com`), stream path (`/ws/<stream>` or `/stream?streams=<stream>`), optional envelope `stream` match, event type (`kline` / `continuous_kline`), finite timestamps (`T >= t`), boolean `x`, interval normalization (`1m` vs `1M`/`1mo`), and matching symbol/pair/contractType.
-3. **Fail-closed `applyLiveBarUpdate()` behavior:**
-   - WebSocket updates never establish verified provenance for an empty/unregistered base series (display continues normally; provenance remains unverified until REST/archive establishes the base series).
-   - Verified lineage is preserved only when the existing base array is registered/valid/verified and the incoming bar is the exact unmutated object in `TRUSTED_WS_BAR_ORIGINS` matching `marketType`, `timeframe`, and `symbol` (and matching caller `opts.symbol` if supplied).
-   - Any fabricated, cloned, mutated, mismatched, imported, synthetic, or untrusted-host bar updates chart display normally but is **not** registered as verified provenance.
-   - Verified resampled lineage (`1d -> 2d`) continues to survive genuine trusted WebSocket updates and invalidates immediately if either parent or derived array is mutated.
-   - CVD and taker-volume verification remain independently gated from OHLCV volume verification.
+#### Batch 4.5A.4 — Close the WebSocket Provenance Trust Gap (`fac2316cb53da9906e93bdb921f2423dd4b790e2`)
+1. Removed caller-controlled `fromTrustedWsClient` option from `applyLiveBarUpdate()` (`src/engine/binanceWs.ts`) and `src/engine/marketData.ts`.
+2. Added module-private `TRUSTED_WS_BAR_ORIGINS` (`WeakMap`) keyed to exact validated Binance `wss://` streams and live bar SHA-256 digest in `BinanceWsStreamClient`.
+3. Enforced fail-closed WebSocket lineage preservation in `applyLiveBarUpdate()` while preserving chart display on unverified/empty updates.
+
+#### Batch 4.5A.5 — Enforce Complete WebSocket Series Identity (this pass, on baseline `fac2316cb53da9906e93bdb921f2423dd4b790e2`)
+1. **Immutable series & contract identity in provenance (`src/engine/marketDataProvenance.ts`):**
+   - Bumped `PROVENANCE_RECORD_VERSION` to `'4.5a.5'` and added `pair`, `seriesType` (`'kline' | 'continuous'`), and `contractType` (`'PERPETUAL' | 'CURRENT_QUARTER' | 'NEXT_QUARTER' | null`) to `TrustedSeriesProvenanceRecord`.
+   - Enforced bar-level, parameter-level, and `previousParents` equality for `seriesType`, `contractType`, and `pair` in `inspectDirectBinanceBars()`, `recordBinanceDirectSeriesProvenance()`, `recordResampledSeriesProvenance()`, and `resolveTrustedSeriesProvenance()`. Mixed, invalid `spot` continuous, or `kline` with non-null `contractType` fail closed as unverified (`mixed_unverified`).
+2. **Exact effective series identity across REST, archive, and WebSocket (`src/engine/binanceAdapters.ts`, `src/engine/binanceWs.ts`, `src/engine/marketData.ts`):**
+   - Added `BaseBinanceAdapter.resolveEffectiveSeriesIdentity()` and aligned `MarketDataAdapter` (`ensureSeriesLoaded()`, `loadMoreHistory()`, `ensureWsSubscribed()`) so `continuous` applies only on `usdm`/`coinm` with valid `pair` and `contractType`; regular `kline` streams normalize bars with `seriesType: 'kline'` and `contractType: undefined` even when UI state passes default `contractType: 'PERPETUAL'`.
+   - Updated `BinanceWsStreamClient` and `parseExpectedBinanceStream()` / `isTrustedWsMessageForStream()` / `resolveVerifiedWsBarOrigin()` to require matching `ct` (`PERPETUAL` / `CURRENT_QUARTER` / `NEXT_QUARTER`) on `continuous_kline` streams and matching bar-level `seriesType` and `contractType`.
+   - Updated `applyLiveBarUpdate()` to require exact match across `marketType`, `timeframe`, `seriesType`, `contractType`, and `symbol` (plus `wsOrigin.pair === recPair` for `continuous` and `wsOrigin.pair === null && wsOrigin.symbol === recSymbol` for `kline`) before preserving direct or derived (`1d -> 2d`) provenance. Chart display updates continue normally when mismatched.
+3. **Chart evidence snapshot binding (`src/engine/ai/chartEvidenceSnapshot.ts`):**
+   - Bumped `CHART_EVIDENCE_SCHEMA_VERSION` to `'4.5a.5'`, added `seriesType` and `contractType` to `SeriesProvenanceEvidence` (hashed into `snapshotId`), and required `resolveActiveSeriesProvenance()` to verify effective chart `seriesType` and `contractType` match the registered provenance record.
 
 ### Provider Verification Status Matrix
 
 | Provider / Source | Provenance Status | Volume Unit Verification |
 |---|---|---|
-| Registered Binance Spot (`BINANCE-SPOT` / `Binance Spot Public Market Data`) | **Verified** (direct `archive`/`rest`, `hybrid` with validated internal WS bars, & valid `derived`) | **Verified** (`base_asset`, `binance_spot_spec`) |
-| Registered Binance USD-M (`BINANCE-USDM` / `Binance USDⓈ-M Futures Public Data`) | **Verified** (direct `archive`/`rest`, `hybrid` with validated internal WS bars, & valid `derived`) | **Verified** (`base_asset`, `binance_usdm_spec`) |
-| Registered Binance COIN-M (`BINANCE-COINM` / `Binance COIN-M Futures Public Data`) | **Verified** (direct `archive`/`rest`, `hybrid` with validated internal WS bars, & valid `derived`) | **Verified** (`contracts`, `binance_coinm_spec`) |
-| WebSocket-only empty series (no REST/archive base) | **Unverified** | **Unverified** |
+| Registered Binance Spot (`BINANCE-SPOT` / `Binance Spot Public Market Data`) | **Verified** (`kline`, direct `archive`/`rest`, `hybrid` with validated internal WS bars, & valid `derived`) | **Verified** (`base_asset`, `binance_spot_spec`) |
+| Registered Binance USD-M (`BINANCE-USDM` / `Binance USDⓈ-M Futures Public Data`) | **Verified** (`kline` or `continuous` with exact matching `contractType`/`pair`, direct/hybrid/derived) | **Verified** (`base_asset`, `binance_usdm_spec`) |
+| Registered Binance COIN-M (`BINANCE-COINM` / `Binance COIN-M Futures Public Data`) | **Verified** (`kline` or `continuous` with exact matching `contractType`/`pair`, direct/hybrid/derived) | **Verified** (`contracts`, `binance_coinm_spec`) |
+| WebSocket-only empty series or cross-series/cross-contract mismatch | **Unverified** | **Unverified** |
 | Multi-asset backend feed (`fetchMultiAssetBars` — broker/mevo/demo) | **Unverified** | **Unverified** (ignores `evidenceEligible: true` & plain `volumeUnit`) |
 | Imported CSV / JSON (`importCsvOrJson`) | **Unverified** (`imported_csv`) | **Unverified** |
 | Synthetic demo (`generateSyntheticBars`) | **Unverified** (`synthetic_demo`) | **Unverified** |
@@ -76,25 +78,28 @@ The AI Studio-managed Gemini authentication compatibility layer (`server/geminiA
 
 ---
 
-## Verification Results (Batch 4.5A.4)
+## Verification Results (Batch 4.5A.5)
 
-- **Targeted evidence & WebSocket provenance tests (`npx tsx --test tests/batch45AChartEvidence.test.ts`):** **45 / 45 passed** (13 suites, 0 failures, 0 cancelled, 0 skipped)
+- **Targeted evidence & WebSocket provenance tests (`npx tsx --test tests/batch45AChartEvidence.test.ts`):** **53 / 53 passed** (14 suites, 0 failures, 0 cancelled, 0 skipped)
 - **Binance pipeline tests (`npx tsx --test tests/binancePipeline.test.ts`):** **5 / 5 passed** (0 failures, 0 cancelled, 0 skipped)
-- **Full test suite (`npm test`):** **522 / 522 passed** (142 suites, 0 failures, 0 cancelled, 0 skipped)
+- **Gemini auth & routing tests (`npx tsx --test tests/geminiAuthAndRouting.test.ts`):** **11 / 11 passed** (1 suite, 0 failures, 0 cancelled, 0 skipped)
+- **Full test suite (`npm test`):** **530 / 530 passed** (143 suites, 0 failures, 0 cancelled, 0 skipped)
 - **TypeScript (`npm run typecheck`):** 0 errors (exit code 0)
 - **Biome lint (`lint_applet`):** 0 errors, **673 warnings** (exact match to 673 baseline), **65 infos** across 284 files
-- **Production build (`npm run build`):** Succeeded (`vite build` in 5.01s)
+- **Production build (`npm run build` & `compile_applet`):** Succeeded (`vite build` in 4.91s; `compile_applet` succeeded)
 - **Live Gemini runtime verification:** **Not performed / blocked** (no `GEMINI_API_KEY` or `GOOGLE_API_KEY` injected into the running preview container).
 
 ---
 
-## Files Changed in Batch 4.5A.4
+## Files Changed in Batch 4.5A.5
 
-- `src/engine/binanceWs.ts` — Removed `fromTrustedWsClient`; added module-private `TRUSTED_WS_BAR_ORIGINS` (`WeakMap` + live bar SHA-256 digest), strict Binance WebSocket stream URL/envelope/symbol/market/timeframe validation (`1m` vs `1M`/`1mo` safe), and fail-closed lineage handling in `applyLiveBarUpdate()`.
-- `src/engine/marketData.ts` — Removed `fromTrustedWsClient: true` from `ensureWsSubscribed()`'s `applyLiveBarUpdate()` call.
-- `src/engine/marketDataProvenance.ts` — Updated doc comment on `recordResampledSeriesProvenance()` to reflect internal WebSocket bar origin validation.
-- `tests/batch45AChartEvidence.test.ts` — Added deterministic mocked-WebSocket helper (`emitMockBinanceWsBar`), updated legacy direct-`normalizeWsKline` provenance tests to deliver through `BinanceWsStreamClient` (and updated `A9-A10` for fail-closed unregistered mixed-bar behavior), and added the 6-test `Batch 4.5A.4 — WebSocket provenance trust boundary` suite covering all 9 required regression cases.
-- `BATCH_4_5_PROGRESS.md` — Updated starting HEAD to `5014e309a6689fed82f87c806989ffbc6609d8c1`, removed stale `729a811` HEAD claims, documented the WebSocket provenance fix, exact verification results, and kept Batch 4.5A pending acceptance and Batch 4.5B–4.5E not started.
+- `src/engine/marketDataProvenance.ts` — Bumped `PROVENANCE_RECORD_VERSION` to `'4.5a.5'`; added `pair`, `seriesType`, and `contractType` to `TrustedSeriesProvenanceRecord`; enforced strict bar/parameter/parent identity checks on direct and resampled provenance.
+- `src/engine/binanceAdapters.ts` — Added `resolveEffectiveSeriesIdentity()` and bound REST/archive/resampled provenance and cache keys to exact `pair`, `seriesType`, and `contractType` (preventing default UI `contractType` from leaking into `kline` bars).
+- `src/engine/binanceWs.ts` — Hardened `parseExpectedBinanceStream()`, `isTrustedWsMessageForStream()`, `resolveVerifiedWsBarOrigin()`, `BinanceWsStreamClient.ws.onmessage`, and `applyLiveBarUpdate()` to verify exact `seriesType`, `contractType`, and `pair`/`symbol` identity across direct and derived updates.
+- `src/engine/marketData.ts` — Aligned `ensureSeriesLoaded()`, `loadMoreHistory()`, and `ensureWsSubscribed()` with effective `seriesType`/`contractType`/`pair` identity on provenance recording.
+- `src/engine/ai/chartEvidenceSnapshot.ts` — Bumped `CHART_EVIDENCE_SCHEMA_VERSION` to `'4.5a.5'`, exposed `seriesType` and `contractType` on `SeriesProvenanceEvidence`, and enforced matching series/contract identity in `resolveActiveSeriesProvenance()`.
+- `tests/batch45AChartEvidence.test.ts` — Extended `loadTrustedBinanceBars()` with `pair`, `seriesType`, and `contractType`, and added the 8-test `Batch 4.5A.5 — Complete WebSocket series & contract identity` suite covering `kline` vs `continuous`, `PERPETUAL` vs `CURRENT_QUARTER` vs `NEXT_QUARTER`, USD-M & COIN-M matching updates, continuous `1d -> 2d` derived preservation, mixed/inconsistent identity rejection, and independent CVD/OHLCV gating.
+- `BATCH_4_5_PROGRESS.md` — Recorded completed Batch 4.5A.4 baseline (`fac2316cb53da9906e93bdb921f2423dd4b790e2` / CI run `52834654691`), Batch 4.5A.5 series-identity implementation and verification totals, honest `.git` absence disclosure, and preserved Pending acceptance status.
 
 ### Strictly Preserved
 

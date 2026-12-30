@@ -24,10 +24,21 @@ import {
 } from '../src/engine/binanceWs.ts';
 import { calcVolumeProfile } from '../src/engine/indicators.ts';
 import { MarketDataAdapter } from '../src/engine/marketData.ts';
-import { resolveTrustedSeriesProvenance } from '../src/engine/marketDataProvenance.ts';
+import {
+  recordBinanceDirectSeriesProvenance,
+  resolveTrustedSeriesProvenance,
+} from '../src/engine/marketDataProvenance.ts';
 import { fetchMultiAssetBars } from '../src/engine/multiAssetAdapter.ts';
 import { analyzeMarketStructure } from '../src/engine/quant/structure.ts';
-import type { AdapterMeta, Bar, ChartConfig, QuantAnalysisReport, Timeframe } from '../src/types/mevo.ts';
+import type {
+  AdapterMeta,
+  Bar,
+  ChartConfig,
+  ContinuousContractType,
+  QuantAnalysisReport,
+  SeriesType,
+  Timeframe,
+} from '../src/types/mevo.ts';
 
 function makeBinanceKlineTuples(
   count: number,
@@ -95,6 +106,9 @@ async function withMockFetch<T>(
 async function loadTrustedBinanceBars(params: {
   market?: BinanceMarket;
   symbol?: string;
+  pair?: string;
+  seriesType?: SeriesType;
+  contractType?: ContinuousContractType;
   interval: Timeframe;
   rows?: KlineRawTuple[];
   archiveRows?: KlineRawTuple[];
@@ -140,6 +154,9 @@ async function loadTrustedBinanceBars(params: {
     () =>
       adapter.loadBars({
         symbol,
+        pair: params.pair,
+        seriesType: params.seriesType,
+        contractType: params.contractType,
         interval: params.interval,
         limit: restRows.length,
         includeArchive: Boolean(params.includeArchive || params.archiveRows?.length),
@@ -2418,4 +2435,584 @@ describe('Batch 4.5A.4 — WebSocket provenance trust boundary', () => {
     assert.equal(snap.orderFlow.cvd, null);
   });
 });
+
+describe('Batch 4.5A.5 — Complete WebSocket series & contract identity', () => {
+  const makeKlineEnvelope = (opts?: {
+    symbol?: string;
+    interval?: string;
+    openTime?: number;
+    stepMs?: number;
+    omitTakerBuy?: boolean;
+    closed?: boolean;
+  }): BinanceWsEnvelope => {
+    const step = opts?.stepMs ?? HOUR_MS;
+    const t = opts?.openTime ?? BASE_TIME + 50 * step;
+    const sym = opts?.symbol ?? 'BTCUSDT';
+    return {
+      e: 'kline',
+      s: sym,
+      k: {
+        t,
+        T: t + step - 1,
+        s: sym,
+        i: opts?.interval ?? '1h',
+        o: '100500',
+        h: '100900',
+        l: '100300',
+        c: '100750',
+        v: '42',
+        n: 210,
+        x: opts?.closed ?? true,
+        q: '4231500',
+        V: opts?.omitTakerBuy ? '' : '24',
+        Q: opts?.omitTakerBuy ? '' : '2418000',
+      },
+    };
+  };
+
+  const makeContinuousEnvelope = (opts?: {
+    pair?: string;
+    contractType?: ContinuousContractType;
+    omitContractType?: boolean;
+    interval?: string;
+    openTime?: number;
+    stepMs?: number;
+    omitTakerBuy?: boolean;
+    closed?: boolean;
+  }): BinanceWsEnvelope => {
+    const step = opts?.stepMs ?? HOUR_MS;
+    const t = opts?.openTime ?? BASE_TIME + 50 * step;
+    const pair = opts?.pair ?? 'BTCUSDT';
+    return {
+      e: 'continuous_kline',
+      ps: pair,
+      ...(opts?.omitContractType ? {} : { ct: opts?.contractType ?? 'PERPETUAL' }),
+      k: {
+        t,
+        T: t + step - 1,
+        i: opts?.interval ?? '1h',
+        o: '100600',
+        h: '101000',
+        l: '100400',
+        c: '100850',
+        v: '55',
+        n: 300,
+        x: opts?.closed ?? true,
+        q: '5546750',
+        V: opts?.omitTakerBuy ? '' : '31',
+        Q: opts?.omitTakerBuy ? '' : '3126350',
+      },
+    };
+  };
+
+  it('1: genuine regular-kline WebSocket bar cannot preserve provenance on a matching continuous-contract series', async () => {
+    const usdmPerp = await loadTrustedBinanceBars({
+      market: 'usdm',
+      symbol: 'BTCUSDT',
+      pair: 'BTCUSDT',
+      seriesType: 'continuous',
+      contractType: 'PERPETUAL',
+      interval: '1h',
+      count: 25,
+    });
+    const baseProv = resolveTrustedSeriesProvenance(usdmPerp.baseBars);
+    assert.equal(baseProv.valid, true);
+    assert.equal(baseProv.record?.seriesType, 'continuous');
+    assert.equal(baseProv.record?.contractType, 'PERPETUAL');
+    assert.equal(baseProv.record?.pair, 'BTCUSDT');
+
+    const nextOpen = usdmPerp.baseBars[usdmPerp.baseBars.length - 1].t + HOUR_MS;
+    const genuineKlineWs = await emitMockBinanceWsBar({
+      url: 'wss://fstream.binance.com/ws/btcusdt@kline_1h',
+      marketType: 'usdm',
+      seriesType: 'kline',
+      contractType: 'PERPETUAL', // UI default passed even when stream is regular kline
+      envelope: makeKlineEnvelope({ symbol: 'BTCUSDT', openTime: nextOpen }),
+    });
+    assert.equal(genuineKlineWs.seriesType, 'kline');
+    assert.equal(genuineKlineWs.contractType, undefined);
+
+    const updated = applyLiveBarUpdate(usdmPerp.baseBars, genuineKlineWs, '1h', 'usdm', {
+      symbol: 'BTCUSDT',
+    });
+    assert.equal(updated.displayBars.length, usdmPerp.baseBars.length + 1);
+    const updatedProv = resolveTrustedSeriesProvenance(updated.baseBars);
+    assert.equal(updatedProv.registered, false);
+    assert.equal(updatedProv.valid, false);
+    assert.equal(updatedProv.record, null);
+  });
+
+  it('2: genuine continuous-contract WebSocket bar cannot preserve provenance on a regular-kline series, and snapshot detects seriesType mismatch', async () => {
+    const usdmKline = await loadTrustedBinanceBars({
+      market: 'usdm',
+      symbol: 'BTCUSDT',
+      pair: 'BTCUSDT',
+      seriesType: 'kline',
+      contractType: 'PERPETUAL', // UI default must not pollute effective kline series identity
+      interval: '1h',
+      count: 25,
+    });
+    const klineProv = resolveTrustedSeriesProvenance(usdmKline.baseBars);
+    assert.equal(klineProv.valid, true);
+    assert.equal(klineProv.record?.seriesType, 'kline');
+    assert.equal(klineProv.record?.contractType, null);
+
+    const nextOpen = usdmKline.baseBars[usdmKline.baseBars.length - 1].t + HOUR_MS;
+    const genuinePerpWs = await emitMockBinanceWsBar({
+      url: 'wss://fstream.binance.com/ws/btcusdt_perpetual@continuousKline_1h',
+      marketType: 'usdm',
+      seriesType: 'continuous',
+      contractType: 'PERPETUAL',
+      envelope: makeContinuousEnvelope({ pair: 'BTCUSDT', contractType: 'PERPETUAL', openTime: nextOpen }),
+    });
+    assert.equal(genuinePerpWs.seriesType, 'continuous');
+    assert.equal(genuinePerpWs.contractType, 'PERPETUAL');
+
+    const updated = applyLiveBarUpdate(usdmKline.baseBars, genuinePerpWs, '1h', 'usdm', {
+      symbol: 'BTCUSDT',
+    });
+    assert.equal(updated.displayBars.length, usdmKline.baseBars.length + 1);
+    assert.equal(resolveTrustedSeriesProvenance(updated.baseBars).valid, false);
+    assert.equal(resolveTrustedSeriesProvenance(updated.baseBars).registered, false);
+
+    // Chart expecting continuous must reject a kline-registered series in evidence snapshot
+    const mismatchSnap = buildChartEvidenceSnapshot({
+      chart: makeChart({
+        marketType: 'usdm',
+        symbol: 'BTCUSDT',
+        pair: 'BTCUSDT',
+        seriesType: 'continuous',
+        contractType: 'PERPETUAL',
+      }),
+      bars: usdmKline.bars,
+      meta: makeMeta({
+        marketType: 'usdm',
+        exchange: 'BINANCE-USDM',
+        provider: 'Binance USDⓈ-M Futures Public Data',
+        seriesType: 'continuous',
+        contractType: 'PERPETUAL',
+      }),
+    });
+    assert.equal(mismatchSnap.marketData.provenance.verified, false);
+    assert.equal(mismatchSnap.marketData.volumeUnitVerified, false);
+  });
+
+  it('3-4: CURRENT_QUARTER and NEXT_QUARTER continuous streams cannot cross-preserve provenance across contractTypes on USD-M or COIN-M', async () => {
+    const usdmPerp = await loadTrustedBinanceBars({
+      market: 'usdm',
+      symbol: 'BTCUSDT',
+      pair: 'BTCUSDT',
+      seriesType: 'continuous',
+      contractType: 'PERPETUAL',
+      interval: '1h',
+      count: 25,
+    });
+    const nextOpenUsdm = usdmPerp.baseBars[usdmPerp.baseBars.length - 1].t + HOUR_MS;
+    const usdmCurrentQuarterWs = await emitMockBinanceWsBar({
+      url: 'wss://fstream.binance.com/ws/btcusdt_current_quarter@continuousKline_1h',
+      marketType: 'usdm',
+      seriesType: 'continuous',
+      contractType: 'CURRENT_QUARTER',
+      envelope: makeContinuousEnvelope({
+        pair: 'BTCUSDT',
+        contractType: 'CURRENT_QUARTER',
+        openTime: nextOpenUsdm,
+      }),
+    });
+    const usdmCrossContract = applyLiveBarUpdate(usdmPerp.baseBars, usdmCurrentQuarterWs, '1h', 'usdm', {
+      symbol: 'BTCUSDT',
+    });
+    assert.equal(usdmCrossContract.displayBars.length, usdmPerp.baseBars.length + 1);
+    assert.equal(resolveTrustedSeriesProvenance(usdmCrossContract.baseBars).valid, false);
+    assert.equal(resolveTrustedSeriesProvenance(usdmCrossContract.baseBars).registered, false);
+
+    const coinmPerp = await loadTrustedBinanceBars({
+      market: 'coinm',
+      symbol: 'BTCUSD_PERP',
+      pair: 'BTCUSD',
+      seriesType: 'continuous',
+      contractType: 'PERPETUAL',
+      interval: '1h',
+      count: 25,
+    });
+    const coinmQuarter = await loadTrustedBinanceBars({
+      market: 'coinm',
+      symbol: 'BTCUSD_260925',
+      pair: 'BTCUSD',
+      seriesType: 'continuous',
+      contractType: 'CURRENT_QUARTER',
+      interval: '1h',
+      count: 25,
+    });
+    const nextOpenCoinm = coinmPerp.baseBars[coinmPerp.baseBars.length - 1].t + HOUR_MS;
+    const coinmNextQuarterWs = await emitMockBinanceWsBar({
+      url: 'wss://dstream.binance.com/ws/btcusd_next_quarter@continuousKline_1h',
+      marketType: 'coinm',
+      seriesType: 'continuous',
+      contractType: 'NEXT_QUARTER',
+      envelope: makeContinuousEnvelope({
+        pair: 'BTCUSD',
+        contractType: 'NEXT_QUARTER',
+        openTime: nextOpenCoinm,
+      }),
+    });
+    assert.equal(
+      resolveTrustedSeriesProvenance(
+        applyLiveBarUpdate(coinmPerp.baseBars, coinmNextQuarterWs, '1h', 'coinm', {
+          symbol: 'BTCUSD_PERP',
+        }).baseBars
+      ).valid,
+      false
+    );
+    assert.equal(
+      resolveTrustedSeriesProvenance(
+        applyLiveBarUpdate(coinmQuarter.baseBars, coinmNextQuarterWs, '1h', 'coinm', {
+          symbol: 'BTCUSD_260925',
+        }).baseBars
+      ).valid,
+      false
+    );
+  });
+
+  it('5: matching seriesType and contractType (USD-M PERPETUAL and COIN-M CURRENT_QUARTER) preserve verified provenance across genuine WS updates', async () => {
+    const usdmPerp = await loadTrustedBinanceBars({
+      market: 'usdm',
+      symbol: 'BTCUSDT',
+      pair: 'BTCUSDT',
+      seriesType: 'continuous',
+      contractType: 'PERPETUAL',
+      interval: '1h',
+      count: 25,
+    });
+    const nextUsdm = usdmPerp.baseBars[usdmPerp.baseBars.length - 1].t + HOUR_MS;
+    const wsUsdmPerp = await emitMockBinanceWsBar({
+      url: 'wss://fstream.binance.com/ws/btcusdt_perpetual@continuousKline_1h',
+      marketType: 'usdm',
+      seriesType: 'continuous',
+      contractType: 'PERPETUAL',
+      envelope: makeContinuousEnvelope({ pair: 'BTCUSDT', contractType: 'PERPETUAL', openTime: nextUsdm }),
+    });
+    const usdmUpdated = applyLiveBarUpdate(usdmPerp.baseBars, wsUsdmPerp, '1h', 'usdm', {
+      symbol: 'BTCUSDT',
+    });
+    const usdmProv = resolveTrustedSeriesProvenance(usdmUpdated.baseBars);
+    assert.equal(usdmProv.valid, true);
+    assert.equal(usdmProv.record?.sourceTier, 'binance_hybrid');
+    assert.deepEqual(usdmProv.record?.sourceLayers, ['rest', 'ws']);
+    assert.equal(usdmProv.record?.seriesType, 'continuous');
+    assert.equal(usdmProv.record?.contractType, 'PERPETUAL');
+    assert.equal(usdmProv.record?.pair, 'BTCUSDT');
+
+    const coinmQuarter = await loadTrustedBinanceBars({
+      market: 'coinm',
+      symbol: 'BTCUSD_260925',
+      pair: 'BTCUSD',
+      seriesType: 'continuous',
+      contractType: 'CURRENT_QUARTER',
+      interval: '1h',
+      count: 25,
+    });
+    const nextCoinm = coinmQuarter.baseBars[coinmQuarter.baseBars.length - 1].t + HOUR_MS;
+    const wsCoinmQuarter = await emitMockBinanceWsBar({
+      url: 'wss://dstream.binance.com/ws/btcusd_current_quarter@continuousKline_1h',
+      marketType: 'coinm',
+      seriesType: 'continuous',
+      contractType: 'CURRENT_QUARTER',
+      envelope: makeContinuousEnvelope({
+        pair: 'BTCUSD',
+        contractType: 'CURRENT_QUARTER',
+        openTime: nextCoinm,
+      }),
+    });
+    const coinmUpdated = applyLiveBarUpdate(coinmQuarter.baseBars, wsCoinmQuarter, '1h', 'coinm', {
+      symbol: 'BTCUSD_260925',
+    });
+    const coinmProv = resolveTrustedSeriesProvenance(coinmUpdated.baseBars);
+    assert.equal(coinmProv.valid, true);
+    assert.equal(coinmProv.record?.sourceTier, 'binance_hybrid');
+    assert.deepEqual(coinmProv.record?.sourceLayers, ['rest', 'ws']);
+    assert.equal(coinmProv.record?.seriesType, 'continuous');
+    assert.equal(coinmProv.record?.contractType, 'CURRENT_QUARTER');
+    assert.equal(coinmProv.record?.pair, 'BTCUSD');
+  });
+
+  it('6: matching continuous resampled parent and derived series retain derived provenance across genuine matching WS updates', async () => {
+    const dayMs = 86_400_000;
+    const alignedStart = Math.floor(BASE_TIME / (2 * dayMs)) * (2 * dayMs);
+    const usdmPerp2d = await loadTrustedBinanceBars({
+      market: 'usdm',
+      symbol: 'BTCUSDT',
+      pair: 'BTCUSDT',
+      seriesType: 'continuous',
+      contractType: 'PERPETUAL',
+      interval: '2d',
+      count: 44,
+      startMs: alignedStart,
+      stepMs: dayMs,
+    });
+    const nextDay = usdmPerp2d.baseBars[usdmPerp2d.baseBars.length - 1].t + dayMs;
+    const wsPerp1d = await emitMockBinanceWsBar({
+      url: 'wss://fstream.binance.com/ws/btcusdt_perpetual@continuousKline_1d',
+      marketType: 'usdm',
+      seriesType: 'continuous',
+      contractType: 'PERPETUAL',
+      envelope: makeContinuousEnvelope({
+        pair: 'BTCUSDT',
+        contractType: 'PERPETUAL',
+        interval: '1d',
+        openTime: nextDay,
+        stepMs: dayMs,
+      }),
+    });
+
+    const updated = applyLiveBarUpdate(usdmPerp2d.baseBars, wsPerp1d, '2d', 'usdm', {
+      symbol: 'BTCUSDT',
+    });
+    const derivedProv = resolveTrustedSeriesProvenance(updated.displayBars);
+    assert.equal(derivedProv.valid, true);
+    assert.equal(derivedProv.record?.lineageKind, 'derived');
+    assert.equal(derivedProv.record?.seriesType, 'continuous');
+    assert.equal(derivedProv.record?.contractType, 'PERPETUAL');
+    assert.equal(derivedProv.record?.pair, 'BTCUSDT');
+    assert.equal(derivedProv.record?.resamplingRelation?.baseTimeframe, '1d');
+    assert.equal(derivedProv.record?.resamplingRelation?.targetTimeframe, '2d');
+    assert.equal(
+      derivedProv.record?.parentSeriesDigest,
+      resolveTrustedSeriesProvenance(updated.baseBars).record?.seriesDigest
+    );
+  });
+
+  it('7: inconsistent series/contract identities and mismatched continuous WS envelopes fail closed', async () => {
+    // 7a. Direct provenance recording with conflicting seriesType/contractType params or bars must stay unverified
+    const mixedBars = makeBars(4, { marketType: 'usdm', sourceLayer: 'rest' }).map((b, idx) => ({
+      ...b,
+      seriesType: (idx === 0 ? 'kline' : 'continuous') as SeriesType,
+      contractType: idx === 0 ? undefined : ('PERPETUAL' as ContinuousContractType),
+    }));
+    const mixedRec = recordBinanceDirectSeriesProvenance({
+      bars: mixedBars,
+      marketType: 'usdm',
+      symbol: 'BTCUSDT',
+      pair: 'BTCUSDT',
+      timeframe: '1h',
+      seriesType: 'continuous',
+      contractType: 'PERPETUAL',
+    });
+    assert.equal(mixedRec?.verificationStatus, 'unverified');
+    const mixedCheck = resolveTrustedSeriesProvenance(mixedBars);
+    assert.equal(mixedCheck.record?.verificationStatus, 'unverified');
+    assert.equal(mixedCheck.record?.sourceTier, 'mixed_unverified');
+    assert.equal(mixedCheck.record?.verifiedVolumeSemantics, null);
+    const mixedSnap = buildChartEvidenceSnapshot({
+      chart: makeChart({
+        marketType: 'usdm',
+        symbol: 'BTCUSDT',
+        pair: 'BTCUSDT',
+        seriesType: 'continuous',
+        contractType: 'PERPETUAL',
+      }),
+      bars: mixedBars,
+      meta: makeMeta({
+        marketType: 'usdm',
+        exchange: 'BINANCE-USDM',
+        provider: 'Binance USDⓈ-M Futures Public Data',
+        seriesType: 'continuous',
+        contractType: 'PERPETUAL',
+      }),
+    });
+    assert.equal(mixedSnap.marketData.provenance.verified, false);
+    assert.equal(mixedSnap.marketData.volumeUnitVerified, false);
+
+    const klineWithContract = recordBinanceDirectSeriesProvenance({
+      bars: makeBars(4, { marketType: 'usdm', sourceLayer: 'rest' }),
+      marketType: 'usdm',
+      symbol: 'BTCUSDT',
+      timeframe: '1h',
+      seriesType: 'kline',
+      contractType: 'PERPETUAL',
+    });
+    assert.equal(klineWithContract?.verificationStatus, 'unverified');
+
+    const spotContinuous = recordBinanceDirectSeriesProvenance({
+      bars: makeBars(4, { marketType: 'spot', sourceLayer: 'rest' }),
+      marketType: 'spot',
+      symbol: 'BTCUSDT',
+      timeframe: '1h',
+      seriesType: 'continuous',
+      contractType: 'PERPETUAL',
+    });
+    assert.equal(spotContinuous?.verificationStatus, 'unverified');
+
+    // 7b. Continuous WS stream missing `ct` or mismatched `ct` must not acquire trusted origin
+    const usdmPerp = await loadTrustedBinanceBars({
+      market: 'usdm',
+      symbol: 'BTCUSDT',
+      pair: 'BTCUSDT',
+      seriesType: 'continuous',
+      contractType: 'PERPETUAL',
+      interval: '1h',
+      count: 25,
+    });
+    const nextOpen = usdmPerp.baseBars[usdmPerp.baseBars.length - 1].t + HOUR_MS;
+    const missingCtWs = await emitMockBinanceWsBar({
+      url: 'wss://fstream.binance.com/ws/btcusdt_perpetual@continuousKline_1h',
+      marketType: 'usdm',
+      seriesType: 'continuous',
+      contractType: 'PERPETUAL',
+      envelope: makeContinuousEnvelope({
+        pair: 'BTCUSDT',
+        omitContractType: true,
+        openTime: nextOpen,
+      }),
+    });
+    assert.equal(
+      resolveTrustedSeriesProvenance(
+        applyLiveBarUpdate(usdmPerp.baseBars, missingCtWs, '1h', 'usdm', { symbol: 'BTCUSDT' }).baseBars
+      ).valid,
+      false
+    );
+
+    const wrongCtWs = await emitMockBinanceWsBar({
+      url: 'wss://fstream.binance.com/ws/btcusdt_perpetual@continuousKline_1h',
+      marketType: 'usdm',
+      seriesType: 'continuous',
+      contractType: 'PERPETUAL',
+      envelope: makeContinuousEnvelope({
+        pair: 'BTCUSDT',
+        contractType: 'CURRENT_QUARTER',
+        openTime: nextOpen,
+      }),
+    });
+    assert.equal(
+      resolveTrustedSeriesProvenance(
+        applyLiveBarUpdate(usdmPerp.baseBars, wrongCtWs, '1h', 'usdm', { symbol: 'BTCUSDT' }).baseBars
+      ).valid,
+      false
+    );
+  });
+
+  it('8: existing cross-pair, copied, mutated, imported, and synthetic checks still fail closed and snapshots include seriesType/contractType', async () => {
+    const coinmPerp = await loadTrustedBinanceBars({
+      market: 'coinm',
+      symbol: 'BTCUSD_PERP',
+      pair: 'BTCUSD',
+      seriesType: 'continuous',
+      contractType: 'PERPETUAL',
+      interval: '1h',
+      count: 25,
+    });
+    const nextOpen = coinmPerp.baseBars[coinmPerp.baseBars.length - 1].t + HOUR_MS;
+    const ethPerpWs = await emitMockBinanceWsBar({
+      url: 'wss://dstream.binance.com/ws/ethusd_perpetual@continuousKline_1h',
+      marketType: 'coinm',
+      seriesType: 'continuous',
+      contractType: 'PERPETUAL',
+      envelope: makeContinuousEnvelope({ pair: 'ETHUSD', contractType: 'PERPETUAL', openTime: nextOpen }),
+    });
+    assert.equal(
+      resolveTrustedSeriesProvenance(
+        applyLiveBarUpdate(coinmPerp.baseBars, ethPerpWs, '1h', 'coinm').baseBars
+      ).valid,
+      false
+    );
+
+    const btcPerpWs = await emitMockBinanceWsBar({
+      url: 'wss://dstream.binance.com/ws/btcusd_perpetual@continuousKline_1h',
+      marketType: 'coinm',
+      seriesType: 'continuous',
+      contractType: 'PERPETUAL',
+      envelope: makeContinuousEnvelope({ pair: 'BTCUSD', contractType: 'PERPETUAL', openTime: nextOpen }),
+    });
+    assert.equal(
+      resolveTrustedSeriesProvenance(
+        applyLiveBarUpdate(coinmPerp.baseBars.slice(), btcPerpWs, '1h', 'coinm').baseBars
+      ).valid,
+      false
+    );
+    const mutated = coinmPerp.baseBars.slice();
+    mutated[0] = { ...mutated[0], c: mutated[0].c + 10 };
+    assert.equal(
+      resolveTrustedSeriesProvenance(applyLiveBarUpdate(mutated, btcPerpWs, '1h', 'coinm').baseBars).valid,
+      false
+    );
+
+    const snap = buildChartEvidenceSnapshot({
+      chart: makeChart({
+        marketType: 'coinm',
+        symbol: 'BTCUSD_PERP',
+        pair: 'BTCUSD',
+        seriesType: 'continuous',
+        contractType: 'PERPETUAL',
+      }),
+      bars: coinmPerp.bars,
+      meta: makeMeta({
+        marketType: 'coinm',
+        exchange: 'BINANCE-COINM',
+        provider: 'Binance COIN-M Futures Public Data',
+        seriesType: 'continuous',
+        contractType: 'PERPETUAL',
+      }),
+    });
+    assert.equal(snap.marketData.provenance.verified, true);
+    assert.equal(snap.marketData.provenance.seriesType, 'continuous');
+    assert.equal(snap.marketData.provenance.contractType, 'PERPETUAL');
+    assert.equal(snap.marketData.volumeUnit, 'contracts');
+    assert.equal(snap.marketData.volumeUnitVerified, true);
+  });
+
+  it('9: CVD and taker-volume verification remain independent from OHLCV volume verification on continuous streams', async () => {
+    const usdmPerpNoTaker = await loadTrustedBinanceBars({
+      market: 'usdm',
+      symbol: 'BTCUSDT',
+      pair: 'BTCUSDT',
+      seriesType: 'continuous',
+      contractType: 'PERPETUAL',
+      interval: '1h',
+      count: 25,
+      omitTakerBuy: true,
+    });
+    const nextOpen = usdmPerpNoTaker.baseBars[usdmPerpNoTaker.baseBars.length - 1].t + HOUR_MS;
+    const wsPerpNoTaker = await emitMockBinanceWsBar({
+      url: 'wss://fstream.binance.com/ws/btcusdt_perpetual@continuousKline_1h',
+      marketType: 'usdm',
+      seriesType: 'continuous',
+      contractType: 'PERPETUAL',
+      envelope: makeContinuousEnvelope({
+        pair: 'BTCUSDT',
+        contractType: 'PERPETUAL',
+        openTime: nextOpen,
+        omitTakerBuy: true,
+      }),
+    });
+    const updated = applyLiveBarUpdate(usdmPerpNoTaker.baseBars, wsPerpNoTaker, '1h', 'usdm', {
+      symbol: 'BTCUSDT',
+    });
+    const snap = buildChartEvidenceSnapshot({
+      chart: makeChart({
+        marketType: 'usdm',
+        symbol: 'BTCUSDT',
+        pair: 'BTCUSDT',
+        seriesType: 'continuous',
+        contractType: 'PERPETUAL',
+      }),
+      bars: updated.displayBars,
+      meta: makeMeta({
+        marketType: 'usdm',
+        exchange: 'BINANCE-USDM',
+        provider: 'Binance USDⓈ-M Futures Public Data',
+        seriesType: 'continuous',
+        contractType: 'PERPETUAL',
+      }),
+    });
+    assert.equal(snap.marketData.provenance.verified, true);
+    assert.equal(snap.marketData.provenance.seriesType, 'continuous');
+    assert.equal(snap.marketData.provenance.contractType, 'PERPETUAL');
+    assert.equal(snap.marketData.volumeUnitVerified, true);
+    assert.equal(snap.marketData.volumeUnit, 'base_asset');
+    assert.equal(snap.orderFlow.cvdAvailable, false);
+    assert.equal(snap.orderFlow.takerVolumeVerified, false);
+    assert.equal(snap.orderFlow.cvd, null);
+  });
+});
+
 

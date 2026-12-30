@@ -84,7 +84,7 @@ import { ALL_TIMEFRAMES, TF_MS } from '../timeframes.ts';
 
 export { sha256Hex };
 
-export const CHART_EVIDENCE_SCHEMA_VERSION = '4.5a.3' as const;
+export const CHART_EVIDENCE_SCHEMA_VERSION = '4.5a.5' as const;
 
 export type VolumeUnitSource =
   | 'adapter_metadata'
@@ -144,6 +144,8 @@ export interface SeriesProvenanceEvidence {
   providerId: MarketDataProviderId | null;
   sourceTier: ProvenanceSourceTier | 'unregistered';
   lineageKind: 'direct' | 'derived' | 'unknown';
+  seriesType: SeriesType | null;
+  contractType: ContinuousContractType | null;
   verificationStatus: 'verified' | 'unverified';
   verified: boolean;
   sourceLayers: string[];
@@ -479,14 +481,19 @@ function resolveActiveSeriesProvenance(params: {
   exchange: string;
   provider: string;
   timeframe: Timeframe;
+  seriesType?: SeriesType;
+  contractType?: ContinuousContractType;
   provenanceCheck: TrustedSeriesProvenanceCheck;
 }): SeriesProvenanceEvidence {
-  const { bars, symbol, marketType, exchange, provider, timeframe, provenanceCheck } = params;
+  const { bars, symbol, marketType, exchange, provider, timeframe, seriesType, contractType, provenanceCheck } =
+    params;
   if (!bars.length) {
     return {
       providerId: null,
       sourceTier: 'unregistered',
       lineageKind: 'unknown',
+      seriesType: null,
+      contractType: null,
       verificationStatus: 'unverified',
       verified: false,
       sourceLayers: [],
@@ -504,6 +511,8 @@ function resolveActiveSeriesProvenance(params: {
       providerId: null,
       sourceTier: 'unregistered',
       lineageKind: 'unknown',
+      seriesType: null,
+      contractType: null,
       verificationStatus: 'unverified',
       verified: false,
       sourceLayers: [],
@@ -523,6 +532,7 @@ function resolveActiveSeriesProvenance(params: {
   const recSym = normalizeSymbolToken(rec.symbol);
   const recEx = normalizeIdentityToken(rec.exchange);
   const recProv = normalizeIdentityToken(rec.providerLabel);
+  const activeSeriesType: SeriesType = seriesType ?? 'kline';
 
   let mismatchReason: string | null = null;
   if (recSym !== normSym) {
@@ -533,6 +543,14 @@ function resolveActiveSeriesProvenance(params: {
     mismatchReason = `Registered series exchange/provider "${rec.exchange} / ${rec.providerLabel}" does not match active "${exchange} / ${provider}".`;
   } else if (rec.timeframe !== timeframe) {
     mismatchReason = `Registered series timeframe "${rec.timeframe}" does not match active timeframe "${timeframe}".`;
+  } else if (rec.seriesType !== activeSeriesType) {
+    mismatchReason = `Registered seriesType "${rec.seriesType}" does not match active seriesType "${activeSeriesType}".`;
+  } else if (
+    activeSeriesType === 'continuous' &&
+    contractType != null &&
+    rec.contractType !== contractType
+  ) {
+    mismatchReason = `Registered contractType "${rec.contractType ?? 'none'}" does not match active contractType "${contractType}".`;
   }
 
   const verified =
@@ -542,6 +560,8 @@ function resolveActiveSeriesProvenance(params: {
     providerId: rec.providerId,
     sourceTier: rec.sourceTier,
     lineageKind: rec.lineageKind,
+    seriesType: rec.seriesType,
+    contractType: rec.contractType,
     verificationStatus: verified ? 'verified' : 'unverified',
     verified,
     sourceLayers: [...rec.sourceLayers],
@@ -1767,6 +1787,8 @@ export function buildChartEvidenceSnapshot(
     exchange: activeExchange,
     provider: activeProvider,
     timeframe: chart.tf,
+    seriesType: chart.seriesType,
+    contractType: chart.contractType,
     provenanceCheck,
   });
   const volumeSemantics = resolveVolumeSemantics({

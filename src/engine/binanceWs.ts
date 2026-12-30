@@ -83,6 +83,17 @@ function resolveVerifiedWsBarOrigin(bar: Bar): VerifiedWsBarOrigin | null {
   const origin = TRUSTED_WS_BAR_ORIGINS.get(bar);
   if (!origin) return null;
   if (bar.sourceLayer !== 'ws' || bar.marketType !== origin.marketType) return null;
+  if (origin.seriesType === 'continuous') {
+    if (
+      bar.seriesType !== 'continuous' ||
+      !origin.contractType ||
+      bar.contractType !== origin.contractType
+    ) {
+      return null;
+    }
+  } else if (bar.seriesType !== 'kline' || bar.contractType !== undefined) {
+    return null;
+  }
   if (computeBarsSeriesDigest([bar]) !== origin.barDigest) return null;
   return origin;
 }
@@ -169,8 +180,8 @@ function parseExpectedBinanceStream(
       symbol: normSym,
       pair: null,
       timeframe: tf,
-      seriesType,
-      contractType,
+      seriesType: 'kline',
+      contractType: undefined,
     };
   }
 
@@ -203,9 +214,8 @@ function isTrustedWsMessageForStream(
       typeof inner.ps === 'string' ? inner.ps : typeof inner.s === 'string' ? inner.s : k.s
     );
     if (!msgPair || !expected.pair || msgPair !== expected.pair) return false;
-    if (inner.ct !== undefined && expected.contractType) {
-      if (String(inner.ct).trim().toUpperCase() !== expected.contractType) return false;
-    }
+    if (!expected.contractType || typeof inner.ct !== 'string') return false;
+    if (inner.ct.trim().toUpperCase() !== expected.contractType) return false;
     return true;
   }
 
@@ -403,7 +413,8 @@ export function applyLiveBarUpdate(
   // Fail closed:
   //  - Never establish verified provenance for an empty/unregistered base series via WebSocket alone.
   //  - Never preserve verified lineage unless `liveBar` is the exact unmutated object delivered by
-  //    `BinanceWsStreamClient` with matching marketType, symbol, and base timeframe.
+  //    `BinanceWsStreamClient` with matching marketType, symbol/pair, base timeframe, seriesType,
+  //    and contractType.
   let canPreserveVerifiedLineage = false;
   if (existingBaseBars.length > 0) {
     const existingProv = resolveTrustedSeriesProvenance(existingBaseBars);
@@ -418,20 +429,38 @@ export function applyLiveBarUpdate(
       existingProv.record.timeframe === baseTf &&
       wsOrigin &&
       wsOrigin.marketType === marketType &&
-      wsOrigin.timeframe === baseTf
+      wsOrigin.timeframe === baseTf &&
+      existingProv.record.seriesType === wsOrigin.seriesType &&
+      (existingProv.record.contractType ?? null) === (wsOrigin.contractType ?? null)
     ) {
-      const recSymbol = normalizeProvenanceSymbol(existingProv.record.symbol);
+      const rec = existingProv.record;
+      const recSymbol = normalizeProvenanceSymbol(rec.symbol);
+      const recPair = normalizeProvenanceSymbol(rec.pair) || recSymbol;
       const callerSymbol = opts?.symbol ? normalizeProvenanceSymbol(opts.symbol) : null;
+      const seriesIdentityMatches =
+        rec.seriesType === 'continuous'
+          ? (rec.marketType === 'usdm' || rec.marketType === 'coinm') &&
+            rec.contractType !== null &&
+            wsOrigin.contractType === rec.contractType &&
+            wsOrigin.pair !== null &&
+            wsOrigin.pair === recPair
+          : rec.contractType === null &&
+            wsOrigin.contractType === undefined &&
+            wsOrigin.pair === null &&
+            wsOrigin.symbol === recSymbol;
       const symbolMatches =
         recSymbol.length > 0 &&
-        (wsOrigin.symbol === recSymbol || (wsOrigin.pair !== null && wsOrigin.pair === recSymbol)) &&
+        seriesIdentityMatches &&
         (callerSymbol === null || callerSymbol === recSymbol);
       if (symbolMatches) {
         recordBinanceDirectSeriesProvenance({
           bars: nextBase,
           marketType,
-          symbol: existingProv.record.symbol,
+          symbol: rec.symbol,
+          pair: rec.pair,
           timeframe: baseTf,
+          seriesType: rec.seriesType,
+          contractType: rec.contractType,
           previousParents: [existingBaseBars],
         });
         canPreserveVerifiedLineage = true;
@@ -565,7 +594,13 @@ export class BinanceWsStreamClient {
             this.seriesType,
             this.contractType
           );
-          const bar = normalizeWsKline(parsed, this.marketType, this.seriesType, this.contractType);
+          const barSeriesType = expected ? expected.seriesType : this.seriesType;
+          const barContractType = expected
+            ? expected.contractType
+            : this.seriesType === 'continuous'
+              ? this.contractType
+              : undefined;
+          const bar = normalizeWsKline(parsed, this.marketType, barSeriesType, barContractType);
           if (bar) {
             if (expected && isTrustedWsMessageForStream(parsed, expected)) {
               TRUSTED_WS_BAR_ORIGINS.set(

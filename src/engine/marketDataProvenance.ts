@@ -18,10 +18,17 @@
  *    the dependency graph acyclic across adapters, WebSocket handlers, and AI evidence.
  */
 
-import type { Bar, MarketDataProviderId, MarketType, Timeframe } from '../types/mevo.ts';
+import type {
+  Bar,
+  ContinuousContractType,
+  MarketDataProviderId,
+  MarketType,
+  SeriesType,
+  Timeframe,
+} from '../types/mevo.ts';
 import { ALL_TIMEFRAMES, TF_MS } from './timeframes.ts';
 
-export const PROVENANCE_RECORD_VERSION = '4.5a.3' as const;
+export const PROVENANCE_RECORD_VERSION = '4.5a.5' as const;
 
 export type DirectSourceLayer = 'archive' | 'rest' | 'ws';
 
@@ -60,9 +67,12 @@ export interface TrustedSeriesProvenanceRecord {
   readonly providerLabel: string;
   readonly exchange: string;
   readonly symbol: string;
+  readonly pair: string | null;
   readonly marketType: MarketType;
   readonly timeframe: Timeframe;
   readonly sourceTimeframe: Timeframe;
+  readonly seriesType: SeriesType;
+  readonly contractType: ContinuousContractType | null;
   readonly sourceTier: ProvenanceSourceTier;
   readonly lineageKind: ProvenanceLineageKind;
   readonly verificationStatus: ProvenanceVerificationStatus;
@@ -138,6 +148,11 @@ export const BINANCE_PROVIDER_SPECS: Readonly<
 });
 
 const VALID_TIMEFRAME_SET = new Set<string>(ALL_TIMEFRAMES);
+const VALID_CONTRACT_TYPE_SET = new Set<string>([
+  'PERPETUAL',
+  'CURRENT_QUARTER',
+  'NEXT_QUARTER',
+]);
 const DIRECT_VERIFIED_LAYERS = new Set<string>(['archive', 'rest', 'ws']);
 
 /**
@@ -368,7 +383,9 @@ function marketTypeToProviderIdLocal(marketType: MarketType): MarketDataProvider
 
 function inspectDirectBinanceBars(
   bars: readonly Bar[],
-  marketType: BinanceProvenanceMarket
+  marketType: BinanceProvenanceMarket,
+  expectedSeriesType: SeriesType,
+  expectedContractType: ContinuousContractType | null
 ): {
   sourceLayers: string[];
   hasMixedSourceLayers: boolean;
@@ -379,11 +396,14 @@ function inspectDirectBinanceBars(
   unverifiedReason: string | null;
 } {
   const layerSet = new Set<string>();
+  const seriesTypeSet = new Set<string>();
+  const contractTypeSet = new Set<string>();
   let hasImported = false;
   let hasSynthetic = false;
   let hasNonDirectLayer = false;
   let hasConflictingMarket = false;
   let hasConflictingVolClass = false;
+  let hasConflictingSeriesIdentity = false;
 
   const expectedVolClass =
     marketType === 'coinm' ? 'ACTUAL_EXCHANGE_CONTRACT' : 'ACTUAL_EXCHANGE_BASE';
@@ -402,6 +422,25 @@ function inspectDirectBinanceBars(
     if (b.volumeClass && b.volumeClass !== expectedVolClass) {
       hasConflictingVolClass = true;
     }
+
+    seriesTypeSet.add(b.seriesType ?? 'unset');
+    contractTypeSet.add(b.contractType ?? 'none');
+    if (expectedSeriesType === 'continuous') {
+      if (b.seriesType !== 'continuous' || b.contractType !== expectedContractType) {
+        hasConflictingSeriesIdentity = true;
+      }
+    } else {
+      if (
+        (b.seriesType !== undefined && b.seriesType !== 'kline') ||
+        b.contractType !== undefined
+      ) {
+        hasConflictingSeriesIdentity = true;
+      }
+    }
+  }
+
+  if (seriesTypeSet.size > 1 || contractTypeSet.size > 1) {
+    hasConflictingSeriesIdentity = true;
   }
 
   const sourceLayers = Array.from(layerSet).sort();
@@ -430,6 +469,17 @@ function inspectDirectBinanceBars(
       sourceTier: 'mixed_unverified',
       verified: false,
       unverifiedReason: `Series contains bars with marketType conflicting with "${marketType}".`,
+    };
+  }
+  if (hasConflictingSeriesIdentity) {
+    return {
+      sourceLayers,
+      hasMixedSourceLayers,
+      directSourceLayer: null,
+      hasImportedOrSynthetic: false,
+      sourceTier: 'mixed_unverified',
+      verified: false,
+      unverifiedReason: `Series contains mixed or conflicting seriesType/contractType bars (expected "${expectedSeriesType}" / "${expectedContractType ?? 'none'}").`,
     };
   }
   if (hasConflictingVolClass) {
@@ -494,15 +544,44 @@ export function recordBinanceDirectSeriesProvenance(params: {
   marketType: BinanceProvenanceMarket;
   symbol: string;
   timeframe: Timeframe;
+  pair?: string | null;
+  seriesType?: SeriesType;
+  contractType?: ContinuousContractType | null;
   previousParents?: ReadonlyArray<readonly Bar[]>;
 }): TrustedSeriesProvenanceRecord | null {
   const { bars, marketType, symbol, timeframe, previousParents } = params;
   if (!bars.length) return null;
 
+  const expectedSeriesType: SeriesType = params.seriesType ?? 'kline';
+  const expectedContractType: ContinuousContractType | null = params.contractType ?? null;
   const spec = BINANCE_PROVIDER_SPECS[marketType];
   const normSym = normalizeProvenanceSymbol(symbol);
+  const normPairRaw = params.pair ? normalizeProvenanceSymbol(params.pair) : '';
+  const normPair =
+    normPairRaw.length > 0
+      ? normPairRaw
+      : expectedSeriesType === 'continuous'
+        ? normSym
+        : null;
   const digest = computeBarsSeriesDigest(bars);
-  const barCheck = inspectDirectBinanceBars(bars, marketType);
+
+  let identityParamError: string | null = null;
+  if (expectedSeriesType === 'continuous') {
+    if (marketType !== 'usdm' && marketType !== 'coinm') {
+      identityParamError = `Continuous contract series is not valid for Binance marketType "${marketType}".`;
+    } else if (!expectedContractType || !VALID_CONTRACT_TYPE_SET.has(expectedContractType)) {
+      identityParamError = 'Continuous contract series requires a valid contractType (PERPETUAL, CURRENT_QUARTER, or NEXT_QUARTER).';
+    }
+  } else if (expectedContractType !== null) {
+    identityParamError = `Regular kline series cannot carry continuous contractType "${expectedContractType}".`;
+  }
+
+  const barCheck = inspectDirectBinanceBars(
+    bars,
+    marketType,
+    expectedSeriesType,
+    expectedContractType
+  );
 
   let parentFailureReason: string | null = null;
   let parentImportedOrSynthetic = false;
@@ -533,10 +612,15 @@ export function recordBinanceDirectSeriesProvenance(params: {
         pCheck.record.providerId !== spec.providerId ||
         pCheck.record.marketType !== marketType ||
         normalizeProvenanceSymbol(pCheck.record.symbol) !== normSym ||
-        pCheck.record.timeframe !== timeframe
+        pCheck.record.timeframe !== timeframe ||
+        pCheck.record.seriesType !== expectedSeriesType ||
+        pCheck.record.contractType !== expectedContractType ||
+        (expectedSeriesType === 'continuous' &&
+          (normalizeProvenanceSymbol(pCheck.record.pair) || normalizeProvenanceSymbol(pCheck.record.symbol)) !==
+            (normPair || normSym))
       ) {
         parentFailureReason =
-          'A merged parent series provenance did not match the target provider, symbol, marketType, or timeframe.';
+          'A merged parent series provenance did not match the target provider, symbol, marketType, timeframe, seriesType, or contractType.';
         break;
       }
       if (pCheck.record.hasMixedSourceLayers) parentHadMixedLayers = true;
@@ -546,13 +630,18 @@ export function recordBinanceDirectSeriesProvenance(params: {
 
   const allLayers = Array.from(combinedLayers).sort();
   const hasImportedOrSynthetic = barCheck.hasImportedOrSynthetic || parentImportedOrSynthetic;
-  const verified = barCheck.verified && parentFailureReason === null && normSym.length > 0 && VALID_TIMEFRAME_SET.has(timeframe);
+  const verified =
+    identityParamError === null &&
+    barCheck.verified &&
+    parentFailureReason === null &&
+    normSym.length > 0 &&
+    VALID_TIMEFRAME_SET.has(timeframe);
   const hasMixedSourceLayers = barCheck.hasMixedSourceLayers || parentHadMixedLayers || allLayers.length > 1;
   const unverifiedReason = !normSym
     ? 'Missing instrument symbol for series provenance.'
     : !VALID_TIMEFRAME_SET.has(timeframe)
       ? `Invalid timeframe "${timeframe}" for series provenance.`
-      : parentFailureReason ?? barCheck.unverifiedReason;
+      : identityParamError ?? parentFailureReason ?? barCheck.unverifiedReason;
 
   const singleDirect =
     verified && allLayers.length === 1 && DIRECT_VERIFIED_LAYERS.has(allLayers[0])
@@ -579,9 +668,12 @@ export function recordBinanceDirectSeriesProvenance(params: {
     providerLabel: spec.providerLabel,
     exchange: spec.exchange,
     symbol: normSym,
+    pair: normPair,
     marketType,
     timeframe,
     sourceTimeframe: timeframe,
+    seriesType: expectedSeriesType,
+    contractType: expectedContractType,
     sourceTier,
     lineageKind: 'direct',
     verificationStatus: verified ? 'verified' : 'unverified',
@@ -642,6 +734,11 @@ export function recordResampledSeriesProvenance(params: {
   for (const b of derivedBars) {
     if (isBarImported(b) || isBarSynthetic(b)) return null;
     if (b.marketType && b.marketType !== pRec.marketType) return null;
+    if (pRec.seriesType === 'continuous') {
+      if (b.seriesType !== 'continuous' || b.contractType !== pRec.contractType) return null;
+    } else if ((b.seriesType !== undefined && b.seriesType !== 'kline') || b.contractType !== undefined) {
+      return null;
+    }
     const layer = b.sourceLayer ?? 'unknown';
     if (layer !== 'resampled' && !DIRECT_VERIFIED_LAYERS.has(layer)) return null;
   }
@@ -653,9 +750,12 @@ export function recordResampledSeriesProvenance(params: {
     providerLabel: pRec.providerLabel,
     exchange: pRec.exchange,
     symbol: pRec.symbol,
+    pair: pRec.pair,
     marketType: pRec.marketType,
     timeframe: targetTimeframe,
     sourceTimeframe: pRec.sourceTimeframe,
+    seriesType: pRec.seriesType,
+    contractType: pRec.contractType,
     sourceTier: 'resampled_derived',
     lineageKind: 'derived',
     verificationStatus: 'verified',
@@ -723,9 +823,12 @@ export function recordMultiAssetSeriesProvenance(params: {
     providerLabel: 'MEVO Market Data',
     exchange: exchangeLabel || marketType.toUpperCase(),
     symbol: normalizeProvenanceSymbol(symbol),
+    pair: null,
     marketType,
     timeframe,
     sourceTimeframe: params.derivedFrom ?? timeframe,
+    seriesType: 'kline',
+    contractType: null,
     sourceTier: mappedTier,
     lineageKind: isDerivedTimeframe ? 'derived' : 'direct',
     verificationStatus: 'unverified',
@@ -765,9 +868,12 @@ export function recordImportedCsvSeriesProvenance(params: {
     providerLabel: 'Local CSV/JSON Import',
     exchange: 'USER-FILE',
     symbol: normalizeProvenanceSymbol(symbol),
+    pair: null,
     marketType: 'csv',
     timeframe,
     sourceTimeframe: timeframe,
+    seriesType: 'kline',
+    contractType: null,
     sourceTier: 'imported_csv',
     lineageKind: 'direct',
     verificationStatus: 'unverified',
@@ -806,9 +912,12 @@ export function recordSyntheticSeriesProvenance(params: {
     providerLabel: 'MEVO Synthetic Research Adapter (DEMO ONLY)',
     exchange: exchange || 'SYNTH-SIM',
     symbol: normalizeProvenanceSymbol(symbol),
+    pair: null,
     marketType: 'synthetic',
     timeframe,
     sourceTimeframe: timeframe,
+    seriesType: 'kline',
+    contractType: null,
     sourceTier: 'synthetic_demo',
     lineageKind: 'direct',
     verificationStatus: 'unverified',
@@ -894,13 +1003,15 @@ export function resolveTrustedSeriesProvenance(
         !parentCheck.record ||
         parentCheck.record.seriesDigest !== record.parentSeriesDigest ||
         parentCheck.record.verificationStatus !== 'verified' ||
-        parentCheck.record.hasImportedOrSynthetic
+        parentCheck.record.hasImportedOrSynthetic ||
+        parentCheck.record.seriesType !== record.seriesType ||
+        parentCheck.record.contractType !== record.contractType
       ) {
         return Object.freeze({
           registered: true,
           valid: false,
           record: null,
-          reason: 'Parent base series for this resampled series is no longer valid or its digest changed after resampling.',
+          reason: 'Parent base series for this resampled series is no longer valid or its digest/identity changed after resampling.',
         });
       }
     }

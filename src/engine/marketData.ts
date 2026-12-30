@@ -786,11 +786,19 @@ export class MarketDataAdapter {
               : res.baseBars.length > 0
                 ? [res.baseBars]
                 : undefined;
+          const useContinuous =
+            (bMarket === 'usdm' || bMarket === 'coinm') &&
+            params.seriesType === 'continuous' &&
+            Boolean(params.pair) &&
+            Boolean(params.contractType);
           recordBinanceDirectSeriesProvenance({
             bars: mergedBase,
             marketType: bMarket,
             symbol: params.symbol,
+            pair: useContinuous ? (params.pair ?? null) : null,
             timeframe: res.baseInterval,
+            seriesType: useContinuous ? 'continuous' : 'kline',
+            contractType: useContinuous ? (params.contractType ?? null) : null,
             previousParents: parents,
           });
         }
@@ -895,11 +903,19 @@ export class MarketDataAdapter {
       const mergedBase = mergeAndSortBars(entry.baseBars, res.baseBars);
       if (mergedBase.length > 0) {
         const parents = res.baseBars.length > 0 ? [entry.baseBars, res.baseBars] : [entry.baseBars];
+        const useContinuous =
+          (bMarket === 'usdm' || bMarket === 'coinm') &&
+          params.seriesType === 'continuous' &&
+          Boolean(params.pair) &&
+          Boolean(params.contractType);
         recordBinanceDirectSeriesProvenance({
           bars: mergedBase,
           marketType: bMarket,
           symbol: params.symbol,
+          pair: useContinuous ? (params.pair ?? null) : null,
           timeframe: res.baseInterval,
+          seriesType: useContinuous ? 'continuous' : 'kline',
+          contractType: useContinuous ? (params.contractType ?? null) : null,
           previousParents: parents,
         });
       }
@@ -1016,11 +1032,19 @@ export class MarketDataAdapter {
                   : res.baseBars.length > 0
                     ? [res.baseBars]
                     : undefined;
+              const useContinuous =
+                (market === 'usdm' || market === 'coinm') &&
+                seriesType === 'continuous' &&
+                Boolean(pair) &&
+                Boolean(contractType);
               recordBinanceDirectSeriesProvenance({
                 bars: merged,
                 marketType: market,
                 symbol,
+                pair: useContinuous ? (pair ?? null) : null,
                 timeframe: res.baseInterval,
+                seriesType: useContinuous ? 'continuous' : 'kline',
+                contractType: useContinuous ? (contractType ?? null) : null,
                 previousParents: parents,
               });
             }

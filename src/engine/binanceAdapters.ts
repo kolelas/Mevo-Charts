@@ -386,6 +386,27 @@ abstract class BaseBinanceAdapter implements IBinanceMarketAdapter {
     });
   }
 
+  private resolveEffectiveSeriesIdentity(
+    req: Pick<LoadBarsRequest, 'seriesType' | 'contractType' | 'pair'>
+  ): {
+    useContinuous: boolean;
+    seriesType: SeriesType;
+    contractType: ContinuousContractType | null;
+    pair: string | null;
+  } {
+    const useContinuous =
+      (this.marketType === 'usdm' || this.marketType === 'coinm') &&
+      req.seriesType === 'continuous' &&
+      Boolean(req.pair) &&
+      Boolean(req.contractType);
+    return {
+      useContinuous,
+      seriesType: useContinuous ? 'continuous' : 'kline',
+      contractType: useContinuous ? (req.contractType ?? null) : null,
+      pair: useContinuous ? (req.pair ?? null) : null,
+    };
+  }
+
   protected async fetchRestPage(
     req: LoadBarsRequest,
     interval: Timeframe,
@@ -393,11 +414,8 @@ abstract class BaseBinanceAdapter implements IBinanceMarketAdapter {
     endTime?: number,
     limit = this.maxRestLimit
   ): Promise<{ bars: Bar[]; rateLimitNote: string | null }> {
-    const useContinuous =
-      (this.marketType === 'usdm' || this.marketType === 'coinm') &&
-      req.seriesType === 'continuous' &&
-      req.pair &&
-      req.contractType;
+    const identity = this.resolveEffectiveSeriesIdentity(req);
+    const useContinuous = identity.useContinuous;
 
     const params = new URLSearchParams({
       market: this.marketType,
@@ -435,8 +453,8 @@ abstract class BaseBinanceAdapter implements IBinanceMarketAdapter {
         row,
         this.marketType,
         'rest',
-        req.seriesType || 'kline',
-        req.contractType
+        identity.seriesType,
+        identity.contractType ?? undefined
       );
       if (b) bars.push(b);
     }
@@ -478,14 +496,15 @@ abstract class BaseBinanceAdapter implements IBinanceMarketAdapter {
 
   async loadBars(req: LoadBarsRequest): Promise<LoadBarsResult> {
     const baseInterval = getBaseSourceTimeframe(req.interval, this.marketType);
-    const key = `load:${this.marketType}:${req.symbol}:${req.pair || ''}:${req.contractType || ''}:${req.seriesType || 'kline'}:${req.interval}:${req.endTime || 'now'}`;
+    const identity = this.resolveEffectiveSeriesIdentity(req);
+    const key = `load:${this.marketType}:${req.symbol}:${identity.pair || ''}:${identity.contractType || ''}:${identity.seriesType}:${req.interval}:${req.endTime || 'now'}`;
 
     return this.dedupRequest(key, async () => {
       const layersUsed: string[] = [];
       let baseBars: Bar[] = [];
 
       // Layer 1 (Deep Historical Archive when loading prior days or requested)
-      if (req.includeArchive && req.seriesType !== 'continuous' && baseInterval !== '1mo') {
+      if (req.includeArchive && !identity.useContinuous && baseInterval !== '1mo') {
         const refMs = req.endTime ?? Date.now();
         const yesterday = new Date(refMs - 86_400_000).toISOString().slice(0, 10);
         const archiveBars = await this.fetchDailyArchive(req.symbol, baseInterval, yesterday, req.signal);
@@ -505,7 +524,7 @@ abstract class BaseBinanceAdapter implements IBinanceMarketAdapter {
       );
       if (restPage.bars.length) {
         baseBars = mergeAndSortBars(baseBars, restPage.bars);
-        layersUsed.push(req.seriesType === 'continuous' ? 'rest-continuous' : 'rest-klines');
+        layersUsed.push(identity.useContinuous ? 'rest-continuous' : 'rest-klines');
       }
 
       if (baseBars.length > 0) {
@@ -513,7 +532,10 @@ abstract class BaseBinanceAdapter implements IBinanceMarketAdapter {
           bars: baseBars,
           marketType: this.marketType,
           symbol: req.symbol,
+          pair: identity.pair,
           timeframe: baseInterval,
+          seriesType: identity.seriesType,
+          contractType: identity.contractType,
         });
       }
 
@@ -547,7 +569,8 @@ abstract class BaseBinanceAdapter implements IBinanceMarketAdapter {
     req: Omit<LoadBarsRequest, 'endTime'> & { beforeTimestamp: number }
   ): Promise<LoadBarsResult> {
     const baseInterval = getBaseSourceTimeframe(req.interval, this.marketType);
-    const key = `more:${this.marketType}:${req.symbol}:${baseInterval}:${req.beforeTimestamp}`;
+    const identity = this.resolveEffectiveSeriesIdentity(req);
+    const key = `more:${this.marketType}:${req.symbol}:${identity.pair || ''}:${identity.contractType || ''}:${identity.seriesType}:${baseInterval}:${req.beforeTimestamp}`;
 
     return this.dedupRequest(key, async () => {
       const layersUsed: string[] = [];
@@ -557,7 +580,7 @@ abstract class BaseBinanceAdapter implements IBinanceMarketAdapter {
       const olderThanDays = (Date.now() - targetEnd) / 86_400_000;
 
       // Try bulk archive first when stepping back > 1.5 days and non-continuous
-      if (olderThanDays > 1.5 && req.seriesType !== 'continuous' && baseInterval !== '1mo') {
+      if (olderThanDays > 1.5 && !identity.useContinuous && baseInterval !== '1mo') {
         const utcDay = new Date(targetEnd).toISOString().slice(0, 10);
         const archBars = await this.fetchDailyArchive(req.symbol, baseInterval, utcDay, req.signal);
         if (archBars.length) {
@@ -590,7 +613,10 @@ abstract class BaseBinanceAdapter implements IBinanceMarketAdapter {
           bars: combined,
           marketType: this.marketType,
           symbol: req.symbol,
+          pair: identity.pair,
           timeframe: baseInterval,
+          seriesType: identity.seriesType,
+          contractType: identity.contractType,
           previousParents: existingBaseBars.length > 0 ? [existingBaseBars] : undefined,
         });
       }
