@@ -1,4 +1,4 @@
-import React, { lazy, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowDownToLine, ChevronDown, ExternalLink, Monitor, Settings } from 'lucide-react';
 import { calcVolumeProfile } from '../engine/indicators';
 import { fmtPx, MarketDataAdapter } from '../engine/marketData';
@@ -10,7 +10,7 @@ import type { AlertStatus, AlertTriggerEvent, InstitutionalAlert } from '../engi
 import { TF_MS } from '../engine/timeframes';
 import { canvasFont } from '../engine/typography';
 import type { AlertItem, Bar, BottomTab, ChartConfig, CvdConfig, MarketType, Timeframe } from '../types/mevo';
-import { LazyModuleBoundary } from './LazyModuleBoundary';
+import { LazyModuleBoundary, lazyWithRetry as lazy } from './LazyModuleBoundary';
 
 const AlertWorkspace = lazy(() =>
   import('./alerts/AlertWorkspace').then((m) => ({ default: m.AlertWorkspace }))

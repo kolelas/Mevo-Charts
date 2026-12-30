@@ -16,6 +16,7 @@ import type {
   AiActionAuthorizationContext,
   AiActionResultRecord,
   AiAuditorChallengeSummary,
+  AiCapabilityReadinessSnapshot,
   AiEvaluationRecord,
   AiKnowledgeContextSummary,
   AiMessage,
@@ -33,6 +34,10 @@ import {
   extractRawFallbackActionEntries,
   type ActionAuthorizationContext,
 } from './skills/permissions';
+import {
+  buildRuntimeCapabilityReadinessSnapshot,
+  type RuntimeSkillToolObservation,
+} from './skills/readiness';
 import { IND_CATALOG } from '../indicators';
 import { buildKnowledgeRagPacket } from '../knowledge/index';
 import type {
@@ -309,6 +314,7 @@ export interface RunIterativeAiTurnParams {
     clarificationOnlyTools?: boolean;
     knowledgeContext?: AiKnowledgeContextSummary;
     skillPlan?: AiSkillPlanSummary;
+    capabilityReadiness?: AiCapabilityReadinessSnapshot | null;
     actionAuthorization?: AiActionAuthorizationContext | null;
     auditorChallenges?: AiAuditorChallengeSummary[];
     methodologyNote?: string;
@@ -322,6 +328,7 @@ export interface RunIterativeAiTurnParams {
     actionResults?: AiActionResultRecord[];
     actionLedger?: ActionLedgerEntry[];
     pendingClarification?: PendingClarification | null;
+    capabilityReadiness?: AiCapabilityReadinessSnapshot | null;
     processNote?: string;
     clarificationFallbackText?: string;
   }) => void;
@@ -354,6 +361,7 @@ export interface RunIterativeAiTurnResult {
   failoverInfo: AiMessage['failoverInfo'];
   knowledgeContext?: AiKnowledgeContextSummary;
   skillPlan?: AiSkillPlanSummary;
+  capabilityReadiness?: AiCapabilityReadinessSnapshot | null;
   actionAuthorization?: AiActionAuthorizationContext | null;
   auditorChallenges?: AiAuditorChallengeSummary[];
   methodologyNote?: string;
@@ -392,7 +400,18 @@ export async function runIterativeAiTurn(
   let activeModelUsed = params.requestedModel;
   let failoverNotice: AiMessage['failoverInfo'] = null;
   let knowledgeContextMeta: AiKnowledgeContextSummary | undefined;
-  let skillPlanMeta: AiSkillPlanSummary | undefined = params.initialMemory.activeSkillPlan;
+  let skillPlanMeta: AiSkillPlanSummary | undefined;
+  let capabilityReadinessMeta: AiCapabilityReadinessSnapshot | null = null;
+  const runtimeToolObservations: RuntimeSkillToolObservation[] = [];
+  const syncCapabilityReadiness = (): AiCapabilityReadinessSnapshot | null => {
+    capabilityReadinessMeta = buildRuntimeCapabilityReadinessSnapshot({
+      compactPlan: skillPlanMeta,
+      previousSnapshot: capabilityReadinessMeta,
+      toolObservations: runtimeToolObservations,
+      requestId: params.requestId,
+    });
+    return capabilityReadinessMeta;
+  };
   let actionAuthorizationMeta: AiActionAuthorizationContext | null = null;
   let currentIterRequestId = `${params.requestId}_iter0`;
   let auditorChallengesMeta: AiAuditorChallengeSummary[] | undefined;
@@ -636,6 +655,7 @@ export async function runIterativeAiTurn(
           fallbackActionBlocked?: boolean;
           knowledgeContext?: AiKnowledgeContextSummary;
           skillPlan?: AiSkillPlanSummary;
+          capabilityReadiness?: AiCapabilityReadinessSnapshot | null;
           actionAuthorization?: AiActionAuthorizationContext | null;
           auditorChallenges?: AiAuditorChallengeSummary[];
           methodologyNote?: string;
@@ -674,6 +694,10 @@ export async function runIterativeAiTurn(
               activeSkillPlan: evt.skillPlan,
             };
           }
+          if (evt.capabilityReadiness) {
+            capabilityReadinessMeta = evt.capabilityReadiness;
+          }
+          const updatedReadiness = syncCapabilityReadiness();
           if ('actionAuthorization' in evt) {
             actionAuthorizationMeta = evt.actionAuthorization ?? null;
           }
@@ -701,6 +725,7 @@ export async function runIterativeAiTurn(
             clarificationOnlyTools: evt.clarificationOnlyTools,
             knowledgeContext: evt.knowledgeContext,
             skillPlan: evt.skillPlan,
+            capabilityReadiness: updatedReadiness,
             actionAuthorization: actionAuthorizationMeta,
             auditorChallenges: evt.auditorChallenges,
             methodologyNote: evt.methodologyNote,
@@ -748,8 +773,16 @@ export async function runIterativeAiTurn(
             summary: `Inspected ${liveChart.symbol} (${liveChart.tf}): ${liveChart.indicators.length} indicator(s), ${liveChart.drawings.length} drawing(s).`,
             result: snapshot,
           });
+          runtimeToolObservations.push({
+            toolName: 'inspect_chart_state',
+            kind: 'inspect',
+            status: 'inspected',
+            ok: true,
+            timestampMs: Date.now(),
+          });
           params.onProgressUpdate?.({
             actionLedger: [...liveLedger],
+            capabilityReadiness: syncCapabilityReadiness(),
             processNote: `Inspected live ${liveChart.symbol} (${liveChart.tf}) chart state`,
           });
         } else if (evt.type === 'knowledge_request' && evt.toolName) {
@@ -814,8 +847,16 @@ export async function runIterativeAiTurn(
               })),
             },
           });
+          runtimeToolObservations.push({
+            toolName: 'query_knowledge_centre',
+            kind: 'knowledge',
+            status: 'inspected',
+            ok: true,
+            timestampMs: Date.now(),
+          });
           params.onProgressUpdate?.({
             actionLedger: [...liveLedger],
+            capabilityReadiness: syncCapabilityReadiness(),
             processNote: `Consulted Knowledge Centre (${packet.hits.length} entries)`,
           });
         } else if (evt.type === 'research_request' && evt.toolName) {
@@ -855,8 +896,16 @@ export async function runIterativeAiTurn(
                 summary: out.summary,
                 result: out.data,
               });
+              runtimeToolObservations.push({
+                toolName,
+                kind: 'research',
+                status: out.ok ? 'inspected' : 'failed',
+                ok: out.ok,
+                timestampMs: Date.now(),
+              });
               params.onProgressUpdate?.({
                 actionLedger: [...liveLedger],
+                capabilityReadiness: syncCapabilityReadiness(),
                 processNote: out.summary,
               });
             })()
@@ -915,9 +964,17 @@ export async function runIterativeAiTurn(
                     },
                   });
                 }
+                runtimeToolObservations.push({
+                  toolName: evt.toolName,
+                  kind: 'action',
+                  status: 'rejected',
+                  ok: false,
+                  timestampMs: Date.now(),
+                });
                 params.onProgressUpdate?.({
                   actionResults: [...liveActionResults, ...streamActionErrors],
                   actionLedger: [...liveLedger],
+                  capabilityReadiness: syncCapabilityReadiness(),
                 });
                 return;
               }
@@ -1006,12 +1063,31 @@ export async function runIterativeAiTurn(
                     };
                   }
                 }
+                for (const res of batch.results) {
+                  runtimeToolObservations.push({
+                    toolName: evt.toolName,
+                    kind: 'action',
+                    status:
+                      res.status === 'applied'
+                        ? 'applied'
+                        : res.status === 'partially_applied'
+                          ? 'partially_applied'
+                          : res.status === 'awaiting_clarification'
+                            ? 'awaiting_clarification'
+                            : res.status === 'awaiting_approval'
+                              ? 'awaiting_approval'
+                              : 'failed',
+                    ok: res.status === 'applied',
+                    timestampMs: Date.now(),
+                  });
+                }
                 const anyApplied = liveActionResults.some((r) => r.status === 'applied');
                 params.onProgressUpdate?.({
                   chartUpdated: anyApplied,
                   actionResults: [...liveActionResults, ...streamActionErrors],
                   actionLedger: [...liveLedger],
                   pendingClarification: livePendingClarification ?? undefined,
+                  capabilityReadiness: syncCapabilityReadiness(),
                 });
               }
             } else {
@@ -1043,9 +1119,16 @@ export async function runIterativeAiTurn(
                 summary: pendingRes.message,
                 result: { requiresUserConfirmation: true },
               });
+              runtimeToolObservations.push({
+                toolName: evt.toolName,
+                kind: 'action',
+                status: 'awaiting_approval',
+                timestampMs: Date.now(),
+              });
               params.onProgressUpdate?.({
                 actionResults: [...liveActionResults, ...streamActionErrors],
                 actionLedger: [...liveLedger],
+                capabilityReadiness: syncCapabilityReadiness(),
               });
             }
           } else if (evt.id?.trim()) {
@@ -1084,9 +1167,16 @@ export async function runIterativeAiTurn(
             ...workingMemory,
             pendingClarification: clarObj,
           };
+          runtimeToolObservations.push({
+            toolName: 'ask_clarification',
+            kind: 'clarification',
+            status: 'awaiting_clarification',
+            timestampMs: Date.now(),
+          });
           params.onProgressUpdate?.({
             pendingClarification: clarObj,
             clarificationFallbackText: clarObj.question,
+            capabilityReadiness: syncCapabilityReadiness(),
           });
         } else if (evt.type === 'action_error') {
           roundActionErrors++;
@@ -1104,6 +1194,26 @@ export async function runIterativeAiTurn(
             label: evt.toolName || 'Action error',
             status: 'failed',
             message: errMsg,
+          });
+          runtimeToolObservations.push(
+            evt.clarificationBlocked
+              ? {
+                  toolName: evt.toolName || 'ask_clarification',
+                  kind: 'clarification',
+                  status: 'awaiting_clarification',
+                  timestampMs: Date.now(),
+                }
+              : {
+                  toolName: evt.toolName || 'unknown_tool',
+                  kind: 'action',
+                  status: 'failed',
+                  ok: false,
+                  timestampMs: Date.now(),
+                }
+          );
+          params.onProgressUpdate?.({
+            actionResults: [...liveActionResults, ...streamActionErrors],
+            capabilityReadiness: syncCapabilityReadiness(),
           });
           // Only create a pairable function_result when the server provided a real call ID.
           // Never fabricate a fake callId that would become an orphan function_result.
@@ -1219,6 +1329,13 @@ export async function runIterativeAiTurn(
               rawAction: rawObj,
             });
           }
+          runtimeToolObservations.push({
+            toolName: rawDecision.canonicalTool || rawType || 'unknown_tool',
+            kind: 'fallback',
+            status: 'rejected',
+            ok: false,
+            timestampMs: Date.now(),
+          });
           liveLedger.push(
             createActionLedgerEntry({
               requestId: params.requestId,
@@ -1275,12 +1392,23 @@ export async function runIterativeAiTurn(
             const fp = r.rawAction ? actionFingerprint(r.rawAction as Record<string, unknown>) : r.id;
             if (r.status === 'applied') appliedFingerprints.add(fp);
             const chartAfter = params.getChart();
+            const canonicalFallbackTool =
+              authorizeChartActionExecution(r.rawAction, null).canonicalTool ||
+              (r.rawAction as { type?: string } | undefined)?.type ||
+              'fallback_block';
+            runtimeToolObservations.push({
+              toolName: canonicalFallbackTool,
+              kind: 'fallback',
+              status: r.status === 'applied' ? 'applied' : 'failed',
+              ok: r.status === 'applied',
+              timestampMs: Date.now(),
+            });
             const le = createActionLedgerEntry({
               requestId: params.requestId,
               conversationId: params.conversationId,
               actionId: r.id,
               modelUsed: activeModelUsed,
-              toolName: 'fallback_block',
+              toolName: canonicalFallbackTool,
               chart: chartAfter,
               rawPayload: r.rawAction,
               result: r,
@@ -1289,7 +1417,7 @@ export async function runIterativeAiTurn(
             workingMemory = recordExecutionInMemory(workingMemory, {
               actionId: r.id,
               fingerprint: fp,
-              toolName: 'fallback_block',
+              toolName: canonicalFallbackTool,
               status: le.status,
               summary: r.message,
               rawAction: r.rawAction as Record<string, unknown> | undefined,
@@ -1297,9 +1425,25 @@ export async function runIterativeAiTurn(
               chartAfter,
             });
           }
+          params.onProgressUpdate?.({
+            chartUpdated: liveActionResults.some((r) => r.status === 'applied'),
+            actionResults: [...liveActionResults, ...streamActionErrors],
+            actionLedger: [...liveLedger],
+            capabilityReadiness: syncCapabilityReadiness(),
+          });
         }
       } else if (fallbackItems.length > 0 && !params.autoApply) {
         for (const it of fallbackItems) {
+          const canonicalFallbackTool =
+            authorizeChartActionExecution(it.action || it.raw, null).canonicalTool ||
+            it.action?.type ||
+            'fallback_block';
+          runtimeToolObservations.push({
+            toolName: canonicalFallbackTool,
+            kind: 'fallback',
+            status: 'awaiting_approval',
+            timestampMs: Date.now(),
+          });
           liveActionResults.push({
             id: it.id,
             label: it.action ? summarizeActionLabel(it.action) : 'Action',
@@ -1308,6 +1452,16 @@ export async function runIterativeAiTurn(
             rawAction: (it.action || it.raw) as Record<string, unknown>,
           });
         }
+        params.onProgressUpdate?.({
+          actionResults: [...liveActionResults, ...streamActionErrors],
+          capabilityReadiness: syncCapabilityReadiness(),
+        });
+      } else if (rawFallback.entries.length > 0) {
+        params.onProgressUpdate?.({
+          actionResults: [...liveActionResults, ...streamActionErrors],
+          actionLedger: [...liveLedger],
+          capabilityReadiness: syncCapabilityReadiness(),
+        });
       }
     }
 
@@ -1351,6 +1505,14 @@ export async function runIterativeAiTurn(
           params.onReplaceText?.(accumulatedAssistantText);
         }
       }
+    }
+
+    const onlyClarificationBlocked =
+      Boolean(skillPlanMeta?.needsRoutingClarification) &&
+      roundToolResults.length > 0 &&
+      roundToolResults.every((r) => Boolean((r.result as { clarificationBlocked?: boolean } | undefined)?.clarificationBlocked));
+    if (onlyClarificationBlocked && !livePendingClarification) {
+      break;
     }
 
     const decision = shouldContinueToolLoop({
@@ -1411,8 +1573,21 @@ export async function runIterativeAiTurn(
     break;
   }
 
+  if (
+    skillPlanMeta?.needsRoutingClarification &&
+    !accumulatedAssistantText.trim() &&
+    !livePendingClarification &&
+    !hadHttpOrStreamError &&
+    !params.signal.aborted
+  ) {
+    appendVisibleText(
+      'Your request is a bit broad—which part would you like me to focus on? I can check your active indicators, inspect market structure, review volume & order flow, or evaluate historical setups.'
+    );
+  }
+
   const finishedWorkedMs = Math.max(0, Date.now() - startedAtMs);
   const combinedResults = [...liveActionResults, ...streamActionErrors];
+  const finalCapabilityReadiness = syncCapabilityReadiness() ?? capabilityReadinessMeta;
 
   return {
     aborted: params.signal.aborted,
@@ -1433,6 +1608,7 @@ export async function runIterativeAiTurn(
     failoverInfo: failoverNotice,
     knowledgeContext: knowledgeContextMeta,
     skillPlan: skillPlanMeta,
+    capabilityReadiness: finalCapabilityReadiness,
     actionAuthorization: actionAuthorizationMeta,
     auditorChallenges: auditorChallengesMeta,
     methodologyNote: methodologyNoteMeta,

@@ -211,11 +211,14 @@ export type SpecialistValidationStatus =
   | 'unavailable'
   | 'not_executed';
 
+export type SkillEvidenceSupportLevel = EvidenceSupportLevel | 'Not assessed';
+
 export type SpecialistExecutionState =
   | 'configured_not_executed'
   | 'awaiting_input'
   | 'executing'
   | 'completed'
+  | 'partially_completed'
   | 'partial'
   | 'validated_deterministic'
   | 'challenged'
@@ -340,6 +343,41 @@ export interface SkillCapabilityReadinessSpec {
   knownGaps: string[];
 }
 
+export interface CapabilityReadinessSummaryCounts {
+  configuredCount: number;
+  activatedCount: number;
+  executionAttemptCount: number;
+  executedCount: number;
+  completedCount: number;
+  validatedDeterministicCount: number;
+  partiallyCompletedCount: number;
+  challengedCount: number;
+  failedCount: number;
+  unavailableCount: number;
+  insufficientDataCount: number;
+  awaitingInputCount: number;
+  notExecutedCount: number;
+  inactiveCount: number;
+}
+
+export interface RuntimeSkillToolObservation {
+  toolName: string;
+  kind?: 'inspect' | 'knowledge' | 'research' | 'action' | 'alert' | 'clarification' | 'fallback';
+  status:
+    | 'executing'
+    | 'applied'
+    | 'partially_applied'
+    | 'inspected'
+    | 'awaiting_approval'
+    | 'awaiting_clarification'
+    | 'failed'
+    | 'rejected'
+    | 'cancelled';
+  ok?: boolean;
+  summary?: string;
+  timestampMs?: number;
+}
+
 export interface LiveSkillReadinessEntry {
   skillId: SkillId;
   skillName: string;
@@ -347,16 +385,26 @@ export interface LiveSkillReadinessEntry {
   activated: boolean;
   executionState: SpecialistExecutionState;
   executionBackingKind: CapabilityExecutionBackingKind;
-  evidenceSupportLevel: EvidenceSupportLevel;
+  evidenceSupportLevel: SkillEvidenceSupportLevel;
+  evidenceBasis?: string;
   validationStatus: SpecialistValidationStatus;
   isSharedEvidence: boolean;
   originatingSpecialistId?: SpecialistEngineId;
+  toolCallsAttempted?: number;
+  toolCallsSucceeded?: number;
+  toolCallsFailed?: number;
   knownGaps: string[];
 }
 
 export interface CapabilityReadinessSnapshot {
   planId: string;
+  requestId?: string;
   primarySkillId: SkillId;
+  requestEvidenceSupportLevel?: EvidenceSupportLevel;
+  routingConfidence?: 'high' | 'medium' | 'low';
+  needsRoutingClarification?: boolean;
   entries: LiveSkillReadinessEntry[];
+  summaryCounts: CapabilityReadinessSummaryCounts;
   summaryNote: string;
+  updatedAtMs?: number;
 }

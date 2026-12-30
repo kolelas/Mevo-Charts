@@ -1259,6 +1259,63 @@ export interface AiAuditorChallengeSummary {
   affectedSkillIds: string[];
 }
 
+export interface AiCapabilityReadinessSummaryCounts {
+  configuredCount: number;
+  activatedCount: number;
+  executionAttemptCount: number;
+  executedCount: number;
+  completedCount: number;
+  validatedDeterministicCount: number;
+  partiallyCompletedCount: number;
+  challengedCount: number;
+  failedCount: number;
+  unavailableCount: number;
+  insufficientDataCount: number;
+  awaitingInputCount: number;
+  notExecutedCount: number;
+  inactiveCount: number;
+}
+
+export interface AiSkillReadinessEntry {
+  skillId: string;
+  skillName: string;
+  available: boolean;
+  activated: boolean;
+  executionState: string;
+  executionBackingKind: string;
+  evidenceSupportLevel:
+    | 'Strongly supported'
+    | 'Partially supported'
+    | 'Interpretative'
+    | 'Unsupported or unavailable'
+    | 'Not assessed';
+  evidenceBasis?: string;
+  validationStatus: string;
+  isSharedEvidence: boolean;
+  originatingSpecialistId?: string;
+  toolCallsAttempted?: number;
+  toolCallsSucceeded?: number;
+  toolCallsFailed?: number;
+  knownGaps: string[];
+}
+
+export interface AiCapabilityReadinessSnapshot {
+  planId: string;
+  requestId?: string;
+  primarySkillId: string;
+  requestEvidenceSupportLevel?:
+    | 'Strongly supported'
+    | 'Partially supported'
+    | 'Interpretative'
+    | 'Unsupported or unavailable';
+  routingConfidence?: 'high' | 'medium' | 'low';
+  needsRoutingClarification?: boolean;
+  entries: AiSkillReadinessEntry[];
+  summaryCounts: AiCapabilityReadinessSummaryCounts;
+  summaryNote: string;
+  updatedAtMs?: number;
+}
+
 /** Batch 3 Prep Contract: Structured AI Evaluation & Fine-Tuning Telemetry Record */
 export interface AiEvaluationRecord {
   requestId: string;
@@ -1429,6 +1486,7 @@ export interface AiMessage {
   } | null;
   knowledgeContext?: AiKnowledgeContextSummary | null;
   skillPlan?: AiSkillPlanSummary | null;
+  capabilityReadiness?: AiCapabilityReadinessSnapshot | null;
   actionAuthorization?: AiActionAuthorizationContext | null;
   auditorChallenges?: AiAuditorChallengeSummary[];
   methodologyNote?: string;

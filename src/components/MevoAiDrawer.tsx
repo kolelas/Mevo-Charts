@@ -55,8 +55,16 @@ import {
   verifyExecutionGrantWithServer,
 } from '../engine/ai/clarificationClient';
 import { runIterativeAiTurn } from '../engine/ai/iterativeOrchestrator';
-import { deriveClarificationResolutionAuthorization } from '../engine/ai/skills/permissions';
+import {
+  authorizeChartActionExecution,
+  deriveClarificationResolutionAuthorization,
+} from '../engine/ai/skills/permissions';
 import { describeAuditorChallenge } from '../engine/ai/skills/collaboration';
+import {
+  buildRuntimeCapabilityReadinessSnapshot,
+  formatExecutionStateLabel,
+  formatValidationStatusLabel,
+} from '../engine/ai/skills/readiness';
 import {
   MevoActionInlineCard,
   MevoScriptInlineCard,
@@ -1166,24 +1174,67 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
           if (!batch) return;
           const nextResult = batch.results[0];
           const chartUpdated = batch.appliedCount > 0;
-          conversationsRef.current = applyExecutedApprovalResultIfStillPending(
-            conversationsRef.current,
-            {
+          const withActionReadiness = (
+            convs: AiConversation[],
+            nextRes: AiActionResultRecord
+          ): AiConversation[] =>
+            convs.map((c) => {
+              if (c.id !== targetConvId) return c;
+              return {
+                ...c,
+                messages: c.messages.map((msg) => {
+                  if (msg.id !== msgId) return msg;
+                  if (!msg.capabilityReadiness && !msg.skillPlan) return msg;
+                  const canonicalTool =
+                    authorizeChartActionExecution(nextRes.rawAction, null).canonicalTool ||
+                    nextRes.label ||
+                    'action';
+                  const updatedReadiness = buildRuntimeCapabilityReadinessSnapshot({
+                    compactPlan: msg.skillPlan,
+                    previousSnapshot: msg.capabilityReadiness,
+                    toolObservations: [
+                      {
+                        toolName: canonicalTool,
+                        kind: 'action',
+                        status:
+                          nextRes.status === 'applied'
+                            ? 'applied'
+                            : nextRes.status === 'partially_applied'
+                              ? 'partially_applied'
+                              : nextRes.status === 'cancelled'
+                                ? 'cancelled'
+                                : 'failed',
+                        ok: nextRes.status === 'applied',
+                        timestampMs: Date.now(),
+                      },
+                    ],
+                  });
+                  return updatedReadiness ? { ...msg, capabilityReadiness: updatedReadiness } : msg;
+                }),
+              };
+            });
+
+          conversationsRef.current = withActionReadiness(
+            applyExecutedApprovalResultIfStillPending(conversationsRef.current, {
               conversationId: targetConvId,
               messageId: msgId,
               actionId: result.id,
               nextResult,
               chartUpdated,
-            }
+            }),
+            nextResult
           );
           setConversations((prev) =>
-            applyExecutedApprovalResultIfStillPending(prev, {
-              conversationId: targetConvId,
-              messageId: msgId,
-              actionId: result.id,
-              nextResult,
-              chartUpdated,
-            })
+            withActionReadiness(
+              applyExecutedApprovalResultIfStillPending(prev, {
+                conversationId: targetConvId,
+                messageId: msgId,
+                actionId: result.id,
+                nextResult,
+                chartUpdated,
+              }),
+              nextResult
+            )
           );
         },
       });
@@ -1197,24 +1248,54 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
           message: outcome.message,
           rawAction: result.rawAction,
         };
-        conversationsRef.current = applyExecutedApprovalResultIfStillPending(
-          conversationsRef.current,
-          {
-            conversationId: targetConvId,
-            messageId: msgId,
-            actionId: result.id,
-            nextResult: failedRecord,
-            chartUpdated: false,
-          }
-        );
-        setConversations((prev) =>
-          applyExecutedApprovalResultIfStillPending(prev, {
+        const applyFailReadiness = (convs: AiConversation[]): AiConversation[] =>
+          convs.map((c) => {
+            if (c.id !== targetConvId) return c;
+            return {
+              ...c,
+              messages: c.messages.map((msg) => {
+                if (msg.id !== msgId) return msg;
+                if (!msg.capabilityReadiness && !msg.skillPlan) return msg;
+                const canonicalTool =
+                  authorizeChartActionExecution(failedRecord.rawAction, null).canonicalTool ||
+                  failedRecord.label ||
+                  'action';
+                const updatedReadiness = buildRuntimeCapabilityReadinessSnapshot({
+                  compactPlan: msg.skillPlan,
+                  previousSnapshot: msg.capabilityReadiness,
+                  toolObservations: [
+                    {
+                      toolName: canonicalTool,
+                      kind: 'action',
+                      status: 'failed',
+                      ok: false,
+                      timestampMs: Date.now(),
+                    },
+                  ],
+                });
+                return updatedReadiness ? { ...msg, capabilityReadiness: updatedReadiness } : msg;
+              }),
+            };
+          });
+        conversationsRef.current = applyFailReadiness(
+          applyExecutedApprovalResultIfStillPending(conversationsRef.current, {
             conversationId: targetConvId,
             messageId: msgId,
             actionId: result.id,
             nextResult: failedRecord,
             chartUpdated: false,
           })
+        );
+        setConversations((prev) =>
+          applyFailReadiness(
+            applyExecutedApprovalResultIfStillPending(prev, {
+              conversationId: targetConvId,
+              messageId: msgId,
+              actionId: result.id,
+              nextResult: failedRecord,
+              chartUpdated: false,
+            })
+          )
         );
       }
     },
@@ -1226,14 +1307,48 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
       const targetConvId = activeConvIdRef.current || activeConv?.id || null;
       if (!targetConvId) return;
       approvalControllerRef.current.cancel(targetConvId, msgId, resultId);
-      conversationsRef.current = markActionResultCancelled(
-        conversationsRef.current,
-        targetConvId,
-        msgId,
-        resultId
+      const applyCancelReadiness = (convs: AiConversation[]): AiConversation[] =>
+        convs.map((c) => {
+          if (c.id !== targetConvId) return c;
+          return {
+            ...c,
+            messages: c.messages.map((msg) => {
+              if (msg.id !== msgId) return msg;
+              if (!msg.capabilityReadiness && !msg.skillPlan) return msg;
+              const targetAction = msg.actionResults?.find((ar) => ar.id === resultId);
+              const canonicalTool =
+                authorizeChartActionExecution(targetAction?.rawAction, null).canonicalTool ||
+                targetAction?.label ||
+                'action';
+              const updatedReadiness = buildRuntimeCapabilityReadinessSnapshot({
+                compactPlan: msg.skillPlan,
+                previousSnapshot: msg.capabilityReadiness,
+                toolObservations: [
+                  {
+                    toolName: canonicalTool,
+                    kind: 'action',
+                    status: 'cancelled',
+                    ok: false,
+                    timestampMs: Date.now(),
+                  },
+                ],
+              });
+              return updatedReadiness ? { ...msg, capabilityReadiness: updatedReadiness } : msg;
+            }),
+          };
+        });
+      conversationsRef.current = applyCancelReadiness(
+        markActionResultCancelled(
+          conversationsRef.current,
+          targetConvId,
+          msgId,
+          resultId
+        )
       );
       setConversations((prev) =>
-        markActionResultCancelled(prev, targetConvId, msgId, resultId)
+        applyCancelReadiness(
+          markActionResultCancelled(prev, targetConvId, msgId, resultId)
+        )
       );
     },
     [activeConv?.id]
@@ -1931,6 +2046,7 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
             modelUsed: meta.routedModelId || m.modelUsed,
             knowledgeContext: meta.knowledgeContext || m.knowledgeContext,
             skillPlan: meta.skillPlan || m.skillPlan,
+            capabilityReadiness: meta.capabilityReadiness ?? m.capabilityReadiness,
             actionAuthorization: meta.actionAuthorization ?? m.actionAuthorization,
             auditorChallenges: meta.auditorChallenges || m.auditorChallenges,
             methodologyNote: meta.methodologyNote || m.methodologyNote,
@@ -1974,6 +2090,7 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
             ...(patch.actionResults ? { actionResults: patch.actionResults } : {}),
             ...(patch.actionLedger ? { actionLedger: patch.actionLedger } : {}),
             ...(patch.pendingClarification ? { pendingClarification: patch.pendingClarification } : {}),
+            ...(patch.capabilityReadiness ? { capabilityReadiness: patch.capabilityReadiness } : {}),
             ...(patch.clarificationFallbackText && m.text.trim().length === 0
               ? { text: patch.clarificationFallbackText }
               : {}),
@@ -2129,6 +2246,7 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
           evaluationRecord: turnResult.evaluationRecord,
           knowledgeContext: turnResult.knowledgeContext ?? m.knowledgeContext,
           skillPlan: turnResult.skillPlan ?? m.skillPlan,
+          capabilityReadiness: turnResult.capabilityReadiness ?? m.capabilityReadiness,
           actionAuthorization: turnResult.actionAuthorization ?? m.actionAuthorization,
           auditorChallenges: turnResult.auditorChallenges ?? m.auditorChallenges,
           methodologyNote: turnResult.methodologyNote ?? m.methodologyNote,
@@ -2893,209 +3011,338 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
                           !m.streaming &&
                           ((m.knowledgeContext && m.knowledgeContext.citations.length > 0) ||
                             m.skillPlan ||
+                            m.capabilityReadiness ||
                             (m.auditorChallenges &&
-                              m.auditorChallenges.some((c) => c.severity !== 'info'))) && (
-                            <div
-                              style={{
-                                marginTop: 8,
-                                paddingTop: 6,
-                                borderTop: '1px solid rgba(255,255,255,0.06)',
-                                display: 'flex',
-                                flexWrap: 'wrap',
-                                alignItems: 'center',
-                                gap: 5,
-                              }}
-                            >
-                              {m.skillPlan && (
-                                <span
-                                  style={{
-                                    fontSize: 10,
-                                    padding: '2px 6px',
-                                    borderRadius: 4,
-                                    background: 'rgba(16, 185, 129, 0.12)',
-                                    color: '#6EE7B7',
-                                    fontWeight: 600,
-                                  }}
-                                  title={`${m.skillPlan.routingReason}${m.skillPlan.routingConfidence ? ` · Confidence: ${m.skillPlan.routingConfidence}` : ''}${m.methodologyNote ? ` · ${m.methodologyNote}` : ''}`}
-                                >
-                                  {m.skillPlan.primarySkillName}
-                                </span>
-                              )}
-                              {m.auditorChallenges
-                                ?.filter((c) => c.severity === 'blocker' || c.severity === 'warning')
-                                .slice(0, 1)
-                                .map((flag) => {
-                                  const display = describeAuditorChallenge(flag);
-                                  const isAuditExpanded = Boolean(expandedAuditIds[m.id]);
-                                  return (
-                                    <button
-                                      key={`${m.id}_audit_${flag.code}`}
-                                      type="button"
-                                      onClick={() =>
-                                        setExpandedAuditIds((prev) => ({
-                                          ...prev,
-                                          [m.id]: !prev[m.id],
-                                        }))
-                                      }
-                                      aria-expanded={isAuditExpanded}
-                                      style={{
-                                        fontSize: 10,
-                                        padding: '2px 6px',
-                                        borderRadius: 4,
-                                        border: 'none',
-                                        cursor: 'pointer',
-                                        background:
-                                          flag.severity === 'blocker'
-                                            ? 'rgba(239, 68, 68, 0.14)'
-                                            : 'rgba(245, 158, 11, 0.14)',
-                                        color: flag.severity === 'blocker' ? '#FCA5A5' : '#FCD34D',
-                                        fontWeight: 600,
-                                      }}
-                                      title={`${display.explanation} (Click for diagnostic details)`}
-                                    >
-                                      {display.severityLabel}: {display.label}
-                                      {(m.auditorChallenges?.filter((c) => c.severity !== 'info').length ?? 0) > 1
-                                        ? ` (+${(m.auditorChallenges?.filter((c) => c.severity !== 'info').length ?? 1) - 1})`
-                                        : ''}
-                                    </button>
-                                  );
-                                })}
-                              {m.knowledgeContext?.evidenceLevel && (
-                                <span
-                                  style={{
-                                    fontSize: 10,
-                                    padding: '2px 6px',
-                                    borderRadius: 4,
-                                    background: 'rgba(59, 130, 246, 0.14)',
-                                    color: '#93C5FD',
-                                    fontWeight: 600,
-                                  }}
-                                  title={
-                                    m.knowledgeContext.evidenceBasis ||
-                                    'Qualitative evidence support assessment'
-                                  }
-                                >
-                                  {m.knowledgeContext.evidenceLevel}
-                                </span>
-                              )}
-                              {m.knowledgeContext?.primarySpecialist && (
-                                <span
-                                  style={{
-                                    fontSize: 10,
-                                    color: 'var(--text-secondary)',
-                                    padding: '2px 4px',
-                                  }}
-                                  title={
-                                    m.knowledgeContext.specialistAlignmentStatus === 'aligned'
-                                      ? `Aligned with ${m.skillPlan?.primarySkillName || m.knowledgeContext.coordinatedWithSkillId || 'active skill plan'}`
-                                      : 'Knowledge Centre specialist focus'
-                                  }
-                                >
-                                  {m.knowledgeContext.primarySpecialist}
-                                </span>
-                              )}
-                              {m.knowledgeContext?.citations.slice(0, 3).map((cite) => (
-                                <button
-                                  key={`${m.id}_cite_${cite.entryId}`}
-                                  type="button"
-                                  className="mai-pill"
-                                  style={{ fontSize: 10, padding: '2px 7px' }}
-                                  title={`${cite.title} (${cite.sourceNames.join(', ')})`}
-                                  onClick={() => {
-                                    if (onOpenKnowledgeCentre) {
-                                      onOpenKnowledgeCentre(cite.entryId);
-                                    } else {
-                                      onOpenModule?.('knowledge_centre');
-                                    }
-                                  }}
-                                >
-                                  {cite.title}
-                                </button>
-                              ))}
-                              {onOpenKnowledgeCentre && m.knowledgeContext?.citations.length ? (
-                                <button
-                                  type="button"
-                                  style={{
-                                    fontSize: 10,
-                                    color: 'var(--text-secondary)',
-                                    background: 'transparent',
-                                    border: 'none',
-                                    padding: '2px 4px',
-                                    cursor: 'pointer',
-                                    textDecoration: 'underline',
-                                  }}
-                                  onClick={() =>
-                                    onOpenKnowledgeCentre(m.knowledgeContext?.citations[0]?.entryId ?? null)
-                                  }
-                                >
-                                  Knowledge Centre
-                                </button>
-                              ) : null}
-                              {Boolean(expandedAuditIds[m.id]) &&
-                                (m.auditorChallenges?.length ?? 0) > 0 && (
-                                  <div
+                              m.auditorChallenges.some((c) => c.severity !== 'info'))) &&
+                          (() => {
+                            const readiness = m.capabilityReadiness ?? null;
+                            const primarySkillId = m.skillPlan?.primarySkillId || readiness?.primarySkillId;
+                            const primaryEntry = readiness?.entries.find((e) => e.skillId === primarySkillId);
+                            const isClarificationRouting = Boolean(
+                              m.skillPlan?.needsRoutingClarification || readiness?.needsRoutingClarification
+                            );
+                            const selectedSkillLabel = isClarificationRouting
+                              ? 'Clarification Needed'
+                              : m.skillPlan?.primarySkillName || primaryEntry?.skillName;
+                            const execLabel = primaryEntry
+                              ? formatExecutionStateLabel(primaryEntry.executionState)
+                              : null;
+                            const skillEvidenceLabel = primaryEntry
+                              ? primaryEntry.evidenceSupportLevel
+                              : m.knowledgeContext?.evidenceLevel || null;
+                            const auditChallenges = m.auditorChallenges ?? [];
+                            const primaryFlag = auditChallenges.find(
+                              (c) => c.severity === 'blocker' || c.severity === 'warning'
+                            );
+                            const isAuditExpanded = Boolean(expandedAuditIds[m.id]);
+                            const activatedEntries = readiness?.entries.filter((e) => e.activated) ?? [];
+                            const validationLabel = primaryEntry
+                              ? formatValidationStatusLabel(primaryEntry.validationStatus)
+                              : 'Validation Details';
+
+                            return (
+                              <div
+                                style={{
+                                  marginTop: 8,
+                                  paddingTop: 6,
+                                  borderTop: '1px solid rgba(255,255,255,0.06)',
+                                  display: 'flex',
+                                  flexWrap: 'wrap',
+                                  alignItems: 'center',
+                                  gap: 5,
+                                }}
+                              >
+                                {selectedSkillLabel && (
+                                  <span
                                     style={{
-                                      width: '100%',
-                                      marginTop: 4,
-                                      padding: '6px 8px',
-                                      borderRadius: 5,
-                                      background: 'rgba(15, 23, 42, 0.55)',
-                                      border: '1px solid rgba(255,255,255,0.08)',
+                                      fontSize: 10,
+                                      padding: '2px 6px',
+                                      borderRadius: 4,
+                                      background: isClarificationRouting
+                                        ? 'rgba(245, 158, 11, 0.14)'
+                                        : 'rgba(16, 185, 129, 0.12)',
+                                      color: isClarificationRouting ? '#FCD34D' : '#6EE7B7',
+                                      fontWeight: 600,
+                                    }}
+                                    title={`${m.skillPlan?.routingReason || ''}${m.skillPlan?.routingConfidence ? ` · Confidence: ${m.skillPlan.routingConfidence}` : ''}${m.methodologyNote ? ` · ${m.methodologyNote}` : ''}`}
+                                  >
+                                    {selectedSkillLabel}
+                                  </span>
+                                )}
+                                {execLabel && (
+                                  <span
+                                    style={{
+                                      fontSize: 10,
+                                      padding: '2px 6px',
+                                      borderRadius: 4,
+                                      background:
+                                        primaryEntry?.executionState === 'failed' ||
+                                        primaryEntry?.executionState === 'unavailable'
+                                          ? 'rgba(239, 68, 68, 0.14)'
+                                          : primaryEntry?.executionState === 'awaiting_input' ||
+                                              primaryEntry?.executionState === 'challenged'
+                                            ? 'rgba(245, 158, 11, 0.14)'
+                                            : 'rgba(148, 163, 184, 0.14)',
+                                      color:
+                                        primaryEntry?.executionState === 'failed' ||
+                                        primaryEntry?.executionState === 'unavailable'
+                                          ? '#FCA5A5'
+                                          : primaryEntry?.executionState === 'awaiting_input' ||
+                                              primaryEntry?.executionState === 'challenged'
+                                            ? '#FCD34D'
+                                            : '#CBD5E1',
+                                      fontWeight: 600,
+                                    }}
+                                    title={readiness?.summaryNote || 'Actual tool & deterministic engine execution state'}
+                                  >
+                                    {execLabel}
+                                  </span>
+                                )}
+                                {primaryFlag ? (
+                                  <button
+                                    key={`${m.id}_audit_${primaryFlag.code}`}
+                                    type="button"
+                                    onClick={() =>
+                                      setExpandedAuditIds((prev) => ({
+                                        ...prev,
+                                        [m.id]: !prev[m.id],
+                                      }))
+                                    }
+                                    aria-expanded={isAuditExpanded}
+                                    style={{
+                                      fontSize: 10,
+                                      padding: '2px 6px',
+                                      borderRadius: 4,
+                                      border: 'none',
+                                      cursor: 'pointer',
+                                      background:
+                                        primaryFlag.severity === 'blocker'
+                                          ? 'rgba(239, 68, 68, 0.14)'
+                                          : 'rgba(245, 158, 11, 0.14)',
+                                      color: primaryFlag.severity === 'blocker' ? '#FCA5A5' : '#FCD34D',
+                                      fontWeight: 600,
+                                    }}
+                                    title={`${describeAuditorChallenge(primaryFlag).explanation} (Click for capability readiness & audit details)`}
+                                  >
+                                    {describeAuditorChallenge(primaryFlag).severityLabel}:{' '}
+                                    {describeAuditorChallenge(primaryFlag).label}
+                                    {auditChallenges.filter((c) => c.severity !== 'info').length > 1
+                                      ? ` (+${auditChallenges.filter((c) => c.severity !== 'info').length - 1})`
+                                      : ''}
+                                  </button>
+                                ) : (readiness || auditChallenges.length > 0) ? (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setExpandedAuditIds((prev) => ({
+                                        ...prev,
+                                        [m.id]: !prev[m.id],
+                                      }))
+                                    }
+                                    aria-expanded={isAuditExpanded}
+                                    style={{
+                                      fontSize: 10,
+                                      padding: '2px 6px',
+                                      borderRadius: 4,
+                                      border: 'none',
+                                      cursor: 'pointer',
+                                      background: 'rgba(148, 163, 184, 0.12)',
+                                      color: '#94A3B8',
+                                      fontWeight: 600,
+                                    }}
+                                    title="Click to inspect capability readiness, execution state, and validation details"
+                                  >
+                                    {validationLabel}
+                                  </button>
+                                ) : null}
+                                {skillEvidenceLabel && (
+                                  <span
+                                    style={{
+                                      fontSize: 10,
+                                      padding: '2px 6px',
+                                      borderRadius: 4,
+                                      background:
+                                        skillEvidenceLabel === 'Not assessed'
+                                          ? 'rgba(100, 116, 139, 0.16)'
+                                          : skillEvidenceLabel === 'Unsupported or unavailable'
+                                            ? 'rgba(239, 68, 68, 0.14)'
+                                            : 'rgba(59, 130, 246, 0.14)',
+                                      color:
+                                        skillEvidenceLabel === 'Not assessed'
+                                          ? '#94A3B8'
+                                          : skillEvidenceLabel === 'Unsupported or unavailable'
+                                            ? '#FCA5A5'
+                                            : '#93C5FD',
+                                      fontWeight: 600,
+                                    }}
+                                    title={
+                                      primaryEntry?.evidenceBasis ||
+                                      m.knowledgeContext?.evidenceBasis ||
+                                      'Per-skill qualitative evidence assessment'
+                                    }
+                                  >
+                                    {skillEvidenceLabel}
+                                  </span>
+                                )}
+                                {m.knowledgeContext?.primarySpecialist && !isClarificationRouting && (
+                                  <span
+                                    style={{
                                       fontSize: 10,
                                       color: 'var(--text-secondary)',
-                                      display: 'flex',
-                                      flexDirection: 'column',
-                                      gap: 4,
+                                      padding: '2px 4px',
+                                    }}
+                                    title={
+                                      m.knowledgeContext.specialistAlignmentStatus === 'aligned'
+                                        ? `Aligned with ${m.skillPlan?.primarySkillName || m.knowledgeContext.coordinatedWithSkillId || 'active skill plan'}`
+                                        : 'Knowledge Centre specialist focus'
+                                    }
+                                  >
+                                    {m.knowledgeContext.primarySpecialist}
+                                  </span>
+                                )}
+                                {m.knowledgeContext?.citations.slice(0, 3).map((cite) => (
+                                  <button
+                                    key={`${m.id}_cite_${cite.entryId}`}
+                                    type="button"
+                                    className="mai-pill"
+                                    style={{ fontSize: 10, padding: '2px 7px' }}
+                                    title={`${cite.title} (${cite.sourceNames.join(', ')})`}
+                                    onClick={() => {
+                                      if (onOpenKnowledgeCentre) {
+                                        onOpenKnowledgeCentre(cite.entryId);
+                                      } else {
+                                        onOpenModule?.('knowledge_centre');
+                                      }
                                     }}
                                   >
-                                    {m.auditorChallenges?.map((ch) => {
-                                      const disp = describeAuditorChallenge(ch);
-                                      return (
-                                        <div key={`${m.id}_diag_${ch.code}_${ch.summary.slice(0, 24)}`}>
-                                          <strong
-                                            style={{
-                                              color:
-                                                ch.severity === 'blocker'
-                                                  ? '#FCA5A5'
-                                                  : ch.severity === 'warning'
-                                                    ? '#FCD34D'
-                                                    : '#93C5FD',
-                                            }}
-                                          >
-                                            {disp.severityLabel} — {disp.label}
-                                          </strong>
-                                          <span style={{ opacity: 0.65 }}> ({ch.code})</span>
-                                          <div>{ch.summary}</div>
-                                          {ch.statisticalDetails && (
-                                            <div style={{ opacity: 0.85, marginTop: 2 }}>
-                                              {ch.statisticalDetails.testMethod} · α=
-                                              {ch.statisticalDetails.alpha.toFixed(2)}
-                                              {ch.statisticalDetails.pValue != null
-                                                ? ` · p=${ch.statisticalDetails.pValue.toFixed(3)}`
-                                                : ''}
-                                              {ch.statisticalDetails.sampleSize != null
-                                                ? ` · N=${ch.statisticalDetails.sampleSize}`
-                                                : ''}
-                                            </div>
+                                    {cite.title}
+                                  </button>
+                                ))}
+                                {onOpenKnowledgeCentre && m.knowledgeContext?.citations.length ? (
+                                  <button
+                                    type="button"
+                                    style={{
+                                      fontSize: 10,
+                                      color: 'var(--text-secondary)',
+                                      background: 'transparent',
+                                      border: 'none',
+                                      padding: '2px 4px',
+                                      cursor: 'pointer',
+                                      textDecoration: 'underline',
+                                    }}
+                                    onClick={() =>
+                                      onOpenKnowledgeCentre(m.knowledgeContext?.citations[0]?.entryId ?? null)
+                                    }
+                                  >
+                                    Knowledge Centre
+                                  </button>
+                                ) : null}
+                                {isAuditExpanded &&
+                                  (auditChallenges.length > 0 || activatedEntries.length > 0) && (
+                                    <div
+                                      style={{
+                                        width: '100%',
+                                        marginTop: 4,
+                                        padding: '6px 8px',
+                                        borderRadius: 5,
+                                        background: 'rgba(15, 23, 42, 0.55)',
+                                        border: '1px solid rgba(255,255,255,0.08)',
+                                        fontSize: 10,
+                                        color: 'var(--text-secondary)',
+                                        display: 'flex',
+                                        flexDirection: 'column',
+                                        gap: 4,
+                                      }}
+                                    >
+                                      {readiness && (
+                                        <div style={{ paddingBottom: 4, borderBottom: '1px solid rgba(255,255,255,0.06)' }}>
+                                          <strong style={{ color: '#E2E8F0' }}>
+                                            Capability Readiness Summary:
+                                          </strong>{' '}
+                                          {readiness.summaryCounts.activatedCount} activated ·{' '}
+                                          {readiness.summaryCounts.executedCount} executed ·{' '}
+                                          {readiness.summaryCounts.notExecutedCount} unexecuted ·{' '}
+                                          {readiness.summaryCounts.inactiveCount} inactive
+                                          {readiness.requestEvidenceSupportLevel && (
+                                            <span>
+                                              {' '}
+                                              · Request Evidence: {readiness.requestEvidenceSupportLevel}
+                                            </span>
                                           )}
                                         </div>
-                                      );
-                                    })}
-                                    {m.skillPlan?.routingReason && (
-                                      <div style={{ opacity: 0.75, paddingTop: 2, borderTop: '1px solid rgba(255,255,255,0.06)' }}>
-                                        Routing: {m.skillPlan.routingReason}
-                                        {m.skillPlan.routingConfidence
-                                          ? ` (${m.skillPlan.routingConfidence} confidence)`
-                                          : ''}
-                                        {m.knowledgeContext?.specialistAlignmentStatus
-                                          ? ` · Specialist: ${m.knowledgeContext.specialistAlignmentStatus}`
-                                          : ''}
-                                      </div>
-                                    )}
-                                  </div>
-                                )}
-                            </div>
-                          )}
+                                      )}
+                                      {activatedEntries.map((entry) => (
+                                        <div
+                                          key={`${m.id}_ready_${entry.skillId}`}
+                                          style={{
+                                            display: 'flex',
+                                            flexDirection: 'column',
+                                            gap: 1,
+                                            paddingBottom: 2,
+                                          }}
+                                        >
+                                          <div>
+                                            <strong style={{ color: '#CBD5E1' }}>
+                                              {entry.skillName}
+                                            </strong>{' '}
+                                            — {formatExecutionStateLabel(entry.executionState)} ·{' '}
+                                            {entry.evidenceSupportLevel} ·{' '}
+                                            {formatValidationStatusLabel(entry.validationStatus)}
+                                            {entry.isSharedEvidence ? ' · Shared Engine' : ''}
+                                          </div>
+                                          {entry.evidenceBasis && (
+                                            <div style={{ opacity: 0.78 }}>{entry.evidenceBasis}</div>
+                                          )}
+                                        </div>
+                                      ))}
+                                      {auditChallenges.map((ch) => {
+                                        const disp = describeAuditorChallenge(ch);
+                                        return (
+                                          <div
+                                            key={`${m.id}_diag_${ch.code}_${ch.summary.slice(0, 24)}`}
+                                            style={{ paddingTop: 2, borderTop: '1px solid rgba(255,255,255,0.05)' }}
+                                          >
+                                            <strong
+                                              style={{
+                                                color:
+                                                  ch.severity === 'blocker'
+                                                    ? '#FCA5A5'
+                                                    : ch.severity === 'warning'
+                                                      ? '#FCD34D'
+                                                      : '#93C5FD',
+                                              }}
+                                            >
+                                              {disp.severityLabel} — {disp.label}
+                                            </strong>
+                                            <div>{ch.summary}</div>
+                                            {ch.statisticalDetails && (
+                                              <div style={{ opacity: 0.85, marginTop: 2 }}>
+                                                {ch.statisticalDetails.testMethod} · α=
+                                                {ch.statisticalDetails.alpha.toFixed(2)}
+                                                {ch.statisticalDetails.pValue != null
+                                                  ? ` · p=${ch.statisticalDetails.pValue.toFixed(3)}`
+                                                  : ''}
+                                                {ch.statisticalDetails.sampleSize != null
+                                                  ? ` · N=${ch.statisticalDetails.sampleSize}`
+                                                  : ''}
+                                              </div>
+                                            )}
+                                          </div>
+                                        );
+                                      })}
+                                      {m.skillPlan?.routingReason && (
+                                        <div style={{ opacity: 0.75, paddingTop: 2, borderTop: '1px solid rgba(255,255,255,0.06)' }}>
+                                          Routing: {isClarificationRouting ? 'Clarification Needed' : m.skillPlan.routingReason}
+                                          {m.skillPlan.routingConfidence
+                                            ? ` (${m.skillPlan.routingConfidence} confidence)`
+                                            : ''}
+                                        </div>
+                                      )}
+                                    </div>
+                                  )}
+                              </div>
+                            );
+                          })()}
                         {m.isContext && (
                           <div style={{ display: 'flex', gap: 4, marginTop: 6 }}>
                             <button

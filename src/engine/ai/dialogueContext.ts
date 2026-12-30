@@ -42,7 +42,7 @@ const BARE_AFFIRMATIVE_RE =
 const NEXT_STEP_RE = /^(?:next|next\s+step|what'?s\s+next|move\s+to\s+the\s+next(?:\s+step)?|continue\s+to\s+the\s+next(?:\s+step)?)$/i;
 
 const SAME_OR_PREVIOUS_RE =
-  /^(?:(?:yes|yeah|yep|yup|sure|ok|okay)\s*[,!]?\s*)?(?:(?:the\s+)?same(?:\s+one|\s+as\s+before)?|do\s+the\s+previous\s+one|use\s+the\s+previous\s+one|(?:use\s+|do\s+)?that\s+one|the\s+previous\s+one|the\s+earlier\s+(?:one|suggestion|proposal)|repeat\s+the\s+last(?:\s+one)?)$/i;
+  /^(?:(?:yes|yeah|yep|yup|sure|ok|okay)\s*[,!]?\s*)?(?:(?:the\s+)?same(?:\s+one|\s+as\s+before)?|do\s+the\s+previous\s+one|use\s+the\s+previous\s+one|(?:use|apply|try|check)\s+(?:that|it|this)(?:\s+one)?|(?:do\s+)?that\s+one|the\s+previous\s+one|the\s+earlier\s+(?:one|suggestion|proposal)|repeat\s+the\s+last(?:\s+one)?)$/i;
 
 const REPEAT_LAST_ACTION_RE =
   /^(?:do\s+(?:that|it)\s+again|repeat\s+(?:that|that\s+action|the\s+last\s+action)|run\s+(?:that|it)\s+again)$/i;

@@ -46,6 +46,7 @@ import {
 import { buildKnowledgeRagPacket } from '../src/engine/knowledge/index.ts';
 import {
   authorizeChartActionExecution,
+  buildCapabilityReadinessSnapshot,
   createActionAuthorizationContext,
   extractAndInspectMevoScriptBlocks,
   extractRawFallbackActionEntries,
@@ -564,12 +565,195 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
         return;
       }
 
-      const baseIntent = semanticIntentToAiIntent(semantic) || classifyUserIntent(prompt, hasAttachment);
-      const isReadOnlyQuestion =
+      const activeIndicatorIdsForRag = extractActiveIndicatorsForRag(chartContext, conversationMemory);
+      const activeDrawingMatch = chartContext.match(/ActiveDrawings=\[([^\]]*)\]/i);
+      const activeDrawingTools = activeDrawingMatch?.[1]
+        ? activeDrawingMatch[1]
+            .split(',')
+            .map((s) => s.trim().split(/[\s[#]/)[0]?.toLowerCase())
+            .filter((s): s is string => Boolean(s && s !== 'none'))
+        : [];
+      const quantReportObj =
+        quantReport && typeof quantReport === 'object' && !Array.isArray(quantReport)
+          ? (quantReport as Record<string, unknown>)
+          : null;
+      const dataQualityObj =
+        quantReportObj?.dataQuality && typeof quantReportObj.dataQuality === 'object'
+          ? (quantReportObj.dataQuality as Record<string, unknown>)
+          : null;
+      const provStr = String(dataQualityObj?.volumeProvenance ?? '').toLowerCase();
+      const orderFlowAvailable =
+        typeof dataQualityObj?.orderFlowAvailable === 'boolean'
+          ? dataQualityObj.orderFlowAvailable
+          : provStr.length > 0
+            ? !provStr.includes('unavailable') &&
+              !provStr.includes('synthetic') &&
+              !provStr.includes('tick')
+            : undefined;
+      const liveDepthAvailable =
+        typeof dataQualityObj?.liveDepthAvailable === 'boolean'
+          ? dataQualityObj.liveDepthAvailable
+          : undefined;
+      const sampleBars =
+        typeof quantReportObj?.sampleBars === 'number' ? quantReportObj.sampleBars : undefined;
+      const scriptInspection = extractAndInspectMevoScriptBlocks(`${prompt}\n${attachmentText}`);
+      const reportRepaintWarnings = Array.isArray(dataQualityObj?.repaintWarnings)
+        ? dataQualityObj.repaintWarnings.filter((x): x is string => typeof x === 'string')
+        : [];
+      const mergedRepaintWarnings = Array.from(
+        new Set([...reportRepaintWarnings, ...scriptInspection.repaintWarnings])
+      );
+      const activeMarketMatch = chartContext.match(/Market(?:Type)?[=:]\s*([a-z0-9_-]+)/i);
+      const activeSymbolMatch = chartContext.match(/Symbol[=:]\s*([^\s|]+)/i);
+      const activeTfMatch = chartContext.match(/TF[=:]\s*([a-z0-9]+)/i);
+      const providerMatch = chartContext.match(/Provider[=:]\s*([^|\n]+)/i);
+      const activeMarketType =
+        (typeof quantReportObj?.marketType === 'string' && quantReportObj.marketType) ||
+        activeMarketMatch?.[1] ||
+        undefined;
+      const activeSymbol =
+        (typeof quantReportObj?.symbol === 'string' && quantReportObj.symbol) ||
+        activeSymbolMatch?.[1] ||
+        (typeof conversationMemory?.activeSymbol === 'string' ? conversationMemory.activeSymbol : undefined);
+      const activeTimeframe =
+        (typeof quantReportObj?.timeframe === 'string' && quantReportObj.timeframe) ||
+        activeTfMatch?.[1] ||
+        (typeof conversationMemory?.activeTimeframe === 'string'
+          ? conversationMemory.activeTimeframe
+          : undefined);
+      const providerLabel = providerMatch?.[1]?.trim();
+      const isDelayedOrEod =
+        Boolean(dataQualityObj?.isDelayedOrEod) ||
+        /\b(delayed|end of day|eod|reference rate)\b/i.test(chartContext);
+      const isDemoSample =
+        Boolean(dataQualityObj?.isDemoSample) ||
+        /\b(demo|sample preview|synthetic)\b/i.test(chartContext) ||
+        provStr.includes('synthetic');
+      const feedStatus = /\bNO OHLCV BARS LOADED\b/i.test(chartContext)
+        ? 'NO OHLCV BARS LOADED'
+        : undefined;
+
+      const memTyped = conversationMemory as {
+        summary?: string;
+        dialogueState?: {
+          activeTask?: string;
+          lastAssistantProposal?: string;
+          currentWorkflowStage?: string;
+          pendingQuestion?: string;
+          lastUserInstruction?: string;
+        };
+        chartRefs?: {
+          lastIndicatorId?: string;
+          lastDrawingTool?: string;
+        };
+        activeSkillPlan?: { needsRoutingClarification?: boolean };
+        pendingClarification?: unknown;
+      } | null;
+
+      const lastAssistantMsg = [...history].reverse().find((h) => h.role === 'assistant');
+      const lastAssistantWasRoutingClarification = Boolean(
+        history.length >= 2 &&
+          (memTyped?.activeSkillPlan?.needsRoutingClarification ||
+            (lastAssistantMsg &&
+              /\?/.test(lastAssistantMsg.text) &&
+              /\b(?:clarif|which\s+(?:part|focus|option|one|analysis)|would\s+you\s+like\s+me\s+to\s+(?:check|focus|review)|active\s+indicators.*market\s+structure)\b/i.test(
+                lastAssistantMsg.text
+              )))
+      );
+
+      const recentHistoryTerms = history
+        .slice(-4)
+        .filter(
+          (h) =>
+            h.text.trim().length > 0 &&
+            !(h.role === 'assistant' && lastAssistantWasRoutingClarification && h.text === lastAssistantMsg?.text)
+        )
+        .map((h) => h.text.trim().slice(0, 180));
+
+      const conversationContextTerms = [
+        typeof memTyped?.summary === 'string' ? memTyped.summary : '',
+        typeof memTyped?.dialogueState?.activeTask === 'string' ? memTyped.dialogueState.activeTask : '',
+        typeof memTyped?.dialogueState?.lastAssistantProposal === 'string'
+          ? memTyped.dialogueState.lastAssistantProposal
+          : '',
+        typeof memTyped?.dialogueState?.currentWorkflowStage === 'string'
+          ? memTyped.dialogueState.currentWorkflowStage
+          : '',
+        typeof memTyped?.dialogueState?.lastUserInstruction === 'string'
+          ? memTyped.dialogueState.lastUserInstruction
+          : '',
+        typeof memTyped?.chartRefs?.lastIndicatorId === 'string'
+          ? memTyped.chartRefs.lastIndicatorId
+          : '',
+        typeof memTyped?.chartRefs?.lastDrawingTool === 'string'
+          ? memTyped.chartRefs.lastDrawingTool
+          : '',
+        ...recentHistoryTerms,
+      ].filter((s) => s.trim().length > 0);
+
+      let baseIntent = semanticIntentToAiIntent(semantic) || classifyUserIntent(prompt, hasAttachment);
+      const initialIsReadOnly =
         !semantic.requiresChartMutation &&
         (semantic.primaryIntent === 'explain' || semantic.primaryIntent === 'analyze');
-      const isClarificationTurn = Boolean(semantic.shouldClarify && !isReadOnlyQuestion);
-      const isActionRequest = !isReadOnlyQuestion && !isClarificationTurn && (isActionIntent(baseIntent) || isContinuationTurn);
+      const initialIsClarification = Boolean(semantic.shouldClarify && !initialIsReadOnly);
+      const initialIsAction =
+        !initialIsReadOnly &&
+        !initialIsClarification &&
+        (isActionIntent(baseIntent) || isContinuationTurn);
+
+      const skillPlan = planSkillsForRequest({
+        prompt,
+        semantic,
+        intent: baseIntent,
+        isActionFastPath: initialIsAction,
+        isVoiceTranscript,
+        hasAttachment,
+        activeIndicatorIds: activeIndicatorIdsForRag,
+        activeDrawingTools,
+        activeSymbol,
+        activeMarketType,
+        volumeProvenance: String(dataQualityObj?.volumeProvenance ?? ''),
+        sampleBars,
+        hasRepaintWarnings: mergedRepaintWarnings.length > 0,
+        isDemoOrDelayed: isDemoSample || isDelayedOrEod,
+        hasChartState: Boolean(chartContext.trim()) || Boolean(quantReportObj),
+        conversationContextTerms,
+        activeTask: memTyped?.dialogueState?.activeTask,
+      });
+
+      const enforceLowConfidenceClarification = Boolean(
+        skillPlan.needsRoutingClarification &&
+          !lastAssistantWasRoutingClarification &&
+          !isContinuationTurn
+      );
+
+      if (enforceLowConfidenceClarification) {
+        semantic = {
+          ...semantic,
+          shouldClarify: true,
+          requiresChartMutation: false,
+          requiresToolCall: false,
+          ambiguousReferences: Array.from(
+            new Set([...semantic.ambiguousReferences, 'low_confidence_skill_routing'])
+          ),
+          reasoningSummary:
+            skillPlan.routingClarificationReason ||
+            'Low-confidence skill routing requires user clarification before executing analytical or mutating operations.',
+        };
+        baseIntent = semanticIntentToAiIntent(semantic) || classifyUserIntent(prompt, hasAttachment);
+      }
+
+      const isReadOnlyQuestion =
+        !enforceLowConfidenceClarification &&
+        !semantic.requiresChartMutation &&
+        (semantic.primaryIntent === 'explain' || semantic.primaryIntent === 'analyze');
+      const isClarificationTurn = Boolean(
+        enforceLowConfidenceClarification || (semantic.shouldClarify && !isReadOnlyQuestion)
+      );
+      const isActionRequest =
+        !isReadOnlyQuestion &&
+        !isClarificationTurn &&
+        (isActionIntent(baseIntent) || isContinuationTurn);
 
       // Bounded timeouts separated by stage: responsive timeout for tool actions vs deeper reasoning budget
       if (isContinuationTurn) {
@@ -688,103 +872,11 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
               ? `\nSemanticNote: Follow-up resolution (${semantic.reasoningSummary}; targets=${semantic.targetObjects.join(', ')}; refs=${semantic.ambiguousReferences.join(', ')}). Use ActiveReferences and PendingClarification to target the exact object.`
               : `\nSemanticNote: ${semantic.reasoningSummary}${semantic.targetObjects.length ? ` Targets: ${semantic.targetObjects.join(', ')}.` : ''}`;
 
-      const clarificationMandate = isClarificationTurn
-        ? '\nCLARIFICATION MANDATE: The user instruction has ambiguity. You are strictly in clarification mode. Do NOT attempt to add, remove, or modify indicators or drawings. Call inspect_chart_state to check active objects, then call ask_clarification with candidate options so the user can choose.'
-        : '';
-
-      const activeIndicatorIdsForRag = extractActiveIndicatorsForRag(chartContext, conversationMemory);
-      const activeDrawingMatch = chartContext.match(/ActiveDrawings=\[([^\]]*)\]/i);
-      const activeDrawingTools = activeDrawingMatch?.[1]
-        ? activeDrawingMatch[1]
-            .split(',')
-            .map((s) => s.trim().split(/[\s[#]/)[0]?.toLowerCase())
-            .filter((s): s is string => Boolean(s && s !== 'none'))
-        : [];
-      const quantReportObj =
-        quantReport && typeof quantReport === 'object' && !Array.isArray(quantReport)
-          ? (quantReport as Record<string, unknown>)
-          : null;
-      const dataQualityObj =
-        quantReportObj?.dataQuality && typeof quantReportObj.dataQuality === 'object'
-          ? (quantReportObj.dataQuality as Record<string, unknown>)
-          : null;
-      const provStr = String(dataQualityObj?.volumeProvenance ?? '').toLowerCase();
-      const orderFlowAvailable =
-        typeof dataQualityObj?.orderFlowAvailable === 'boolean'
-          ? dataQualityObj.orderFlowAvailable
-          : provStr.length > 0
-            ? !provStr.includes('unavailable') &&
-              !provStr.includes('synthetic') &&
-              !provStr.includes('tick')
-            : undefined;
-      const liveDepthAvailable =
-        typeof dataQualityObj?.liveDepthAvailable === 'boolean'
-          ? dataQualityObj.liveDepthAvailable
-          : undefined;
-      const sampleBars =
-        typeof quantReportObj?.sampleBars === 'number' ? quantReportObj.sampleBars : undefined;
-      const scriptInspection = extractAndInspectMevoScriptBlocks(`${prompt}\n${attachmentText}`);
-      const reportRepaintWarnings = Array.isArray(dataQualityObj?.repaintWarnings)
-        ? dataQualityObj.repaintWarnings.filter((x): x is string => typeof x === 'string')
-        : [];
-      const mergedRepaintWarnings = Array.from(
-        new Set([...reportRepaintWarnings, ...scriptInspection.repaintWarnings])
-      );
-      const activeMarketMatch = chartContext.match(/Market(?:Type)?[=:]\s*([a-z0-9_-]+)/i);
-      const activeSymbolMatch = chartContext.match(/Symbol[=:]\s*([^\s|]+)/i);
-      const activeTfMatch = chartContext.match(/TF[=:]\s*([a-z0-9]+)/i);
-      const providerMatch = chartContext.match(/Provider[=:]\s*([^|\n]+)/i);
-      const activeMarketType =
-        (typeof quantReportObj?.marketType === 'string' && quantReportObj.marketType) ||
-        activeMarketMatch?.[1] ||
-        undefined;
-      const activeSymbol =
-        (typeof quantReportObj?.symbol === 'string' && quantReportObj.symbol) ||
-        activeSymbolMatch?.[1] ||
-        (typeof conversationMemory?.activeSymbol === 'string' ? conversationMemory.activeSymbol : undefined);
-      const activeTimeframe =
-        (typeof quantReportObj?.timeframe === 'string' && quantReportObj.timeframe) ||
-        activeTfMatch?.[1] ||
-        (typeof conversationMemory?.activeTimeframe === 'string'
-          ? conversationMemory.activeTimeframe
-          : undefined);
-      const providerLabel = providerMatch?.[1]?.trim();
-      const isDelayedOrEod =
-        Boolean(dataQualityObj?.isDelayedOrEod) ||
-        /\b(delayed|end of day|eod|reference rate)\b/i.test(chartContext);
-      const isDemoSample =
-        Boolean(dataQualityObj?.isDemoSample) ||
-        /\b(demo|sample preview|synthetic)\b/i.test(chartContext) ||
-        provStr.includes('synthetic');
-      const feedStatus = /\bNO OHLCV BARS LOADED\b/i.test(chartContext)
-        ? 'NO OHLCV BARS LOADED'
-        : undefined;
-
-      const conversationContextTerms = [
-        typeof conversationMemory?.summary === 'string' ? conversationMemory.summary : '',
-        typeof (conversationMemory as { dialogueState?: { activeTask?: string } } | null)?.dialogueState?.activeTask === 'string'
-          ? (conversationMemory as { dialogueState?: { activeTask?: string } }).dialogueState?.activeTask || ''
-          : '',
-      ].filter(Boolean);
-
-      const skillPlan = planSkillsForRequest({
-        prompt,
-        semantic,
-        intent: baseIntent,
-        isActionFastPath: isActionRequest,
-        isVoiceTranscript,
-        hasAttachment,
-        activeIndicatorIds: activeIndicatorIdsForRag,
-        activeDrawingTools,
-        activeSymbol,
-        activeMarketType,
-        volumeProvenance: String(dataQualityObj?.volumeProvenance ?? ''),
-        sampleBars,
-        hasRepaintWarnings: mergedRepaintWarnings.length > 0,
-        isDemoOrDelayed: isDemoSample || isDelayedOrEod,
-        hasChartState: Boolean(chartContext.trim()) || Boolean(quantReportObj),
-        conversationContextTerms,
-      });
+      const clarificationMandate = enforceLowConfidenceClarification
+        ? '\nLOW-CONFIDENCE ROUTING CLARIFICATION MANDATE: The user prompt does not specify a clear target or analysis workflow. Do NOT run speculative chart mutations or historical backtests. Ask one brief, helpful clarifying question presenting 4 relevant MEVO options: checking active indicators, inspecting market structure, reviewing volume & order flow, or evaluating historical setups.'
+        : isClarificationTurn
+          ? '\nCLARIFICATION MANDATE: The user instruction has ambiguity. You are strictly in clarification mode. Do NOT attempt to add, remove, or modify indicators or drawings. Call inspect_chart_state to check active objects, then call ask_clarification with candidate options so the user can choose.'
+          : '';
 
       const isStrategyResearchTurn = baseIntent === 'script_or_strategy';
       const effectiveToolRes = resolveEffectiveSkillTools({
@@ -834,6 +926,11 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
       });
       const auditorChallengesMeta = specialistSynthesis.auditorChallenges.slice(0, 5);
       const skillPlanSummary = summarizeSkillPlan(skillPlan);
+      const capabilityReadinessMeta = buildCapabilityReadinessSnapshot(
+        skillPlan,
+        specialistSynthesis,
+        { ragPacket, requestId }
+      );
       const blockerAuditorNote = specialistSynthesis.auditorChallenges
         .filter((c) => c.severity === 'blocker' || c.severity === 'warning')
         .slice(0, 3)
@@ -1145,6 +1242,7 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
           isContinuationTurn,
           ...(knowledgeContextMeta ? { knowledgeContext: knowledgeContextMeta } : {}),
           skillPlan: skillPlanSummary,
+          capabilityReadiness: capabilityReadinessMeta,
           actionAuthorization: actionAuthorizationMeta,
           evidenceSupportLevel: specialistSynthesis.evidenceSupportLevel,
           effectiveToolSet: effectiveToolRes.exposedToolNames,

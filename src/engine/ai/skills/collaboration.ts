@@ -18,6 +18,7 @@
 
 import type { KnowledgeRagPacket } from '../../knowledge/types.ts';
 import type { QuantAnalysisReport, SpecialistAgentReport } from '../../../types/mevo.ts';
+import { isExecutedSkillState } from './readiness.ts';
 import { getSkillById } from './registry.ts';
 import type {
   AuditorChallengeFlag,
@@ -767,8 +768,15 @@ export function synthesizeSpecialistEvidence(
     evidenceSupportLevel = 'Interpretative';
   }
 
-  const matchedCount = specialistPackets.filter(
-    (p) => p.executionState !== 'configured_not_executed' && p.executionState !== 'awaiting_input'
+  const matchedCount = specialistPackets.filter((p) =>
+    isExecutedSkillState(p.executionState)
+  ).length;
+  const blockedOrChallengedCount = specialistPackets.filter(
+    (p) =>
+      p.executionState === 'challenged' ||
+      p.executionState === 'unavailable' ||
+      p.executionState === 'insufficient_data' ||
+      p.executionState === 'failed'
   ).length;
   const sharedCount = specialistPackets.filter((p) => p.isSharedEvidence).length;
 
@@ -784,6 +792,6 @@ export function synthesizeSpecialistEvidence(
     interpretations: Array.from(new Set(interpretations)),
     hypotheses: Array.from(new Set(hypotheses)),
     unavailableInformation: Array.from(new Set(unavailableInformation)),
-    methodologyNote: `Synthesized using deterministic MEVO specialist engines (${matchedCount}/${specialistPackets.length} packet(s) backed by engine reports${sharedCount > 0 ? `, ${sharedCount} shared` : ''}) and single-model reasoning under Skill Registry v${getSkillById(input.plan.primarySkill.skillId).version}; no separate independent AI models were fabricated or invoked.`,
+    methodologyNote: `Synthesized using deterministic MEVO specialist engines (${matchedCount}/${specialistPackets.length} packet(s) executed cleanly${sharedCount > 0 ? `, ${sharedCount} shared` : ''}${blockedOrChallengedCount > 0 ? `, ${blockedOrChallengedCount} challenged/unavailable` : ''}) and single-model reasoning under Skill Registry v${getSkillById(input.plan.primarySkill.skillId).version}; no separate independent AI models were fabricated or invoked.`,
   };
 }

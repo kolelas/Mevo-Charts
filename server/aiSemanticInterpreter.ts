@@ -457,14 +457,19 @@ export function interpretUserPromptDeterministic(ctx: InterpretHeuristicContext)
   if (/\b(draw|mark|plot|connect|sketch)\b/i.test(ql)) requestedOperations.push('draw');
   if (/\b(explain|what you changed|summarize|summarise|tell me)\b/i.test(ql)) requestedOperations.push('explain');
 
+  const isCompoundExplainAndDraw =
+    normalizedNlp.isCompoundExplainAndAction && baseIntent === 'draw_object';
   const ambiguousReferences: string[] = [];
   if (/\b(the\s+other\s+one)\b/i.test(ql)) ambiguousReferences.push('the other one');
   else if (/\b(that\s+line)\b/i.test(ql)) ambiguousReferences.push('that line');
   else if (/\b(same\s+changes)\b/i.test(ql)) ambiguousReferences.push('same changes');
   else if (/\b(extra\s+indicators)\b/i.test(ql)) ambiguousReferences.push('extra indicators');
   else if (
+    !isCompoundExplainAndDraw &&
     targetObjects.length === 0 &&
-    !/\bthis\s+chart\b/i.test(ql) &&
+    !/\bthis\s+(?:chart|setup|pattern|strategy|indicator|market|move|trend|level|approach)\b/i.test(
+      ql
+    ) &&
     /\b(it|that|this|former|later|latter|other)\b/i.test(ql)
   ) {
     ambiguousReferences.push('pronoun_or_ordinal');
@@ -489,7 +494,7 @@ export function interpretUserPromptDeterministic(ctx: InterpretHeuristicContext)
     (ambiguousReferences.includes('same changes') &&
       (!Array.isArray(mem.executedActions) || mem.executedActions.length === 0));
 
-  const shouldClarify = isAmbiguousChartTarget && requiresMutation;
+  const shouldClarify = isAmbiguousChartTarget && requiresMutation && !isCompoundExplainAndDraw;
 
   const explicitTargetAndOp =
     targetObjects.length > 0 && requestedOperations.length > 0 && ambiguousReferences.length === 0;

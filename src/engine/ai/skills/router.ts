@@ -126,10 +126,14 @@ const PARAPHRASED_BUILD_INDICATOR_BEHAVIOR_RE =
   /\b(?:build|create|make|write)\s+(?:an?\s+)?indicator\s+that\s+(?:identifies|detects|spots|flags|highlights|tracks|measures)\b/i;
 const PARAPHRASED_EXPLAIN_AND_MARK_RE =
   /\b(?:explain\s+what(?:'s|\s+is)\s+happening.*mark\s+it|walk\s+me\s+through.*mark\s+it|mark\s+it\s+on\s+my\s+chart|highlight\s+(?:it|this|that)\s+on\s+(?:my|the)\s+chart)\b/i;
+const COMPOUND_EXPLAIN_AND_DRAW_RE =
+  /\b(?:explain|what(?:'s|\s+is)\s+happening|walk\s+me\s+through|describe)\b.*\b(?:and|then)\s+(?:draw|mark|plot)\s+(?:it|this|that|them)\b/i;
+const PARAPHRASED_SETUP_EFFECTIVENESS_RE =
+  /\b(?:(?:whether|if)\s+(?:this|the|a)\s+(?:setup|strategy|pattern|approach|edge)\s+(?:actually\s+)?works?|does\s+(?:this|the)\s+(?:setup|strategy|pattern)\s+(?:actually\s+)?work|(?:setup|strategy|pattern|approach)\s+(?:has\s+)?worked|know\s+whether\s+(?:this|that)\s+(?:setup|strategy)\s+works?)\b/i;
 const PARAPHRASED_HTF_STRUCTURE_COMPARE_RE =
   /\b(?:compare\s+(?:the\s+)?higher\s+timeframe|higher\s+timeframe\s+structure\s+(?:with|vs|against)\s+(?:the\s+)?current|bigger\s+picture\s+structure)\b/i;
 const VAGUE_AMBIGUOUS_REQUEST_RE =
-  /^\s*(?:check\s+this|analyze\s+it|look\s+at\s+that|what\s+do\s+you\s+think|is\s+it\s+good|fix\s+it|improve\s+this|help\s+me\s+with\s+this)\s*[?.!]*$/i;
+  /^\s*(?:(?:can\s+you\s+|please\s+)?(?:check\s+(?:this|it|that)|analy[sz]e\s+(?:it|this|that)|look\s+at\s+(?:this|that|it)|review\s+(?:this|that|it)|fix\s+(?:it|this|that)|improve\s+(?:this|it|that)|do\s+(?:this|it|that)|try\s+(?:this|it|that)|use\s+(?:this|that|it)|run\s+(?:this|it|that)|explain\s+(?:this|that|it))|what\s+do\s+you\s+think|is\s+(?:this|it|that)\s+good|help\s+me(?:\s+with\s+(?:this|it|that))?)\s*[?.!]*$/i;
 
 function scoreSkills(
   normText: string,
@@ -223,13 +227,16 @@ function scoreSkills(
   ) {
     bump('multi_asset_market_intelligence', 2.2, `active_market:${activeMarket}`);
   }
+  const isVagueStandalone = VAGUE_AMBIGUOUS_REQUEST_RE.test(normText);
   if (
+    !isVagueStandalone &&
     (input.activeIndicatorIds?.length ?? 0) > 0 &&
     /\b(this|current|active|my|indicator|reading|different|it|that)\b/i.test(normText)
   ) {
     bump('technical_indicator_engineering', 2.8, 'active_chart_indicators');
   }
   if (
+    !isVagueStandalone &&
     (input.activeDrawingTools?.length ?? 0) > 0 &&
     /\b(drawing|drawings|trendline|line|fib|channel|box|remove|delete|it|that)\b/i.test(normText)
   ) {
@@ -266,14 +273,37 @@ function scoreSkills(
   if (PARAPHRASED_BUILD_INDICATOR_BEHAVIOR_RE.test(normText)) {
     bump('indicator_mevo_script_creation', 5.8, 'objective:build_indicator_from_behavior', 'objective');
   }
-  if (PARAPHRASED_EXPLAIN_AND_MARK_RE.test(normText)) {
-    bump('chart_intelligence', 4.4, 'objective:explain_chart_state', 'objective');
-    bump('chart_visualization_rendering', 4.2, 'objective:mark_on_chart', 'objective');
+  if (PARAPHRASED_EXPLAIN_AND_MARK_RE.test(normText) || COMPOUND_EXPLAIN_AND_DRAW_RE.test(normText)) {
+    bump('chart_intelligence', 5.2, 'objective:explain_chart_state', 'objective');
+    bump('chart_visualization_rendering', 4.4, 'objective:mark_on_chart', 'objective');
+  }
+  if (PARAPHRASED_SETUP_EFFECTIVENESS_RE.test(normText)) {
+    bump('strategy_research', 6.4, 'objective:setup_effectiveness_strategy', 'objective');
+    bump('quantitative_mathematics', 4.2, 'objective:setup_effectiveness_quant', 'objective');
+    bump('validation_quality_auditor', 2.6, 'objective:setup_effectiveness_audit', 'objective');
   }
   if (PARAPHRASED_HTF_STRUCTURE_COMPARE_RE.test(normText)) {
     bump('multi_timeframe_sessions', 5.0, 'objective:htf_comparison', 'objective');
     bump('market_structure_price_action', 3.8, 'objective:structure_comparison', 'objective');
   }
+
+  // Specific chart intelligence fallback signal (before measuring direct vs context signal strength)
+  if (
+    /\b(chart|what'?s happening|overview|summarize|summarise|latest bar|price|replay|journal)\b/i.test(
+      normText
+    )
+  ) {
+    bump('chart_intelligence', 3.4, 'chart_situation_query', 'context');
+  }
+
+  // Strong explicit direct prompt overrides weak prior conversation topic so topic switches stay clean
+  const directNonAuditorTop = Math.max(
+    0,
+    ...[...scores.entries()]
+      .filter(([id]) => id !== 'validation_quality_auditor')
+      .map(([, data]) => data.score)
+  );
+  const hasStrongDirectIntent = directNonAuditorTop >= 3.6 && !isVagueStandalone;
 
   // Conversation context inheritance for short follow-ups (gentle, never overrides strong direct signals)
   const convTermsText = [
@@ -284,7 +314,7 @@ function scoreSkills(
     .join(' ')
     .trim()
     .toLowerCase();
-  if (convTermsText.length >= 3) {
+  if (convTermsText.length >= 3 && !hasStrongDirectIntent) {
     for (const skill of MEVO_AI_SKILLS) {
       let ctxMatches = 0;
       for (const c of skill.triggerConcepts) {
@@ -296,16 +326,33 @@ function scoreSkills(
         }
       }
     }
+    if (STRATEGY_CREATION_OR_TEST_RE.test(convTermsText)) {
+      bump('strategy_research', 2.4, 'conv_domain:strategy', 'conversation');
+    }
+    if (ORDER_FLOW_RE.test(convTermsText)) {
+      bump('volume_order_flow', 2.4, 'conv_domain:order_flow', 'conversation');
+    }
+    if (STRUCTURE_PA_RE.test(convTermsText)) {
+      bump('market_structure_price_action', 2.4, 'conv_domain:structure', 'conversation');
+    }
+    if (INDICATOR_ENGINEERING_RE.test(convTermsText)) {
+      bump('technical_indicator_engineering', 2.4, 'conv_domain:indicator', 'conversation');
+    }
+    if (COMPOUND_SCRIPT_RE.test(convTermsText)) {
+      bump('indicator_mevo_script_creation', 2.4, 'conv_domain:script', 'conversation');
+    }
+    if (QUANT_MATH_RE.test(convTermsText)) {
+      bump('quantitative_mathematics', 2.4, 'conv_domain:quant', 'conversation');
+    }
+    if (MTF_SESSION_RE.test(convTermsText)) {
+      bump('multi_timeframe_sessions', 2.4, 'conv_domain:mtf', 'conversation');
+    }
+    if (DRAWING_RENDER_RE.test(convTermsText)) {
+      bump('chart_visualization_rendering', 2.4, 'conv_domain:drawing', 'conversation');
+    }
   }
 
-  // Specific chart intelligence fallback signal
-  if (
-    /\b(chart|what'?s happening|overview|summarize|summarise|latest bar|price|replay|journal)\b/i.test(
-      normText
-    )
-  ) {
-    bump('chart_intelligence', 3.4, 'chart_situation_query', 'context');
-  }
+
 
   // Pure action disambiguation boost: draw/overlay -> rendering; add/modify indicator -> indicator_engineering
   if (input.isActionFastPath) {
@@ -404,6 +451,7 @@ function resolveConflictsAndTools(params: {
   normText: string;
   input: SkillRoutingInput;
   isCompoundExplainAndAction: boolean;
+  needsRoutingClarification?: boolean;
 }): {
   permittedToolOperations: string[];
   deferredClarificationOperations: string[];
@@ -411,15 +459,22 @@ function resolveConflictsAndTools(params: {
   conflictDecisions: ConflictDecision[];
   conflictsResolved: string[];
 } {
-  const { activatedSkills, addedDependencyIds, normText, input, isCompoundExplainAndAction } =
-    params;
+  const {
+    activatedSkills,
+    addedDependencyIds,
+    normText,
+    input,
+    isCompoundExplainAndAction,
+    needsRoutingClarification,
+  } = params;
   const activeIds = activatedSkills.map((s) => s.skillId);
   const unionOps = new Set<string>(activatedSkills.flatMap((s) => s.permittedToolOperations));
   const suppressedSet = new Set<string>();
   const conflictDecisions: ConflictDecision[] = [];
 
   const isClarificationMode = Boolean(
-    input.semantic?.shouldClarify && input.semantic?.requiresChartMutation !== true
+    needsRoutingClarification ||
+      (input.semantic?.shouldClarify && input.semantic?.requiresChartMutation !== true)
   );
   const isReadOnlyTurn = Boolean(
     input.semantic?.requiresChartMutation === false &&
@@ -558,7 +613,10 @@ function resolveConflictsAndTools(params: {
   // clarification-mode suppression (still respecting read-only, script priority, and
   // unrequested navigation/playback suppressions).
   let deferredClarificationOperations: string[] = [];
-  if (isClarificationMode && !isReadOnlyTurn) {
+  if (needsRoutingClarification) {
+    // Low-confidence routing clarification MUST NOT pre-authorize deferred chart mutations.
+    deferredClarificationOperations = [];
+  } else if (isClarificationMode && !isReadOnlyTurn) {
     const deferredSuppressed = new Set<string>();
     if (hasScriptSkill && hasIndicatorSkill && COMPOUND_SCRIPT_RE.test(normText)) {
       const alsoWantsBuiltinMutation =
@@ -845,9 +903,13 @@ export function planSkillsForRequest(input: SkillRoutingInput): SkillExecutionPl
 
   // Compound explain + draw or overlay: ensure rendering skill participates without deadlock
   if (
-    (normalization.isCompoundExplainAndAction || EXPLICIT_OVERLAY_ACTION_RE.test(effectiveText)) &&
+    (normalization.isCompoundExplainAndAction ||
+      COMPOUND_EXPLAIN_AND_DRAW_RE.test(effectiveText) ||
+      EXPLICIT_OVERLAY_ACTION_RE.test(effectiveText)) &&
     !selectedIds.has('chart_visualization_rendering') &&
-    (DRAWING_RENDER_RE.test(effectiveText) || EXPLICIT_OVERLAY_ACTION_RE.test(effectiveText))
+    (DRAWING_RENDER_RE.test(effectiveText) ||
+      COMPOUND_EXPLAIN_AND_DRAW_RE.test(effectiveText) ||
+      EXPLICIT_OVERLAY_ACTION_RE.test(effectiveText))
   ) {
     const renderSkill = getSkill('chart_visualization_rendering');
     if (renderSkill) {
@@ -917,7 +979,7 @@ export function planSkillsForRequest(input: SkillRoutingInput): SkillExecutionPl
 
   // Incrementally prune optional supporting skills (lowest candidate score first) to fit capacity/budget
   const scoreMap = new Map(ranked.map((r) => [r.skillId, r.score]));
-  let candidateSupporting = [...supportingSkills];
+  const candidateSupporting = [...supportingSkills];
 
   const normalizationSummary = computeNormalizationSummary(normalization);
 
@@ -1020,12 +1082,51 @@ export function planSkillsForRequest(input: SkillRoutingInput): SkillExecutionPl
     ...new Set(finalOrderedSkills.flatMap((s) => s.knowledgeDomains)),
   ];
 
+  // Explainable routing confidence & ambiguity assessment (evaluated BEFORE tool/plan finalization)
+  const topScore = nonAuditorRanked[0]?.score ?? 0;
+  const secondScore = nonAuditorRanked[1]?.score ?? 0;
+  const scoreMargin = topScore - secondScore;
+  const hasConversationContext = Boolean(
+    input.conversationContextTerms?.some((t) => t.trim().length > 0) || input.activeTask?.trim()
+  );
+  const isVaguePrompt =
+    VAGUE_AMBIGUOUS_REQUEST_RE.test(effectiveText) && !hasConversationContext;
+  const hasConfidentSemanticIntent = Boolean(
+    input.semantic &&
+      input.semantic.confidence >= 0.75 &&
+      !input.semantic.shouldClarify &&
+      input.semantic.ambiguousReferences.length === 0 &&
+      input.semantic.primaryIntent !== 'follow_up_clarification'
+  );
+  let routingConfidence: 'high' | 'medium' | 'low' = 'high';
+  let needsRoutingClarification = false;
+  let routingClarificationReason: string | undefined;
+
+  if (
+    isVaguePrompt ||
+    (topScore < 2.2 &&
+      !CASUAL_GREETING_RE.test(effectiveText) &&
+      !actionFastPath &&
+      !hasConfidentSemanticIntent)
+  ) {
+    routingConfidence = 'low';
+    needsRoutingClarification = true;
+    routingClarificationReason =
+      'Request lacks sufficient domain detail or active conversation context to select a specialist confidently.';
+  } else if (scoreMargin < 1.0 && topScore > 0 && secondScore >= 3.0) {
+    routingConfidence = 'medium';
+  } else if (topScore < 3.6 && !CASUAL_GREETING_RE.test(effectiveText)) {
+    routingConfidence = 'medium';
+  }
+
   const conflictRes = resolveConflictsAndTools({
     activatedSkills: finalOrderedSkills,
     addedDependencyIds: finalRes.addedDependencies.filter((id) => finalSkillIds.includes(id)),
     normText: effectiveText,
     input,
-    isCompoundExplainAndAction: normalization.isCompoundExplainAndAction,
+    isCompoundExplainAndAction:
+      normalization.isCompoundExplainAndAction || COMPOUND_EXPLAIN_AND_DRAW_RE.test(effectiveText),
+    needsRoutingClarification,
   });
 
   const requiredContextFields = [
@@ -1051,10 +1152,11 @@ export function planSkillsForRequest(input: SkillRoutingInput): SkillExecutionPl
     planningError = `Unsatisfiable character budget: mandatory skill guidance (${finalGuidance.requiredChars} chars) exceeds configured limit (${maxSkillPromptChars} chars).`;
   }
 
-  // Clarification status check
+  // Clarification status check: enforce both explicit semantic clarification AND low-confidence routing clarification
   if (planStatus === 'complete') {
     const isClarificationTurn = Boolean(
-      input.semantic?.shouldClarify && !input.semantic.requiresChartMutation
+      needsRoutingClarification ||
+        (input.semantic?.shouldClarify && !input.semantic.requiresChartMutation)
     );
     if (isClarificationTurn) {
       planStatus = 'clarification_required';
@@ -1062,30 +1164,6 @@ export function planSkillsForRequest(input: SkillRoutingInput): SkillExecutionPl
   }
 
   const promptGuidanceBlock = finalGuidance.block;
-
-  // Explainable routing confidence & ambiguity assessment (zero extra LLM calls)
-  const topScore = nonAuditorRanked[0]?.score ?? 0;
-  const secondScore = nonAuditorRanked[1]?.score ?? 0;
-  const scoreMargin = topScore - secondScore;
-  const isVaguePrompt =
-    VAGUE_AMBIGUOUS_REQUEST_RE.test(effectiveText) &&
-    !(input.conversationContextTerms?.length) &&
-    !input.activeTask;
-  let routingConfidence: 'high' | 'medium' | 'low' = 'high';
-  let needsRoutingClarification = false;
-  let routingClarificationReason: string | undefined;
-
-  if (isVaguePrompt || (topScore < 2.2 && !CASUAL_GREETING_RE.test(effectiveText) && !actionFastPath)) {
-    routingConfidence = 'low';
-    needsRoutingClarification = true;
-    routingClarificationReason =
-      'Request lacks sufficient domain detail or active conversation context to select a specialist confidently.';
-  } else if (scoreMargin < 1.0 && topScore > 0 && secondScore >= 3.0) {
-    routingConfidence = 'medium';
-  } else if (topScore < 3.6 && !CASUAL_GREETING_RE.test(effectiveText)) {
-    routingConfidence = 'medium';
-  }
-
   const topCandidateScores = ranked.slice(0, 4);
 
   const routingReason = `Primary: ${primarySkill.name}${

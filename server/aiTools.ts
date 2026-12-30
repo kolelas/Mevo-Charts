@@ -718,11 +718,20 @@ export function classifyUserIntent(prompt: string, hasAttachment = false): AiReq
     return 'create_alert';
   }
 
+  // Compound explain/analyze + draw requests ("Can you explain this and draw it?", "Explain this, then mark it")
+  if (
+    /\b(?:explain|analy[sz]e|describe|walk\s+me\s+through|show)\b.*\b(?:and|then)\s+(?:draw|mark|plot)\s+(?:it|this|that|them)\b/i.test(
+      ql
+    )
+  ) {
+    return 'draw_object';
+  }
+
   // Conversational educational / advisory / comparative questions that do NOT request a chart change
   if (
     (/^(what(?:['’]?s|\s+is|\s+are|\s+does|\s+would)|explain|define|how\s+(?:does|do|to\s+read)|tell\s+me\s+about|describe|compare|why\s+(?:is|does|are|did|do)|would\b|should\s+i|could\s+you\s+(explain|recommend|suggest|compare)|can\s+you\s+(explain|recommend|suggest|compare)|is\s+.+\s+(useful|worth|good|different))\b/i.test(ql) ||
       /\b(why is|why does|difference between|different reading|what do you see|what is happening|would you recommend|what would you recommend|what should i add|would .* be useful|good for this|useful here|looking weaker|looking stronger)\b/i.test(ql)) &&
-    !/\b(and\s+(add|put|remove|drop|draw|show|hide|change|switch|mark|set)|please\s+(add|put|remove|draw|change|switch))\b/i.test(ql) &&
+    !/\b((?:and|then)\s+(add|put|remove|drop|draw|plot|show|hide|change|switch|mark|set)|please\s+(add|put|remove|draw|plot|change|switch))\b/i.test(ql) &&
     !/^(draw|add|put|remove|delete|drop|change|switch|set|hide|show|open)\b/i.test(ql)
   ) {
     return /\b(here|this chart|current|regime|setup|trend|looking|price action|structure)\b/i.test(ql) ? 'analyze' : 'explain';
@@ -788,6 +797,15 @@ export function classifyUserIntent(prompt: string, hasAttachment = false): AiReq
   }
 
   if (hasAttachment || /\b(analy[sz]e|scan|review|audit|compare|regime|divergence|structure|order flow|backtest|summary|summarise|summarize)\b/i.test(ql)) {
+    return 'analyze';
+  }
+
+  // Natural paraphrased strategy/setup effectiveness checks ("I want to know whether this setup actually works.")
+  if (
+    /\b(?:setup|strategy|pattern|edge|approach|system)\b.*\b(?:works?|worked|reliable|reliability|effective|valid|historically|profitable|backtest)\b/i.test(
+      ql
+    )
+  ) {
     return 'analyze';
   }
 
