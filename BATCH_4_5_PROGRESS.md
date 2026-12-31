@@ -4,7 +4,7 @@
 
 | Sub-Batch | Scope | Status |
 |---|---|---|
-| **Batch 4.5A** | Deterministic Structured Chart Evidence Snapshot (**4.5A.1** integrity hardening + **4.5A.2** HTF provenance, freshness identity & provider verification + **4.5A.3** trusted market-data provenance & volume verification + **4.5A.4** WebSocket provenance trust gap closure + **4.5A.5** complete WebSocket series & contract identity enforcement + **4.5A.6** active & HTF contract identity verification + **4.5A.7** bidirectional active identity validation, diff audit & progress correction) | **Pending acceptance (awaiting next source-level review)** |
+| **Batch 4.5A** | Deterministic Structured Chart Evidence Snapshot (**4.5A.1** integrity hardening + **4.5A.2** HTF provenance, freshness identity & provider verification + **4.5A.3** trusted market-data provenance & volume verification + **4.5A.4** WebSocket provenance trust gap closure + **4.5A.5** complete WebSocket series & contract identity enforcement + **4.5A.6** active & HTF contract identity verification + **4.5A.7** bidirectional active identity validation, diff audit & progress correction + **4.5A.8** strict explicit provider-ID presence validation & final progress record correction) | **Pending acceptance (awaiting next source-level review)** |
 | Batch 4.5B | Claim-to-Evidence Verification | Not started (pending next instruction) |
 | Batch 4.5C | Specialist Evidence Coordination | Not started (pending next instruction) |
 | Batch 4.5D | Stale Evidence & Chart-Change Protection | Not started (pending next instruction) |
@@ -14,10 +14,11 @@
 
 ## Repository Baseline & Git Status
 
-- **Starting remote GitHub HEAD (`main`) for Batch 4.5A.7:** `c4e4adf14cd6d52d88ffb2c36b52c93854ab110d` (Batch 4.5A.6; GitHub Actions CI run `https://github.com/kolelas/Mevo-Charts/actions/runs/52838258062`, **success** — note: CI result confirms green workflow; local counts below are reported from local runs in this container)
+- **Starting remote GitHub HEAD (`main`) for Batch 4.5A.8:** `55a57ba3580b45465d4e66a658b8eeb3ea2402cb` (Batch 4.5A.7; GitHub Actions CI run `https://github.com/kolelas/Mevo-Charts/actions/runs/53024184821`, **Success — 544 passed, 0 failed**)
+- **Batch 4.5A.6 baseline:** `c4e4adf14cd6d52d88ffb2c36b52c93854ab110d` (GitHub Actions CI run `https://github.com/kolelas/Mevo-Charts/actions/runs/52838258062`, **success**)
 - **Batch 4.5A.5 baseline:** `df25b15e41ed1d699332bf6f6d3c0738e1aff925` (GitHub Actions CI run `https://github.com/kolelas/Mevo-Charts/actions/runs/52835842231`, **success**)
 - **Prior audited baselines:** `fac2316cb53da9906e93bdb921f2423dd4b790e2` (Batch 4.5A.4; CI run `52834654691`), `5014e309a6689fed82f87c806989ffbc6609d8c1` (Batch 4.5A.3), `729a811cb85a2d70cc4812eeaa4e1e1dd4109bbb` (Batch 4.5A.2)
-- **Batch 4.5A.7 commit SHA / CI run URL:** Not created inside this container because `/app/applet` contains no `.git` directory. Changes for Batch 4.5A.7 must be committed (`fix(ai): enforce bidirectional active identity consistency`) and pushed to `main` from an environment with the GitHub repository checkout; the actual Batch 4.5A.7 commit SHA and CI run URL will be available only after that push.
+- **Batch 4.5A.8 commit SHA / CI run URL:** Not created inside this container because `/app/applet` contains no `.git` directory. Changes for Batch 4.5A.8 must be committed (`fix(ai): validate explicit provider identity presence`) and pushed to `main` from an environment with the GitHub repository checkout; the actual Batch 4.5A.8 commit SHA and CI run URL will be available only after that push.
 
 ---
 
@@ -68,7 +69,7 @@
 3. **Ancillary production launch recovery included in `c4e4adf14cd6d52d88ffb2c36b52c93854ab110d`:**
    - Following the `launch failed` error report (`npm start` running `node server.ts` under Node 22 native TypeScript ESM), explicit `.ts` import extensions and standard class fields (replacing constructor parameter properties) were applied to modules imported transitively by `server.ts`. No application logic or indicator/trading behavior was altered. See **Ancillary File Audit** below.
 
-#### Batch 4.5A.7 — Bidirectional Active Identity Validation, Diff Audit & Progress Correction (this pass, on baseline `c4e4adf14cd6d52d88ffb2c36b52c93854ab110d`)
+#### Batch 4.5A.7 — Bidirectional Active Identity Validation, Diff Audit & Progress Correction (`55a57ba3580b45465d4e66a658b8eeb3ea2402cb`, CI `53024184821`: Success — 544 passed, 0 failed)
 1. **Bidirectional `seriesType`, `marketType`, and `contractType` consistency (`src/engine/ai/chartEvidenceSnapshot.ts`):**
    - Bumped `CHART_EVIDENCE_SCHEMA_VERSION` to `'4.5a.7'`.
    - Updated `resolveEffectiveChartIdentity()` to collect all identity errors and reject conflicts in **both** directions when both `chart` and `meta` explicitly supply `marketType` (`spot` vs `usdm` and `usdm` vs `spot`), `seriesType` (`kline` vs `continuous` and `continuous` vs `kline`), or (on continuous series) `contractType`.
@@ -85,6 +86,18 @@
    - Re-verified `NODE_ENV=production node server.ts` boots cleanly with `src/engine/mevoscript/index.ts` reverted.
 4. **Deterministic regression coverage (`tests/batch45AChartEvidence.test.ts`):**
    - Added 4-test `Batch 4.5A.7 — Bidirectional active identity validation & conflict rejection` suite covering bidirectional `seriesType` conflicts, invalid explicit `seriesType` (non-coercion), single-source `seriesType` fallback, bidirectional `marketType` conflicts, single-source `marketType` fallback, explicit `chart.providerId` conflict, and positive Spot / USD-M / COIN-M verification through real `loadTrustedBinanceBars()` adapter registration.
+
+#### Batch 4.5A.8 — Strict Explicit Provider ID Validation & Final Progress Record Correction (this pass, on baseline `55a57ba3580b45465d4e66a658b8eeb3ea2402cb`)
+1. **Explicit property-presence tracking for `chart.providerId` (`src/engine/ai/chartEvidenceSnapshot.ts`):**
+   - Bumped `CHART_EVIDENCE_SCHEMA_VERSION` to `'4.5a.8'`.
+   - Added `VALID_PROVIDER_ID_SET` matching the exact `MarketDataProviderId` union in `src/types/mevo.ts` and `hasExplicitProviderId: boolean` on `CanonicalActiveChartIdentity`.
+   - Updated `resolveEffectiveChartIdentity()` to distinguish omitted (`!Object.hasOwn(chart, 'providerId') || chart.providerId === undefined`) from explicitly supplied `providerId`. Explicit empty strings (`''`, `'   '`), `null`, non-strings, padded strings (`' binance-spot '`), or unknown strings append an explicit error to `identityErrors` and leave `explicitProviderId: null`, failing closed across active provenance, volume semantics, and HTF confluence.
+   - Replaced truthiness checks on `activeIdentity.explicitProviderId` in both `resolveActiveSeriesProvenance()` and `verifyHigherTimeframeInput()` with explicit `activeIdentity.hasExplicitProviderId` checks.
+   - Fixed the `else if` branch in `resolveActiveSeriesProvenance()` so that a valid, matching explicit `providerId` continues checking exchange, provider, timeframe, `seriesType`, `pair`, and `contractType` instead of short-circuiting the remainder of the `else if` chain.
+2. **Deterministic regression coverage (`tests/batch45AChartEvidence.test.ts`):**
+   - Added 6-test `Batch 4.5A.8 — Strict explicit providerId presence validation` suite covering empty/whitespace `providerId` on active chart, empty `providerId` with valid HTF data, `null` and invalid runtime `providerId` values, valid matching `providerId` (including non-bypass of exchange/timeframe checks), genuinely omitted `providerId` property preservation, and non-promotion of `volumeUnitVerified` via descriptive `meta.volumeUnit`/`volumeClass`.
+3. **Progress document correction (`BATCH_4_5_PROGRESS.md`):**
+   - Replaced the outdated Batch 4.5A.7 status note with verified commit `55a57ba3580b45465d4e66a658b8eeb3ea2402cb` and CI run `https://github.com/kolelas/Mevo-Charts/actions/runs/53024184821` (`Success — 544 passed, 0 failed`), preserved the ancillary file audit, and recorded Batch 4.5A.8 local verification results separately from CI.
 
 ---
 
@@ -136,29 +149,29 @@ The AI Studio-managed Gemini authentication compatibility layer (`server/geminiA
 
 ---
 
-## Verification Results (Batch 4.5A.7 — Local Runs)
+## Verification Results (Batch 4.5A.8 — Local Runs Only)
 
-- **Targeted evidence & identity tests (`npx tsx --test tests/batch45AChartEvidence.test.ts`):** **67 / 67 passed** (16 suites, 0 failures, 0 cancelled, 0 skipped)
+- **Targeted evidence & identity tests (`npx tsx --test tests/batch45AChartEvidence.test.ts`):** **73 / 73 passed** (17 suites, 0 failures, 0 cancelled, 0 skipped)
 - **Binance pipeline tests (`npx tsx --test tests/binancePipeline.test.ts`):** **5 / 5 passed** (0 failures, 0 cancelled, 0 skipped)
 - **Gemini auth & routing tests (`npx tsx --test tests/geminiAuthAndRouting.test.ts`):** **11 / 11 passed** (1 suite, 0 failures, 0 cancelled, 0 skipped)
-- **Full test suite (`npm test`):** **544 / 544 passed** (145 suites, 0 failures, 0 cancelled, 0 skipped)
+- **Full test suite (`npm test`):** **550 / 550 passed** (146 suites, 0 failures, 0 cancelled, 0 skipped)
 - **TypeScript (`npm run typecheck`):** 0 errors (exit code 0)
 - **Biome lint (`lint_applet`):** 0 errors, **673 warnings**, **65 infos** across 284 files
-- **Production build (`npm run build` & `compile_applet`):** Succeeded
-- **Production server launch smoke check (`NODE_ENV=production node server.ts`):** Booted cleanly and closed on `SIGTERM` after reverting `src/engine/mevoscript/index.ts`.
-- **GitHub Actions CI for Batch 4.5A.7:** Not yet available (no `.git` directory in `/app/applet`; push required from repo checkout).
+- **Production build (`npm run build` & `compile_applet`):** Succeeded (`vite build` in 5.73s)
+- **GitHub Actions CI for Batch 4.5A.7 (`55a57ba3580b45465d4e66a658b8eeb3ea2402cb`):** `https://github.com/kolelas/Mevo-Charts/actions/runs/53024184821` (**Success — 544 passed, 0 failed**)
+- **GitHub Actions CI for Batch 4.5A.8:** Not yet available (no `.git` directory in `/app/applet`; push required from repo checkout).
 
 ---
 
-## Files Changed in Batch 4.5A.7
+## Files Changed in Batch 4.5A.8
 
-- `src/engine/ai/chartEvidenceSnapshot.ts` — Bumped `CHART_EVIDENCE_SCHEMA_VERSION` to `'4.5a.7'`; enforced bidirectional `marketType`, `seriesType`, and `contractType` conflict validation in `resolveEffectiveChartIdentity()`; rejected invalid explicit `seriesType` without converting to `'kline'`; validated explicit `chart.providerId` in active and HTF provenance checks.
-- `src/engine/mevoscript/index.ts` — Reverted unnecessary `.ts` extensions because this barrel is not in the `server.ts` runtime ESM import graph.
-- `tests/batch45AChartEvidence.test.ts` — Added `type ChartEvidenceSnapshot` import and 4-test `Batch 4.5A.7 — Bidirectional active identity validation & conflict rejection` suite (plus positive Spot, USD-M, COIN-M checks through `loadTrustedBinanceBars`).
-- `BATCH_4_5_PROGRESS.md` — Corrected Batch 4.5A.6 commit SHA (`c4e4adf14cd6d52d88ffb2c36b52c93854ab110d`) and CI run (`52838258062`, success), documented the full ancillary Node 22 ESM launch-fix audit, recorded Batch 4.5A.7 changes and local verification totals, and preserved Pending acceptance status.
+- `src/engine/ai/chartEvidenceSnapshot.ts` — Bumped `CHART_EVIDENCE_SCHEMA_VERSION` to `'4.5a.8'`; added `VALID_PROVIDER_ID_SET` and `hasExplicitProviderId` on `CanonicalActiveChartIdentity`; enforced strict explicit `chart.providerId` presence and runtime validation in `resolveEffectiveChartIdentity()`, `resolveActiveSeriesProvenance()`, and `verifyHigherTimeframeInput()`; prevented a valid matching `providerId` from short-circuiting exchange/provider/timeframe/`seriesType`/`pair`/`contractType` checks.
+- `tests/batch45AChartEvidence.test.ts` — Imported `type MarketDataProviderId` and added 6-test `Batch 4.5A.8 — Strict explicit providerId presence validation` suite.
+- `BATCH_4_5_PROGRESS.md` — Updated Batch 4.5A.7 baseline with verified commit `55a57ba3580b45465d4e66a658b8eeb3ea2402cb` and CI run `53024184821` (`Success — 544 passed, 0 failed`), recorded Batch 4.5A.8 changes and local verification totals, preserved the ancillary file audit, and kept Batch 4.5A **Pending acceptance** and Batch 4.5B–4.5E **Not started**.
 
 ### Strictly Preserved
 
 - Zero UI, theme, CSS, layout, typography, border, spacing, `src/index.css`, `src/App.tsx`, `src/components/MevoAiDrawer.tsx`, or `src/engine/chartRenderer.ts` changes.
+- Zero changes to `src/engine/marketDataProvenance.ts` or the 16 retained Node 22 ESM launch-fix files.
 - Zero changes to Gemini model routing/credential resolution, Hydrogen/Helium/Flash Latest fallback configuration, approval lifecycle, HMAC grants, replay prevention, cancellation, or conversation isolation.
 - Batch 4.5B, 4.5C, 4.5D, and 4.5E have **not** been started.

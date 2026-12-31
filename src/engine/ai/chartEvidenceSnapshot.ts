@@ -85,7 +85,7 @@ import { ALL_TIMEFRAMES, TF_MS } from '../timeframes.ts';
 
 export { sha256Hex };
 
-export const CHART_EVIDENCE_SCHEMA_VERSION = '4.5a.7' as const;
+export const CHART_EVIDENCE_SCHEMA_VERSION = '4.5a.8' as const;
 
 export type VolumeUnitSource =
   | 'adapter_metadata'
@@ -482,10 +482,24 @@ const VALID_CONTRACT_TYPE_SET = new Set<string>([
   'NEXT_QUARTER',
 ]);
 
+const VALID_PROVIDER_ID_SET = new Set<string>([
+  'binance-spot',
+  'binance-usdm',
+  'binance-coinm',
+  'mevo-forex',
+  'mevo-equities',
+  'mevo-etfs',
+  'mevo-indices',
+  'mevo-commodities',
+  'local-csv',
+  'synthetic-demo',
+]);
+
 interface CanonicalActiveChartIdentity {
   chartIdentity: ChartIdentityEvidence;
   normalizedSymbol: string;
   normalizedPair: string | null;
+  hasExplicitProviderId: boolean;
   explicitProviderId: MarketDataProviderId | null;
   identityError: string | null;
 }
@@ -537,7 +551,22 @@ function resolveEffectiveChartIdentity(
   const exchange = meta.exchange || 'unknown';
   const provider = meta.provider || 'unknown';
   const normalizedSymbol = normalizeProvenanceSymbol(chart.symbol);
-  const explicitProviderId = chart.providerId ?? null;
+  const hasExplicitProviderId =
+    Object.hasOwn(chart, 'providerId') && chart.providerId !== undefined;
+  let explicitProviderId: MarketDataProviderId | null = null;
+  if (hasExplicitProviderId) {
+    if (
+      typeof chart.providerId === 'string' &&
+      chart.providerId.length > 0 &&
+      VALID_PROVIDER_ID_SET.has(chart.providerId)
+    ) {
+      explicitProviderId = chart.providerId as MarketDataProviderId;
+    } else {
+      identityErrors.push(
+        `Active chart providerId "${String(chart.providerId)}" is empty or invalid.`
+      );
+    }
+  }
 
   const hasExplicitChartSeries = chart.seriesType !== undefined;
   const hasExplicitMetaSeries = meta.seriesType !== undefined;
@@ -651,6 +680,7 @@ function resolveEffectiveChartIdentity(
     },
     normalizedSymbol,
     normalizedPair: effectivePair,
+    hasExplicitProviderId,
     explicitProviderId,
     identityError: identityErrors.length > 0 ? identityErrors.join(' ') : null,
   };
@@ -718,8 +748,10 @@ function resolveActiveSeriesProvenance(params: {
     mismatchReason = `Registered series symbol "${rec.symbol}" does not match active chart symbol "${chartIdentity.symbol}".`;
   } else if (rec.marketType !== chartIdentity.marketType) {
     mismatchReason = `Registered series marketType "${rec.marketType}" does not match active "${chartIdentity.marketType}".`;
+  } else if (activeIdentity.hasExplicitProviderId && !activeIdentity.explicitProviderId) {
+    mismatchReason = 'Active chart explicit providerId is empty or invalid.';
   } else if (
-    activeIdentity.explicitProviderId &&
+    activeIdentity.hasExplicitProviderId &&
     rec.providerId !== activeIdentity.explicitProviderId
   ) {
     mismatchReason = `Registered series providerId "${rec.providerId}" does not match active chart providerId "${activeIdentity.explicitProviderId}".`;
@@ -1847,13 +1879,15 @@ function verifyHigherTimeframeInput(params: {
       `Higher-timeframe registered marketType "${htfRec.marketType}" does not match active "${activeMarketType}".`
     );
   }
-  if (
-    activeIdentity.explicitProviderId &&
-    htfRec.providerId !== activeIdentity.explicitProviderId
-  ) {
-    return reject(
-      `Higher-timeframe registered providerId "${htfRec.providerId}" does not match active chart providerId "${activeIdentity.explicitProviderId}".`
-    );
+  if (activeIdentity.hasExplicitProviderId) {
+    if (!activeIdentity.explicitProviderId) {
+      return reject('Active chart explicit providerId is empty or invalid.');
+    }
+    if (htfRec.providerId !== activeIdentity.explicitProviderId) {
+      return reject(
+        `Higher-timeframe registered providerId "${htfRec.providerId}" does not match active chart providerId "${activeIdentity.explicitProviderId}".`
+      );
+    }
   }
   if (
     normalizeIdentityToken(htfRec.exchange) !== actExchange ||

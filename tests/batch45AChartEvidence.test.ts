@@ -36,6 +36,7 @@ import type {
   Bar,
   ChartConfig,
   ContinuousContractType,
+  MarketDataProviderId,
   QuantAnalysisReport,
   SeriesType,
   Timeframe,
@@ -4349,6 +4350,376 @@ describe('Batch 4.5A.7 — Bidirectional active identity validation & conflict r
     assert.equal(coinmOk.marketData.volumeUnitVerified, true);
     assert.equal(coinmOk.marketData.volumeUnit, 'contracts');
     assert.equal(coinmOk.structure.higherTimeframeConfluence.verified, true);
+  });
+});
+
+describe('Batch 4.5A.8 — Strict explicit providerId presence validation', () => {
+  const assertFailClosed = (snap: ChartEvidenceSnapshot, reasonPattern: RegExp) => {
+    assert.equal(snap.marketData.provenance.verified, false);
+    assert.equal(snap.marketData.provenance.verificationStatus, 'unverified');
+    assert.match(snap.marketData.provenance.reason ?? '', reasonPattern);
+    assert.equal(snap.marketData.volumeUnitVerified, false);
+    assert.equal(snap.dataQuality.volumeUnitVerified, false);
+    assert.equal(snap.structure.higherTimeframeConfluence.verified, false);
+    assert.equal(snap.structure.higherTimeframeConfluence.status, null);
+  };
+
+  it('rejects explicit empty or whitespace providerId on an otherwise valid active chart', async () => {
+    const activeSpot = await loadTrustedBinanceBars({
+      market: 'spot',
+      symbol: 'BTCUSDT',
+      seriesType: 'kline',
+      interval: '1h',
+      count: 40,
+    });
+    const meta = makeMeta({
+      marketType: 'spot',
+      exchange: 'BINANCE-SPOT',
+      provider: 'Binance Spot Public Market Data',
+      seriesType: 'kline',
+    });
+
+    for (const emptyId of ['', '   ']) {
+      const snap = buildChartEvidenceSnapshot({
+        chart: makeChart({
+          marketType: 'spot',
+          providerId: emptyId as unknown as MarketDataProviderId,
+          symbol: 'BTCUSDT',
+          seriesType: 'kline',
+          tf: '1h',
+        }),
+        bars: activeSpot.bars,
+        meta,
+      });
+      assertFailClosed(snap, /providerId/i);
+    }
+  });
+
+  it('rejects explicit empty providerId when otherwise valid HTF data is supplied', async () => {
+    const activeUsdm = await loadTrustedBinanceBars({
+      market: 'usdm',
+      symbol: 'BTCUSDT',
+      pair: 'BTCUSDT',
+      seriesType: 'continuous',
+      contractType: 'PERPETUAL',
+      interval: '1h',
+      count: 40,
+    });
+    const htfUsdm = await loadTrustedBinanceBars({
+      market: 'usdm',
+      symbol: 'BTCUSDT',
+      pair: 'BTCUSDT',
+      seriesType: 'continuous',
+      contractType: 'PERPETUAL',
+      interval: '4h',
+      stepMs: FOUR_HOURS_MS,
+      count: 30,
+    });
+
+    const snap = buildChartEvidenceSnapshot({
+      chart: makeChart({
+        marketType: 'usdm',
+        providerId: '' as unknown as MarketDataProviderId,
+        symbol: 'BTCUSDT',
+        pair: 'BTCUSDT',
+        seriesType: 'continuous',
+        contractType: 'PERPETUAL',
+        tf: '1h',
+      }),
+      bars: activeUsdm.bars,
+      meta: makeMeta({
+        marketType: 'usdm',
+        exchange: 'BINANCE-USDM',
+        provider: 'Binance USDⓈ-M Futures Public Data',
+        seriesType: 'continuous',
+        contractType: 'PERPETUAL',
+      }),
+      higherTfData: {
+        symbol: 'BTCUSDT',
+        marketType: 'usdm',
+        exchange: 'BINANCE-USDM',
+        provider: 'Binance USDⓈ-M Futures Public Data',
+        timeframe: '4h',
+        bars: htfUsdm.bars,
+        source: 'Binance USD-M 4h REST',
+        meta: makeMeta({
+          marketType: 'usdm',
+          exchange: 'BINANCE-USDM',
+          provider: 'Binance USDⓈ-M Futures Public Data',
+          resolution: '4h',
+          seriesType: 'continuous',
+          contractType: 'PERPETUAL',
+        }),
+      },
+    });
+    assertFailClosed(snap, /providerId/i);
+  });
+
+  it('rejects explicit null and invalid runtime providerId values', async () => {
+    const activeSpot = await loadTrustedBinanceBars({
+      market: 'spot',
+      symbol: 'BTCUSDT',
+      seriesType: 'kline',
+      interval: '1h',
+      count: 40,
+    });
+    const htfSpot = await loadTrustedBinanceBars({
+      market: 'spot',
+      symbol: 'BTCUSDT',
+      seriesType: 'kline',
+      interval: '4h',
+      stepMs: FOUR_HOURS_MS,
+      count: 30,
+    });
+    const meta = makeMeta({
+      marketType: 'spot',
+      exchange: 'BINANCE-SPOT',
+      provider: 'Binance Spot Public Market Data',
+      seriesType: 'kline',
+    });
+    const higherTfData: HigherTimeframeEvidenceInput = {
+      symbol: 'BTCUSDT',
+      marketType: 'spot',
+      exchange: 'BINANCE-SPOT',
+      provider: 'Binance Spot Public Market Data',
+      timeframe: '4h',
+      bars: htfSpot.bars,
+      source: 'Binance Spot 4h REST',
+      meta: makeMeta({
+        marketType: 'spot',
+        exchange: 'BINANCE-SPOT',
+        provider: 'Binance Spot Public Market Data',
+        resolution: '4h',
+        seriesType: 'kline',
+      }),
+    };
+
+    const invalidValues: unknown[] = [
+      null,
+      0,
+      false,
+      123,
+      {},
+      'unknown-provider',
+      ' binance-spot ',
+      'BINANCE-SPOT',
+    ];
+    for (const invalidId of invalidValues) {
+      const snap = buildChartEvidenceSnapshot({
+        chart: makeChart({
+          marketType: 'spot',
+          providerId: invalidId as MarketDataProviderId,
+          symbol: 'BTCUSDT',
+          seriesType: 'kline',
+          tf: '1h',
+        }),
+        bars: activeSpot.bars,
+        meta,
+        higherTfData,
+      });
+      assertFailClosed(snap, /providerId/i);
+    }
+  });
+
+  it('preserves full verification for valid matching providerId and still enforces remaining identity checks', async () => {
+    const spotActive = await loadTrustedBinanceBars({
+      market: 'spot',
+      symbol: 'BTCUSDT',
+      seriesType: 'kline',
+      interval: '1h',
+      count: 40,
+    });
+    const spotHtf = await loadTrustedBinanceBars({
+      market: 'spot',
+      symbol: 'BTCUSDT',
+      seriesType: 'kline',
+      interval: '4h',
+      stepMs: FOUR_HOURS_MS,
+      count: 30,
+    });
+
+    const validSnap = buildChartEvidenceSnapshot({
+      chart: makeChart({
+        marketType: 'spot',
+        providerId: 'binance-spot',
+        symbol: 'BTCUSDT',
+        seriesType: 'kline',
+        tf: '1h',
+      }),
+      bars: spotActive.bars,
+      meta: makeMeta({
+        marketType: 'spot',
+        exchange: 'BINANCE-SPOT',
+        provider: 'Binance Spot Public Market Data',
+        seriesType: 'kline',
+      }),
+      higherTfData: {
+        symbol: 'BTCUSDT',
+        marketType: 'spot',
+        exchange: 'BINANCE-SPOT',
+        provider: 'Binance Spot Public Market Data',
+        timeframe: '4h',
+        bars: spotHtf.bars,
+        source: 'Binance Spot 4h REST',
+        meta: makeMeta({
+          marketType: 'spot',
+          exchange: 'BINANCE-SPOT',
+          provider: 'Binance Spot Public Market Data',
+          resolution: '4h',
+          seriesType: 'kline',
+        }),
+      },
+    });
+    assert.equal(validSnap.schemaVersion, CHART_EVIDENCE_SCHEMA_VERSION);
+    assert.equal(validSnap.marketData.provenance.verified, true);
+    assert.equal(validSnap.marketData.volumeUnitVerified, true);
+    assert.equal(validSnap.dataQuality.volumeUnitVerified, true);
+    assert.equal(validSnap.structure.higherTimeframeConfluence.verified, true);
+    assert.ok(validSnap.structure.higherTimeframeConfluence.status);
+
+    // Matching explicit providerId must NOT bypass exchange/provider/timeframe checks
+    const badExchange = buildChartEvidenceSnapshot({
+      chart: makeChart({
+        marketType: 'spot',
+        providerId: 'binance-spot',
+        symbol: 'BTCUSDT',
+        seriesType: 'kline',
+        tf: '1h',
+      }),
+      bars: spotActive.bars,
+      meta: makeMeta({
+        marketType: 'spot',
+        exchange: 'OTHER-EXCHANGE',
+        provider: 'Binance Spot Public Market Data',
+        seriesType: 'kline',
+      }),
+    });
+    assertFailClosed(badExchange, /exchange\/provider/i);
+
+    const badTimeframe = buildChartEvidenceSnapshot({
+      chart: makeChart({
+        marketType: 'spot',
+        providerId: 'binance-spot',
+        symbol: 'BTCUSDT',
+        seriesType: 'kline',
+        tf: '4h',
+      }),
+      bars: spotActive.bars,
+      meta: makeMeta({
+        marketType: 'spot',
+        exchange: 'BINANCE-SPOT',
+        provider: 'Binance Spot Public Market Data',
+        seriesType: 'kline',
+      }),
+    });
+    assertFailClosed(badTimeframe, /timeframe/i);
+  });
+
+  it('preserves legitimate verification when providerId property is genuinely omitted', async () => {
+    const coinmActive = await loadTrustedBinanceBars({
+      market: 'coinm',
+      symbol: 'BTCUSD_PERP',
+      pair: 'BTCUSD',
+      seriesType: 'continuous',
+      contractType: 'PERPETUAL',
+      interval: '1h',
+      count: 40,
+    });
+    const coinmHtf = await loadTrustedBinanceBars({
+      market: 'coinm',
+      symbol: 'BTCUSD_PERP',
+      pair: 'BTCUSD',
+      seriesType: 'continuous',
+      contractType: 'PERPETUAL',
+      interval: '4h',
+      stepMs: FOUR_HOURS_MS,
+      count: 30,
+    });
+
+    const chart = makeChart({
+      marketType: 'coinm',
+      symbol: 'BTCUSD_PERP',
+      pair: 'BTCUSD',
+      seriesType: 'continuous',
+      contractType: 'PERPETUAL',
+      tf: '1h',
+    });
+    Reflect.deleteProperty(chart, 'providerId');
+    assert.equal(Object.hasOwn(chart, 'providerId'), false);
+
+    const snap = buildChartEvidenceSnapshot({
+      chart,
+      bars: coinmActive.bars,
+      meta: makeMeta({
+        marketType: 'coinm',
+        exchange: 'BINANCE-COINM',
+        provider: 'Binance COIN-M Futures Public Data',
+        seriesType: 'continuous',
+        contractType: 'PERPETUAL',
+      }),
+      higherTfData: {
+        symbol: 'BTCUSD_PERP',
+        marketType: 'coinm',
+        exchange: 'BINANCE-COINM',
+        provider: 'Binance COIN-M Futures Public Data',
+        timeframe: '4h',
+        bars: coinmHtf.bars,
+        source: 'Binance COIN-M 4h REST',
+        meta: makeMeta({
+          marketType: 'coinm',
+          exchange: 'BINANCE-COINM',
+          provider: 'Binance COIN-M Futures Public Data',
+          resolution: '4h',
+          seriesType: 'continuous',
+          contractType: 'PERPETUAL',
+        }),
+      },
+    });
+    assert.equal(snap.marketData.provenance.verified, true);
+    assert.equal(snap.marketData.volumeUnitVerified, true);
+    assert.equal(snap.marketData.volumeUnit, 'contracts');
+    assert.equal(snap.dataQuality.volumeUnitVerified, true);
+    assert.equal(snap.structure.higherTimeframeConfluence.verified, true);
+    assert.ok(snap.structure.higherTimeframeConfluence.status);
+  });
+
+  it('never promotes volumeUnitVerified via descriptive volume metadata when explicit providerId is invalid', async () => {
+    const activeSpot = await loadTrustedBinanceBars({
+      market: 'spot',
+      symbol: 'BTCUSDT',
+      seriesType: 'kline',
+      interval: '1h',
+      count: 40,
+    });
+    const annotatedBars: Bar[] = activeSpot.bars.map((b) => ({
+      ...b,
+      volumeClass: 'ACTUAL_EXCHANGE_BASE',
+    }));
+
+    for (const badId of ['', null, 'fake-provider']) {
+      const snap = buildChartEvidenceSnapshot({
+        chart: makeChart({
+          marketType: 'spot',
+          providerId: badId as unknown as MarketDataProviderId,
+          symbol: 'BTCUSDT',
+          seriesType: 'kline',
+          tf: '1h',
+        }),
+        bars: annotatedBars,
+        meta: makeMeta({
+          marketType: 'spot',
+          exchange: 'BINANCE-SPOT',
+          provider: 'Binance Spot Public Market Data',
+          seriesType: 'kline',
+          volumeUnit: 'Base Asset',
+        }),
+      });
+      assert.equal(snap.marketData.provenance.verified, false);
+      assert.equal(snap.marketData.volumeUnitVerified, false);
+      assert.equal(snap.dataQuality.volumeUnitVerified, false);
+      assert.equal(snap.structure.higherTimeframeConfluence.verified, false);
+      assert.equal(snap.structure.higherTimeframeConfluence.status, null);
+    }
   });
 });
 
