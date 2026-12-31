@@ -4721,6 +4721,107 @@ describe('Batch 4.5A.8 — Strict explicit providerId presence validation', () =
       assert.equal(snap.structure.higherTimeframeConfluence.status, null);
     }
   });
+
+  it('rejects an own providerId property whose value is explicitly undefined while keeping deleted property fallback', async () => {
+    const activeUsdm = await loadTrustedBinanceBars({
+      market: 'usdm',
+      symbol: 'BTCUSDT',
+      pair: 'BTCUSDT',
+      seriesType: 'continuous',
+      contractType: 'PERPETUAL',
+      interval: '1h',
+      count: 40,
+    });
+    const htfUsdm = await loadTrustedBinanceBars({
+      market: 'usdm',
+      symbol: 'BTCUSDT',
+      pair: 'BTCUSDT',
+      seriesType: 'continuous',
+      contractType: 'PERPETUAL',
+      interval: '4h',
+      stepMs: FOUR_HOURS_MS,
+      count: 30,
+    });
+    const meta = makeMeta({
+      marketType: 'usdm',
+      exchange: 'BINANCE-USDM',
+      provider: 'Binance USDⓈ-M Futures Public Data',
+      seriesType: 'continuous',
+      contractType: 'PERPETUAL',
+    });
+    const higherTfData: HigherTimeframeEvidenceInput = {
+      symbol: 'BTCUSDT',
+      marketType: 'usdm',
+      exchange: 'BINANCE-USDM',
+      provider: 'Binance USDⓈ-M Futures Public Data',
+      timeframe: '4h',
+      bars: htfUsdm.bars,
+      source: 'Binance USD-M 4h REST',
+      meta: makeMeta({
+        marketType: 'usdm',
+        exchange: 'BINANCE-USDM',
+        provider: 'Binance USDⓈ-M Futures Public Data',
+        resolution: '4h',
+        seriesType: 'continuous',
+        contractType: 'PERPETUAL',
+      }),
+    };
+
+    const chartWithExplicitUndefined = makeChart({
+      marketType: 'usdm',
+      symbol: 'BTCUSDT',
+      pair: 'BTCUSDT',
+      seriesType: 'continuous',
+      contractType: 'PERPETUAL',
+      tf: '1h',
+    });
+    Object.defineProperty(chartWithExplicitUndefined, 'providerId', {
+      value: undefined,
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    });
+    assert.equal(Object.hasOwn(chartWithExplicitUndefined, 'providerId'), true);
+    assert.equal(chartWithExplicitUndefined.providerId, undefined);
+
+    const rejected = buildChartEvidenceSnapshot({
+      chart: chartWithExplicitUndefined,
+      bars: activeUsdm.bars,
+      meta,
+      higherTfData,
+    });
+    assertFailClosed(rejected, /providerId/i);
+    assert.equal(rejected.marketData.provenance.verified, false);
+    assert.equal(rejected.marketData.provenance.verificationStatus, 'unverified');
+    assert.equal(rejected.marketData.volumeUnitVerified, false);
+    assert.equal(rejected.dataQuality.volumeUnitVerified, false);
+    assert.equal(rejected.structure.higherTimeframeConfluence.verified, false);
+    assert.equal(rejected.structure.higherTimeframeConfluence.status, null);
+
+    // Positive control: deleting the own property restores legitimate fallback verification
+    const chartWithDeletedProp = makeChart({
+      marketType: 'usdm',
+      symbol: 'BTCUSDT',
+      pair: 'BTCUSDT',
+      seriesType: 'continuous',
+      contractType: 'PERPETUAL',
+      tf: '1h',
+    });
+    Reflect.deleteProperty(chartWithDeletedProp, 'providerId');
+    assert.equal(Object.hasOwn(chartWithDeletedProp, 'providerId'), false);
+
+    const accepted = buildChartEvidenceSnapshot({
+      chart: chartWithDeletedProp,
+      bars: activeUsdm.bars,
+      meta,
+      higherTfData,
+    });
+    assert.equal(accepted.marketData.provenance.verified, true);
+    assert.equal(accepted.marketData.volumeUnitVerified, true);
+    assert.equal(accepted.dataQuality.volumeUnitVerified, true);
+    assert.equal(accepted.structure.higherTimeframeConfluence.verified, true);
+    assert.ok(accepted.structure.higherTimeframeConfluence.status);
+  });
 });
 
 

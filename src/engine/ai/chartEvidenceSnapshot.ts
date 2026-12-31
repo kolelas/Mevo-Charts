@@ -85,7 +85,7 @@ import { ALL_TIMEFRAMES, TF_MS } from '../timeframes.ts';
 
 export { sha256Hex };
 
-export const CHART_EVIDENCE_SCHEMA_VERSION = '4.5a.8' as const;
+export const CHART_EVIDENCE_SCHEMA_VERSION = '4.5a.9' as const;
 
 export type VolumeUnitSource =
   | 'adapter_metadata'
@@ -551,8 +551,7 @@ function resolveEffectiveChartIdentity(
   const exchange = meta.exchange || 'unknown';
   const provider = meta.provider || 'unknown';
   const normalizedSymbol = normalizeProvenanceSymbol(chart.symbol);
-  const hasExplicitProviderId =
-    Object.hasOwn(chart, 'providerId') && chart.providerId !== undefined;
+  const hasExplicitProviderId = Object.hasOwn(chart, 'providerId');
   let explicitProviderId: MarketDataProviderId | null = null;
   if (hasExplicitProviderId) {
     if (
