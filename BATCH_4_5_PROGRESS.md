@@ -5,7 +5,7 @@
 | Sub-Batch | Scope | Status |
 |---|---|---|
 | **Batch 4.5A** | Deterministic Structured Chart Evidence Snapshot (**4.5A.1** integrity hardening + **4.5A.2** HTF provenance, freshness identity & provider verification + **4.5A.3** trusted market-data provenance & volume verification + **4.5A.4** WebSocket provenance trust gap closure + **4.5A.5** complete WebSocket series & contract identity enforcement + **4.5A.6** active & HTF contract identity verification + **4.5A.7** bidirectional active identity validation, diff audit & progress correction + **4.5A.8** strict explicit provider-ID presence validation + **4.5A.9** strict rejection of explicitly `undefined` own `providerId` property) | **Completed** (4.5A.1–4.5A.9 passed source-level review and required CI verification) |
-| Batch 4.5B | Claim-to-Evidence Verification (**4.5B.1** snapshot transport & server validation + **4.5B.2** deterministic claim verifier + **4.5B.3** safe buffered response delivery & tool-round holding + **4.5B.4** validator, verifier & SSE integration tests + **Correction Pass** A–E) | **Pending final acceptance** (Correction Pass commit `7a81e20cc3f5f6c06b465b719c23cb5423abb8aa` passed CI Run 64; final documentation-only update awaiting commit/push, CI, and final review) |
+| Batch 4.5B | Claim-to-Evidence Verification (**4.5B.1** snapshot transport & server validation + **4.5B.2** deterministic claim verifier + **4.5B.3** safe buffered response delivery & tool-round holding + **4.5B.4** validator, verifier & SSE integration tests + **Correction Pass** A–E) | **Pending final acceptance** (Correction Pass A–E committed and passed CI Run 64; latest documentation update committed and passed CI Run 65; pending final independent acceptance review) |
 | Batch 4.5C | Specialist Evidence Coordination | Not started (pending next instruction) |
 | Batch 4.5D | Stale Evidence & Chart-Change Protection | Not started (pending next instruction) |
 | Batch 4.5E | Conversational Grounding (without internal metadata) | Not started (pending next instruction) |
@@ -29,7 +29,8 @@
   - **GitHub Actions CI Run 63:** `53032591779` (`https://github.com/kolelas/Mevo-Charts/actions/runs/53032591779`) — status: **completed**, conclusion: **success** (TypeScript typecheck passed; Biome lint passed with 0 errors, 673 warnings, 65 infos; 591 passed, 0 failed; production Vite build passed).
 - **Batch 4.5B correction commit (`main`):** `7a81e20cc3f5f6c06b465b719c23cb5423abb8aa` (`https://github.com/kolelas/Mevo-Charts/commit/7a81e20cc3f5f6c06b465b719c23cb5423abb8aa`) — Corrections A–E committed and pushed to `main`.
   - **GitHub Actions CI Run 64:** `53033848137` (`https://github.com/kolelas/Mevo-Charts/actions/runs/53033848137`) — status: **completed**, conclusion: **success** (TypeScript typecheck passed; Biome lint passed with 0 errors; 597 passed, 0 failed; production Vite build passed).
-- **Batch 4.5B final documentation correction:** `BATCH_4_5_PROGRESS.md` updated only. Note: `/app/applet` contains no `.git` directory, so committing, pushing, and running remote CI for this documentation-only change must be performed from a git checkout.
+- **Batch 4.5B latest documentation commit (`main`):** `cd8754896f437cf4de2e15d9595074357b4bbd8b` (`https://github.com/kolelas/Mevo-Charts/commit/cd8754896f437cf4de2e15d9595074357b4bbd8b`) — changed file: `BATCH_4_5_PROGRESS.md` only.
+  - **GitHub Actions CI Run 65:** `53034187940` (`https://github.com/kolelas/Mevo-Charts/actions/runs/53034187940`) — status: **completed**, conclusion: **success** (TypeScript typecheck passed; Biome lint passed with 0 errors; 597 passed, 0 failed; production Vite build passed).
 
 ---
 
@@ -282,6 +283,17 @@ The AI Studio-managed Gemini authentication compatibility layer (`server/geminiA
 - **Automated deterministic test suite:** **597 passed, 0 failed**
 - **Production Vite build:** **passed**
 
+### Batch 4.5B Documentation Update — Verified Remote GitHub Actions CI (Run 65)
+- **Documentation commit:** `cd8754896f437cf4de2e15d9595074357b4bbd8b` (`https://github.com/kolelas/Mevo-Charts/commit/cd8754896f437cf4de2e15d9595074357b4bbd8b`)
+- **Changed file:** `BATCH_4_5_PROGRESS.md` only
+- **CI Run:** Run `65`, ID `53034187940` (`https://github.com/kolelas/Mevo-Charts/actions/runs/53034187940`)
+- **Workflow status:** **completed**
+- **Workflow conclusion:** **success**
+- **TypeScript typecheck:** **passed**
+- **Biome lint:** **passed**, 0 errors
+- **Automated deterministic test suite:** **597 passed, 0 failed**
+- **Production Vite build:** **passed**
+
 ### Batch 4.5B Correction Pass — Local Verification Runs (Separate from Remote CI)
 - **Targeted Batch 4.5B tests (`npx tsx --test tests/claimEvidenceVerifier.test.ts tests/batch45BClaimEvidence.test.ts`):** **46 / 46 passed** (4 suites, 0 failures, 0 cancelled, 0 skipped)
 - **Full test suite (`npm test`):** **597 / 597 passed** (150 suites, 0 failures, 0 cancelled, 0 skipped)
@@ -326,8 +338,11 @@ The AI Studio-managed Gemini authentication compatibility layer (`server/geminiA
 - `tests/batch45BClaimEvidence.test.ts` — SSE integration tests for `maxSentences` and `maxInputChars` full withholding and truncation summary propagation.
 - `BATCH_4_5_PROGRESS.md` — Correction E (recorded `5b7c1691ef940f14c2ef873ffc4cc7078816ac54` / CI Run 63 and documented Corrections A–E).
 
-### Batch 4.5B Final Documentation Correction (this change)
+### Batch 4.5B Final Documentation Correction Commit (`cd8754896f437cf4de2e15d9595074357b4bbd8b`, CI Run 65 `53034187940`: success)
 - `BATCH_4_5_PROGRESS.md` — **Only modified file.** Recorded verified correction commit `7a81e20cc3f5f6c06b465b719c23cb5423abb8aa` and GitHub Actions Run 64 (`53033848137`, **success** — typecheck passed, Biome lint 0 errors, 597 passed / 0 failed, Vite build passed), removed stale local-only/awaiting-CI wording for the correction pass, marked Corrections A–E as committed and remotely CI-verified, kept Batch 4.5B **Pending final acceptance**, and kept Batch 4.5C–4.5E **Not started**. No application code, tests, UI, AI routing, credentials, or prompts were modified.
+
+### Final Batch 4.5B Progress Tracker Cleanup (this change)
+- `BATCH_4_5_PROGRESS.md` — **Only modified file.** Removed obsolete awaiting-commit/push and Git-checkout statements for the committed Batch 4.5B documentation update, recorded verified documentation commit `cd8754896f437cf4de2e15d9595074357b4bbd8b` and CI Run 65 (`53034187940`, **success** — typecheck passed, Biome lint 0 errors, 597 passed / 0 failed, Vite build passed), preserved all prior historical records, kept Batch 4.5A **Completed**, Batch 4.5B **Pending final acceptance**, and Batch 4.5C–4.5E **Not started**. No application code, tests, UI, AI routing, credentials, or prompts were modified.
 
 ### Strictly Preserved
 
