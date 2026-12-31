@@ -21,7 +21,8 @@
 - **Batch 4.5A.6 baseline:** `c4e4adf14cd6d52d88ffb2c36b52c93854ab110d` (GitHub Actions CI run `https://github.com/kolelas/Mevo-Charts/actions/runs/52838258062`, **success**)
 - **Batch 4.5A.5 baseline:** `df25b15e41ed1d699332bf6f6d3c0738e1aff925` (GitHub Actions CI run `https://github.com/kolelas/Mevo-Charts/actions/runs/52835842231`, **success**)
 - **Prior audited baselines:** `fac2316cb53da9906e93bdb921f2423dd4b790e2` (Batch 4.5A.4; CI run `52834654691`), `5014e309a6689fed82f87c806989ffbc6609d8c1` (Batch 4.5A.3), `729a811cb85a2d70cc4812eeaa4e1e1dd4109bbb` (Batch 4.5A.2)
-- **Current documentation-only follow-up (`docs: finalize batch 4.5A verification record`):** Separate from the verified Batch 4.5A.9 implementation commit `d02dcbf5a82d24a508651694d63f03054519334d` above; modifies only `BATCH_4_5_PROGRESS.md` to record Run 60 and mark Batch 4.5A **Completed**. (This container has no `.git` directory, so committing and pushing this docs-only follow-up must be performed from a GitHub checkout.)
+- **Batch 4.5A documentation follow-up commit (`main`):** `fb2fd02e6e4fb3dc45a6cf7845df7cbf39d0698b` (`https://github.com/kolelas/Mevo-Charts/commit/fb2fd02e6e4fb3dc45a6cf7845df7cbf39d0698b`) — `docs: mark Batch 4.5A as completed in progress tracker` (parent: `d02dcbf5a82d24a508651694d63f03054519334d`; changed file: `BATCH_4_5_PROGRESS.md` only). Distinct from the Batch 4.5A.9 implementation commit `d02dcbf5a82d24a508651694d63f03054519334d` above.
+  - **GitHub Actions CI Run 61:** `53026962713` (`https://github.com/kolelas/Mevo-Charts/actions/runs/53026962713`) — head SHA: `fb2fd02e6e4fb3dc45a6cf7845df7cbf39d0698b`, status: **completed**, conclusion: **success** (TypeScript typecheck passed; Biome lint passed with 0 errors, 673 warnings, 65 infos; 551 passed, 0 failed; production Vite build passed).
 
 ---
 
@@ -112,8 +113,8 @@
 2. **Deterministic regression test (`tests/batch45AChartEvidence.test.ts`):**
    - Extended `Batch 4.5A.8 — Strict explicit providerId presence validation` with a dedicated test defining `providerId: undefined` as an own property via `Object.defineProperty(...)` alongside valid active Binance provenance and valid HTF input, asserting rejection across active provenance (`verified: false`, `verificationStatus: 'unverified'`), volume verification (`marketData.volumeUnitVerified: false`, `dataQuality.volumeUnitVerified: false`), and HTF confluence (`verified: false`, `status: null`), plus a positive control using `Reflect.deleteProperty(chart, 'providerId')` confirming legitimate optional-provider fallback verification.
    - Verified the new test **failed** against the previous `4.5a.8` behavior (`73 passed, 1 failed`) and **passes** against `4.5a.9` (`74 passed, 0 failed`).
-3. **Final documentation correction (this follow-up commit — `BATCH_4_5_PROGRESS.md` only):**
-   - Replaced the stale Batch 4.5A.9 no-commit/no-CI note with verified commit `d02dcbf5a82d24a508651694d63f03054519334d` and completed CI Run 60 (`53026079610`, **success** — 551 passed, 0 failed), kept local and remote CI results clearly separated, and marked Batch 4.5A **Completed**.
+3. **Final documentation follow-up (`fb2fd02e6e4fb3dc45a6cf7845df7cbf39d0698b`, CI Run 61 `53026962713`: success — 551 passed, 0 failed):**
+   - Replaced the stale Batch 4.5A.9 no-commit/no-CI note with verified implementation commit `d02dcbf5a82d24a508651694d63f03054519334d` and completed CI Run 60 (`53026079610`, **success** — 551 passed, 0 failed), kept local and remote CI results clearly separated, and marked Batch 4.5A **Completed** (`BATCH_4_5_PROGRESS.md` only).
 
 ---
 
@@ -187,6 +188,19 @@ The AI Studio-managed Gemini authentication compatibility layer (`server/geminiA
 - **Automated deterministic test suite:** **551 passed, 0 failed**
 - **Production Vite build:** **passed**
 
+### Batch 4.5A Documentation Follow-Up — Verified Remote GitHub Actions CI (Run 61)
+- **Documentation commit:** `fb2fd02e6e4fb3dc45a6cf7845df7cbf39d0698b` (`https://github.com/kolelas/Mevo-Charts/commit/fb2fd02e6e4fb3dc45a6cf7845df7cbf39d0698b`) — `docs: mark Batch 4.5A as completed in progress tracker`
+- **Parent commit:** `d02dcbf5a82d24a508651694d63f03054519334d`
+- **Changed file:** `BATCH_4_5_PROGRESS.md` only
+- **CI Run:** Run `61`, ID `53026962713` (`https://github.com/kolelas/Mevo-Charts/actions/runs/53026962713`)
+- **Head SHA:** `fb2fd02e6e4fb3dc45a6cf7845df7cbf39d0698b`
+- **Workflow status:** **completed**
+- **Workflow conclusion:** **success**
+- **TypeScript typecheck:** **passed**
+- **Biome lint:** **passed**, 0 errors (**673 warnings** and **65 infos**)
+- **Automated deterministic test suite:** **551 passed, 0 failed**
+- **Production Vite build:** **passed**
+
 ### Batch 4.5A.9 — Local Verification Runs (Separate from Remote CI)
 - **Targeted evidence tests before fix (`npx tsx --test tests/batch45AChartEvidence.test.ts` against `4.5a.8`):** **73 passed, 1 failed** (only the new own-property `undefined` test failed, confirming reproduction)
 - **Targeted evidence tests after fix (`npx tsx --test tests/batch45AChartEvidence.test.ts`):** **74 / 74 passed** (17 suites, 0 failures, 0 cancelled, 0 skipped)
@@ -204,8 +218,11 @@ The AI Studio-managed Gemini authentication compatibility layer (`server/geminiA
 - `tests/batch45AChartEvidence.test.ts` — Added regression test asserting an own `providerId` property with value `undefined` rejects active provenance, volume verification, and HTF confluence while `Reflect.deleteProperty(chart, 'providerId')` preserves fallback verification.
 - `BATCH_4_5_PROGRESS.md` — Recorded verified Batch 4.5A.8 commit `4c790c064b7d62ea294bbd57c04ab6477b4bc4ce` and CI Run 59 (`53024948299`), corrected the explicit-`undefined` rule documentation, and added Batch 4.5A.9 history and local verification results.
 
-### Final Documentation Correction Follow-Up (this change)
-- `BATCH_4_5_PROGRESS.md` — **Only modified file.** Replaced stale Batch 4.5A.9 CI-unavailable statements with verified implementation commit `d02dcbf5a82d24a508651694d63f03054519334d` and completed CI Run 60 (`53026079610`, **success** — 551 passed, 0 failed), marked Batch 4.5A **Completed**, and confirmed Batch 4.5B–4.5E remain **Not started**. No application code, tests, UI, AI routing, or market-data files were modified in this follow-up.
+### Batch 4.5A Documentation Follow-Up Commit (`fb2fd02e6e4fb3dc45a6cf7845df7cbf39d0698b`)
+- `BATCH_4_5_PROGRESS.md` — **Only modified file.** Replaced stale Batch 4.5A.9 CI-unavailable statements with verified implementation commit `d02dcbf5a82d24a508651694d63f03054519334d` and completed CI Run 60 (`53026079610`, **success** — 551 passed, 0 failed), marked Batch 4.5A **Completed**, and confirmed Batch 4.5B–4.5E remain **Not started**.
+
+### Final Documentation Cleanup (this change)
+- `BATCH_4_5_PROGRESS.md` — **Only modified file.** Replaced the stale uncommitted follow-up paragraph with verified documentation commit `fb2fd02e6e4fb3dc45a6cf7845df7cbf39d0698b` and completed CI Run 61 (`53026962713`, **success** — 551 passed, 0 failed). No application code, tests, UI, AI routing, or market-data files were modified.
 
 ### Strictly Preserved
 
