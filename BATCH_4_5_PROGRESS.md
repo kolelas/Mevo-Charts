@@ -4,7 +4,7 @@
 
 | Sub-Batch | Scope | Status |
 |---|---|---|
-| **Batch 4.5A** | Deterministic Structured Chart Evidence Snapshot (**4.5A.1** integrity hardening + **4.5A.2** HTF provenance, freshness identity & provider verification + **4.5A.3** trusted market-data provenance & volume verification + **4.5A.4** WebSocket provenance trust gap closure + **4.5A.5** complete WebSocket series & contract identity enforcement + **4.5A.6** active & HTF contract identity verification + **4.5A.7** bidirectional active identity validation, diff audit & progress correction + **4.5A.8** strict explicit provider-ID presence validation + **4.5A.9** strict rejection of explicitly `undefined` own `providerId` property) | **Pending acceptance (awaiting next source-level review)** |
+| **Batch 4.5A** | Deterministic Structured Chart Evidence Snapshot (**4.5A.1** integrity hardening + **4.5A.2** HTF provenance, freshness identity & provider verification + **4.5A.3** trusted market-data provenance & volume verification + **4.5A.4** WebSocket provenance trust gap closure + **4.5A.5** complete WebSocket series & contract identity enforcement + **4.5A.6** active & HTF contract identity verification + **4.5A.7** bidirectional active identity validation, diff audit & progress correction + **4.5A.8** strict explicit provider-ID presence validation + **4.5A.9** strict rejection of explicitly `undefined` own `providerId` property) | **Completed** (4.5A.1–4.5A.9 passed source-level review and required CI verification) |
 | Batch 4.5B | Claim-to-Evidence Verification | Not started (pending next instruction) |
 | Batch 4.5C | Specialist Evidence Coordination | Not started (pending next instruction) |
 | Batch 4.5D | Stale Evidence & Chart-Change Protection | Not started (pending next instruction) |
@@ -14,12 +14,14 @@
 
 ## Repository Baseline & Git Status
 
-- **Starting remote GitHub HEAD (`main`) for Batch 4.5A.9:** `4c790c064b7d62ea294bbd57c04ab6477b4bc4ce` (`https://github.com/kolelas/Mevo-Charts/commit/4c790c064b7d62ea294bbd57c04ab6477b4bc4ce`) — Batch 4.5A.8 (`feat(ai): enforce strict explicit provider-ID validation in batch 4.5a.8`); GitHub Actions CI Run 59 (`53024948299`, `https://github.com/kolelas/Mevo-Charts/actions/runs/53024948299`): **success** (typecheck passed; Biome lint 0 errors, 673 warnings, 65 infos; 550 passed, 0 failed; production build passed).
+- **Batch 4.5A.9 implementation commit (`main`):** `d02dcbf5a82d24a508651694d63f03054519334d` (`https://github.com/kolelas/Mevo-Charts/commit/d02dcbf5a82d24a508651694d63f03054519334d`) — `feat(evidence): enforce strict rejection of explicit undefined providerId` (parent: `4c790c064b7d62ea294bbd57c04ab6477b4bc4ce`).
+  - **GitHub Actions CI Run 60:** `53026079610` (`https://github.com/kolelas/Mevo-Charts/actions/runs/53026079610`) — status: **completed**, conclusion: **success** (TypeScript typecheck passed; Biome lint passed with 0 errors, 673 warnings, 65 infos; 551 passed, 0 failed; production Vite build passed).
+- **Batch 4.5A.8 baseline:** `4c790c064b7d62ea294bbd57c04ab6477b4bc4ce` (`https://github.com/kolelas/Mevo-Charts/commit/4c790c064b7d62ea294bbd57c04ab6477b4bc4ce`) — `feat(ai): enforce strict explicit provider-ID validation in batch 4.5a.8`; GitHub Actions CI Run 59 (`53024948299`, `https://github.com/kolelas/Mevo-Charts/actions/runs/53024948299`): **success** (typecheck passed; Biome lint 0 errors, 673 warnings, 65 infos; 550 passed, 0 failed; production build passed).
 - **Batch 4.5A.7 baseline:** `55a57ba3580b45465d4e66a658b8eeb3ea2402cb` (GitHub Actions CI run `https://github.com/kolelas/Mevo-Charts/actions/runs/53024184821`, **Success — 544 passed, 0 failed**)
 - **Batch 4.5A.6 baseline:** `c4e4adf14cd6d52d88ffb2c36b52c93854ab110d` (GitHub Actions CI run `https://github.com/kolelas/Mevo-Charts/actions/runs/52838258062`, **success**)
 - **Batch 4.5A.5 baseline:** `df25b15e41ed1d699332bf6f6d3c0738e1aff925` (GitHub Actions CI run `https://github.com/kolelas/Mevo-Charts/actions/runs/52835842231`, **success**)
 - **Prior audited baselines:** `fac2316cb53da9906e93bdb921f2423dd4b790e2` (Batch 4.5A.4; CI run `52834654691`), `5014e309a6689fed82f87c806989ffbc6609d8c1` (Batch 4.5A.3), `729a811cb85a2d70cc4812eeaa4e1e1dd4109bbb` (Batch 4.5A.2)
-- **Batch 4.5A.9 commit SHA / CI run URL:** Not created inside this container because `/app/applet` contains no `.git` directory. Changes for Batch 4.5A.9 must be committed (`fix(ai): reject explicitly undefined provider ids in batch 4.5a.9`) and pushed to `main` from an environment with the GitHub repository checkout; the actual Batch 4.5A.9 commit SHA and CI run URL will be available only after that push.
+- **Current documentation-only follow-up (`docs: finalize batch 4.5A verification record`):** Separate from the verified Batch 4.5A.9 implementation commit `d02dcbf5a82d24a508651694d63f03054519334d` above; modifies only `BATCH_4_5_PROGRESS.md` to record Run 60 and mark Batch 4.5A **Completed**. (This container has no `.git` directory, so committing and pushing this docs-only follow-up must be performed from a GitHub checkout.)
 
 ---
 
@@ -100,17 +102,18 @@
 3. **Progress document update (`BATCH_4_5_PROGRESS.md`):**
    - Recorded Batch 4.5A.7 commit `55a57ba3580b45465d4e66a658b8eeb3ea2402cb` and CI run `https://github.com/kolelas/Mevo-Charts/actions/runs/53024184821` (`Success — 544 passed, 0 failed`), and preserved the ancillary file audit.
 
-#### Batch 4.5A.9 — Strictly Reject Explicitly Undefined Provider IDs (this pass, on baseline `4c790c064b7d62ea294bbd57c04ab6477b4bc4ce`)
+#### Batch 4.5A.9 — Strictly Reject Explicitly Undefined Provider IDs (`d02dcbf5a82d24a508651694d63f03054519334d`, CI Run 60 `53026079610`: success — 551 passed, 0 failed)
 1. **Strict own-property presence validation (`src/engine/ai/chartEvidenceSnapshot.ts`):**
+   - Implementation commit `d02dcbf5a82d24a508651694d63f03054519334d` (`feat(evidence): enforce strict rejection of explicit undefined providerId`, parent `4c790c064b7d62ea294bbd57c04ab6477b4bc4ce`).
    - Bumped `CHART_EVIDENCE_SCHEMA_VERSION` from `'4.5a.8'` to `'4.5a.9'` (kept `PROVENANCE_RECORD_VERSION` unchanged).
-   - Replaced `Object.hasOwn(chart, 'providerId') && chart.providerId !== undefined` in `resolveEffectiveChartIdentity()` with `Object.hasOwn(chart, 'providerId')`.
-   - Accurate rule: **only an absent own property** preserves the existing optional-provider fallback. Any own `providerId` property — including one whose value is explicitly `undefined` — is validated strictly against `typeof === 'string'`, non-empty length, and exact canonical membership in `VALID_PROVIDER_ID_SET` without trimming, lowercasing, coercion, or repair.
+   - Replaced Batch 4.5A.8's `Object.hasOwn(chart, 'providerId') && chart.providerId !== undefined` check in `resolveEffectiveChartIdentity()` with `Object.hasOwn(chart, 'providerId')`.
+   - Accurate rule: **only a truly omitted (absent) own property** preserves the existing optional-provider fallback. An explicitly present own `providerId` property with value `undefined` fails closed alongside `null`, empty/whitespace strings, non-strings, padded/incorrectly capitalized strings, and unknown strings. Every present value must be a non-empty exact canonical member of `VALID_PROVIDER_ID_SET` without trimming, lowercasing, coercion, or repair.
    - `resolveActiveSeriesProvenance()` and `verifyHigherTimeframeInput()` continue consuming `hasExplicitProviderId` and `explicitProviderId` without bypassing any existing exchange, provider, timeframe, market type, series type, pair, or contract type checks.
 2. **Deterministic regression test (`tests/batch45AChartEvidence.test.ts`):**
-   - Extended `Batch 4.5A.8 — Strict explicit providerId presence validation` with a dedicated test defining `providerId: undefined` as an own property via `Object.defineProperty(...)` alongside valid active Binance provenance and valid HTF input, plus a positive control using `Reflect.deleteProperty(chart, 'providerId')`.
-   - Verified the new test **failed** against the old `4.5a.8` behavior (`73 passed, 1 failed`) and **passes** against `4.5a.9` (`74 passed, 0 failed`).
-3. **Progress document correction (`BATCH_4_5_PROGRESS.md`):**
-   - Replaced the stale Batch 4.5A.8 no-commit/no-CI note with verified commit `4c790c064b7d62ea294bbd57c04ab6477b4bc4ce` and CI Run 59 (`53024948299`), corrected the `providerId === undefined` rule explanation, and recorded Batch 4.5A.9 local verification results separately from remote CI.
+   - Extended `Batch 4.5A.8 — Strict explicit providerId presence validation` with a dedicated test defining `providerId: undefined` as an own property via `Object.defineProperty(...)` alongside valid active Binance provenance and valid HTF input, asserting rejection across active provenance (`verified: false`, `verificationStatus: 'unverified'`), volume verification (`marketData.volumeUnitVerified: false`, `dataQuality.volumeUnitVerified: false`), and HTF confluence (`verified: false`, `status: null`), plus a positive control using `Reflect.deleteProperty(chart, 'providerId')` confirming legitimate optional-provider fallback verification.
+   - Verified the new test **failed** against the previous `4.5a.8` behavior (`73 passed, 1 failed`) and **passes** against `4.5a.9` (`74 passed, 0 failed`).
+3. **Final documentation correction (this follow-up commit — `BATCH_4_5_PROGRESS.md` only):**
+   - Replaced the stale Batch 4.5A.9 no-commit/no-CI note with verified commit `d02dcbf5a82d24a508651694d63f03054519334d` and completed CI Run 60 (`53026079610`, **success** — 551 passed, 0 failed), kept local and remote CI results clearly separated, and marked Batch 4.5A **Completed**.
 
 ---
 
@@ -173,22 +176,36 @@ The AI Studio-managed Gemini authentication compatibility layer (`server/geminiA
 - **Automated deterministic test suite:** **550 passed, 0 failed**
 - **Production build:** Successful
 
-### Batch 4.5A.9 — Local Runs Only
+### Batch 4.5A.9 — Verified Remote GitHub Actions CI (Run 60)
+- **Implementation commit:** `d02dcbf5a82d24a508651694d63f03054519334d` (`https://github.com/kolelas/Mevo-Charts/commit/d02dcbf5a82d24a508651694d63f03054519334d`) — `feat(evidence): enforce strict rejection of explicit undefined providerId`
+- **Parent commit:** `4c790c064b7d62ea294bbd57c04ab6477b4bc4ce`
+- **CI Run:** Run `60`, ID `53026079610` (`https://github.com/kolelas/Mevo-Charts/actions/runs/53026079610`)
+- **Workflow status:** **completed**
+- **Workflow conclusion:** **success**
+- **TypeScript typecheck:** **passed**
+- **Biome lint:** **passed**, 0 errors (existing lint baseline: **673 warnings** and **65 infos**)
+- **Automated deterministic test suite:** **551 passed, 0 failed**
+- **Production Vite build:** **passed**
+
+### Batch 4.5A.9 — Local Verification Runs (Separate from Remote CI)
 - **Targeted evidence tests before fix (`npx tsx --test tests/batch45AChartEvidence.test.ts` against `4.5a.8`):** **73 passed, 1 failed** (only the new own-property `undefined` test failed, confirming reproduction)
 - **Targeted evidence tests after fix (`npx tsx --test tests/batch45AChartEvidence.test.ts`):** **74 / 74 passed** (17 suites, 0 failures, 0 cancelled, 0 skipped)
 - **Full test suite (`npm test`):** **551 / 551 passed** (146 suites, 0 failures, 0 cancelled, 0 skipped)
 - **TypeScript (`npm run typecheck`):** 0 errors (exit code 0)
 - **Biome lint (`lint_applet`):** 0 errors, **673 warnings**, **65 infos** across 284 files
 - **Production build (`npm run build` & `compile_applet`):** Succeeded (`vite build` in 7.11s)
-- **GitHub Actions CI for Batch 4.5A.9:** Not yet available (no `.git` directory in `/app/applet`; push required from repo checkout).
 
 ---
 
-## Files Changed in Batch 4.5A.9
+## Files Changed
 
+### Batch 4.5A.9 Implementation Commit (`d02dcbf5a82d24a508651694d63f03054519334d`)
 - `src/engine/ai/chartEvidenceSnapshot.ts` — Bumped `CHART_EVIDENCE_SCHEMA_VERSION` from `'4.5a.8'` to `'4.5a.9'`; changed `hasExplicitProviderId` in `resolveEffectiveChartIdentity()` to `Object.hasOwn(chart, 'providerId')` so an own `providerId` property with value `undefined` fails closed.
 - `tests/batch45AChartEvidence.test.ts` — Added regression test asserting an own `providerId` property with value `undefined` rejects active provenance, volume verification, and HTF confluence while `Reflect.deleteProperty(chart, 'providerId')` preserves fallback verification.
-- `BATCH_4_5_PROGRESS.md` — Recorded verified Batch 4.5A.8 commit `4c790c064b7d62ea294bbd57c04ab6477b4bc4ce` and CI Run 59 (`53024948299`), corrected the explicit-`undefined` rule documentation, added Batch 4.5A.9 history and local verification results, and kept Batch 4.5A **Pending acceptance** and Batch 4.5B–4.5E **Not started**.
+- `BATCH_4_5_PROGRESS.md` — Recorded verified Batch 4.5A.8 commit `4c790c064b7d62ea294bbd57c04ab6477b4bc4ce` and CI Run 59 (`53024948299`), corrected the explicit-`undefined` rule documentation, and added Batch 4.5A.9 history and local verification results.
+
+### Final Documentation Correction Follow-Up (this change)
+- `BATCH_4_5_PROGRESS.md` — **Only modified file.** Replaced stale Batch 4.5A.9 CI-unavailable statements with verified implementation commit `d02dcbf5a82d24a508651694d63f03054519334d` and completed CI Run 60 (`53026079610`, **success** — 551 passed, 0 failed), marked Batch 4.5A **Completed**, and confirmed Batch 4.5B–4.5E remain **Not started**. No application code, tests, UI, AI routing, or market-data files were modified in this follow-up.
 
 ### Strictly Preserved
 
