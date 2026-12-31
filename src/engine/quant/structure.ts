@@ -7,7 +7,7 @@ import type {
   StructureEvent,
   SwingPoint,
 } from '../../types/mevo';
-import { calcATR } from '../indicators';
+import { calcATR } from '../indicators.ts';
 
 /**
  * Causal, non-repainting Market Structure analyzer.

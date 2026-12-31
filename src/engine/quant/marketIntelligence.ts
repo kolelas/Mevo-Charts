@@ -1,4 +1,4 @@
-import { TF_MS } from '../timeframes';
+import { TF_MS } from '../timeframes.ts';
 import type { Bar, DataIntegrityAudit, MarketSessionInfo, MarketType, Timeframe } from '../../types/mevo';
 
 function getTimeZoneHourAndDst(timestampMs: number, timeZone: string): { hour: number; isDst: boolean } {

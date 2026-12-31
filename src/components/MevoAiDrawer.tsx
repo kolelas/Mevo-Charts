@@ -79,6 +79,10 @@ import {
   MevoScriptInlineCard,
   MevoStrategyInlineCard,
 } from './ai/MevoAiStudioCards';
+import {
+  buildChartEvidenceSnapshot,
+  type ChartEvidenceSnapshot,
+} from '../engine/ai/chartEvidenceSnapshot';
 import { runQuantAnalysis } from '../engine/quant/agents';
 import type {
   ActionLedgerEntry,
@@ -1533,10 +1537,28 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
     const formattedDialogueState = formatDialogueStateForContext(activeDialogueState);
     const dialogueStateLine = formattedDialogueState ? `\n${formattedDialogueState}` : '';
 
+    let chartEvidenceSnapshot: ChartEvidenceSnapshot | undefined;
+    try {
+      chartEvidenceSnapshot = buildChartEvidenceSnapshot({
+        chart: liveChart,
+        bars: liveBars,
+        meta,
+        overlays: {
+          showVP: liveOv.showVP,
+          showSessions: liveOv.showSessions,
+          showDrawings: liveOv.showDrawings,
+        },
+        quantReport: report,
+      });
+    } catch {
+      chartEvidenceSnapshot = undefined;
+    }
+
     if (!liveBars.length) {
       return {
         report,
         telemetry: `Symbol: ${liveChart.symbol} | Market: ${(liveChart.marketType || meta.marketType || 'spot').toUpperCase()} | Timeframe: ${liveChart.tf} | Chart Mode: ${liveChart.type} | Dock Tab: ${rightTab} | Feed Status: ${meta.status} (NO OHLCV BARS LOADED) | Active Indicators: ${activeInds}\n${structureTelemetry}${pendingClarificationLine}${dialogueStateLine}`,
+        ...(chartEvidenceSnapshot ? { chartEvidenceSnapshot } : {}),
       };
     }
 
@@ -1589,7 +1611,11 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
     const maxBody = Math.max(200, 3800 - headerLines.length - 1);
     const telemetry = `${headerLines}\n${bodyLines.length > maxBody ? bodyLines.slice(0, maxBody) : bodyLines}`;
 
-    return { report, telemetry };
+    return {
+      report,
+      telemetry,
+      ...(chartEvidenceSnapshot ? { chartEvidenceSnapshot } : {}),
+    };
   };
 
   const resolvePendingClarificationOrFollowUp = async (

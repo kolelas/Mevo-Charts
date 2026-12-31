@@ -291,6 +291,7 @@ export interface ValidatedAiChatInput {
   chartContext: string;
   attachmentText: string;
   quantReport: unknown;
+  chartEvidenceSnapshot?: unknown;
   conversationId?: string;
   requestId?: string;
   assistantMessageId?: string;
@@ -540,6 +541,9 @@ export function validateAiChatRequest(body: unknown): AiValidationResult {
       chartContext,
       attachmentText,
       quantReport: obj.quantReport ?? null,
+      ...(obj.chartEvidenceSnapshot !== undefined
+        ? { chartEvidenceSnapshot: obj.chartEvidenceSnapshot }
+        : {}),
       conversationId,
       requestId,
       assistantMessageId,

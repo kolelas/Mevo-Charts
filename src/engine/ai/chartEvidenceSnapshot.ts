@@ -2594,3 +2594,1034 @@ export function formatChartEvidenceForPrompt(
   const text = lines.join('\n');
   return text.length > maxChars ? `${text.slice(0, maxChars - 3)}...` : text;
 }
+
+// ============================================================================
+// Batch 4.5B.1 — Runtime Snapshot Validation (Content Integrity Only)
+// ============================================================================
+
+export const SNAPSHOT_VALIDATION_LIMITS = {
+  maxSerializedBytes: 250_000,
+  maxStringLength: 512,
+  maxLongStringLength: 1_024,
+  maxIndicators: 64,
+  maxDrawings: 128,
+  maxDrawingPoints: 64,
+  maxPriceLevels: 32,
+  maxParamsPerIndicator: 24,
+  maxOutputsPerIndicator: 24,
+  maxSwings: 128,
+  maxEvents: 128,
+  maxFvgs: 128,
+  maxOrderBlocks: 128,
+  maxZones: 128,
+  maxSourceLayers: 16,
+  maxStringListItems: 32,
+  maxNestingDepth: 8,
+} as const;
+
+export type ChartEvidenceSnapshotValidationResult =
+  | { ok: true; snapshot: ChartEvidenceSnapshot }
+  | { ok: false; reason: string };
+
+const SNAPSHOT_ID_RE = /^ev_[a-f0-9]{64}_(\d+)$/;
+
+const VALID_MARKET_TYPE_SET = new Set<string>([
+  'spot',
+  'usdm',
+  'coinm',
+  'forex',
+  'equity',
+  'etf',
+  'index',
+  'commodity',
+  'synthetic',
+  'csv',
+]);
+
+const VALID_CHART_TYPE_SET = new Set<string>([
+  'candle',
+  'hollow',
+  'ohlc',
+  'line',
+  'area',
+  'baseline',
+  'step',
+  'hl',
+  'line-markers',
+  'heikin',
+  'renko',
+  'range',
+  'linebreak',
+  'kagi',
+  'pnf',
+]);
+
+const VALID_VOLUME_UNIT_SOURCE_SET = new Set<string>([
+  'adapter_metadata',
+  'verified_provider_mapping',
+  'bar_metadata',
+  'unverified_provider_fallback',
+  'synthetic_demo',
+  'imported_file',
+  'unavailable',
+]);
+
+const VALID_DATA_MODE_SET = new Set<string>([
+  'live',
+  'historical',
+  'replay',
+  'synthetic',
+  'delayed',
+  'eod',
+  'unavailable',
+]);
+
+const VALID_TIMESTAMP_UNIT_SET = new Set<string>(['ms', 'us', 'mixed', 'unavailable']);
+const VALID_CANDLE_TS_UNIT_SET = new Set<string>(['ms', 'us', 'mixed']);
+const VALID_FRESHNESS_BAND_SET = new Set<string>([
+  'within_expected_interval',
+  'one_to_three_intervals_old',
+  'older_than_three_intervals',
+  'unavailable',
+]);
+const VALID_FRESHNESS_REF_SET = new Set<string>([
+  'forming_bar',
+  'latest_completed_bar',
+  'unavailable',
+]);
+const VALID_PROVENANCE_TIER_SET = new Set<string>([
+  'binance_archive',
+  'binance_rest',
+  'binance_ws',
+  'binance_hybrid',
+  'multi_asset_broker',
+  'multi_asset_mevo',
+  'imported_csv',
+  'synthetic_demo',
+  'resampled_derived',
+  'mixed_unverified',
+  'unknown',
+  'unregistered',
+]);
+const VALID_LINEAGE_KIND_SET = new Set<string>(['direct', 'derived', 'unknown']);
+const VALID_VERIFICATION_STATUS_SET = new Set<string>(['verified', 'unverified']);
+const VALID_INDICATOR_KIND_SET = new Set<string>(['builtin', 'mevo-script']);
+const VALID_INDICATOR_STATUS_SET = new Set<string>(['valid', 'insufficient_data', 'unavailable']);
+const VALID_REGIME_SET = new Set<string>([
+  'BULLISH_TREND',
+  'BEARISH_TREND',
+  'CONSOLIDATION',
+  'EXPANSION',
+  'INSUFFICIENT_DATA',
+]);
+const VALID_SWING_KIND_SET = new Set<string>(['HIGH', 'LOW']);
+const VALID_SWING_LABEL_SET = new Set<string>(['HH', 'LH', 'HL', 'LL', 'H', 'L']);
+const VALID_EVENT_TYPE_SET = new Set<string>([
+  'BOS',
+  'CHoCH',
+  'MSS',
+  'BREAKOUT',
+  'FALSE_BREAKOUT',
+]);
+const VALID_DIRECTION_SET = new Set<string>(['BULLISH', 'BEARISH']);
+const VALID_ZONE_KIND_SET = new Set<string>([
+  'SUPPORT',
+  'RESISTANCE',
+  'SUPPLY',
+  'DEMAND',
+  'LIQUIDITY',
+]);
+const VALID_CVD_PROVENANCE_SET = new Set<string>([
+  'EXCHANGE_TAKER_SPOT',
+  'EXCHANGE_TAKER_USDM',
+  'EXCHANGE_TAKER_COINM',
+  'IMPORTED_TAKER_BASE',
+  'MIXED_VOLUME_UNITS',
+  'MIXED_PROVENANCE',
+  'INVALID_VOLUME_RELATION',
+  'SYNTHETIC',
+  'ESTIMATED',
+  'UNAVAILABLE',
+]);
+const VALID_CVD_VOLUME_UNIT_SET = new Set<string>([
+  'BASE_ASSET',
+  'CONTRACTS',
+  'IMPORTED_BASE',
+  'MIXED',
+  'SYNTHETIC',
+  'UNAVAILABLE',
+]);
+
+function isPlainRecord(v: unknown): v is Record<string, unknown> {
+  return Boolean(v) && typeof v === 'object' && !Array.isArray(v);
+}
+
+function isFiniteNumber(v: unknown): v is number {
+  return typeof v === 'number' && Number.isFinite(v);
+}
+
+function isNonNegativeInt(v: unknown): v is number {
+  return isFiniteNumber(v) && Number.isInteger(v) && v >= 0;
+}
+
+function isBoundedString(
+  v: unknown,
+  maxLen: number = SNAPSHOT_VALIDATION_LIMITS.maxStringLength,
+  requireNonEmpty = false
+): v is string {
+  if (typeof v !== 'string') return false;
+  if (v.length > maxLen) return false;
+  if (requireNonEmpty && v.trim().length === 0) return false;
+  return true;
+}
+
+function isNullableBoundedString(
+  v: unknown,
+  maxLen: number = SNAPSHOT_VALIDATION_LIMITS.maxStringLength
+): boolean {
+  return v === null || isBoundedString(v, maxLen, false);
+}
+
+function isNullableFiniteNumber(v: unknown): boolean {
+  return v === null || isFiniteNumber(v);
+}
+
+function hasUnsafeObjectKey(value: unknown, depth = 0): boolean {
+  if (depth > SNAPSHOT_VALIDATION_LIMITS.maxNestingDepth) return true;
+  if (value === null || typeof value !== 'object') return false;
+  if (Array.isArray(value)) {
+    for (let i = 0; i < value.length; i++) {
+      if (hasUnsafeObjectKey(value[i], depth + 1)) return true;
+    }
+    return false;
+  }
+  const keys = Object.keys(value);
+  for (let i = 0; i < keys.length; i++) {
+    const k = keys[i];
+    if (k === '__proto__' || k === 'constructor' || k === 'prototype') return true;
+    if (hasUnsafeObjectKey((value as Record<string, unknown>)[k], depth + 1)) return true;
+  }
+  return false;
+}
+
+function validateStringList(
+  v: unknown,
+  maxItems: number = SNAPSHOT_VALIDATION_LIMITS.maxStringListItems,
+  maxItemLen: number = SNAPSHOT_VALIDATION_LIMITS.maxStringLength
+): boolean {
+  if (!Array.isArray(v) || v.length > maxItems) return false;
+  for (let i = 0; i < v.length; i++) {
+    if (!isBoundedString(v[i], maxItemLen, false)) return false;
+  }
+  return true;
+}
+
+function validateCandleEvidence(v: unknown): string | null {
+  if (v === null) return null;
+  if (!isPlainRecord(v)) return 'candle entry must be an object or null.';
+  if (!isNonNegativeInt(v.index)) return 'candle.index must be a non-negative integer.';
+  if (!isFiniteNumber(v.t)) return 'candle.t must be a finite number.';
+  if (!isNullableFiniteNumber(v.closeTime)) return 'candle.closeTime must be finite or null.';
+  if (
+    !isFiniteNumber(v.o) ||
+    !isFiniteNumber(v.h) ||
+    !isFiniteNumber(v.l) ||
+    !isFiniteNumber(v.c) ||
+    !isFiniteNumber(v.v)
+  ) {
+    return 'candle OHLCV values must be finite numbers.';
+  }
+  if (!isBoundedString(v.volumeUnit)) return 'candle.volumeUnit must be a bounded string.';
+  if (typeof v.timestampUnit !== 'string' || !VALID_CANDLE_TS_UNIT_SET.has(v.timestampUnit)) {
+    return 'candle.timestampUnit is invalid.';
+  }
+  if (typeof v.isClosed !== 'boolean') return 'candle.isClosed must be a boolean.';
+  return null;
+}
+
+function validateSeriesProvenance(v: unknown): string | null {
+  if (!isPlainRecord(v)) return 'marketData.provenance must be an object.';
+  if (
+    v.providerId !== null &&
+    (typeof v.providerId !== 'string' || !VALID_PROVIDER_ID_SET.has(v.providerId))
+  ) {
+    return 'marketData.provenance.providerId is invalid.';
+  }
+  if (typeof v.sourceTier !== 'string' || !VALID_PROVENANCE_TIER_SET.has(v.sourceTier)) {
+    return 'marketData.provenance.sourceTier is invalid.';
+  }
+  if (typeof v.lineageKind !== 'string' || !VALID_LINEAGE_KIND_SET.has(v.lineageKind)) {
+    return 'marketData.provenance.lineageKind is invalid.';
+  }
+  if (!isNullableBoundedString(v.pair)) return 'marketData.provenance.pair is invalid.';
+  if (
+    v.seriesType !== null &&
+    (typeof v.seriesType !== 'string' || !VALID_SERIES_TYPE_SET.has(v.seriesType))
+  ) {
+    return 'marketData.provenance.seriesType is invalid.';
+  }
+  if (
+    v.contractType !== null &&
+    (typeof v.contractType !== 'string' || !VALID_CONTRACT_TYPE_SET.has(v.contractType))
+  ) {
+    return 'marketData.provenance.contractType is invalid.';
+  }
+  if (
+    typeof v.verificationStatus !== 'string' ||
+    !VALID_VERIFICATION_STATUS_SET.has(v.verificationStatus)
+  ) {
+    return 'marketData.provenance.verificationStatus is invalid.';
+  }
+  if (typeof v.verified !== 'boolean') return 'marketData.provenance.verified must be a boolean.';
+  if (v.verified !== (v.verificationStatus === 'verified')) {
+    return 'marketData.provenance.verified contradicts verificationStatus.';
+  }
+  if (!validateStringList(v.sourceLayers, SNAPSHOT_VALIDATION_LIMITS.maxSourceLayers, 64)) {
+    return 'marketData.provenance.sourceLayers is invalid.';
+  }
+  if (typeof v.hasMixedSourceLayers !== 'boolean') {
+    return 'marketData.provenance.hasMixedSourceLayers must be a boolean.';
+  }
+  if (!isNullableBoundedString(v.parentSeriesDigest, 128)) {
+    return 'marketData.provenance.parentSeriesDigest is invalid.';
+  }
+  if (
+    v.baseTimeframe !== null &&
+    (typeof v.baseTimeframe !== 'string' || !VALID_TIMEFRAME_SET.has(v.baseTimeframe))
+  ) {
+    return 'marketData.provenance.baseTimeframe is invalid.';
+  }
+  if (
+    v.targetTimeframe !== null &&
+    (typeof v.targetTimeframe !== 'string' || !VALID_TIMEFRAME_SET.has(v.targetTimeframe))
+  ) {
+    return 'marketData.provenance.targetTimeframe is invalid.';
+  }
+  if (!isNullableBoundedString(v.volumeVerificationMethod, 128)) {
+    return 'marketData.provenance.volumeVerificationMethod is invalid.';
+  }
+  if (!isNullableBoundedString(v.reason, SNAPSHOT_VALIDATION_LIMITS.maxLongStringLength)) {
+    return 'marketData.provenance.reason is invalid.';
+  }
+  return null;
+}
+
+function validateHtfConfluence(v: unknown): string | null {
+  if (!isPlainRecord(v)) return 'structure.higherTimeframeConfluence must be an object.';
+  if (typeof v.verified !== 'boolean') {
+    return 'structure.higherTimeframeConfluence.verified must be a boolean.';
+  }
+  if (!isNullableBoundedString(v.status, 128)) {
+    return 'structure.higherTimeframeConfluence.status is invalid.';
+  }
+  if (
+    v.timeframe !== null &&
+    (typeof v.timeframe !== 'string' || !VALID_TIMEFRAME_SET.has(v.timeframe))
+  ) {
+    return 'structure.higherTimeframeConfluence.timeframe is invalid.';
+  }
+  if (v.source !== undefined && !isNullableBoundedString(v.source)) {
+    return 'structure.higherTimeframeConfluence.source is invalid.';
+  }
+  if (
+    v.providerId !== undefined &&
+    v.providerId !== null &&
+    (typeof v.providerId !== 'string' || !VALID_PROVIDER_ID_SET.has(v.providerId))
+  ) {
+    return 'structure.higherTimeframeConfluence.providerId is invalid.';
+  }
+  if (
+    v.sourceTier !== undefined &&
+    (typeof v.sourceTier !== 'string' || !VALID_PROVENANCE_TIER_SET.has(v.sourceTier))
+  ) {
+    return 'structure.higherTimeframeConfluence.sourceTier is invalid.';
+  }
+  if (
+    v.lineageKind !== undefined &&
+    (typeof v.lineageKind !== 'string' || !VALID_LINEAGE_KIND_SET.has(v.lineageKind))
+  ) {
+    return 'structure.higherTimeframeConfluence.lineageKind is invalid.';
+  }
+  if (v.pair !== undefined && !isNullableBoundedString(v.pair)) {
+    return 'structure.higherTimeframeConfluence.pair is invalid.';
+  }
+  if (
+    v.seriesType !== undefined &&
+    v.seriesType !== null &&
+    (typeof v.seriesType !== 'string' || !VALID_SERIES_TYPE_SET.has(v.seriesType))
+  ) {
+    return 'structure.higherTimeframeConfluence.seriesType is invalid.';
+  }
+  if (
+    v.contractType !== undefined &&
+    v.contractType !== null &&
+    (typeof v.contractType !== 'string' || !VALID_CONTRACT_TYPE_SET.has(v.contractType))
+  ) {
+    return 'structure.higherTimeframeConfluence.contractType is invalid.';
+  }
+  if (v.parentSeriesDigest !== undefined && !isNullableBoundedString(v.parentSeriesDigest, 128)) {
+    return 'structure.higherTimeframeConfluence.parentSeriesDigest is invalid.';
+  }
+  if (
+    v.baseTimeframe !== undefined &&
+    v.baseTimeframe !== null &&
+    (typeof v.baseTimeframe !== 'string' || !VALID_TIMEFRAME_SET.has(v.baseTimeframe))
+  ) {
+    return 'structure.higherTimeframeConfluence.baseTimeframe is invalid.';
+  }
+  if (v.completedBarCount !== undefined && !isNonNegativeInt(v.completedBarCount)) {
+    return 'structure.higherTimeframeConfluence.completedBarCount is invalid.';
+  }
+  if (v.excludedIncompleteBars !== undefined && !isNonNegativeInt(v.excludedIncompleteBars)) {
+    return 'structure.higherTimeframeConfluence.excludedIncompleteBars is invalid.';
+  }
+  if (
+    v.reason !== undefined &&
+    !isBoundedString(v.reason, SNAPSHOT_VALIDATION_LIMITS.maxLongStringLength)
+  ) {
+    return 'structure.higherTimeframeConfluence.reason is invalid.';
+  }
+  return null;
+}
+
+/**
+ * Strictly validates an untrusted (e.g., client-supplied) `ChartEvidenceSnapshot`
+ * payload at runtime and recomputes its canonical SHA-256 `snapshotId`.
+ *
+ * Trust boundary note:
+ * A passing result proves structural validity and internal content-hash consistency
+ * only. It does NOT authenticate client origin, verify exchange-side data delivery,
+ * authorize chart actions, or upgrade provenance/volume verification flags.
+ *
+ * Never mutates `value`.
+ */
+export function validateChartEvidenceSnapshot(
+  value: unknown
+): ChartEvidenceSnapshotValidationResult {
+  if (!isPlainRecord(value)) {
+    return { ok: false, reason: 'Snapshot must be a plain JSON object.' };
+  }
+  if (hasUnsafeObjectKey(value)) {
+    return { ok: false, reason: 'Snapshot contains unsafe object keys or excessive nesting.' };
+  }
+
+  let serialized: string;
+  try {
+    serialized = JSON.stringify(value);
+  } catch {
+    return { ok: false, reason: 'Snapshot could not be serialized as JSON.' };
+  }
+  if (serialized.length > SNAPSHOT_VALIDATION_LIMITS.maxSerializedBytes) {
+    return {
+      ok: false,
+      reason: `Snapshot exceeds maximum serialized size (${SNAPSHOT_VALIDATION_LIMITS.maxSerializedBytes} chars).`,
+    };
+  }
+
+  // 1. Schema version, snapshot ID format, and capture timestamp
+  if (value.schemaVersion !== CHART_EVIDENCE_SCHEMA_VERSION) {
+    return {
+      ok: false,
+      reason: `Unsupported snapshot schemaVersion (expected "${CHART_EVIDENCE_SCHEMA_VERSION}").`,
+    };
+  }
+  if (typeof value.snapshotId !== 'string') {
+    return { ok: false, reason: 'snapshotId must be a string.' };
+  }
+  const idMatch = SNAPSHOT_ID_RE.exec(value.snapshotId);
+  if (!idMatch) {
+    return { ok: false, reason: 'snapshotId does not match expected format.' };
+  }
+  if (
+    !isFiniteNumber(value.capturedAtMs) ||
+    !Number.isInteger(value.capturedAtMs) ||
+    value.capturedAtMs < 0 ||
+    value.capturedAtMs > 8_640_000_000_000_000
+  ) {
+    return { ok: false, reason: 'capturedAtMs must be a valid non-negative integer timestamp.' };
+  }
+
+  // 2. Identity
+  const identity = value.identity;
+  if (!isPlainRecord(identity)) {
+    return { ok: false, reason: 'identity section is required and must be an object.' };
+  }
+  if (!isBoundedString(identity.chartId, 128, true)) {
+    return { ok: false, reason: 'identity.chartId must be a non-empty bounded string.' };
+  }
+  if (!isBoundedString(identity.symbol, 64, true)) {
+    return { ok: false, reason: 'identity.symbol must be a non-empty bounded string.' };
+  }
+  if (!isNullableBoundedString(identity.pair, 64)) {
+    return { ok: false, reason: 'identity.pair must be a bounded string or null.' };
+  }
+  if (typeof identity.marketType !== 'string' || !VALID_MARKET_TYPE_SET.has(identity.marketType)) {
+    return { ok: false, reason: 'identity.marketType is invalid.' };
+  }
+  if (!isBoundedString(identity.exchange, 128, true)) {
+    return { ok: false, reason: 'identity.exchange must be a non-empty bounded string.' };
+  }
+  if (!isBoundedString(identity.provider, 160, true)) {
+    return { ok: false, reason: 'identity.provider must be a non-empty bounded string.' };
+  }
+  if (typeof identity.timeframe !== 'string' || !VALID_TIMEFRAME_SET.has(identity.timeframe)) {
+    return { ok: false, reason: 'identity.timeframe is invalid.' };
+  }
+  if (typeof identity.chartType !== 'string' || !VALID_CHART_TYPE_SET.has(identity.chartType)) {
+    return { ok: false, reason: 'identity.chartType is invalid.' };
+  }
+  if (
+    identity.seriesType !== null &&
+    (typeof identity.seriesType !== 'string' || !VALID_SERIES_TYPE_SET.has(identity.seriesType))
+  ) {
+    return { ok: false, reason: 'identity.seriesType is invalid.' };
+  }
+  if (
+    identity.contractType !== null &&
+    (typeof identity.contractType !== 'string' || !VALID_CONTRACT_TYPE_SET.has(identity.contractType))
+  ) {
+    return { ok: false, reason: 'identity.contractType is invalid.' };
+  }
+  if (!isNullableBoundedString(identity.compareSymbol, 64)) {
+    return { ok: false, reason: 'identity.compareSymbol must be a bounded string or null.' };
+  }
+
+  // 3. Market Data
+  const marketData = value.marketData;
+  if (!isPlainRecord(marketData)) {
+    return { ok: false, reason: 'marketData section is required and must be an object.' };
+  }
+  if (!isNonNegativeInt(marketData.barCount) || !isNonNegativeInt(marketData.closedBarCount)) {
+    return { ok: false, reason: 'marketData bar counts must be non-negative integers.' };
+  }
+  if (marketData.closedBarCount > marketData.barCount) {
+    return { ok: false, reason: 'marketData.closedBarCount cannot exceed barCount.' };
+  }
+  if (Number(idMatch[1]) !== marketData.barCount) {
+    return { ok: false, reason: 'snapshotId bar count suffix does not match marketData.barCount.' };
+  }
+  if (typeof marketData.hasIncompleteBar !== 'boolean') {
+    return { ok: false, reason: 'marketData.hasIncompleteBar must be a boolean.' };
+  }
+  const latestCompletedErr = validateCandleEvidence(marketData.latestCompletedBar);
+  if (latestCompletedErr) return { ok: false, reason: `latestCompletedBar: ${latestCompletedErr}` };
+  const priorCompletedErr = validateCandleEvidence(marketData.priorCompletedBar);
+  if (priorCompletedErr) return { ok: false, reason: `priorCompletedBar: ${priorCompletedErr}` };
+  const incompleteErr = validateCandleEvidence(marketData.incompleteBar);
+  if (incompleteErr) return { ok: false, reason: `incompleteBar: ${incompleteErr}` };
+  if (!isBoundedString(marketData.volumeUnit, 128)) {
+    return { ok: false, reason: 'marketData.volumeUnit must be a bounded string.' };
+  }
+  if (
+    typeof marketData.volumeUnitSource !== 'string' ||
+    !VALID_VOLUME_UNIT_SOURCE_SET.has(marketData.volumeUnitSource)
+  ) {
+    return { ok: false, reason: 'marketData.volumeUnitSource is invalid.' };
+  }
+  if (typeof marketData.volumeUnitVerified !== 'boolean') {
+    return { ok: false, reason: 'marketData.volumeUnitVerified must be a boolean.' };
+  }
+  if (
+    typeof marketData.timestampUnit !== 'string' ||
+    !VALID_TIMESTAMP_UNIT_SET.has(marketData.timestampUnit)
+  ) {
+    return { ok: false, reason: 'marketData.timestampUnit is invalid.' };
+  }
+  if (!isBoundedString(marketData.seriesDigest, 128, true)) {
+    return { ok: false, reason: 'marketData.seriesDigest must be a non-empty bounded string.' };
+  }
+  if (!isBoundedString(marketData.completedSeriesDigest, 128, true)) {
+    return {
+      ok: false,
+      reason: 'marketData.completedSeriesDigest must be a non-empty bounded string.',
+    };
+  }
+  const provErr = validateSeriesProvenance(marketData.provenance);
+  if (provErr) return { ok: false, reason: provErr };
+  if (!isBoundedString(marketData.source, 256)) {
+    return { ok: false, reason: 'marketData.source must be a bounded string.' };
+  }
+  if (!isBoundedString(marketData.feedStatus, 128)) {
+    return { ok: false, reason: 'marketData.feedStatus must be a bounded string.' };
+  }
+  if (
+    marketData.freshnessLagMs !== null &&
+    (!isFiniteNumber(marketData.freshnessLagMs) || marketData.freshnessLagMs < 0)
+  ) {
+    return {
+      ok: false,
+      reason: 'marketData.freshnessLagMs must be a non-negative finite number or null.',
+    };
+  }
+  if (
+    typeof marketData.freshnessBand !== 'string' ||
+    !VALID_FRESHNESS_BAND_SET.has(marketData.freshnessBand)
+  ) {
+    return { ok: false, reason: 'marketData.freshnessBand is invalid.' };
+  }
+  if (
+    typeof marketData.freshnessReference !== 'string' ||
+    !VALID_FRESHNESS_REF_SET.has(marketData.freshnessReference)
+  ) {
+    return { ok: false, reason: 'marketData.freshnessReference is invalid.' };
+  }
+  if (
+    !isNonNegativeInt(marketData.missingBars) ||
+    !isNonNegativeInt(marketData.gapIntervalCount) ||
+    !isNonNegativeInt(marketData.duplicateTimestamps)
+  ) {
+    return { ok: false, reason: 'marketData integrity counts must be non-negative integers.' };
+  }
+  if (typeof marketData.mode !== 'string' || !VALID_DATA_MODE_SET.has(marketData.mode)) {
+    return { ok: false, reason: 'marketData.mode is invalid.' };
+  }
+  if (
+    typeof marketData.isLive !== 'boolean' ||
+    typeof marketData.isHistorical !== 'boolean' ||
+    typeof marketData.isReplay !== 'boolean' ||
+    typeof marketData.isDemoSynthetic !== 'boolean' ||
+    typeof marketData.isDelayedOrEod !== 'boolean'
+  ) {
+    return { ok: false, reason: 'marketData mode flags must be booleans.' };
+  }
+  if (marketData.historyComplete !== null && typeof marketData.historyComplete !== 'boolean') {
+    return { ok: false, reason: 'marketData.historyComplete must be a boolean or null.' };
+  }
+
+  // 4. Indicators
+  if (
+    !Array.isArray(value.indicators) ||
+    value.indicators.length > SNAPSHOT_VALIDATION_LIMITS.maxIndicators
+  ) {
+    return { ok: false, reason: 'indicators must be a bounded array.' };
+  }
+  for (let i = 0; i < value.indicators.length; i++) {
+    const ind = value.indicators[i];
+    if (!isPlainRecord(ind)) return { ok: false, reason: `indicators[${i}] must be an object.` };
+    if (
+      !isBoundedString(ind.uid, 128, true) ||
+      !isBoundedString(ind.id, 128, true) ||
+      !isBoundedString(ind.name, 160, true)
+    ) {
+      return { ok: false, reason: `indicators[${i}] identity fields must be non-empty bounded strings.` };
+    }
+    if (typeof ind.kind !== 'string' || !VALID_INDICATOR_KIND_SET.has(ind.kind)) {
+      return { ok: false, reason: `indicators[${i}].kind is invalid.` };
+    }
+    if (typeof ind.overlay !== 'boolean' || typeof ind.visible !== 'boolean') {
+      return { ok: false, reason: `indicators[${i}] visibility/overlay flags must be booleans.` };
+    }
+    if (ind.period !== null && !isFiniteNumber(ind.period)) {
+      return { ok: false, reason: `indicators[${i}].period must be finite or null.` };
+    }
+    if (!isPlainRecord(ind.parameters)) {
+      return { ok: false, reason: `indicators[${i}].parameters must be an object.` };
+    }
+    const paramKeys = Object.keys(ind.parameters);
+    if (paramKeys.length > SNAPSHOT_VALIDATION_LIMITS.maxParamsPerIndicator) {
+      return { ok: false, reason: `indicators[${i}].parameters exceeds key limit.` };
+    }
+    for (const pk of paramKeys) {
+      const pv = ind.parameters[pk];
+      if (
+        !(isFiniteNumber(pv) || isBoundedString(pv, 128) || typeof pv === 'boolean') ||
+        pk.length > 64
+      ) {
+        return { ok: false, reason: `indicators[${i}].parameters.${pk} is invalid.` };
+      }
+    }
+    if (typeof ind.status !== 'string' || !VALID_INDICATOR_STATUS_SET.has(ind.status)) {
+      return { ok: false, reason: `indicators[${i}].status is invalid.` };
+    }
+    if (ind.barIndex !== null && !isNonNegativeInt(ind.barIndex)) {
+      return { ok: false, reason: `indicators[${i}].barIndex must be non-negative int or null.` };
+    }
+    if (!isNullableFiniteNumber(ind.barTimestamp)) {
+      return { ok: false, reason: `indicators[${i}].barTimestamp must be finite or null.` };
+    }
+    if (typeof ind.isFromCompletedBar !== 'boolean') {
+      return { ok: false, reason: `indicators[${i}].isFromCompletedBar must be a boolean.` };
+    }
+    if (
+      !isNullableFiniteNumber(ind.value) ||
+      !isNullableFiniteNumber(ind.priorValue) ||
+      !isNullableFiniteNumber(ind.formingBarValue)
+    ) {
+      return { ok: false, reason: `indicators[${i}] numeric values must be finite or null.` };
+    }
+    if (!isPlainRecord(ind.outputs)) {
+      return { ok: false, reason: `indicators[${i}].outputs must be an object.` };
+    }
+    const outputKeys = Object.keys(ind.outputs);
+    if (outputKeys.length > SNAPSHOT_VALIDATION_LIMITS.maxOutputsPerIndicator) {
+      return { ok: false, reason: `indicators[${i}].outputs exceeds key limit.` };
+    }
+    for (const okKey of outputKeys) {
+      if (okKey.length > 64 || !isNullableFiniteNumber(ind.outputs[okKey])) {
+        return { ok: false, reason: `indicators[${i}].outputs.${okKey} is invalid.` };
+      }
+    }
+    if (
+      ind.reason !== undefined &&
+      !isBoundedString(ind.reason, SNAPSHOT_VALIDATION_LIMITS.maxStringLength)
+    ) {
+      return { ok: false, reason: `indicators[${i}].reason is invalid.` };
+    }
+  }
+
+  // 5. Drawings
+  if (
+    !Array.isArray(value.drawings) ||
+    value.drawings.length > SNAPSHOT_VALIDATION_LIMITS.maxDrawings
+  ) {
+    return { ok: false, reason: 'drawings must be a bounded array.' };
+  }
+  for (let i = 0; i < value.drawings.length; i++) {
+    const drw = value.drawings[i];
+    if (!isPlainRecord(drw)) return { ok: false, reason: `drawings[${i}] must be an object.` };
+    if (!isFiniteNumber(drw.id) || !isBoundedString(drw.tool, 64, true)) {
+      return { ok: false, reason: `drawings[${i}] id/tool are invalid.` };
+    }
+    if (!isNullableBoundedString(drw.name, 160) || !isNullableBoundedString(drw.text, 512)) {
+      return { ok: false, reason: `drawings[${i}] name/text are invalid.` };
+    }
+    if (drw.existsInActiveChart !== true) {
+      return { ok: false, reason: `drawings[${i}].existsInActiveChart must be true.` };
+    }
+    if (
+      typeof drw.visible !== 'boolean' ||
+      typeof drw.drawingSelfVisible !== 'boolean' ||
+      typeof drw.groupVisible !== 'boolean' ||
+      typeof drw.overlayVisible !== 'boolean' ||
+      typeof drw.locked !== 'boolean'
+    ) {
+      return { ok: false, reason: `drawings[${i}] flags must be booleans.` };
+    }
+    if (!isPlainRecord(drw.anchors)) {
+      return { ok: false, reason: `drawings[${i}].anchors must be an object.` };
+    }
+    const a = drw.anchors;
+    if (
+      !isFiniteNumber(a.i1) ||
+      !isFiniteNumber(a.p1) ||
+      !isNullableFiniteNumber(a.t1) ||
+      !isFiniteNumber(a.i2) ||
+      !isFiniteNumber(a.p2) ||
+      !isNullableFiniteNumber(a.t2) ||
+      !isNonNegativeInt(a.extraPointsCount) ||
+      !Array.isArray(a.points) ||
+      a.points.length > SNAPSHOT_VALIDATION_LIMITS.maxDrawingPoints
+    ) {
+      return { ok: false, reason: `drawings[${i}].anchors fields are invalid.` };
+    }
+    for (let j = 0; j < a.points.length; j++) {
+      const pt = a.points[j];
+      if (
+        !isPlainRecord(pt) ||
+        !isFiniteNumber(pt.i) ||
+        !isFiniteNumber(pt.p) ||
+        (pt.t !== undefined && !isFiniteNumber(pt.t)) ||
+        (pt.interpolated !== undefined && typeof pt.interpolated !== 'boolean')
+      ) {
+        return { ok: false, reason: `drawings[${i}].anchors.points[${j}] is invalid.` };
+      }
+    }
+    if (
+      !Array.isArray(drw.priceLevels) ||
+      drw.priceLevels.length > SNAPSHOT_VALIDATION_LIMITS.maxPriceLevels ||
+      !drw.priceLevels.every((pl) => isFiniteNumber(pl))
+    ) {
+      return { ok: false, reason: `drawings[${i}].priceLevels must be bounded finite numbers.` };
+    }
+    if (!isNullableFiniteNumber(drw.stopPrice) || !isNullableFiniteNumber(drw.targetPrice)) {
+      return { ok: false, reason: `drawings[${i}] stopPrice/targetPrice must be finite or null.` };
+    }
+  }
+
+  // 6. Structure
+  const structure = value.structure;
+  if (!isPlainRecord(structure)) {
+    return { ok: false, reason: 'structure section is required and must be an object.' };
+  }
+  if (typeof structure.regime !== 'string' || !VALID_REGIME_SET.has(structure.regime)) {
+    return { ok: false, reason: 'structure.regime is invalid.' };
+  }
+  if (!isNullableFiniteNumber(structure.compressionRatio)) {
+    return { ok: false, reason: 'structure.compressionRatio must be finite or null.' };
+  }
+  if (
+    !isNonNegativeInt(structure.totalSwingCount) ||
+    !isNonNegativeInt(structure.totalEventCount)
+  ) {
+    return { ok: false, reason: 'structure counts must be non-negative integers.' };
+  }
+  if (
+    !Array.isArray(structure.confirmedSwings) ||
+    structure.confirmedSwings.length > SNAPSHOT_VALIDATION_LIMITS.maxSwings
+  ) {
+    return { ok: false, reason: 'structure.confirmedSwings must be a bounded array.' };
+  }
+  for (let i = 0; i < structure.confirmedSwings.length; i++) {
+    const sw = structure.confirmedSwings[i];
+    if (
+      !isPlainRecord(sw) ||
+      !isNonNegativeInt(sw.index) ||
+      !isFiniteNumber(sw.t) ||
+      !isFiniteNumber(sw.price) ||
+      typeof sw.kind !== 'string' ||
+      !VALID_SWING_KIND_SET.has(sw.kind) ||
+      typeof sw.label !== 'string' ||
+      !VALID_SWING_LABEL_SET.has(sw.label)
+    ) {
+      return { ok: false, reason: `structure.confirmedSwings[${i}] is invalid.` };
+    }
+  }
+  if (
+    !Array.isArray(structure.confirmedEvents) ||
+    structure.confirmedEvents.length > SNAPSHOT_VALIDATION_LIMITS.maxEvents
+  ) {
+    return { ok: false, reason: 'structure.confirmedEvents must be a bounded array.' };
+  }
+  for (let i = 0; i < structure.confirmedEvents.length; i++) {
+    const ev = structure.confirmedEvents[i];
+    if (
+      !isPlainRecord(ev) ||
+      !isNonNegativeInt(ev.index) ||
+      !isFiniteNumber(ev.t) ||
+      typeof ev.type !== 'string' ||
+      !VALID_EVENT_TYPE_SET.has(ev.type) ||
+      typeof ev.direction !== 'string' ||
+      !VALID_DIRECTION_SET.has(ev.direction) ||
+      !isFiniteNumber(ev.level) ||
+      !isFiniteNumber(ev.brokenSwingIndex) ||
+      !isBoundedString(ev.evidence, SNAPSHOT_VALIDATION_LIMITS.maxStringLength)
+    ) {
+      return { ok: false, reason: `structure.confirmedEvents[${i}] is invalid.` };
+    }
+  }
+  if (!isPlainRecord(structure.structuralLevels)) {
+    return { ok: false, reason: 'structure.structuralLevels must be an object.' };
+  }
+  const sl = structure.structuralLevels;
+  for (const key of ['latestSwingHigh', 'latestSwingLow'] as const) {
+    const node = sl[key];
+    if (node !== null) {
+      if (
+        !isPlainRecord(node) ||
+        !isNonNegativeInt(node.index) ||
+        !isFiniteNumber(node.t) ||
+        !isFiniteNumber(node.price) ||
+        typeof node.label !== 'string' ||
+        !VALID_SWING_LABEL_SET.has(node.label)
+      ) {
+        return { ok: false, reason: `structure.structuralLevels.${key} is invalid.` };
+      }
+    }
+  }
+  if (sl.latestEventLevel !== null) {
+    const lev = sl.latestEventLevel;
+    if (
+      !isPlainRecord(lev) ||
+      !isNonNegativeInt(lev.index) ||
+      !isFiniteNumber(lev.t) ||
+      typeof lev.type !== 'string' ||
+      !VALID_EVENT_TYPE_SET.has(lev.type) ||
+      typeof lev.direction !== 'string' ||
+      !VALID_DIRECTION_SET.has(lev.direction) ||
+      !isFiniteNumber(lev.level)
+    ) {
+      return { ok: false, reason: 'structure.structuralLevels.latestEventLevel is invalid.' };
+    }
+  }
+  if (
+    !Array.isArray(structure.fairValueGaps) ||
+    structure.fairValueGaps.length > SNAPSHOT_VALIDATION_LIMITS.maxFvgs
+  ) {
+    return { ok: false, reason: 'structure.fairValueGaps must be a bounded array.' };
+  }
+  for (let i = 0; i < structure.fairValueGaps.length; i++) {
+    const fvg = structure.fairValueGaps[i];
+    if (
+      !isPlainRecord(fvg) ||
+      !isNonNegativeInt(fvg.index) ||
+      !isFiniteNumber(fvg.t) ||
+      typeof fvg.direction !== 'string' ||
+      !VALID_DIRECTION_SET.has(fvg.direction) ||
+      !isFiniteNumber(fvg.low) ||
+      !isFiniteNumber(fvg.high) ||
+      typeof fvg.mitigated !== 'boolean' ||
+      (fvg.mitigationIndex !== null && !isNonNegativeInt(fvg.mitigationIndex))
+    ) {
+      return { ok: false, reason: `structure.fairValueGaps[${i}] is invalid.` };
+    }
+  }
+  if (
+    !Array.isArray(structure.orderBlocks) ||
+    structure.orderBlocks.length > SNAPSHOT_VALIDATION_LIMITS.maxOrderBlocks
+  ) {
+    return { ok: false, reason: 'structure.orderBlocks must be a bounded array.' };
+  }
+  for (let i = 0; i < structure.orderBlocks.length; i++) {
+    const ob = structure.orderBlocks[i];
+    if (
+      !isPlainRecord(ob) ||
+      !isNonNegativeInt(ob.index) ||
+      !isFiniteNumber(ob.t) ||
+      typeof ob.direction !== 'string' ||
+      !VALID_DIRECTION_SET.has(ob.direction) ||
+      !isFiniteNumber(ob.low) ||
+      !isFiniteNumber(ob.high) ||
+      typeof ob.mitigated !== 'boolean'
+    ) {
+      return { ok: false, reason: `structure.orderBlocks[${i}] is invalid.` };
+    }
+  }
+  if (
+    !Array.isArray(structure.supportResistanceZones) ||
+    structure.supportResistanceZones.length > SNAPSHOT_VALIDATION_LIMITS.maxZones
+  ) {
+    return { ok: false, reason: 'structure.supportResistanceZones must be a bounded array.' };
+  }
+  for (let i = 0; i < structure.supportResistanceZones.length; i++) {
+    const z = structure.supportResistanceZones[i];
+    if (
+      !isPlainRecord(z) ||
+      !isBoundedString(z.id, 128, true) ||
+      typeof z.kind !== 'string' ||
+      !VALID_ZONE_KIND_SET.has(z.kind) ||
+      !isFiniteNumber(z.low) ||
+      !isFiniteNumber(z.high) ||
+      !isFiniteNumber(z.mid) ||
+      !isNonNegativeInt(z.startIndex) ||
+      !isNonNegativeInt(z.endIndex) ||
+      !isNonNegativeInt(z.touches) ||
+      typeof z.swept !== 'boolean'
+    ) {
+      return { ok: false, reason: `structure.supportResistanceZones[${i}] is invalid.` };
+    }
+  }
+  const htfErr = validateHtfConfluence(structure.higherTimeframeConfluence);
+  if (htfErr) return { ok: false, reason: htfErr };
+
+  // 7. Order Flow
+  const orderFlow = value.orderFlow;
+  if (!isPlainRecord(orderFlow)) {
+    return { ok: false, reason: 'orderFlow section is required and must be an object.' };
+  }
+  if (
+    typeof orderFlow.cvdAvailable !== 'boolean' ||
+    typeof orderFlow.takerVolumeVerified !== 'boolean' ||
+    typeof orderFlow.volumeProfileAvailable !== 'boolean' ||
+    typeof orderFlow.footprintAvailable !== 'boolean' ||
+    typeof orderFlow.liveDepthAvailable !== 'boolean'
+  ) {
+    return { ok: false, reason: 'orderFlow boolean flags are invalid.' };
+  }
+  if (!isNullableFiniteNumber(orderFlow.cvd)) {
+    return { ok: false, reason: 'orderFlow.cvd must be finite or null.' };
+  }
+  if (
+    typeof orderFlow.cvdProvenance !== 'string' ||
+    !VALID_CVD_PROVENANCE_SET.has(orderFlow.cvdProvenance)
+  ) {
+    return { ok: false, reason: 'orderFlow.cvdProvenance is invalid.' };
+  }
+  if (
+    typeof orderFlow.volumeUnit !== 'string' ||
+    !VALID_CVD_VOLUME_UNIT_SET.has(orderFlow.volumeUnit)
+  ) {
+    return { ok: false, reason: 'orderFlow.volumeUnit is invalid.' };
+  }
+  if (orderFlow.volumeProfile !== null) {
+    const vp = orderFlow.volumeProfile;
+    if (
+      !isPlainRecord(vp) ||
+      !isFiniteNumber(vp.poc) ||
+      !isFiniteNumber(vp.vah) ||
+      !isFiniteNumber(vp.val) ||
+      !isFiniteNumber(vp.totalVolume) ||
+      vp.distributionMethod !== 'range-weighted'
+    ) {
+      return { ok: false, reason: 'orderFlow.volumeProfile is invalid.' };
+    }
+  }
+  if (!validateStringList(orderFlow.disclosures)) {
+    return { ok: false, reason: 'orderFlow.disclosures must be a bounded string array.' };
+  }
+
+  // 8. Data Quality
+  const dq = value.dataQuality;
+  if (!isPlainRecord(dq)) {
+    return { ok: false, reason: 'dataQuality section is required and must be an object.' };
+  }
+  if (!isBoundedString(dq.volumeProvenance, SNAPSHOT_VALIDATION_LIMITS.maxStringLength)) {
+    return { ok: false, reason: 'dataQuality.volumeProvenance is invalid.' };
+  }
+  if (
+    typeof dq.volumeUnitSource !== 'string' ||
+    !VALID_VOLUME_UNIT_SOURCE_SET.has(dq.volumeUnitSource)
+  ) {
+    return { ok: false, reason: 'dataQuality.volumeUnitSource is invalid.' };
+  }
+  if (typeof dq.volumeUnitVerified !== 'boolean') {
+    return { ok: false, reason: 'dataQuality.volumeUnitVerified must be a boolean.' };
+  }
+  if (typeof dq.timestampUnit !== 'string' || !VALID_TIMESTAMP_UNIT_SET.has(dq.timestampUnit)) {
+    return { ok: false, reason: 'dataQuality.timestampUnit is invalid.' };
+  }
+  if (
+    !isNonNegativeInt(dq.missingBarsDetected) ||
+    !isNonNegativeInt(dq.duplicateTimestamps)
+  ) {
+    return { ok: false, reason: 'dataQuality counts must be non-negative integers.' };
+  }
+  if (
+    typeof dq.incompleteTrailingBar !== 'boolean' ||
+    typeof dq.isDemoSample !== 'boolean' ||
+    typeof dq.isDelayedOrEod !== 'boolean' ||
+    typeof dq.hasLookaheadBias !== 'boolean'
+  ) {
+    return { ok: false, reason: 'dataQuality boolean flags are invalid.' };
+  }
+  if (
+    !validateStringList(dq.repaintWarnings) ||
+    !validateStringList(dq.validationChallenges)
+  ) {
+    return { ok: false, reason: 'dataQuality warning/challenge lists must be bounded string arrays.' };
+  }
+
+  // 9. Overlays
+  const overlays = value.overlays;
+  if (!isPlainRecord(overlays)) {
+    return { ok: false, reason: 'overlays section is required and must be an object.' };
+  }
+  if (
+    typeof overlays.vp !== 'boolean' ||
+    typeof overlays.sessions !== 'boolean' ||
+    typeof overlays.drawings !== 'boolean' ||
+    typeof overlays.footprint !== 'boolean' ||
+    typeof overlays.logScale !== 'boolean' ||
+    typeof overlays.autoScale !== 'boolean' ||
+    typeof overlays.structure !== 'boolean'
+  ) {
+    return { ok: false, reason: 'overlays flags must be booleans.' };
+  }
+
+  // 10. Canonical content-addressed SHA-256 verification (excludes snapshotId, capturedAtMs, freshnessLagMs)
+  const candidate = value as unknown as ChartEvidenceSnapshot;
+  let recomputedId: string;
+  try {
+    recomputedId = computeEvidenceSnapshotId(candidate);
+  } catch {
+    return { ok: false, reason: 'Failed to recompute canonical snapshot digest.' };
+  }
+  if (recomputedId !== value.snapshotId) {
+    return {
+      ok: false,
+      reason: 'snapshotId digest mismatch against canonical snapshot contents.',
+    };
+  }
+
+  return { ok: true, snapshot: candidate };
+}
+

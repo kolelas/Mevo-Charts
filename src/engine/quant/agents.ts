@@ -15,12 +15,12 @@ import {
   calcTpoMarketProfile,
   calcVolumeProfile,
   IND_CATALOG,
-} from '../indicators';
-import { auditMarketDataIntegrity } from './marketIntelligence';
-import { computeQuantStats } from './mathAndMl';
-import { compileMevoScript } from '../mevoscript/runtime';
-import { runWalkForwardResearchBacktest } from './strategyResearch';
-import { analyzeMarketStructure } from './structure';
+} from '../indicators.ts';
+import { auditMarketDataIntegrity } from './marketIntelligence.ts';
+import { computeQuantStats } from './mathAndMl.ts';
+import { compileMevoScript } from '../mevoscript/runtime.ts';
+import { runWalkForwardResearchBacktest } from './strategyResearch.ts';
+import { analyzeMarketStructure } from './structure.ts';
 
 export interface CvdWindowEvaluation {
   cvd: number | null;

@@ -49,6 +49,8 @@ import type {
   OverlayStateSnapshot,
 } from './actionExecutor';
 import { extractMevoActionsFromText, summarizeActionLabel } from './chatActions';
+import type { ChartEvidenceSnapshot } from './chartEvidenceSnapshot';
+import type { ClaimVerificationSummary } from './claimEvidenceVerifier';
 import {
   buildInspectChartStateResult,
   buildTaskScopedParameterContext,
@@ -298,6 +300,7 @@ export interface RunIterativeAiTurnParams {
   buildQuantPayload: (memory: ConversationMemoryRecord) => {
     report: unknown;
     telemetry: string;
+    chartEvidenceSnapshot?: ChartEvidenceSnapshot;
   };
   getChart: () => ChartConfig;
   getBars: () => Bar[];
@@ -380,6 +383,7 @@ export interface RunIterativeAiTurnResult {
   actionAuthorization?: AiActionAuthorizationContext | null;
   auditorChallenges?: AiAuditorChallengeSummary[];
   methodologyNote?: string;
+  claimVerification?: ClaimVerificationSummary | null;
   serverAlertProposal: Record<string, unknown> | null;
   combinedResults: AiActionResultRecord[];
   liveLedger: ActionLedgerEntry[];
@@ -631,6 +635,7 @@ export async function runIterativeAiTurn(
   let currentIterRequestId = `${params.requestId}_iter0`;
   let auditorChallengesMeta: AiAuditorChallengeSummary[] | undefined;
   let methodologyNoteMeta: string | undefined;
+  let claimVerificationMeta: ClaimVerificationSummary | null = null;
   let serverAlertProposal: Record<string, unknown> | null = null;
   let committedHistorySteps: Array<Record<string, unknown>> = [];
   let pendingToolResultsForNextTurn: ToolResultStepPayload[] | undefined;
@@ -765,7 +770,7 @@ export async function runIterativeAiTurn(
     iterationsExecuted = iteration + 1;
     currentIterRequestId = `${params.requestId}_iter${iteration}`;
 
-    const { report, telemetry } = params.buildQuantPayload(workingMemory);
+    const { report, telemetry, chartEvidenceSnapshot } = params.buildQuantPayload(workingMemory);
     const response = await fetchImpl('/api/ai/chat', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -776,6 +781,7 @@ export async function runIterativeAiTurn(
         history: params.history,
         chartContext: telemetry,
         quantReport: report,
+        ...(chartEvidenceSnapshot !== undefined ? { chartEvidenceSnapshot } : {}),
         attachmentText: params.attachmentText || '',
         conversationId: params.conversationId,
         requestId: currentIterRequestId,
@@ -874,6 +880,7 @@ export async function runIterativeAiTurn(
           actionAuthorization?: AiActionAuthorizationContext | null;
           auditorChallenges?: AiAuditorChallengeSummary[];
           methodologyNote?: string;
+          claimVerification?: ClaimVerificationSummary | null;
           recorded?: boolean;
           errorKind?: string;
           clarificationGrantToken?: string;
@@ -1846,6 +1853,9 @@ export async function runIterativeAiTurn(
             actionLedger: [...liveLedger],
           });
         } else if (evt.type === 'done') {
+          if (evt.claimVerification !== undefined) {
+            claimVerificationMeta = evt.claimVerification;
+          }
           roundDone = true;
         }
       } catch {
@@ -2357,6 +2367,7 @@ export async function runIterativeAiTurn(
     actionAuthorization: actionAuthorizationMeta,
     auditorChallenges: auditorChallengesMeta,
     methodologyNote: methodologyNoteMeta,
+    claimVerification: claimVerificationMeta,
     serverAlertProposal,
     combinedResults,
     liveLedger,

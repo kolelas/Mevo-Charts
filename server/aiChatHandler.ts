@@ -61,6 +61,17 @@ import {
   type ActionAuthorizationContext,
 } from '../src/engine/ai/skills/index.ts';
 import {
+  formatChartEvidenceForPrompt,
+  validateChartEvidenceSnapshot,
+  type ChartEvidenceSnapshot,
+} from '../src/engine/ai/chartEvidenceSnapshot.ts';
+import {
+  sanitizeResponseWithClaimAudit,
+  summarizeClaimVerification,
+  verifyClaimsAgainstSnapshot,
+  type ClaimVerificationSummary,
+} from '../src/engine/ai/claimEvidenceVerifier.ts';
+import {
   issueClarificationIntentGrant,
   type ClarificationReplayStore,
 } from './clarificationGrant.ts';
@@ -344,6 +355,7 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
       chartContext,
       attachmentText,
       quantReport,
+      chartEvidenceSnapshot: rawChartEvidenceSnapshot,
       conversationId,
       requestId,
       assistantMessageId,
@@ -354,6 +366,19 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
       voiceTurnContext,
     } = validation.value;
     const isVoiceTranscript = voiceTurnContext?.inputModality === 'voice_transcript';
+
+    const hasRawSnapshot = rawChartEvidenceSnapshot !== undefined;
+    const snapshotValidation = hasRawSnapshot
+      ? validateChartEvidenceSnapshot(rawChartEvidenceSnapshot)
+      : null;
+    const validatedSnapshot: ChartEvidenceSnapshot | null = snapshotValidation?.ok
+      ? snapshotValidation.snapshot
+      : null;
+    const snapshotUnavailableReason: string | undefined = !hasRawSnapshot
+      ? 'snapshot_missing'
+      : !snapshotValidation?.ok
+        ? 'snapshot_invalid'
+        : undefined;
 
     const isContinuationTurn = Boolean(toolResults && toolResults.length > 0);
     const controller = new AbortController();
@@ -1126,6 +1151,40 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
           ? `\nConversationalUnderstanding: ${understandingParts.join(' | ')}\nOutputHygiene: Reply in natural trader language only. NEVER expose internal skill IDs, routing scores, plan IDs, JSON field names, or internal context tag labels to the user.`
           : '\nOutputHygiene: Reply in natural trader language only. NEVER expose internal skill IDs, routing scores, plan IDs, JSON field names, or internal context tag labels to the user.';
 
+      const isAttachmentOnlyResearch = Boolean(
+        hasAttachment &&
+          /\b(attach(?:ed|ment)|uploaded|document|file|pdf|csv|transcript|paper)\b/i.test(prompt) &&
+          !/\b(chart|candle|bar|rsi|ema|sma|macd|bos|choch|cvd|poc|vah|val|symbol|timeframe|structure|order\s*flow|indicator|volume\s+profile|l2|depth|footprint|htf)\b/i.test(
+            prompt
+          )
+      );
+      const shouldAuditReadOnlyResponse = Boolean(
+        validatedSnapshot &&
+          isReadOnlyQuestion &&
+          !isActionRequest &&
+          !isClarificationTurn &&
+          !isStrategyResearchTurn &&
+          !isAttachmentOnlyResearch
+      );
+      const auditSkipReason: string | undefined = !validatedSnapshot
+        ? snapshotUnavailableReason
+        : isActionRequest
+          ? 'action_request'
+          : isClarificationTurn
+            ? 'clarification_turn'
+            : isStrategyResearchTurn
+              ? 'script_or_strategy'
+              : isAttachmentOnlyResearch
+                ? 'attachment_only_research'
+                : !isReadOnlyQuestion
+                  ? 'not_read_only'
+                  : undefined;
+
+      const structuredEvidenceBlock =
+        validatedSnapshot && !isActionRequest
+          ? `\nStructured Chart Evidence Snapshot (content-integrity verified, client-supplied):\n${formatChartEvidenceForPrompt(validatedSnapshot, { maxChars: 2_800 })}\n\nChart Evidence Contract:\n1. Use the current structured snapshot for specific chart facts.\n2. Separate observed values from calculated metrics and interpretation.\n3. Distinguish completed bars from forming bars.\n4. Acknowledge unavailable data.\n5. Avoid invented prices, indicator readings, structural events and order-flow measurements.\n6. Avoid claiming live data when the snapshot does not establish live and sufficiently fresh data.\n7. Avoid claiming verified HTF confluence without verified HTF evidence.\n8. Avoid presenting hypotheses as confirmed observations.\n9. Never expose internal evidence paths, verifier implementation details, snapshot IDs or internal metadata to the user.`
+          : '';
+
       const systemInstruction = isActionRequest
         ? [
             CONCISE_ACTION_SYSTEM_PROMPT,
@@ -1161,6 +1220,7 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
             voiceTraceNote,
             memorySummaryBlock ? `\nConversation Memory:\n${memorySummaryBlock}` : '',
             chartContext ? `\nObserved Chart Telemetry:\n${chartContext}` : '',
+            structuredEvidenceBlock,
             shouldInjectRagContext ? `\n${ragPacket.promptContextBlock}` : '',
             semanticHint,
             clarificationMandate,
@@ -1673,7 +1733,9 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
                   emittedChunksCount++;
                   streamTextBuffer += event.delta.text;
                   totalStreamedText += event.delta.text;
-                  sendEvent({ type: 'delta', text: event.delta.text });
+                  if (!shouldAuditReadOnlyResponse) {
+                    sendEvent({ type: 'delta', text: event.delta.text });
+                  }
                 } else if (event.delta?.type === 'arguments_delta' && event.delta.arguments) {
                   const stepIdx = typeof event.index === 'number' ? event.index : 0;
                   const call = pendingCalls.get(stepIdx);
@@ -1790,6 +1852,59 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
               }
             }
 
+            let claimVerification: ClaimVerificationSummary;
+            if (shouldAuditReadOnlyResponse && validatedSnapshot) {
+              const hasToolCallsThisRound =
+                emittedToolCallsCount > 0 || rejectedToolCallsCount > 0;
+              const lowerBuffered = totalStreamedText.toLowerCase();
+              const isCodeOrActionBlockOutput =
+                lowerBuffered.includes('```mevoscript') ||
+                lowerBuffered.includes('```mevo-script') ||
+                lowerBuffered.includes('```mevo-action');
+
+              if (hasToolCallsThisRound) {
+                // Do not flush buffered factual prose before tool execution & continuation.
+                claimVerification = summarizeClaimVerification(null, {
+                  audited: false,
+                  snapshotId: validatedSnapshot.snapshotId,
+                  skipReason: 'tool_call_round_pending_continuation',
+                });
+              } else if (isCodeOrActionBlockOutput) {
+                if (!controller.signal.aborted && totalStreamedText.length > 0) {
+                  sendEvent({ type: 'delta', text: totalStreamedText });
+                }
+                claimVerification = summarizeClaimVerification(null, {
+                  audited: false,
+                  snapshotId: validatedSnapshot.snapshotId,
+                  skipReason: 'code_or_action_output',
+                });
+              } else if (!controller.signal.aborted && totalStreamedText.length > 0) {
+                const claimReport = verifyClaimsAgainstSnapshot(
+                  totalStreamedText,
+                  validatedSnapshot
+                );
+                const sanitized = sanitizeResponseWithClaimAudit(totalStreamedText, claimReport);
+                sendEvent({ type: 'delta', text: sanitized.text });
+                claimVerification = summarizeClaimVerification(claimReport, {
+                  audited: true,
+                  snapshotId: validatedSnapshot.snapshotId,
+                  suppressedSentenceCount: sanitized.suppressedCount,
+                });
+              } else {
+                claimVerification = summarizeClaimVerification(null, {
+                  audited: false,
+                  snapshotId: validatedSnapshot.snapshotId,
+                  skipReason: 'empty_response',
+                });
+              }
+            } else {
+              claimVerification = summarizeClaimVerification(null, {
+                audited: false,
+                snapshotId: validatedSnapshot?.snapshotId ?? null,
+                skipReason: auditSkipReason ?? 'unavailable',
+              });
+            }
+
             circuitBreaker.recordSuccess(activeModel.id);
 
             return {
@@ -1798,6 +1913,7 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
               rejectedToolCallsCount,
               emittedChunksCount,
               activeModel,
+              claimVerification,
             };
           } catch (streamErr) {
             if (timedOut || controller.signal.aborted) {
@@ -1819,6 +1935,11 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
                 activeModel = next.model;
                 failoversRemaining--;
                 pendingCalls.clear();
+                if (shouldAuditReadOnlyResponse) {
+                  streamTextBuffer = '';
+                  totalStreamedText = '';
+                  emittedChunksCount = 0;
+                }
                 sendEvent({
                   type: 'model_failover',
                   fromModel: fromId,
@@ -1869,6 +1990,7 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
           modelUsed: consumeResult.activeModel.id,
           toolCallsEmitted: consumeResult.emittedToolCallsCount,
           rejectedToolCalls: consumeResult.rejectedToolCallsCount,
+          claimVerification: consumeResult.claimVerification,
           timings: stageTimings,
         });
         res.end();

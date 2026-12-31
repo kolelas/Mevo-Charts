@@ -1,5 +1,5 @@
 import type { BacktestReport, Bar, StrategyMetrics } from '../../types/mevo';
-import { calcATR, calcEMA, calcRSI } from '../indicators';
+import { calcATR, calcEMA, calcRSI } from '../indicators.ts';
 
 interface TradeRecord {
   entryIdx: number;
