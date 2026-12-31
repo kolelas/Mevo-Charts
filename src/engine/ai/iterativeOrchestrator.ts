@@ -52,6 +52,11 @@ import { extractMevoActionsFromText, summarizeActionLabel } from './chatActions'
 import type { ChartEvidenceSnapshot } from './chartEvidenceSnapshot';
 import type { ClaimVerificationSummary } from './claimEvidenceVerifier';
 import {
+  createEvidenceTurnIdentity,
+  evaluateEvidenceFreshnessGate,
+  type StaleResponseRecord,
+} from './staleEvidenceGuard';
+import {
   buildInspectChartStateResult,
   buildTaskScopedParameterContext,
   COMPOUND_TASK_TTL_MS,
@@ -305,6 +310,11 @@ export interface RunIterativeAiTurnParams {
   getChart: () => ChartConfig;
   getBars: () => Bar[];
   getOverlays: () => OverlayStateSnapshot;
+  getCurrentEvidenceSnapshot?: () => ChartEvidenceSnapshot | null;
+  getActiveConversationId?: () => string | null;
+  isRequestSuperseded?: () => boolean;
+  hasAlreadyPublished?: () => boolean;
+  markRequestPublished?: () => void;
   adapter?: MarketDataAdapter;
   getAlertManager?: () => AlertEngineManager | null;
   getWatchlists?: () => WatchlistRecord[];
@@ -384,6 +394,7 @@ export interface RunIterativeAiTurnResult {
   auditorChallenges?: AiAuditorChallengeSummary[];
   methodologyNote?: string;
   claimVerification?: ClaimVerificationSummary | null;
+  staleResponse?: StaleResponseRecord | null;
   serverAlertProposal: Record<string, unknown> | null;
   combinedResults: AiActionResultRecord[];
   liveLedger: ActionLedgerEntry[];
@@ -636,6 +647,7 @@ export async function runIterativeAiTurn(
   let auditorChallengesMeta: AiAuditorChallengeSummary[] | undefined;
   let methodologyNoteMeta: string | undefined;
   let claimVerificationMeta: ClaimVerificationSummary | null = null;
+  let staleResponseMeta: StaleResponseRecord | null = null;
   let serverAlertProposal: Record<string, unknown> | null = null;
   let committedHistorySteps: Array<Record<string, unknown>> = [];
   let pendingToolResultsForNextTurn: ToolResultStepPayload[] | undefined;
@@ -826,6 +838,9 @@ export async function runIterativeAiTurn(
     let roundHadFirstDelta = false;
     let roundToolMode = toolMode;
     let roundShouldBufferText = false;
+    let roundEvidenceAuditPending = false;
+    let roundClaimVerification: ClaimVerificationSummary | null = null;
+    let roundSuppressedByFreshnessGate = false;
     let roundInspectCalls = 0;
     let roundActionCalls = 0;
     let roundActionErrors = 0;
@@ -873,6 +888,7 @@ export async function runIterativeAiTurn(
           readOnlyBlocked?: boolean;
           clarificationBlocked?: boolean;
           clarificationOnlyTools?: boolean;
+          evidenceAuditPending?: boolean;
           fallbackActionBlocked?: boolean;
           knowledgeContext?: AiKnowledgeContextSummary;
           skillPlan?: AiSkillPlanSummary;
@@ -1045,8 +1061,11 @@ export async function runIterativeAiTurn(
           // Buffer text during native/clarification tool-capable rounds so premature success claims are
           // never streamed before tool calls execute and verify. Ordinary conversational
           // / read-only turns stream immediately for responsiveness.
+          roundEvidenceAuditPending = Boolean(evt.evidenceAuditPending);
           roundShouldBufferText =
-            roundToolMode === 'native_tools' || roundToolMode === 'clarification_tools';
+            roundToolMode === 'native_tools' ||
+            roundToolMode === 'clarification_tools' ||
+            roundEvidenceAuditPending;
           if (evt.routedModelId) activeModelUsed = evt.routedModelId;
           params.onMeta?.({
             routedModelId: evt.routedModelId,
@@ -1855,6 +1874,7 @@ export async function runIterativeAiTurn(
         } else if (evt.type === 'done') {
           if (evt.claimVerification !== undefined) {
             claimVerificationMeta = evt.claimVerification;
+            roundClaimVerification = evt.claimVerification;
           }
           roundDone = true;
         }
@@ -2136,7 +2156,69 @@ export async function runIterativeAiTurn(
     if (roundText.trim().length > 0) {
       if (roundShouldBufferText) {
         if (!roundHadToolActivity) {
-          appendVisibleText(roundText);
+          if (roundEvidenceAuditPending) {
+            const expectedIdentity = createEvidenceTurnIdentity({
+              requestId: params.requestId,
+              conversationId: params.conversationId,
+              iteration,
+              snapshot: chartEvidenceSnapshot ?? null,
+            });
+            let currentSnapshot: ChartEvidenceSnapshot | null = chartEvidenceSnapshot ?? null;
+            let snapshotBuildFailed = false;
+            if (params.getCurrentEvidenceSnapshot) {
+              try {
+                currentSnapshot = params.getCurrentEvidenceSnapshot() ?? null;
+              } catch {
+                currentSnapshot = null;
+                snapshotBuildFailed = true;
+              }
+            }
+            const activeConvIdNow = params.getActiveConversationId?.() ?? params.conversationId;
+            const gate = evaluateEvidenceFreshnessGate({
+              expected: expectedIdentity,
+              expectedSnapshot: chartEvidenceSnapshot ?? null,
+              currentConversationId: activeConvIdNow,
+              latestRequestId: params.isRequestSuperseded?.() ? '__superseded__' : params.requestId,
+              aborted: params.signal.aborted,
+              alreadyPublished: Boolean(params.hasAlreadyPublished?.()),
+              currentSnapshot,
+              serverClaimVerification: roundClaimVerification,
+              snapshotBuildFailed,
+            });
+            if (!gate.allowed) {
+              roundSuppressedByFreshnessGate = true;
+              suppressedUnverifiedTexts.push(roundText);
+              staleResponseMeta = {
+                suppressed: true,
+                reasons: gate.reasons,
+                changedDimensions: gate.changedDimensions,
+                userMessage: gate.userMessage ?? '',
+                expectedSnapshotId: expectedIdentity.snapshotId,
+                currentSnapshotId: currentSnapshot?.snapshotId ?? null,
+              };
+              if (!gate.suppressSilently && gate.userMessage) {
+                params.markRequestPublished?.();
+                appendVisibleText(gate.userMessage);
+              }
+            } else {
+              params.markRequestPublished?.();
+              appendVisibleText(roundText);
+            }
+          } else {
+            const activeConvIdNow = params.getActiveConversationId?.() ?? params.conversationId;
+            const shouldDropSilently =
+              params.signal.aborted ||
+              Boolean(params.hasAlreadyPublished?.()) ||
+              activeConvIdNow !== params.conversationId ||
+              Boolean(params.isRequestSuperseded?.());
+            if (!shouldDropSilently) {
+              params.markRequestPublished?.();
+              appendVisibleText(roundText);
+            } else {
+              roundSuppressedByFreshnessGate = true;
+              suppressedUnverifiedTexts.push(roundText);
+            }
+          }
         } else {
           intermediateModelTexts.push(roundText);
           const roundAllVerifiedOk =
@@ -2172,7 +2254,8 @@ export async function runIterativeAiTurn(
     if (
       activeCompoundSubtasks.length > 0 &&
       accumulatedAssistantText.trim().length > 0 &&
-      !roundHadBlockedMutation
+      !roundHadBlockedMutation &&
+      !roundSuppressedByFreshnessGate
     ) {
       for (const st of activeCompoundSubtasks) {
         if (
@@ -2368,6 +2451,7 @@ export async function runIterativeAiTurn(
     auditorChallenges: auditorChallengesMeta,
     methodologyNote: methodologyNoteMeta,
     claimVerification: claimVerificationMeta,
+    staleResponse: staleResponseMeta,
     serverAlertProposal,
     combinedResults,
     liveLedger,

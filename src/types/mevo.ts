@@ -1580,6 +1580,7 @@ export interface AiMessage {
   text: string;
   timestamp: string;
   status: 'complete' | 'interrupted' | 'error';
+  staleSuppressed?: boolean;
   streaming?: boolean;
   toolUsed?: string | null;
   startedAtMs?: number;

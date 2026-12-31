@@ -72,6 +72,16 @@ import {
   type ClaimVerificationSummary,
 } from '../src/engine/ai/claimEvidenceVerifier.ts';
 import {
+  coordinateSpecialistEvidence,
+  formatCoordinatedEvidenceForPrompt,
+  reconcileClaimReportWithCoordination,
+} from '../src/engine/ai/specialistEvidenceCoordinator.ts';
+import {
+  detectAndResolveFollowUp,
+  formatConversationalGroundingContract,
+  sanitizeUserFacingMetadata,
+} from '../src/engine/ai/conversationalGrounding.ts';
+import {
   issueClarificationIntentGrant,
   type ClarificationReplayStore,
 } from './clarificationGrant.ts';
@@ -979,6 +989,11 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
           ...(mergedRepaintWarnings.length > 0 ? { repaintWarnings: mergedRepaintWarnings } : {}),
         },
       });
+      let coordinatedEvidence = coordinateSpecialistEvidence({
+        snapshot: validatedSnapshot,
+        synthesis: specialistSynthesis,
+      });
+      const coordinatedEvidenceNote = formatCoordinatedEvidenceForPrompt(coordinatedEvidence);
       const auditorChallengesMeta = specialistSynthesis.auditorChallenges.slice(0, 5);
       const skillPlanSummary = summarizeSkillPlan(skillPlan);
       const capabilityReadinessMeta = buildCapabilityReadinessSnapshot(
@@ -1185,6 +1200,27 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
           ? `\nStructured Chart Evidence Snapshot (content-integrity verified, client-supplied):\n${formatChartEvidenceForPrompt(validatedSnapshot, { maxChars: 2_800 })}\n\nChart Evidence Contract:\n1. Use the current structured snapshot for specific chart facts.\n2. Separate observed values from calculated metrics and interpretation.\n3. Distinguish completed bars from forming bars.\n4. Acknowledge unavailable data.\n5. Avoid invented prices, indicator readings, structural events and order-flow measurements.\n6. Avoid claiming live data when the snapshot does not establish live and sufficiently fresh data.\n7. Avoid claiming verified HTF confluence without verified HTF evidence.\n8. Avoid presenting hypotheses as confirmed observations.\n9. Never expose internal evidence paths, verifier implementation details, snapshot IDs or internal metadata to the user.`
           : '';
 
+      const followUpResolution = detectAndResolveFollowUp({
+        prompt,
+        history,
+        currentSnapshot: validatedSnapshot,
+        previousChartMeta: {
+          symbol: memSymbol || undefined,
+          timeframe: memTf || undefined,
+        },
+      });
+      const conversationalGroundingBlock = !isActionRequest
+        ? `\n${formatConversationalGroundingContract({
+            followUp: followUpResolution,
+            snapshot: validatedSnapshot,
+            coordination: coordinatedEvidence,
+            hasUnverifiedProvenance: Boolean(
+              validatedSnapshot && !validatedSnapshot.marketData.provenance.verified
+            ),
+            isPartialCoverage: shouldAuditReadOnlyResponse,
+          })}`
+        : '';
+
       const systemInstruction = isActionRequest
         ? [
             CONCISE_ACTION_SYSTEM_PROMPT,
@@ -1221,6 +1257,8 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
             memorySummaryBlock ? `\nConversation Memory:\n${memorySummaryBlock}` : '',
             chartContext ? `\nObserved Chart Telemetry:\n${chartContext}` : '',
             structuredEvidenceBlock,
+            coordinatedEvidenceNote ? `\nCoordinated Evidence Summary:\n${coordinatedEvidenceNote}` : '',
+            conversationalGroundingBlock,
             shouldInjectRagContext ? `\n${ragPacket.promptContextBlock}` : '',
             semanticHint,
             clarificationMandate,
@@ -1446,6 +1484,7 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
             : {}),
           readOnlyToolsOnly: isReadOnlyQuestion,
           clarificationOnlyTools: isClarificationTurn,
+          evidenceAuditPending: shouldAuditReadOnlyResponse,
           deduplicatedResultsCount: reconciledContinuation.deduplicatedCount,
           toolMode,
           isContinuationTurn,
@@ -1883,8 +1922,17 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
                   totalStreamedText,
                   validatedSnapshot
                 );
+                coordinatedEvidence = reconcileClaimReportWithCoordination(
+                  coordinatedEvidence,
+                  claimReport
+                );
                 const sanitized = sanitizeResponseWithClaimAudit(totalStreamedText, claimReport);
-                sendEvent({ type: 'delta', text: sanitized.text });
+                const hygieneCleaned = sanitizeUserFacingMetadata(sanitized.text);
+                const finalText =
+                  hygieneCleaned.text.trim().length > 0
+                    ? hygieneCleaned.text
+                    : 'I cannot include internal diagnostic details in this reply. Please ask about a specific chart reading or concept.';
+                sendEvent({ type: 'delta', text: finalText });
                 claimVerification = summarizeClaimVerification(claimReport, {
                   audited: true,
                   snapshotId: validatedSnapshot.snapshotId,

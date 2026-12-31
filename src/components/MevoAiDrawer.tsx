@@ -83,6 +83,7 @@ import {
   buildChartEvidenceSnapshot,
   type ChartEvidenceSnapshot,
 } from '../engine/ai/chartEvidenceSnapshot';
+import { createActiveRequestTracker } from '../engine/ai/staleEvidenceGuard';
 import { runQuantAnalysis } from '../engine/quant/agents';
 import type {
   ActionLedgerEntry,
@@ -594,6 +595,8 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
   const liveChartRef = useRef<ChartConfig>(chart);
   const liveBarsRef = useRef<Bar[]>(bars);
   const liveOverlaysRef = useRef<OverlayStateSnapshot>({ showVP, showSessions, showDrawings });
+  const activeRequestTrackerRef = useRef(createActiveRequestTracker());
+  const lastSnapshotByConvRef = useRef<Map<string, ChartEvidenceSnapshot>>(new Map());
   const [listening, setListening] = useState(false);
 
   const [conversations, setConversations] = useState<AiConversation[]>(() => {
@@ -863,6 +866,11 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
       ),
     [adapter, chart.symbol, chart.tf, chart.marketType, chart.seriesType, chart.contractType, chart.pair]
   );
+  const liveMetaRef = useRef<AdapterMeta>(activeMeta);
+  liveMetaRef.current = activeMeta;
+  useEffect(() => {
+    liveMetaRef.current = activeMeta;
+  }, [activeMeta]);
 
   const activeMarketType: MarketType = adapter.getEffectiveMarket(chart.marketType);
 
@@ -1489,11 +1497,29 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
     []
   );
 
+  const buildCurrentEvidenceSnapshot = (): ChartEvidenceSnapshot | null => {
+    try {
+      const liveOv = liveOverlaysRef.current;
+      return buildChartEvidenceSnapshot({
+        chart: liveChartRef.current,
+        bars: liveBarsRef.current,
+        meta: liveMetaRef.current,
+        overlays: {
+          showVP: liveOv.showVP,
+          showSessions: liveOv.showSessions,
+          showDrawings: liveOv.showDrawings,
+        },
+      });
+    } catch {
+      return null;
+    }
+  };
+
   const buildQuantPayload = (memorySnapshot?: ConversationMemoryRecord | null) => {
     const liveChart = liveChartRef.current;
     const liveBars = liveBarsRef.current;
     const liveOv = liveOverlaysRef.current;
-    const meta = activeMeta;
+    const meta = liveMetaRef.current;
     const report = runQuantAnalysis({ chart: liveChart, bars: liveBars, meta });
     const activeInds =
       liveChart.indicators
@@ -2061,7 +2087,7 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
 
     const currentAttachment = attachment;
     const priorHistory = selectRelevantHistoryMessages(
-      activeConv.messages,
+      activeConv.messages.filter((m) => !m.staleSuppressed),
       dialogueDecision.nextDialogueState
     );
 
@@ -2074,6 +2100,7 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
     };
     const aMsgId = `a_${Date.now() + 1}`;
     const requestId = `req_${aMsgId}`;
+    activeRequestTrackerRef.current.register(targetConvId, requestId);
     const requestedModel = selectedModelId || 'auto';
 
     const startedAtMs = Date.now();
@@ -2147,6 +2174,14 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
         getChart: () => liveChartRef.current,
         getBars: () => liveBarsRef.current,
         getOverlays: () => liveOverlaysRef.current,
+        getCurrentEvidenceSnapshot: buildCurrentEvidenceSnapshot,
+        getActiveConversationId: () => activeConvIdRef.current,
+        isRequestSuperseded: () =>
+          !activeRequestTrackerRef.current.isLatest(targetConvId, requestId),
+        hasAlreadyPublished: () => activeRequestTrackerRef.current.hasPublished(requestId),
+        markRequestPublished: () => {
+          activeRequestTrackerRef.current.markPublished(requestId);
+        },
         adapter,
         getAlertManager,
         getWatchlists,
@@ -2347,11 +2382,18 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
               ]
             : combinedResults;
 
+        const isStaleSuppressed = Boolean(turnResult.staleResponse?.suppressed);
+        const staleSilentDrop =
+          isStaleSuppressed &&
+          !turnResult.staleResponse?.userMessage &&
+          turnResult.accumulatedText.trim().length === 0;
         return {
           ...m,
           streaming: false,
           toolUsed: null,
           workedMs: finishedWorkedMs,
+          ...(isStaleSuppressed ? { staleSuppressed: true } : {}),
+          ...(staleSilentDrop ? { status: 'interrupted' as const } : {}),
           proposedAction: nextAction,
           modelUsed: turnResult.activeModelUsed,
           failoverInfo: turnResult.failoverInfo,
@@ -2381,10 +2423,22 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
         };
       });
 
+      const isStaleTurn = Boolean(turnResult.staleResponse?.suppressed);
+      if (!isStaleTurn) {
+        const latestSnapshot = buildCurrentEvidenceSnapshot();
+        if (latestSnapshot) {
+          lastSnapshotByConvRef.current.set(targetConvId, latestSnapshot);
+          if (lastSnapshotByConvRef.current.size > 12) {
+            const oldestKey = lastSnapshotByConvRef.current.keys().next().value;
+            if (oldestKey !== undefined) lastSnapshotByConvRef.current.delete(oldestKey);
+          }
+        }
+      }
       const refreshedAssistantMsg: AiMessage = {
         ...aMsg,
         streaming: false,
         toolUsed: null,
+        ...(isStaleTurn ? { staleSuppressed: true } : {}),
         text:
           turnResult.accumulatedText.trim().length > 0
             ? turnResult.accumulatedText
@@ -2397,7 +2451,11 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
       const refreshedDialogueState = deriveDialogueStateFromConversation(
         {
           ...activeConv,
-          messages: [...activeConv.messages, uMsg, refreshedAssistantMsg],
+          messages: [
+            ...activeConv.messages.filter((m) => !m.staleSuppressed),
+            uMsg,
+            ...(isStaleTurn ? [] : [refreshedAssistantMsg]),
+          ],
         },
         turnResult.workingMemory,
         liveChartRef.current
