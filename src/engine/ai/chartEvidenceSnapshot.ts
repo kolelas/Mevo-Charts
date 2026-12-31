@@ -85,7 +85,7 @@ import { ALL_TIMEFRAMES, TF_MS } from '../timeframes.ts';
 
 export { sha256Hex };
 
-export const CHART_EVIDENCE_SCHEMA_VERSION = '4.5a.6' as const;
+export const CHART_EVIDENCE_SCHEMA_VERSION = '4.5a.7' as const;
 
 export type VolumeUnitSource =
   | 'adapter_metadata'
@@ -475,6 +475,7 @@ interface VolumeSemanticsResolution {
   verified: boolean;
 }
 
+const VALID_SERIES_TYPE_SET = new Set<string>(['kline', 'continuous']);
 const VALID_CONTRACT_TYPE_SET = new Set<string>([
   'PERPETUAL',
   'CURRENT_QUARTER',
@@ -485,14 +486,19 @@ interface CanonicalActiveChartIdentity {
   chartIdentity: ChartIdentityEvidence;
   normalizedSymbol: string;
   normalizedPair: string | null;
+  explicitProviderId: MarketDataProviderId | null;
   identityError: string | null;
 }
 
 /**
  * Computes ONE canonical effective identity for the active chart and uses it
  * consistently across `ChartIdentityEvidence`, active provenance validation,
- * and higher-timeframe confluence verification.
+ * volume semantics, and higher-timeframe confluence verification.
  *
+ * - When both `chart` and `meta` explicitly supply `marketType`, `seriesType`,
+ *   or (on continuous series) `contractType`, they must agree bidirectionally;
+ *   conflicts fail closed across provenance, volume, and HTF confluence.
+ * - Invalid explicit `seriesType` values are never silently converted to `kline`.
  * - Ordinary `kline` charts always resolve to `seriesType: 'kline'`,
  *   `contractType: null`, and `pair: null` (never mistaking human-readable
  *   display pairs such as `BTC/USDT` or UI default `contractType` values).
@@ -503,20 +509,110 @@ function resolveEffectiveChartIdentity(
   chart: ChartConfig,
   meta: AdapterMeta
 ): CanonicalActiveChartIdentity {
-  const marketType: MarketType = chart.marketType || meta.marketType || 'spot';
+  const identityErrors: string[] = [];
+
+  const hasChartMarketProp = chart.marketType !== undefined;
+  const hasMetaMarketProp = meta.marketType !== undefined;
+  const rawChartMarket =
+    typeof chart.marketType === 'string' && chart.marketType.trim().length > 0
+      ? (chart.marketType as MarketType)
+      : undefined;
+  const rawMetaMarket =
+    typeof meta.marketType === 'string' && meta.marketType.trim().length > 0
+      ? (meta.marketType as MarketType)
+      : undefined;
+  if (hasChartMarketProp && rawChartMarket === undefined) {
+    identityErrors.push(`Active chart marketType "${String(chart.marketType)}" is invalid.`);
+  }
+  if (hasMetaMarketProp && rawMetaMarket === undefined) {
+    identityErrors.push(`Adapter metadata marketType "${String(meta.marketType)}" is invalid.`);
+  }
+  if (rawChartMarket !== undefined && rawMetaMarket !== undefined && rawChartMarket !== rawMetaMarket) {
+    identityErrors.push(
+      `Active chart marketType "${rawChartMarket}" conflicts with adapter metadata marketType "${rawMetaMarket}".`
+    );
+  }
+  const marketType: MarketType = rawChartMarket ?? rawMetaMarket ?? 'spot';
+
   const exchange = meta.exchange || 'unknown';
   const provider = meta.provider || 'unknown';
-  const rawSeriesType: SeriesType = chart.seriesType ?? meta.seriesType ?? 'kline';
-  const seriesType: SeriesType = rawSeriesType === 'continuous' ? 'continuous' : 'kline';
   const normalizedSymbol = normalizeProvenanceSymbol(chart.symbol);
+  const explicitProviderId = chart.providerId ?? null;
+
+  const hasExplicitChartSeries = chart.seriesType !== undefined;
+  const hasExplicitMetaSeries = meta.seriesType !== undefined;
+  const chartSeriesValid =
+    hasExplicitChartSeries &&
+    typeof chart.seriesType === 'string' &&
+    VALID_SERIES_TYPE_SET.has(chart.seriesType);
+  const metaSeriesValid =
+    hasExplicitMetaSeries &&
+    typeof meta.seriesType === 'string' &&
+    VALID_SERIES_TYPE_SET.has(meta.seriesType);
+
+  if (hasExplicitChartSeries && !chartSeriesValid) {
+    identityErrors.push(`Active chart seriesType "${String(chart.seriesType)}" is invalid.`);
+  }
+  if (hasExplicitMetaSeries && !metaSeriesValid) {
+    identityErrors.push(`Adapter metadata seriesType "${String(meta.seriesType)}" is invalid.`);
+  }
+
+  let effectiveSeriesType: SeriesType | null = null;
+  if (hasExplicitChartSeries && hasExplicitMetaSeries && chart.seriesType !== meta.seriesType) {
+    identityErrors.push(
+      `Active chart seriesType "${String(chart.seriesType)}" conflicts with adapter metadata seriesType "${String(meta.seriesType)}".`
+    );
+    effectiveSeriesType = chartSeriesValid
+      ? (chart.seriesType as SeriesType)
+      : metaSeriesValid
+        ? (meta.seriesType as SeriesType)
+        : null;
+  } else if (hasExplicitChartSeries) {
+    effectiveSeriesType = chartSeriesValid ? (chart.seriesType as SeriesType) : null;
+  } else if (hasExplicitMetaSeries) {
+    effectiveSeriesType = metaSeriesValid ? (meta.seriesType as SeriesType) : null;
+  } else {
+    // Neither source supplied seriesType: preserve ordinary kline default.
+    effectiveSeriesType = 'kline';
+  }
 
   let effectivePair: string | null = null;
   let effectiveContractType: ContinuousContractType | null = null;
-  let identityError: string | null = null;
 
-  if (seriesType === 'continuous') {
+  if (effectiveSeriesType === 'continuous') {
     const normPair = typeof chart.pair === 'string' ? normalizeProvenanceSymbol(chart.pair) : '';
     effectivePair = normPair.length > 0 ? normPair : null;
+
+    const hasExplicitChartContract = chart.contractType !== undefined;
+    const hasExplicitMetaContract = meta.contractType !== undefined;
+    const chartContractValid =
+      hasExplicitChartContract &&
+      typeof chart.contractType === 'string' &&
+      VALID_CONTRACT_TYPE_SET.has(chart.contractType);
+    const metaContractValid =
+      hasExplicitMetaContract &&
+      typeof meta.contractType === 'string' &&
+      VALID_CONTRACT_TYPE_SET.has(meta.contractType);
+
+    if (hasExplicitChartContract && !chartContractValid) {
+      identityErrors.push(
+        `Active continuous chart contractType "${String(chart.contractType)}" is invalid.`
+      );
+    }
+    if (hasExplicitMetaContract && !metaContractValid) {
+      identityErrors.push(
+        `Adapter metadata contractType "${String(meta.contractType)}" is invalid.`
+      );
+    }
+    if (
+      hasExplicitChartContract &&
+      hasExplicitMetaContract &&
+      chart.contractType !== meta.contractType
+    ) {
+      identityErrors.push(
+        `Active chart contractType "${String(chart.contractType)}" conflicts with adapter metadata contractType "${String(meta.contractType)}".`
+      );
+    }
 
     const rawContract = chart.contractType ?? meta.contractType ?? null;
     effectiveContractType =
@@ -525,26 +621,18 @@ function resolveEffectiveChartIdentity(
         : null;
 
     if (marketType !== 'usdm' && marketType !== 'coinm') {
-      identityError = `Continuous series is not valid for active marketType "${marketType}".`;
-    } else if (!effectivePair) {
-      identityError = 'Active continuous chart is missing a valid non-empty pair identity.';
-    } else if (!effectiveContractType) {
-      identityError = 'Active continuous chart is missing a valid continuous contractType.';
-    } else if (
-      chart.contractType &&
-      meta.contractType &&
-      chart.contractType !== meta.contractType
-    ) {
-      identityError = `Active chart contractType "${chart.contractType}" conflicts with adapter metadata contractType "${meta.contractType}".`;
+      identityErrors.push(`Continuous series is not valid for active marketType "${marketType}".`);
+    }
+    if (!effectivePair) {
+      identityErrors.push('Active continuous chart is missing a valid non-empty pair identity.');
+    }
+    if (!effectiveContractType) {
+      identityErrors.push('Active continuous chart is missing a valid continuous contractType.');
     }
   } else {
-    // Ordinary kline series never carry continuous pair or contractType identities.
+    // Ordinary kline (or invalid explicit seriesType) never carries continuous pair or contractType identities.
     effectivePair = null;
     effectiveContractType = null;
-    if (chart.seriesType === 'kline' && meta.seriesType === 'continuous') {
-      identityError =
-        'Active kline chart conflicts with adapter metadata seriesType "continuous".';
-    }
   }
 
   return {
@@ -557,13 +645,14 @@ function resolveEffectiveChartIdentity(
       provider,
       timeframe: chart.tf,
       chartType: chart.type,
-      seriesType,
+      seriesType: effectiveSeriesType,
       contractType: effectiveContractType,
       compareSymbol: chart.compareSym ?? null,
     },
     normalizedSymbol,
     normalizedPair: effectivePair,
-    identityError,
+    explicitProviderId,
+    identityError: identityErrors.length > 0 ? identityErrors.join(' ') : null,
   };
 }
 
@@ -629,6 +718,11 @@ function resolveActiveSeriesProvenance(params: {
     mismatchReason = `Registered series symbol "${rec.symbol}" does not match active chart symbol "${chartIdentity.symbol}".`;
   } else if (rec.marketType !== chartIdentity.marketType) {
     mismatchReason = `Registered series marketType "${rec.marketType}" does not match active "${chartIdentity.marketType}".`;
+  } else if (
+    activeIdentity.explicitProviderId &&
+    rec.providerId !== activeIdentity.explicitProviderId
+  ) {
+    mismatchReason = `Registered series providerId "${rec.providerId}" does not match active chart providerId "${activeIdentity.explicitProviderId}".`;
   } else if (normEx !== recEx || normProv !== recProv) {
     mismatchReason = `Registered series exchange/provider "${rec.exchange} / ${rec.providerLabel}" does not match active "${chartIdentity.exchange} / ${chartIdentity.provider}".`;
   } else if (rec.timeframe !== chartIdentity.timeframe) {
@@ -1751,6 +1845,14 @@ function verifyHigherTimeframeInput(params: {
   if (htfRec.marketType !== activeMarketType) {
     return reject(
       `Higher-timeframe registered marketType "${htfRec.marketType}" does not match active "${activeMarketType}".`
+    );
+  }
+  if (
+    activeIdentity.explicitProviderId &&
+    htfRec.providerId !== activeIdentity.explicitProviderId
+  ) {
+    return reject(
+      `Higher-timeframe registered providerId "${htfRec.providerId}" does not match active chart providerId "${activeIdentity.explicitProviderId}".`
     );
   }
   if (

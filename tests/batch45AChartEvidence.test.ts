@@ -7,6 +7,7 @@ import {
   compareChartEvidenceSnapshots,
   formatChartEvidenceForPrompt,
   sha256Hex,
+  type ChartEvidenceSnapshot,
   type HigherTimeframeEvidenceInput,
 } from '../src/engine/ai/chartEvidenceSnapshot.ts';
 import {
@@ -3737,6 +3738,620 @@ describe('Batch 4.5A.6 — Canonical active & HTF contract identity verification
     assert.equal(snapUnregisteredHtf.structure.higherTimeframeConfluence.status, null);
   });
 });
+
+describe('Batch 4.5A.7 — Bidirectional active identity validation & conflict rejection', () => {
+  const assertFailClosed = (snap: ChartEvidenceSnapshot, reasonPattern: RegExp) => {
+    assert.equal(snap.marketData.provenance.verified, false);
+    assert.equal(snap.marketData.provenance.verificationStatus, 'unverified');
+    assert.match(snap.marketData.provenance.reason ?? '', reasonPattern);
+    assert.equal(snap.marketData.volumeUnitVerified, false);
+    assert.equal(snap.dataQuality.volumeUnitVerified, false);
+    assert.equal(snap.structure.higherTimeframeConfluence.verified, false);
+    assert.equal(snap.structure.higherTimeframeConfluence.status, null);
+  };
+
+  it('rejects explicit seriesType conflicts in BOTH directions (kline vs continuous and continuous vs kline)', async () => {
+    const activeSpot = await loadTrustedBinanceBars({
+      market: 'spot',
+      symbol: 'BTCUSDT',
+      seriesType: 'kline',
+      interval: '1h',
+      count: 40,
+    });
+    const htfSpot = await loadTrustedBinanceBars({
+      market: 'spot',
+      symbol: 'BTCUSDT',
+      seriesType: 'kline',
+      interval: '4h',
+      stepMs: FOUR_HOURS_MS,
+      count: 30,
+    });
+
+    const activePerp = await loadTrustedBinanceBars({
+      market: 'usdm',
+      symbol: 'BTCUSDT',
+      pair: 'BTCUSDT',
+      seriesType: 'continuous',
+      contractType: 'PERPETUAL',
+      interval: '1h',
+      count: 40,
+    });
+    const htfPerp = await loadTrustedBinanceBars({
+      market: 'usdm',
+      symbol: 'BTCUSDT',
+      pair: 'BTCUSDT',
+      seriesType: 'continuous',
+      contractType: 'PERPETUAL',
+      interval: '4h',
+      stepMs: FOUR_HOURS_MS,
+      count: 30,
+    });
+
+    // Direction A: explicit chart kline + adapter metadata continuous -> rejected
+    const klineVsContinuous = buildChartEvidenceSnapshot({
+      chart: makeChart({ marketType: 'spot', symbol: 'BTCUSDT', seriesType: 'kline', tf: '1h' }),
+      bars: activeSpot.bars,
+      meta: makeMeta({
+        marketType: 'spot',
+        exchange: 'BINANCE-SPOT',
+        provider: 'Binance Spot Public Market Data',
+        seriesType: 'continuous',
+      }),
+      higherTfData: {
+        symbol: 'BTCUSDT',
+        marketType: 'spot',
+        exchange: 'BINANCE-SPOT',
+        provider: 'Binance Spot Public Market Data',
+        timeframe: '4h',
+        bars: htfSpot.bars,
+        source: 'Binance Spot 4h REST',
+        meta: makeMeta({
+          marketType: 'spot',
+          exchange: 'BINANCE-SPOT',
+          provider: 'Binance Spot Public Market Data',
+          resolution: '4h',
+          seriesType: 'kline',
+        }),
+      },
+    });
+    assertFailClosed(klineVsContinuous, /seriesType.*conflicts/i);
+
+    // Direction B: explicit chart continuous + adapter metadata kline -> rejected
+    const continuousVsKline = buildChartEvidenceSnapshot({
+      chart: makeChart({
+        marketType: 'usdm',
+        symbol: 'BTCUSDT',
+        pair: 'BTCUSDT',
+        seriesType: 'continuous',
+        contractType: 'PERPETUAL',
+        tf: '1h',
+      }),
+      bars: activePerp.bars,
+      meta: makeMeta({
+        marketType: 'usdm',
+        exchange: 'BINANCE-USDM',
+        provider: 'Binance USDⓈ-M Futures Public Data',
+        seriesType: 'kline',
+        contractType: 'PERPETUAL',
+      }),
+      higherTfData: {
+        symbol: 'BTCUSDT',
+        marketType: 'usdm',
+        exchange: 'BINANCE-USDM',
+        provider: 'Binance USDⓈ-M Futures Public Data',
+        timeframe: '4h',
+        bars: htfPerp.bars,
+        source: 'Binance USD-M 4h REST',
+        meta: makeMeta({
+          marketType: 'usdm',
+          exchange: 'BINANCE-USDM',
+          provider: 'Binance USDⓈ-M Futures Public Data',
+          resolution: '4h',
+          seriesType: 'continuous',
+          contractType: 'PERPETUAL',
+        }),
+      },
+    });
+    assertFailClosed(continuousVsKline, /seriesType.*conflicts/i);
+
+    // Invalid explicit seriesType must NOT silently convert into kline
+    const invalidSeriesSnap = buildChartEvidenceSnapshot({
+      chart: makeChart({
+        marketType: 'spot',
+        symbol: 'BTCUSDT',
+        seriesType: 'invalid_series' as unknown as SeriesType,
+        tf: '1h',
+      }),
+      bars: activeSpot.bars,
+      meta: makeMeta({
+        marketType: 'spot',
+        exchange: 'BINANCE-SPOT',
+        provider: 'Binance Spot Public Market Data',
+        seriesType: undefined,
+      }),
+      higherTfData: {
+        symbol: 'BTCUSDT',
+        marketType: 'spot',
+        exchange: 'BINANCE-SPOT',
+        provider: 'Binance Spot Public Market Data',
+        timeframe: '4h',
+        bars: htfSpot.bars,
+        source: 'Binance Spot 4h REST',
+        meta: makeMeta({
+          marketType: 'spot',
+          exchange: 'BINANCE-SPOT',
+          provider: 'Binance Spot Public Market Data',
+          resolution: '4h',
+          seriesType: 'kline',
+        }),
+      },
+    });
+    assert.equal(invalidSeriesSnap.identity.seriesType, null);
+    assertFailClosed(invalidSeriesSnap, /invalid/i);
+  });
+
+  it('preserves legitimate seriesType fallback when only one side supplies it', async () => {
+    const activePerp = await loadTrustedBinanceBars({
+      market: 'usdm',
+      symbol: 'BTCUSDT',
+      pair: 'BTCUSDT',
+      seriesType: 'continuous',
+      contractType: 'PERPETUAL',
+      interval: '1h',
+      count: 40,
+    });
+    const htfPerp = await loadTrustedBinanceBars({
+      market: 'usdm',
+      symbol: 'BTCUSDT',
+      pair: 'BTCUSDT',
+      seriesType: 'continuous',
+      contractType: 'PERPETUAL',
+      interval: '4h',
+      stepMs: FOUR_HOURS_MS,
+      count: 30,
+    });
+    const htfData: HigherTimeframeEvidenceInput = {
+      symbol: 'BTCUSDT',
+      marketType: 'usdm',
+      exchange: 'BINANCE-USDM',
+      provider: 'Binance USDⓈ-M Futures Public Data',
+      timeframe: '4h',
+      bars: htfPerp.bars,
+      source: 'Binance USD-M 4h REST',
+      meta: makeMeta({
+        marketType: 'usdm',
+        exchange: 'BINANCE-USDM',
+        provider: 'Binance USDⓈ-M Futures Public Data',
+        resolution: '4h',
+        seriesType: 'continuous',
+        contractType: 'PERPETUAL',
+      }),
+    };
+
+    // Chart seriesType supplied, meta seriesType absent -> verified continuous
+    const chartOnly = buildChartEvidenceSnapshot({
+      chart: makeChart({
+        marketType: 'usdm',
+        symbol: 'BTCUSDT',
+        pair: 'BTCUSDT',
+        seriesType: 'continuous',
+        contractType: 'PERPETUAL',
+        tf: '1h',
+      }),
+      bars: activePerp.bars,
+      meta: makeMeta({
+        marketType: 'usdm',
+        exchange: 'BINANCE-USDM',
+        provider: 'Binance USDⓈ-M Futures Public Data',
+        seriesType: undefined,
+        contractType: 'PERPETUAL',
+      }),
+      higherTfData: htfData,
+    });
+    assert.equal(chartOnly.identity.seriesType, 'continuous');
+    assert.equal(chartOnly.marketData.provenance.verified, true);
+    assert.equal(chartOnly.marketData.volumeUnitVerified, true);
+    assert.equal(chartOnly.dataQuality.volumeUnitVerified, true);
+    assert.equal(chartOnly.structure.higherTimeframeConfluence.verified, true);
+    assert.ok(chartOnly.structure.higherTimeframeConfluence.status);
+
+    // Meta seriesType supplied, chart seriesType absent -> verified continuous
+    const metaOnly = buildChartEvidenceSnapshot({
+      chart: makeChart({
+        marketType: 'usdm',
+        symbol: 'BTCUSDT',
+        pair: 'BTCUSDT',
+        seriesType: undefined,
+        contractType: 'PERPETUAL',
+        tf: '1h',
+      }),
+      bars: activePerp.bars,
+      meta: makeMeta({
+        marketType: 'usdm',
+        exchange: 'BINANCE-USDM',
+        provider: 'Binance USDⓈ-M Futures Public Data',
+        seriesType: 'continuous',
+        contractType: 'PERPETUAL',
+      }),
+      higherTfData: htfData,
+    });
+    assert.equal(metaOnly.identity.seriesType, 'continuous');
+    assert.equal(metaOnly.marketData.provenance.verified, true);
+    assert.equal(metaOnly.marketData.volumeUnitVerified, true);
+    assert.equal(metaOnly.dataQuality.volumeUnitVerified, true);
+    assert.equal(metaOnly.structure.higherTimeframeConfluence.verified, true);
+    assert.ok(metaOnly.structure.higherTimeframeConfluence.status);
+  });
+
+  it('rejects explicit marketType conflicts in BOTH directions and preserves single-source fallback', async () => {
+    const activeSpot = await loadTrustedBinanceBars({
+      market: 'spot',
+      symbol: 'BTCUSDT',
+      seriesType: 'kline',
+      interval: '1h',
+      count: 40,
+    });
+    const htfSpot = await loadTrustedBinanceBars({
+      market: 'spot',
+      symbol: 'BTCUSDT',
+      seriesType: 'kline',
+      interval: '4h',
+      stepMs: FOUR_HOURS_MS,
+      count: 30,
+    });
+
+    const activeUsdm = await loadTrustedBinanceBars({
+      market: 'usdm',
+      symbol: 'BTCUSDT',
+      seriesType: 'kline',
+      interval: '1h',
+      count: 40,
+    });
+    const htfUsdm = await loadTrustedBinanceBars({
+      market: 'usdm',
+      symbol: 'BTCUSDT',
+      seriesType: 'kline',
+      interval: '4h',
+      stepMs: FOUR_HOURS_MS,
+      count: 30,
+    });
+
+    // Explicit chart spot + metadata usdm -> rejected
+    const spotVsUsdm = buildChartEvidenceSnapshot({
+      chart: makeChart({ marketType: 'spot', symbol: 'BTCUSDT', seriesType: 'kline', tf: '1h' }),
+      bars: activeSpot.bars,
+      meta: makeMeta({
+        marketType: 'usdm',
+        exchange: 'BINANCE-SPOT',
+        provider: 'Binance Spot Public Market Data',
+        seriesType: 'kline',
+      }),
+      higherTfData: {
+        symbol: 'BTCUSDT',
+        marketType: 'spot',
+        exchange: 'BINANCE-SPOT',
+        provider: 'Binance Spot Public Market Data',
+        timeframe: '4h',
+        bars: htfSpot.bars,
+        source: 'Binance Spot 4h REST',
+        meta: makeMeta({
+          marketType: 'spot',
+          exchange: 'BINANCE-SPOT',
+          provider: 'Binance Spot Public Market Data',
+          resolution: '4h',
+          seriesType: 'kline',
+        }),
+      },
+    });
+    assertFailClosed(spotVsUsdm, /marketType.*conflicts/i);
+
+    // Explicit chart usdm + metadata spot -> rejected
+    const usdmVsSpot = buildChartEvidenceSnapshot({
+      chart: makeChart({ marketType: 'usdm', symbol: 'BTCUSDT', seriesType: 'kline', tf: '1h' }),
+      bars: activeUsdm.bars,
+      meta: makeMeta({
+        marketType: 'spot',
+        exchange: 'BINANCE-USDM',
+        provider: 'Binance USDⓈ-M Futures Public Data',
+        seriesType: 'kline',
+      }),
+      higherTfData: {
+        symbol: 'BTCUSDT',
+        marketType: 'usdm',
+        exchange: 'BINANCE-USDM',
+        provider: 'Binance USDⓈ-M Futures Public Data',
+        timeframe: '4h',
+        bars: htfUsdm.bars,
+        source: 'Binance USD-M 4h REST',
+        meta: makeMeta({
+          marketType: 'usdm',
+          exchange: 'BINANCE-USDM',
+          provider: 'Binance USDⓈ-M Futures Public Data',
+          resolution: '4h',
+          seriesType: 'kline',
+        }),
+      },
+    });
+    assertFailClosed(usdmVsSpot, /marketType.*conflicts/i);
+
+    const usdmHtfData: HigherTimeframeEvidenceInput = {
+      symbol: 'BTCUSDT',
+      marketType: 'usdm',
+      exchange: 'BINANCE-USDM',
+      provider: 'Binance USDⓈ-M Futures Public Data',
+      timeframe: '4h',
+      bars: htfUsdm.bars,
+      source: 'Binance USD-M 4h REST',
+      meta: makeMeta({
+        marketType: 'usdm',
+        exchange: 'BINANCE-USDM',
+        provider: 'Binance USDⓈ-M Futures Public Data',
+        resolution: '4h',
+        seriesType: 'kline',
+      }),
+    };
+
+    // Missing chart marketType with valid metadata -> legitimate fallback retained
+    const missingChartMarket = buildChartEvidenceSnapshot({
+      chart: makeChart({ marketType: undefined, symbol: 'BTCUSDT', seriesType: 'kline', tf: '1h' }),
+      bars: activeUsdm.bars,
+      meta: makeMeta({
+        marketType: 'usdm',
+        exchange: 'BINANCE-USDM',
+        provider: 'Binance USDⓈ-M Futures Public Data',
+        seriesType: 'kline',
+      }),
+      higherTfData: usdmHtfData,
+    });
+    assert.equal(missingChartMarket.identity.marketType, 'usdm');
+    assert.equal(missingChartMarket.marketData.provenance.verified, true);
+    assert.equal(missingChartMarket.marketData.volumeUnitVerified, true);
+    assert.equal(missingChartMarket.dataQuality.volumeUnitVerified, true);
+    assert.equal(missingChartMarket.structure.higherTimeframeConfluence.verified, true);
+    assert.ok(missingChartMarket.structure.higherTimeframeConfluence.status);
+
+    // Missing metadata marketType with valid chart setting -> legitimate fallback retained
+    const missingMetaMarket = buildChartEvidenceSnapshot({
+      chart: makeChart({ marketType: 'usdm', symbol: 'BTCUSDT', seriesType: 'kline', tf: '1h' }),
+      bars: activeUsdm.bars,
+      meta: makeMeta({
+        marketType: undefined,
+        exchange: 'BINANCE-USDM',
+        provider: 'Binance USDⓈ-M Futures Public Data',
+        seriesType: 'kline',
+      }),
+      higherTfData: usdmHtfData,
+    });
+    assert.equal(missingMetaMarket.identity.marketType, 'usdm');
+    assert.equal(missingMetaMarket.marketData.provenance.verified, true);
+    assert.equal(missingMetaMarket.marketData.volumeUnitVerified, true);
+    assert.equal(missingMetaMarket.dataQuality.volumeUnitVerified, true);
+    assert.equal(missingMetaMarket.structure.higherTimeframeConfluence.verified, true);
+    assert.ok(missingMetaMarket.structure.higherTimeframeConfluence.status);
+  });
+
+  it('rejects explicit chart providerId conflicts and preserves valid Spot, USD-M and COIN-M verification', async () => {
+    const spotActive = await loadTrustedBinanceBars({
+      market: 'spot',
+      symbol: 'BTCUSDT',
+      seriesType: 'kline',
+      interval: '1h',
+      count: 40,
+    });
+    const spotHtf = await loadTrustedBinanceBars({
+      market: 'spot',
+      symbol: 'BTCUSDT',
+      seriesType: 'kline',
+      interval: '4h',
+      stepMs: FOUR_HOURS_MS,
+      count: 30,
+    });
+    const usdmActive = await loadTrustedBinanceBars({
+      market: 'usdm',
+      symbol: 'BTCUSDT',
+      pair: 'BTCUSDT',
+      seriesType: 'continuous',
+      contractType: 'PERPETUAL',
+      interval: '1h',
+      count: 40,
+    });
+    const usdmHtf = await loadTrustedBinanceBars({
+      market: 'usdm',
+      symbol: 'BTCUSDT',
+      pair: 'BTCUSDT',
+      seriesType: 'continuous',
+      contractType: 'PERPETUAL',
+      interval: '4h',
+      stepMs: FOUR_HOURS_MS,
+      count: 30,
+    });
+    const coinmActive = await loadTrustedBinanceBars({
+      market: 'coinm',
+      symbol: 'BTCUSD_PERP',
+      pair: 'BTCUSD',
+      seriesType: 'continuous',
+      contractType: 'PERPETUAL',
+      interval: '1h',
+      count: 40,
+    });
+    const coinmHtf = await loadTrustedBinanceBars({
+      market: 'coinm',
+      symbol: 'BTCUSD_PERP',
+      pair: 'BTCUSD',
+      seriesType: 'continuous',
+      contractType: 'PERPETUAL',
+      interval: '4h',
+      stepMs: FOUR_HOURS_MS,
+      count: 30,
+    });
+
+    // Explicit chart.providerId mismatch fails closed
+    const badProviderIdSnap = buildChartEvidenceSnapshot({
+      chart: makeChart({
+        marketType: 'usdm',
+        providerId: 'binance-spot',
+        symbol: 'BTCUSDT',
+        pair: 'BTCUSDT',
+        seriesType: 'continuous',
+        contractType: 'PERPETUAL',
+        tf: '1h',
+      }),
+      bars: usdmActive.bars,
+      meta: makeMeta({
+        marketType: 'usdm',
+        exchange: 'BINANCE-USDM',
+        provider: 'Binance USDⓈ-M Futures Public Data',
+        seriesType: 'continuous',
+        contractType: 'PERPETUAL',
+      }),
+      higherTfData: {
+        symbol: 'BTCUSDT',
+        marketType: 'usdm',
+        exchange: 'BINANCE-USDM',
+        provider: 'Binance USDⓈ-M Futures Public Data',
+        timeframe: '4h',
+        bars: usdmHtf.bars,
+        source: 'Binance USD-M 4h REST',
+        meta: makeMeta({
+          marketType: 'usdm',
+          exchange: 'BINANCE-USDM',
+          provider: 'Binance USDⓈ-M Futures Public Data',
+          resolution: '4h',
+          seriesType: 'continuous',
+          contractType: 'PERPETUAL',
+        }),
+      },
+    });
+    assertFailClosed(badProviderIdSnap, /providerId/i);
+
+    // Positive: Binance Spot kline
+    const spotOk = buildChartEvidenceSnapshot({
+      chart: makeChart({
+        marketType: 'spot',
+        providerId: 'binance-spot',
+        symbol: 'BTCUSDT',
+        pair: 'BTC/USDT',
+        seriesType: 'kline',
+        contractType: 'PERPETUAL',
+        tf: '1h',
+      }),
+      bars: spotActive.bars,
+      meta: makeMeta({
+        marketType: 'spot',
+        exchange: 'BINANCE-SPOT',
+        provider: 'Binance Spot Public Market Data',
+        seriesType: 'kline',
+      }),
+      higherTfData: {
+        symbol: 'BTCUSDT',
+        marketType: 'spot',
+        exchange: 'BINANCE-SPOT',
+        provider: 'Binance Spot Public Market Data',
+        timeframe: '4h',
+        bars: spotHtf.bars,
+        source: 'Binance Spot 4h REST',
+        meta: makeMeta({
+          marketType: 'spot',
+          exchange: 'BINANCE-SPOT',
+          provider: 'Binance Spot Public Market Data',
+          resolution: '4h',
+          seriesType: 'kline',
+        }),
+      },
+    });
+    assert.equal(spotOk.marketData.provenance.verified, true);
+    assert.equal(spotOk.marketData.volumeUnitVerified, true);
+    assert.equal(spotOk.marketData.volumeUnit, 'base_asset');
+    assert.equal(spotOk.identity.pair, null);
+    assert.equal(spotOk.identity.contractType, null);
+    assert.equal(spotOk.structure.higherTimeframeConfluence.verified, true);
+
+    // Positive: Binance USD-M continuous perpetual
+    const usdmOk = buildChartEvidenceSnapshot({
+      chart: makeChart({
+        marketType: 'usdm',
+        providerId: 'binance-usdm',
+        symbol: 'BTCUSDT',
+        pair: 'BTCUSDT',
+        seriesType: 'continuous',
+        contractType: 'PERPETUAL',
+        tf: '1h',
+      }),
+      bars: usdmActive.bars,
+      meta: makeMeta({
+        marketType: 'usdm',
+        exchange: 'BINANCE-USDM',
+        provider: 'Binance USDⓈ-M Futures Public Data',
+        seriesType: 'continuous',
+        contractType: 'PERPETUAL',
+      }),
+      higherTfData: {
+        symbol: 'BTCUSDT',
+        marketType: 'usdm',
+        exchange: 'BINANCE-USDM',
+        provider: 'Binance USDⓈ-M Futures Public Data',
+        timeframe: '4h',
+        bars: usdmHtf.bars,
+        source: 'Binance USD-M 4h REST',
+        meta: makeMeta({
+          marketType: 'usdm',
+          exchange: 'BINANCE-USDM',
+          provider: 'Binance USDⓈ-M Futures Public Data',
+          resolution: '4h',
+          seriesType: 'continuous',
+          contractType: 'PERPETUAL',
+        }),
+      },
+    });
+    assert.equal(usdmOk.marketData.provenance.verified, true);
+    assert.equal(usdmOk.marketData.volumeUnitVerified, true);
+    assert.equal(usdmOk.marketData.volumeUnit, 'base_asset');
+    assert.equal(usdmOk.structure.higherTimeframeConfluence.verified, true);
+
+    // Positive: Binance COIN-M continuous perpetual
+    const coinmOk = buildChartEvidenceSnapshot({
+      chart: makeChart({
+        marketType: 'coinm',
+        providerId: 'binance-coinm',
+        symbol: 'BTCUSD_PERP',
+        pair: 'BTCUSD',
+        seriesType: 'continuous',
+        contractType: 'PERPETUAL',
+        tf: '1h',
+      }),
+      bars: coinmActive.bars,
+      meta: makeMeta({
+        marketType: 'coinm',
+        exchange: 'BINANCE-COINM',
+        provider: 'Binance COIN-M Futures Public Data',
+        seriesType: 'continuous',
+        contractType: 'PERPETUAL',
+      }),
+      higherTfData: {
+        symbol: 'BTCUSD_PERP',
+        marketType: 'coinm',
+        exchange: 'BINANCE-COINM',
+        provider: 'Binance COIN-M Futures Public Data',
+        timeframe: '4h',
+        bars: coinmHtf.bars,
+        source: 'Binance COIN-M 4h REST',
+        meta: makeMeta({
+          marketType: 'coinm',
+          exchange: 'BINANCE-COINM',
+          provider: 'Binance COIN-M Futures Public Data',
+          resolution: '4h',
+          seriesType: 'continuous',
+          contractType: 'PERPETUAL',
+        }),
+      },
+    });
+    assert.equal(coinmOk.marketData.provenance.verified, true);
+    assert.equal(coinmOk.marketData.volumeUnitVerified, true);
+    assert.equal(coinmOk.marketData.volumeUnit, 'contracts');
+    assert.equal(coinmOk.structure.higherTimeframeConfluence.verified, true);
+  });
+});
+
 
 
 
