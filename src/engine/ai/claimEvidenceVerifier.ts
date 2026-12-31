@@ -99,6 +99,8 @@ export interface ClaimVerificationSummary {
   contradictedCount: number;
   unsupportedCount: number;
   suppressedSentenceCount: number;
+  skippedOutOfScopeSentenceCount: number;
+  truncatedClaims: boolean;
   audited: boolean;
   skipReason?: string;
 }
@@ -1113,51 +1115,115 @@ function extractClaimsFromSentence(
     );
   }
 
-  // FVG / Order Block counts
-  const fvgCountRe = /\b(?:there\s+are|detected|found)\s+(\d+|no)\s+(?:active\s+|unmitigated\s+)?(?:fair\s+value\s+gaps?|fvgs?)\b/gi;
+  // FVG / Order Block aggregate counts: snapshot retains only a bounded slice without an
+  // explicit complete total, so aggregate counts (including zero/"no active" claims) can
+  // neither be confirmed nor contradicted from `.length`.
+  const fvgCountRe =
+    /\b(?:there\s+are|detected|found|shows?|has)\s+(\d+|no|zero)(?:\s+(?:total|active|open|valid|mitigated|unmitigated|bullish|bearish)){0,2}\s+(?:fair\s+value\s+gaps?|fvgs?)\b/gi;
   for (const m of cleaned.matchAll(fvgCountRe)) {
     const matchIdx = m.index ?? 0;
     if (hasConditionalBeforeIndex(cleaned, matchIdx)) continue;
-    const claimedCount = m[1].toLowerCase() === 'no' ? 0 : Number(m[1]);
-    const observedCount = snapshot.structure.fairValueGaps.length;
-    const match = claimedCount === observedCount;
+    const rawCount = m[1].toLowerCase();
+    const claimedCount = rawCount === 'no' || rawCount === 'zero' ? 0 : Number(rawCount);
     pushClaim(
       {
         category: 'structure',
-        status: match ? 'supported_by_snapshot' : 'contradicted_by_snapshot',
+        status: 'unsupported_by_snapshot',
         claimedValue: claimedCount,
         unit: 'count',
         evidencePath: 'structure.fairValueGaps',
-        observedValue: observedCount,
-        reason: match
-          ? 'Claimed FVG count matches snapshot.'
-          : `Claimed FVG count (${claimedCount}) conflicts with snapshot (${observedCount}).`,
+        observedValue: null,
+        reason:
+          'Snapshot retains only a bounded slice of fair value gaps without an explicit complete total, so aggregate FVG counts (including zero counts) cannot be verified or contradicted.',
       },
-      match
+      false
     );
   }
 
-  const obCountRe = /\b(?:there\s+are|detected|found)\s+(\d+|no)\s+(?:active\s+|unmitigated\s+)?(?:order\s+blocks?|obs?)\b/gi;
+  const obCountRe =
+    /\b(?:there\s+are|detected|found|shows?|has)\s+(\d+|no|zero)(?:\s+(?:total|active|open|valid|mitigated|unmitigated|bullish|bearish)){0,2}\s+(?:order\s+blocks?|obs?)\b/gi;
   for (const m of cleaned.matchAll(obCountRe)) {
     const matchIdx = m.index ?? 0;
     if (hasConditionalBeforeIndex(cleaned, matchIdx)) continue;
-    const claimedCount = m[1].toLowerCase() === 'no' ? 0 : Number(m[1]);
-    const observedCount = snapshot.structure.orderBlocks.length;
-    const match = claimedCount === observedCount;
+    const rawCount = m[1].toLowerCase();
+    const claimedCount = rawCount === 'no' || rawCount === 'zero' ? 0 : Number(rawCount);
     pushClaim(
       {
         category: 'structure',
-        status: match ? 'supported_by_snapshot' : 'contradicted_by_snapshot',
+        status: 'unsupported_by_snapshot',
         claimedValue: claimedCount,
         unit: 'count',
         evidencePath: 'structure.orderBlocks',
-        observedValue: observedCount,
-        reason: match
-          ? 'Claimed Order Block count matches snapshot.'
-          : `Claimed Order Block count (${claimedCount}) conflicts with snapshot (${observedCount}).`,
+        observedValue: null,
+        reason:
+          'Snapshot retains only a bounded slice of order blocks without an explicit complete total, so aggregate Order Block counts (including zero counts) cannot be verified or contradicted.',
       },
-      match
+      false
     );
+  }
+
+  // Individual retained FVG / Order Block entry claims: positive match only if present
+  // in the retained slice; absence never establishes non-existence (fail unsupported).
+  const singleZoneRe =
+    /\b(?:there\s+is\s+(?:a|an)\s+|shows?\s+(?:a|an)\s+)(bullish|bearish)\s+(fair\s+value\s+gap|fvg|order\s+block|ob)\s+(?:between|from|at)\s+\$?([\d,]+(?:\.\d+)?)(?:\s*(?:and|to|-|–)\s*\$?([\d,]+(?:\.\d+)?))?/gi;
+  for (const m of cleaned.matchAll(singleZoneRe)) {
+    const matchIdx = m.index ?? 0;
+    if (hasConditionalBeforeIndex(cleaned, matchIdx)) continue;
+    const claimedDir = m[1].toUpperCase() as 'BULLISH' | 'BEARISH';
+    const isFvg = /^f/i.test(m[2]);
+    const label = isFvg ? 'FVG' : 'Order Block';
+    const evPath = isFvg ? 'structure.fairValueGaps' : 'structure.orderBlocks';
+    const p1 = parseNumericToken(m[3]);
+    const p2 = m[4] ? parseNumericToken(m[4]) : null;
+    if (!p1) continue;
+
+    const entries = isFvg ? snapshot.structure.fairValueGaps : snapshot.structure.orderBlocks;
+    const matched = entries.find((entry) => {
+      if (entry.direction !== claimedDir) return false;
+      if (p2) {
+        return (
+          (numbersMatchAtPrecision(p1, entry.low) && numbersMatchAtPrecision(p2, entry.high)) ||
+          (numbersMatchAtPrecision(p1, entry.high) && numbersMatchAtPrecision(p2, entry.low))
+        );
+      }
+      return (
+        numbersMatchAtPrecision(p1, entry.low) ||
+        numbersMatchAtPrecision(p1, entry.high) ||
+        (p1.value >= entry.low && p1.value <= entry.high)
+      );
+    });
+
+    const claimedText = p2
+      ? `${claimedDir} ${label} ${p1.raw}-${p2.raw}`
+      : `${claimedDir} ${label} @ ${p1.raw}`;
+
+    if (matched) {
+      pushClaim(
+        {
+          category: 'structure',
+          status: 'supported_by_snapshot',
+          claimedValue: claimedText,
+          unit: 'price',
+          evidencePath: evPath,
+          observedValue: `${matched.direction} ${label} ${matched.low}-${matched.high}`,
+          reason: `Matching retained ${label} entry exists in snapshot.`,
+        },
+        true
+      );
+    } else {
+      pushClaim(
+        {
+          category: 'structure',
+          status: 'unsupported_by_snapshot',
+          claimedValue: claimedText,
+          unit: 'price',
+          evidencePath: evPath,
+          observedValue: null,
+          reason: `No matching ${label} entry was found in the bounded snapshot slice; absence from a capped slice does not prove non-existence.`,
+        },
+        false
+      );
+    }
   }
 
   // --------------------------------------------------------------------------
@@ -1696,16 +1762,16 @@ export function verifyClaimsAgainstSnapshot(
     };
   }
 
-  const boundedText =
-    responseText.length > CLAIM_VERIFIER_LIMITS.maxInputChars
-      ? responseText.slice(0, CLAIM_VERIFIER_LIMITS.maxInputChars)
-      : responseText;
+  const inputCharTruncated = responseText.length > CLAIM_VERIFIER_LIMITS.maxInputChars;
+  const boundedText = inputCharTruncated
+    ? responseText.slice(0, CLAIM_VERIFIER_LIMITS.maxInputChars)
+    : responseText;
 
   const segments = segmentResponseText(boundedText);
   const claims: ClaimVerificationEntry[] = [];
   let claimSeq = 0;
   let skippedOutOfScopeSentenceCount = 0;
-  let truncatedClaims = false;
+  let truncatedClaims = inputCharTruncated;
   let processedSentences = 0;
 
   const nextId = () => `clm_${++claimSeq}`;
@@ -1748,6 +1814,13 @@ export function verifyClaimsAgainstSnapshot(
     else unsupportedCount++;
   }
 
+  const limitations = [...DEFAULT_LIMITATIONS];
+  if (truncatedClaims) {
+    limitations.push(
+      'Verification limits were reached before the entire response could be inspected; the full audited response must be withheld.'
+    );
+  }
+
   return {
     schemaVersion: CLAIM_VERIFIER_SCHEMA_VERSION,
     snapshotId: snapshot.snapshotId,
@@ -1760,7 +1833,7 @@ export function verifyClaimsAgainstSnapshot(
     skippedOutOfScopeSentenceCount,
     truncatedClaims,
     claims,
-    limitations: [...DEFAULT_LIMITATIONS],
+    limitations,
   };
 }
 
@@ -1778,6 +1851,17 @@ export function sanitizeResponseWithClaimAudit(
 ): SanitizedResponseResult {
   if (!report.verificationPerformed) {
     return { text: responseText, suppressedCount: 0, allFactualWithheld: false };
+  }
+
+  if (report.truncatedClaims) {
+    const totalProseSegments = segmentResponseText(responseText).filter(
+      (seg) => seg.kind === 'prose' && seg.raw.trim().length > 0
+    ).length;
+    return {
+      text: 'This response exceeded the verification limits, so specific chart statements could not be safely confirmed and the response was withheld. Please ask a shorter, focused question about a specific candle, indicator, or structure level.',
+      suppressedCount: Math.max(1, totalProseSegments),
+      allFactualWithheld: true,
+    };
   }
 
   const flaggedSentences = new Set<number>();
@@ -1851,6 +1935,8 @@ export function summarizeClaimVerification(
       contradictedCount: 0,
       unsupportedCount: 0,
       suppressedSentenceCount: 0,
+      skippedOutOfScopeSentenceCount: 0,
+      truncatedClaims: false,
       audited: false,
       ...(meta.skipReason ? { skipReason: meta.skipReason } : {}),
     };
@@ -1863,6 +1949,8 @@ export function summarizeClaimVerification(
     contradictedCount: report.contradictedCount,
     unsupportedCount: report.unsupportedCount,
     suppressedSentenceCount: meta.suppressedSentenceCount ?? 0,
+    skippedOutOfScopeSentenceCount: report.skippedOutOfScopeSentenceCount,
+    truncatedClaims: report.truncatedClaims,
     audited: meta.audited,
     ...(meta.skipReason ? { skipReason: meta.skipReason } : {}),
   };

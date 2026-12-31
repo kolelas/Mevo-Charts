@@ -17,6 +17,7 @@ import {
   BinanceSpotAdapter,
   type KlineRawTuple,
 } from '../src/engine/binanceAdapters.ts';
+import { analyzeMarketStructure } from '../src/engine/quant/structure.ts';
 import type { AdapterMeta, Bar, ChartConfig } from '../src/types/mevo.ts';
 
 const HOUR_MS = 3_600_000;
@@ -568,7 +569,10 @@ describe('Batch 4.5B.2 — Deterministic claim verifier (verifyClaimsAgainstSnap
       report
     );
     assert.equal(sanitized.suppressedCount > 0, true);
+    assert.equal(sanitized.allFactualWithheld, true);
     assert.doesNotMatch(sanitized.text, /12345/);
+    assert.doesNotMatch(sanitized.text, /Momentum appears balanced/);
+    assert.match(sanitized.text, /exceeded the verification limits/i);
     assert.doesNotMatch(sanitized.text, /marketData\.|clm_|contradicted_by_snapshot|ev_[a-f0-9]{10}/);
 
     const summary = summarizeClaimVerification(report, {
@@ -578,10 +582,274 @@ describe('Batch 4.5B.2 — Deterministic claim verifier (verifyClaimsAgainstSnap
     });
     assert.equal(summary.coverage, 'targeted_partial');
     assert.equal(summary.audited, true);
+    assert.equal(summary.truncatedClaims, true);
+    assert.equal(typeof summary.skippedOutOfScopeSentenceCount, 'number');
     assert.equal(summary.snapshotId, snap.snapshotId);
 
     // Ensure trusted snapshot helper compiles and keeps sourceQualification fields separate
     const trustedSnap = makeTrustedSpotSnapshot();
     assert.equal(trustedSnap.schemaVersion, CHART_EVIDENCE_SCHEMA_VERSION);
+  });
+});
+
+function makeBarsWithManyFvgsAndOrderBlocks(): Bar[] {
+  const bars: Bar[] = [];
+  let price = 60_000;
+  for (let i = 0; i < 160; i++) {
+    const cycle = i % 10;
+    let o = price;
+    let c = o + 20;
+    let h = Math.max(o, c) + 30;
+    let l = Math.min(o, c) - 20;
+
+    if (cycle === 1) {
+      // Bearish candle before sharp bullish impulse (order block candidate)
+      o = price + 40;
+      c = price - 160;
+      h = o + 30;
+      l = c - 30;
+    } else if (cycle === 2) {
+      // Sharp bullish impulse leaving a bullish FVG between bar i-1 high and bar i+1 low
+      o = price - 150;
+      c = price + 900;
+      h = c + 120;
+      l = o - 20;
+    } else if (cycle === 3) {
+      o = price + 920;
+      c = price + 1_100;
+      h = c + 100;
+      l = price + 720;
+    } else if (cycle === 6) {
+      // Bullish candle before sharp bearish impulse (order block candidate)
+      o = price - 40;
+      c = price + 160;
+      h = c + 30;
+      l = o - 30;
+    } else if (cycle === 7) {
+      // Sharp bearish impulse leaving a bearish FVG
+      o = price + 150;
+      c = price - 650;
+      h = o + 20;
+      l = c - 100;
+    } else if (cycle === 8) {
+      o = price - 660;
+      c = price - 820;
+      h = price - 450;
+      l = c - 100;
+    }
+
+    price = c;
+    const openT = BASE_TIME + i * HOUR_MS;
+    bars.push({
+      t: openT,
+      closeTime: openT + HOUR_MS - 1,
+      o,
+      h,
+      l,
+      c,
+      v: 200 + i,
+      buyVol: 110 + i * 0.5,
+      sellVol: 90 + i * 0.5,
+      delta: 20,
+      takerBuyBaseVolume: 110 + i * 0.5,
+      quoteAssetVolume: (200 + i) * c,
+      numberOfTrades: 500 + i,
+      isClosed: true,
+      volumeClass: 'ACTUAL_EXCHANGE_BASE',
+      marketType: 'spot',
+    });
+  }
+  return bars;
+}
+
+describe('Batch 4.5B Correction Pass — Count integrity, truncation safety & UTF-8 byte limits', () => {
+  it('Correction A: never supports or contradicts aggregate FVG/OB count claims from capped slices', () => {
+    const bars = makeBarsWithManyFvgsAndOrderBlocks();
+    const fullStructure = analyzeMarketStructure(bars);
+    assert.ok(
+      fullStructure.fvgs.length > 6,
+      `Expected >6 underlying FVGs, got ${fullStructure.fvgs.length}`
+    );
+    assert.ok(
+      fullStructure.orderBlocks.length > 4,
+      `Expected >4 underlying OBs, got ${fullStructure.orderBlocks.length}`
+    );
+
+    const snap = makeSnapshot({ bars, nowMs: BASE_TIME + bars.length * HOUR_MS });
+    assert.equal(snap.structure.fairValueGaps.length, 6);
+    assert.equal(snap.structure.orderBlocks.length, 4);
+
+    // 1. Capped length must NOT support a matching count claim
+    for (const stmt of [
+      'There are 6 fair value gaps.',
+      'There are 6 active FVGs.',
+      'There are 4 order blocks.',
+      'Found 4 unmitigated order blocks.',
+    ]) {
+      const report = verifyClaimsAgainstSnapshot(stmt, snap);
+      assert.equal(report.inspectedCount, 1, `Expected 1 claim for "${stmt}"`);
+      assert.equal(report.supportedCount, 0, `Must NOT support "${stmt}"`);
+      assert.equal(report.contradictedCount, 0, `Must NOT contradict "${stmt}"`);
+      assert.equal(report.unsupportedCount, 1, `Must mark unsupported for "${stmt}"`);
+      assert.equal(report.claims[0].observedValue, null);
+    }
+
+    // 2. Larger underlying total must NOT be contradicted against the capped slice length
+    for (const stmt of [
+      `There are ${fullStructure.fvgs.length} fair value gaps.`,
+      `Detected ${fullStructure.fvgs.length} total FVGs.`,
+      `There are ${fullStructure.orderBlocks.length} order blocks.`,
+      `Shows ${fullStructure.orderBlocks.length} total order blocks.`,
+    ]) {
+      const report = verifyClaimsAgainstSnapshot(stmt, snap);
+      assert.equal(report.inspectedCount, 1, `Expected 1 claim for "${stmt}"`);
+      assert.equal(report.contradictedCount, 0, `Must NOT contradict "${stmt}"`);
+      assert.equal(report.supportedCount, 0, `Must NOT support "${stmt}"`);
+      assert.equal(report.unsupportedCount, 1);
+      assert.equal(report.claims[0].observedValue, null);
+    }
+
+    // 3. Zero / "no active" / "no unmitigated" claims must NOT be supported
+    for (const stmt of [
+      'There are no fair value gaps.',
+      'There are zero active FVGs.',
+      'There are no active order blocks.',
+      'There are no unmitigated order blocks.',
+    ]) {
+      const report = verifyClaimsAgainstSnapshot(stmt, snap);
+      assert.equal(report.inspectedCount, 1, `Expected 1 claim for "${stmt}"`);
+      assert.equal(report.supportedCount, 0, `Must NOT support "${stmt}"`);
+      assert.equal(report.contradictedCount, 0, `Must NOT contradict "${stmt}"`);
+      assert.equal(report.unsupportedCount, 1);
+      const sanitized = sanitizeResponseWithClaimAudit(stmt, report);
+      assert.equal(sanitized.allFactualWithheld, true);
+      assert.doesNotMatch(sanitized.text, /fair value gap|order block|fvg/i);
+    }
+
+    // 4. Present individual FVG and OB entries may be supported; absent entries stay unsupported
+    const fvg = snap.structure.fairValueGaps[0];
+    const ob = snap.structure.orderBlocks[0];
+    const presentFvgReport = verifyClaimsAgainstSnapshot(
+      `There is a ${fvg.direction.toLowerCase()} FVG between ${fvg.low.toFixed(2)} and ${fvg.high.toFixed(2)}.`,
+      snap
+    );
+    assert.equal(presentFvgReport.supportedCount, 1);
+    assert.equal(presentFvgReport.claims[0].evidencePath, 'structure.fairValueGaps');
+
+    const presentObReport = verifyClaimsAgainstSnapshot(
+      `There is a ${ob.direction.toLowerCase()} order block between ${ob.low.toFixed(2)} and ${ob.high.toFixed(2)}.`,
+      snap
+    );
+    assert.equal(presentObReport.supportedCount, 1);
+    assert.equal(presentObReport.claims[0].evidencePath, 'structure.orderBlocks');
+
+    const absentEntryReport = verifyClaimsAgainstSnapshot(
+      'There is a bullish FVG between 100 and 120. There is a bearish order block between 200 and 220.',
+      snap
+    );
+    assert.equal(absentEntryReport.unsupportedCount, 2);
+    assert.equal(absentEntryReport.contradictedCount, 0);
+  });
+
+  it('Correction C: sets truncatedClaims on maxInputChars and withholds full response with no suffix leak', () => {
+    const snap = makeSnapshot();
+    const close = snap.marketData.latestCompletedBar?.c ?? 0;
+    const prefix = `The latest completed close is ${close.toFixed(2)}. `;
+    const filler = 'Momentum looks calm. '.repeat(2_000);
+    const tail = 'TAIL_UNINSPECTED_99999';
+    const text = `${prefix}${filler}${tail}`;
+    assert.ok(text.length > CLAIM_VERIFIER_LIMITS.maxInputChars);
+
+    const report = verifyClaimsAgainstSnapshot(text, snap);
+    assert.equal(report.truncatedClaims, true);
+    assert.ok(report.limitations.some((l) => /withheld/i.test(l)));
+
+    const sanitized = sanitizeResponseWithClaimAudit(text, report);
+    assert.equal(sanitized.allFactualWithheld, true);
+    assert.ok(sanitized.suppressedCount >= 1);
+    assert.doesNotMatch(sanitized.text, /TAIL_UNINSPECTED_99999/);
+    assert.doesNotMatch(sanitized.text, /Momentum looks calm/);
+    assert.doesNotMatch(sanitized.text, new RegExp(close.toFixed(2).replace('.', '\\.')));
+    assert.doesNotMatch(sanitized.text, /marketData\.|clm_|ev_[a-f0-9]{10}|supported_by_snapshot/);
+
+    const summary = summarizeClaimVerification(report, {
+      audited: true,
+      snapshotId: snap.snapshotId,
+      suppressedSentenceCount: sanitized.suppressedCount,
+    });
+    assert.equal(summary.truncatedClaims, true);
+    assert.equal(summary.skippedOutOfScopeSentenceCount, report.skippedOutOfScopeSentenceCount);
+  });
+
+  it('Correction C: sets truncatedClaims on maxSentences and withholds full response', () => {
+    const snap = makeSnapshot();
+    const lines = Array.from(
+      { length: CLAIM_VERIFIER_LIMITS.maxSentences + 15 },
+      (_, i) => `Qualitative note number ${i + 1} suggests balanced participation`
+    );
+    lines.push('The latest completed close is 12345');
+    const text = lines.join('\n');
+
+    const report = verifyClaimsAgainstSnapshot(text, snap);
+    assert.equal(report.truncatedClaims, true);
+    assert.equal(report.skippedOutOfScopeSentenceCount, CLAIM_VERIFIER_LIMITS.maxSentences);
+
+    const sanitized = sanitizeResponseWithClaimAudit(text, report);
+    assert.equal(sanitized.allFactualWithheld, true);
+    assert.ok(sanitized.suppressedCount > CLAIM_VERIFIER_LIMITS.maxSentences);
+    assert.doesNotMatch(sanitized.text, /Qualitative note number 1\b/);
+    assert.doesNotMatch(sanitized.text, /12345/);
+
+    const summary = summarizeClaimVerification(report, {
+      audited: true,
+      snapshotId: snap.snapshotId,
+      suppressedSentenceCount: sanitized.suppressedCount,
+    });
+    assert.equal(summary.truncatedClaims, true);
+    assert.equal(summary.skippedOutOfScopeSentenceCount, CLAIM_VERIFIER_LIMITS.maxSentences);
+  });
+
+  it('Correction D: enforces real UTF-8 byte length rather than UTF-16 string length', () => {
+    const snap = structuredClone(makeSnapshot());
+    const multibyteVal = '中'.repeat(300); // 300 UTF-16 chars, 900 UTF-8 bytes
+    const params: Record<string, string> = {};
+    for (let p = 0; p < 10; p++) {
+      params[`p${p}`] = multibyteVal;
+    }
+    snap.indicators = Array.from({ length: 40 }, (_, i) => ({
+      uid: `ind_utf8_${i}`,
+      id: 'rsi',
+      name: 'RSI',
+      kind: 'builtin' as const,
+      overlay: false,
+      period: 14,
+      parameters: { ...params },
+      visible: true,
+      status: 'unavailable' as const,
+      barIndex: null,
+      barTimestamp: null,
+      isFromCompletedBar: false,
+      value: null,
+      priorValue: null,
+      formingBarValue: null,
+      outputs: {},
+    }));
+
+    const serialized = JSON.stringify(snap);
+    const utf8Bytes = new TextEncoder().encode(serialized).byteLength;
+    assert.ok(
+      serialized.length < SNAPSHOT_VALIDATION_LIMITS.maxSerializedBytes,
+      `Expected UTF-16 length < ${SNAPSHOT_VALIDATION_LIMITS.maxSerializedBytes}, got ${serialized.length}`
+    );
+    assert.ok(
+      utf8Bytes > SNAPSHOT_VALIDATION_LIMITS.maxSerializedBytes,
+      `Expected UTF-8 bytes > ${SNAPSHOT_VALIDATION_LIMITS.maxSerializedBytes}, got ${utf8Bytes}`
+    );
+
+    const res = validateChartEvidenceSnapshot(snap);
+    assert.equal(res.ok, false);
+    if (!res.ok) {
+      assert.match(res.reason, /UTF-8 bytes/i);
+    }
   });
 });

@@ -2599,6 +2599,8 @@ export function formatChartEvidenceForPrompt(
 // Batch 4.5B.1 — Runtime Snapshot Validation (Content Integrity Only)
 // ============================================================================
 
+const UTF8_ENCODER = new TextEncoder();
+
 export const SNAPSHOT_VALIDATION_LIMITS = {
   maxSerializedBytes: 250_000,
   maxStringLength: 512,
@@ -3011,10 +3013,11 @@ export function validateChartEvidenceSnapshot(
   } catch {
     return { ok: false, reason: 'Snapshot could not be serialized as JSON.' };
   }
-  if (serialized.length > SNAPSHOT_VALIDATION_LIMITS.maxSerializedBytes) {
+  const serializedBytes = UTF8_ENCODER.encode(serialized).byteLength;
+  if (serializedBytes > SNAPSHOT_VALIDATION_LIMITS.maxSerializedBytes) {
     return {
       ok: false,
-      reason: `Snapshot exceeds maximum serialized size (${SNAPSHOT_VALIDATION_LIMITS.maxSerializedBytes} chars).`,
+      reason: `Snapshot exceeds maximum serialized size (${SNAPSHOT_VALIDATION_LIMITS.maxSerializedBytes} UTF-8 bytes).`,
     };
   }
 

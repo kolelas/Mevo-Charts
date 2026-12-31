@@ -9,7 +9,10 @@ import {
   buildChartEvidenceSnapshot,
   type ChartEvidenceSnapshot,
 } from '../src/engine/ai/chartEvidenceSnapshot.ts';
-import type { ClaimVerificationSummary } from '../src/engine/ai/claimEvidenceVerifier.ts';
+import {
+  CLAIM_VERIFIER_LIMITS,
+  type ClaimVerificationSummary,
+} from '../src/engine/ai/claimEvidenceVerifier.ts';
 import { createEmptyConversationMemory } from '../src/engine/ai/conversationMemory.ts';
 import { runIterativeAiTurn } from '../src/engine/ai/iterativeOrchestrator.ts';
 import type { AdapterMeta, Bar, ChartConfig } from '../src/types/mevo.ts';
@@ -670,5 +673,90 @@ describe('Batch 4.5B.3 — Server integration & SSE audit gating', () => {
     assert.equal(done?.claimVerification?.audited, true);
     assert.equal(done?.claimVerification?.supportedCount, 1);
     assert.equal(done?.claimVerification?.contradictedCount, 0);
+  });
+
+  it('withholds the entire SSE response when sentence limit is exceeded and propagates truncation summary', async () => {
+    const snap = makeSnapshot();
+    const lines = Array.from(
+      { length: CLAIM_VERIFIER_LIMITS.maxSentences + 10 },
+      (_, i) => `Qualitative commentary line ${i + 1}`
+    );
+    lines.push('The latest completed close is 98765');
+    const fullText = lines.join('\n');
+
+    const handler = makeHandlerWithClient(
+      makeTextStreamClient([fullText.slice(0, 120), fullText.slice(120)])
+    );
+    const mock = makeSseMockRes();
+    await handler(
+      {
+        body: {
+          prompt: 'Provide a full qualitative chart review.',
+          requestedModel: 'auto',
+          chartContext: 'Symbol: BTCUSDT | TF: 1h | Market: spot',
+          chartEvidenceSnapshot: snap,
+        },
+        ip: '127.0.0.1',
+        socket: { remoteAddress: '127.0.0.1' },
+      } as Request,
+      mock.res
+    );
+
+    const evts = mock.events();
+    const deltas = evts.filter((e) => e.type === 'delta');
+    assert.equal(deltas.length, 1, 'Must emit exactly one withheld delta with no preliminary leaks');
+    const delivered = deltas[0].text ?? '';
+    assert.match(delivered, /exceeded the verification limits/i);
+    assert.doesNotMatch(delivered, /Qualitative commentary line 1\b/);
+    assert.doesNotMatch(delivered, /98765/);
+    assert.doesNotMatch(delivered, /marketData\.|clm_|ev_[a-f0-9]{10}|contradicted_by_snapshot/);
+
+    const done = evts.find((e) => e.type === 'done');
+    assert.equal(done?.claimVerification?.audited, true);
+    assert.equal(done?.claimVerification?.truncatedClaims, true);
+    assert.equal(
+      done?.claimVerification?.skippedOutOfScopeSentenceCount,
+      CLAIM_VERIFIER_LIMITS.maxSentences
+    );
+    assert.ok((done?.claimVerification?.suppressedSentenceCount ?? 0) > CLAIM_VERIFIER_LIMITS.maxSentences);
+  });
+
+  it('withholds the entire SSE response when input char limit is exceeded and prevents suffix leak', async () => {
+    const snap = makeSnapshot();
+    const close = snap.marketData.latestCompletedBar?.c ?? 0;
+    const text = `The latest completed close is ${close.toFixed(2)}. ${'Balanced structure. '.repeat(2_000)}UNINSPECTED_TAIL_55555`;
+    assert.ok(text.length > CLAIM_VERIFIER_LIMITS.maxInputChars);
+
+    const handler = makeHandlerWithClient(
+      makeTextStreamClient([text.slice(0, 500), text.slice(500)])
+    );
+    const mock = makeSseMockRes();
+    await handler(
+      {
+        body: {
+          prompt: 'Summarize the latest completed candle and structure.',
+          requestedModel: 'auto',
+          chartContext: 'Symbol: BTCUSDT | TF: 1h | Market: spot',
+          chartEvidenceSnapshot: snap,
+        },
+        ip: '127.0.0.1',
+        socket: { remoteAddress: '127.0.0.1' },
+      } as Request,
+      mock.res
+    );
+
+    const evts = mock.events();
+    const deltas = evts.filter((e) => e.type === 'delta');
+    assert.equal(deltas.length, 1);
+    const delivered = deltas[0].text ?? '';
+    assert.match(delivered, /exceeded the verification limits/i);
+    assert.doesNotMatch(delivered, /UNINSPECTED_TAIL_55555/);
+    assert.doesNotMatch(delivered, /Balanced structure/);
+    assert.doesNotMatch(delivered, new RegExp(close.toFixed(2).replace('.', '\\.')));
+
+    const done = evts.find((e) => e.type === 'done');
+    assert.equal(done?.claimVerification?.audited, true);
+    assert.equal(done?.claimVerification?.truncatedClaims, true);
+    assert.equal(typeof done?.claimVerification?.skippedOutOfScopeSentenceCount, 'number');
   });
 });
