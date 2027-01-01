@@ -149,6 +149,7 @@ export const TERMINAL_SKILLS: MevoSkillDefinition[] = [
     ],
     qualityValidationRules: [
       'Enforce explicit symbol caps (<= 40) and report incomplete or cancelled scans honestly',
+      'Disclose data provenance, delayed/EOD cadence, and unresolved symbols before ranking results',
     ],
     failureConditions: [
       'Claiming unavailable equity/FX symbols returned real-time streaming scan results',
@@ -310,6 +311,7 @@ export const TERMINAL_SKILLS: MevoSkillDefinition[] = [
     ],
     qualityValidationRules: [
       'Never present stale, cached, or 2024-12-20 baseline snapshots as real-time market data',
+      'Disclose live provider health status and missing calendar or funding fields explicitly',
     ],
     failureConditions: [
       'Omitting `baseline_snapshot` provenance or `2024-12-20` snapshot date on static fundamental records',
@@ -381,6 +383,7 @@ export const TERMINAL_SKILLS: MevoSkillDefinition[] = [
     ],
     evidenceRequirements: [
       'Use existing `LocalStorageWorkspaceRepository`, `LocalStorageSettingsRepository`, `templates.ts`, and `dockingManager.ts` schemas',
+      'Verify exact target workspace/template/dock module IDs against inspected live state before proposing changes',
     ],
     qualityValidationRules: [
       'Never silently overwrite user workspaces, custom templates, or preferences',

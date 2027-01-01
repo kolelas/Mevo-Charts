@@ -1,7 +1,7 @@
 /**
  * MEVO CHARTS AI — Core Chart, Indicator, Structure, Volume & Rendering Skills
  *
- * Skills 1, 2, 3, 4, and 10 from the 11-skill Modular Skill Architecture.
+ * Core chart skills from the 17-skill Modular Skill Architecture.
  */
 
 import type { MevoSkillDefinition } from './types.ts';

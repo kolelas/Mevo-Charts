@@ -1,7 +1,7 @@
 /**
  * MEVO CHARTS AI — Multi-Timeframe, Quant, MEVO Script, Strategy, Multi-Asset & Auditor Skills
  *
- * Skills 5, 6, 7, 8, 9, and 11 from the 11-skill Modular Skill Architecture.
+ * Quantitative, research, multi-asset, and auditor skills from the 17-skill Modular Skill Architecture.
  */
 
 import type { MevoSkillDefinition } from './types.ts';

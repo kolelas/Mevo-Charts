@@ -9,24 +9,27 @@
 import type { KnowledgeDomainId, EvidenceSupportLevel } from '../../knowledge/types.ts';
 import type { MarketType } from '../../../types/mevo.ts';
 
-export type SkillId =
-  | 'chart_intelligence'
-  | 'technical_indicator_engineering'
-  | 'market_structure_price_action'
-  | 'volume_order_flow'
-  | 'multi_timeframe_sessions'
-  | 'quantitative_mathematics'
-  | 'indicator_mevo_script_creation'
-  | 'strategy_research'
-  | 'multi_asset_market_intelligence'
-  | 'chart_visualization_rendering'
-  | 'validation_quality_auditor'
-  | 'alerts_monitoring'
-  | 'market_scanner_discovery'
-  | 'journal_research_attribution'
-  | 'macro_calendar_fundamentals'
-  | 'workspace_settings_docking'
-  | 'mevo_software_engineering';
+export const CANONICAL_SKILL_IDS = [
+  'chart_intelligence',
+  'technical_indicator_engineering',
+  'market_structure_price_action',
+  'volume_order_flow',
+  'multi_timeframe_sessions',
+  'quantitative_mathematics',
+  'indicator_mevo_script_creation',
+  'strategy_research',
+  'multi_asset_market_intelligence',
+  'chart_visualization_rendering',
+  'validation_quality_auditor',
+  'alerts_monitoring',
+  'market_scanner_discovery',
+  'journal_research_attribution',
+  'macro_calendar_fundamentals',
+  'workspace_settings_docking',
+  'mevo_software_engineering',
+] as const;
+
+export type SkillId = (typeof CANONICAL_SKILL_IDS)[number];
 
 export type SkillCategory =
   | 'chart_analysis'
@@ -47,21 +50,24 @@ export type SkillExecutionPhase =
   | 'quality_audit'
   | 'synthesis';
 
-export type SpecialistEngineId =
-  | 'chart_intelligence_engine'
-  | 'market_structure_engine'
-  | 'order_flow_engine'
-  | 'indicator_engineering_engine'
-  | 'strategy_research_engine'
-  | 'quantitative_math_engine'
-  | 'chart_rendering_engine'
-  | 'validation_quality_auditor_engine'
-  | 'alerts_monitoring_engine'
-  | 'scanner_discovery_engine'
-  | 'journal_attribution_engine'
-  | 'macro_fundamentals_engine'
-  | 'workspace_settings_engine'
-  | 'terminal_engineering_engine';
+export const CANONICAL_SPECIALIST_ENGINE_IDS = [
+  'chart_intelligence_engine',
+  'market_structure_engine',
+  'order_flow_engine',
+  'indicator_engineering_engine',
+  'strategy_research_engine',
+  'quantitative_math_engine',
+  'chart_rendering_engine',
+  'validation_quality_auditor_engine',
+  'alerts_monitoring_engine',
+  'scanner_discovery_engine',
+  'journal_attribution_engine',
+  'macro_fundamentals_engine',
+  'workspace_settings_engine',
+  'terminal_engineering_engine',
+] as const;
+
+export type SpecialistEngineId = (typeof CANONICAL_SPECIALIST_ENGINE_IDS)[number];
 
 export interface MevoSkillDefinition {
   skillId: SkillId;
@@ -371,9 +377,18 @@ export interface SkillEvaluationCaseResult {
 export interface SkillSelfEvaluationReport {
   registryVersion: string;
   evaluatedAtMs: number;
+  registeredSkillCount: number;
+  coveredPrimarySkillIds: SkillId[];
+  uncoveredPrimarySkillIds: SkillId[];
+  declaredCompetencyTestIdsCovered: string[];
+  missingDeclaredCompetencyTestIds: Array<{ skillId: SkillId; testId: string }>;
+  registryIntegrityOk: boolean;
+  readinessCoverageOk: boolean;
+  coverageOk: boolean;
   totalCases: number;
   passedCases: number;
   passRatePct: number;
+  evaluationScopeNote: string;
   results: SkillEvaluationCaseResult[];
 }
 

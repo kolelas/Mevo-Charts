@@ -2,7 +2,7 @@
  * MEVO CHARTS AI — Skill Router, Execution Plan Builder & Token Budgeter (Batch 4, Stages D, E & J)
  *
  * Dynamically selects ONLY the needed primary skill + 0..3 supporting skills +
- * conditional Validation & Quality Auditor (never loading all 11 skills on every turn),
+ * conditional Validation & Quality Auditor (never loading all 17 skills on every turn),
  * resolves dependencies & conflicts, respects prompt token budgets, and exposes a compact
  * serializable `CompactSkillPlanSummary` resilient across quota failovers.
  */
@@ -96,14 +96,15 @@ const SET_CHART_CUE_RE =
   /\b(switch|change|set|flip|move|go)\b.*\b(symbol|pair|ticker|timeframe|tf|chart\s*type|candlestick|candles|hollow|ohlc|line\s*chart|heikin|renko|1s|1m|3m|5m|15m|30m|1h|2h|4h|6h|12h|1d|1w)\b|\b(switch|change|flip)\s+(?:to\s+)?(?:btc|eth|sol|eur\/?usd|gbp\/?usd|1m|5m|15m|1h|4h|1d|1w)\b/i;
 
 const OPEN_MODULE_CUE_RE =
-  /\b(open|launch|go\s+to|navigate\s+to|show\s+me(?:\s+the)?|switch\s+to)\b.*\b(scanner|quant\s*lab|script\s*studio|journal|calendar|fundamentals|intelligence|replay\s+sessions|indicator\s+library|knowledge\s*cent(?:re|er)|module)\b/i;
+  /\b(open|launch|go\s+to|navigate\s+to|show\s+me(?:\s+the)?|switch\s+to)\b.*\b(scanner|quant\s*lab|script\s*studio|journal|calendar|fundamentals|intelligence|alerts?(?:\s+panel)?|workspace|settings|replay\s+sessions|indicator\s+library|knowledge\s*cent(?:re|er)|module)\b/i;
 
 const REPLAY_CUE_RE = /\b(replay|playback|step\s+forward|step\s+back)\b/i;
 
-const ALERT_CUE_RE = /\b(alert|alerts|notify|notification|notifications|reminder|pause\s+alert|resume\s+alert|delete\s+alert|trigger\s+history)\b/i;
+const ALERT_CUE_RE =
+  /\b(alert|alerts|notify|notification|notifications|reminder|pause\s+alert|resume\s+alert|delete\s+alert|trigger\s+history|price\s+triggers?|triggers?\s+(?:go|went|firing|fired)|went\s+off)\b/i;
 
 const SCANNER_DISCOVERY_RE =
-  /\b(scanner|screener|market\s+scan|run\s+(?:a\s+)?scan|watchlists?|scan\s+template|ranking\s+profile|instrument\s+discovery|discover\s+instruments|available\s+instruments|supported\s+(?:tickers|symbols|assets)|provider\s+coverage|catalog\s+search)\b/i;
+  /\b(scanner|screener|market\s+scan|run\s+(?:a\s+)?scan|watchlists?|scan\s+template|ranking\s+profile|instrument\s+discovery|discover\s+(?:available\s+)?(?:instruments|symbols|tickers|assets)|available\s+instruments|supported\s+(?:tickers|symbols|assets|(?:market\s+data\s+)?providers?)|provider\s+coverage|catalog\s+search)\b/i;
 
 const JOURNAL_HUB_RE =
   /\b(trading\s+journal|journal\s+(?:entr(?:y|ies)|trades?|notes?|stats?|analytics?)|my\s+trades|trade\s+log|r-?multiples?|attribution|log\s+(?:a\s+)?trade|record\s+(?:a\s+)?trade|intelligence\s+hub|research\s+packages?|saved\s+(?:research|packages?))\b/i;
@@ -236,6 +237,9 @@ function scoreSkills(
   }
   if (SCANNER_DISCOVERY_RE.test(normText)) {
     bump('market_scanner_discovery', 5.2, 'scanner_discovery_pattern');
+  }
+  if (/\bdiscover\s+(?:available\s+)?(?:instruments|symbols|tickers|assets)\b/i.test(normText)) {
+    bump('market_scanner_discovery', 3.0, 'explicit_instrument_discovery');
   }
   if (JOURNAL_HUB_RE.test(normText)) {
     bump('journal_research_attribution', 5.4, 'journal_hub_pattern');
@@ -381,6 +385,27 @@ function scoreSkills(
     }
     if (DRAWING_RENDER_RE.test(convTermsText)) {
       bump('chart_visualization_rendering', 2.4, 'conv_domain:drawing', 'conversation');
+    }
+    if (MULTI_ASSET_RE.test(convTermsText)) {
+      bump('multi_asset_market_intelligence', 2.4, 'conv_domain:multi_asset', 'conversation');
+    }
+    if (ALERT_CUE_RE.test(convTermsText)) {
+      bump('alerts_monitoring', 2.4, 'conv_domain:alerts', 'conversation');
+    }
+    if (SCANNER_DISCOVERY_RE.test(convTermsText)) {
+      bump('market_scanner_discovery', 2.4, 'conv_domain:scanner', 'conversation');
+    }
+    if (JOURNAL_HUB_RE.test(convTermsText)) {
+      bump('journal_research_attribution', 2.4, 'conv_domain:journal', 'conversation');
+    }
+    if (MACRO_CALENDAR_FUNDAMENTALS_RE.test(convTermsText)) {
+      bump('macro_calendar_fundamentals', 2.4, 'conv_domain:macro_calendar', 'conversation');
+    }
+    if (WORKSPACE_SETTINGS_RE.test(convTermsText)) {
+      bump('workspace_settings_docking', 2.4, 'conv_domain:workspace', 'conversation');
+    }
+    if (SOFTWARE_ENGINEERING_RE.test(convTermsText)) {
+      bump('mevo_software_engineering', 2.4, 'conv_domain:engineering', 'conversation');
     }
   }
 
@@ -1121,8 +1146,17 @@ export function planSkillsForRequest(input: SkillRoutingInput): SkillExecutionPl
   ];
 
   // Explainable routing confidence & ambiguity assessment (evaluated BEFORE tool/plan finalization)
-  const topScore = nonAuditorRanked[0]?.score ?? 0;
-  const secondScore = nonAuditorRanked[1]?.score ?? 0;
+  // Measure the actually selected primary skill score (including explicit validation_quality_auditor primaries)
+  // so unambiguous auditor requests are never falsely downgraded to low-confidence clarification mode.
+  const selectedPrimaryScore =
+    primaryId === 'validation_quality_auditor'
+      ? (ranked.find((c) => c.skillId === 'validation_quality_auditor')?.score ?? 0)
+      : (nonAuditorRanked[0]?.score ?? 0);
+  const topScore = selectedPrimaryScore;
+  const secondScore =
+    primaryId === 'validation_quality_auditor'
+      ? (ranked.find((c) => c.skillId !== 'validation_quality_auditor')?.score ?? 0)
+      : (nonAuditorRanked[1]?.score ?? 0);
   const scoreMargin = topScore - secondScore;
   const hasConversationContext = Boolean(
     input.conversationContextTerms?.some((t) => t.trim().length > 0) || input.activeTask?.trim()

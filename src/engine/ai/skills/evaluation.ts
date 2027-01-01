@@ -1,14 +1,29 @@
 /**
- * MEVO CHARTS AI — Skill Self-Evaluation & Regression Benchmark Suite (Batch 4, Stage I)
+ * MEVO CHARTS AI — Skill Self-Evaluation & Regression Benchmark Suite (Batch 4 + Batch 4.6)
  *
- * Deterministic evaluation harness checking skill routing, voice/informal normalization,
- * self-correction resolution, provenance auditing, MEVO Script diagnostics, token budgets,
- * and epistemic separation without external network calls or paid APIs.
+ * Deterministic offline evaluation harness checking:
+ * - canonical 17-skill registry integrity and readiness spec coverage
+ * - primary skill routing across all 17 canonical skills
+ * - supporting coordination, conditional auditor gating, and selective activation caps
+ * - permitted vs forbidden effective tool resolution (read-only vs mutation boundaries)
+ * - voice/informal normalization, self-corrections, paraphrases, and negative/near-miss cases
+ * - low-confidence clarification gating for genuinely ambiguous requests
+ * - provenance auditing, MEVO Script diagnostics, and prompt token budgets
+ *
+ * Runs completely offline without external network calls, live Gemini calls, or paid APIs.
+ * Passing this deterministic suite does NOT prove live-model reasoning quality.
  */
 
 import { synthesizeSpecialistEvidence } from './collaboration.ts';
 import { inspectMevoScriptSource } from './mevoScriptWorkflow.ts';
-import { validateSkillRegistryIntegrity } from './registry.ts';
+import { resolveEffectiveSkillTools } from './permissions.ts';
+import { SKILL_CAPABILITY_READINESS_SPECS } from './readiness.ts';
+import {
+  MEVO_AI_SKILLS,
+  MEVO_SKILL_REGISTRY_VERSION,
+  REQUIRED_SKILL_IDS,
+  validateSkillRegistryIntegrity,
+} from './registry.ts';
 import { planSkillsForRequest } from './router.ts';
 import type {
   SkillEvaluationCaseResult,
@@ -16,30 +31,59 @@ import type {
   SkillSelfEvaluationReport,
 } from './types.ts';
 
-interface SkillBenchmarkCase {
+export interface SkillBenchmarkCase {
   caseId: string;
   title: string;
   prompt: string;
   expectedPrimarySkill: SkillId;
   expectSupportingSkill?: SkillId;
+  expectExcludedSkills?: SkillId[];
   expectAuditor?: boolean;
   isActionFastPath?: boolean;
   isVoiceTranscript?: boolean;
+  isReadOnlyQuestion?: boolean;
+  isClarificationTurn?: boolean;
   activeMarketType?: string;
   volumeProvenance?: string;
   orderFlowAvailable?: boolean;
   liveDepthAvailable?: boolean;
+  activeTask?: string;
+  conversationContextTerms?: string[];
   mevoScriptSnippet?: string;
   expectSelfCorrection?: boolean;
+  expectPermittedTools?: string[];
+  expectForbiddenTools?: string[];
+  expectNeedsClarification?: boolean;
 }
 
-const DEFAULT_BENCHMARK_CASES: SkillBenchmarkCase[] = [
+export const DEFAULT_BENCHMARK_CASES: readonly SkillBenchmarkCase[] = [
+  // --- Core Chart & Indicator Skills ---
+  {
+    caseId: 'b43_chart_intel_overview',
+    title: 'Chart overview & active symbol/timeframe context',
+    prompt: 'Give me an overview of this chart, current symbol, timeframe, and active indicators.',
+    expectedPrimarySkill: 'chart_intelligence',
+    isReadOnlyQuestion: true,
+    expectPermittedTools: ['inspect_chart_state'],
+    expectForbiddenTools: ['add_indicator', 'remove_drawing', 'clear_drawings'],
+  },
+  {
+    caseId: 'b43_chart_intel_gap_audit',
+    title: 'Chart data completeness & missing-bar gap audit',
+    prompt: 'Audit the loaded bars on this chart for missing bar gaps, stale candles, and data quality.',
+    expectedPrimarySkill: 'chart_intelligence',
+    isReadOnlyQuestion: true,
+    expectPermittedTools: ['inspect_chart_state'],
+    expectForbiddenTools: ['add_indicator', 'set_chart'],
+  },
   {
     caseId: 'eval_indicator_reading_diff',
     title: 'Indicator calculation mismatch (MEVO vs TradingView)',
     prompt: 'Why is this Bollinger Band and Stochastic indicator giving me a different reading than TradingView?',
     expectedPrimarySkill: 'technical_indicator_engineering',
     expectAuditor: true,
+    isReadOnlyQuestion: true,
+    expectForbiddenTools: ['add_indicator', 'modify_indicator'],
   },
   {
     caseId: 'eval_market_structure_conventions',
@@ -52,6 +96,16 @@ const DEFAULT_BENCHMARK_CASES: SkillBenchmarkCase[] = [
     caseId: 'eval_orderflow_unavailable_provenance',
     title: 'Order flow provenance blocking on unavailable L2/CVD',
     prompt: 'Analyze cumulative volume delta and bid ask wall resting liquidity in the L2 depth order book.',
+    expectedPrimarySkill: 'volume_order_flow',
+    expectAuditor: true,
+    volumeProvenance: 'UNAVAILABLE (tick_volume only)',
+    orderFlowAvailable: false,
+    liveDepthAvailable: false,
+  },
+  {
+    caseId: 'b43_flow_provenance_audit',
+    title: 'Volume profile & taker-delta provenance audit',
+    prompt: 'Audit the volume profile and VWAP volume provenance on this feed before interpreting order flow delta.',
     expectedPrimarySkill: 'volume_order_flow',
     expectAuditor: true,
     volumeProvenance: 'UNAVAILABLE (tick_volume only)',
@@ -78,6 +132,7 @@ const DEFAULT_BENCHMARK_CASES: SkillBenchmarkCase[] = [
     prompt: 'Write a custom MEVO Script v1.0 causal EMA crossover indicator with plotshape signals.',
     expectedPrimarySkill: 'indicator_mevo_script_creation',
     expectAuditor: true,
+    expectForbiddenTools: ['add_indicator', 'open_module'],
     mevoScriptSnippet:
       '//@version=1\nindicator("Causal EMA Cross", overlay = true)\nfast = ta.ema(close, 9)\nslow = ta.ema(close, 21)\nplot(fast, "Fast", color = color.teal, linewidth = 2)\nplot(slow, "Slow", color = color.orange, linewidth = 2)',
   },
@@ -87,6 +142,7 @@ const DEFAULT_BENCHMARK_CASES: SkillBenchmarkCase[] = [
     prompt: 'Build and backtest an ATR trend breakout strategy using TimeSeriesSplit purged walk-forward validation.',
     expectedPrimarySkill: 'strategy_research',
     expectAuditor: true,
+    expectForbiddenTools: ['add_indicator', 'remove_drawing'],
   },
   {
     caseId: 'eval_multi_asset_fx_equity',
@@ -97,6 +153,14 @@ const DEFAULT_BENCHMARK_CASES: SkillBenchmarkCase[] = [
     activeMarketType: 'forex',
   },
   {
+    caseId: 'b43_multi_asset_demo_disclosure',
+    title: 'Multi-asset synthetic/delayed feed disclosure',
+    prompt: 'Check whether this stock equity feed is live, delayed, EOD, or demo sample preview data.',
+    expectedPrimarySkill: 'multi_asset_market_intelligence',
+    expectAuditor: true,
+    activeMarketType: 'equity',
+  },
+  {
     caseId: 'eval_voice_self_correction_chart_action',
     title: 'Voice transcript filler cleanup & self-correction on fast action',
     prompt: 'uh hey mevo add e m a twenty no wait make it fifty period ema please',
@@ -104,6 +168,7 @@ const DEFAULT_BENCHMARK_CASES: SkillBenchmarkCase[] = [
     isActionFastPath: true,
     isVoiceTranscript: true,
     expectSelfCorrection: true,
+    expectPermittedTools: ['add_indicator'],
   },
   {
     caseId: 'eval_compound_explain_and_draw',
@@ -112,6 +177,7 @@ const DEFAULT_BENCHMARK_CASES: SkillBenchmarkCase[] = [
     expectedPrimarySkill: 'chart_visualization_rendering',
     expectSupportingSkill: 'market_structure_price_action',
     expectAuditor: true,
+    expectPermittedTools: ['add_drawing'],
   },
   {
     caseId: 'eval_selective_auditor_skip_simple_q',
@@ -119,6 +185,8 @@ const DEFAULT_BENCHMARK_CASES: SkillBenchmarkCase[] = [
     prompt: 'What is an EMA?',
     expectedPrimarySkill: 'technical_indicator_engineering',
     expectAuditor: false,
+    isReadOnlyQuestion: true,
+    expectForbiddenTools: ['add_indicator', 'clear_drawings'],
   },
   {
     caseId: 'eval_selective_auditor_skip_fast_action',
@@ -127,6 +195,7 @@ const DEFAULT_BENCHMARK_CASES: SkillBenchmarkCase[] = [
     expectedPrimarySkill: 'technical_indicator_engineering',
     isActionFastPath: true,
     expectAuditor: false,
+    expectPermittedTools: ['add_indicator'],
   },
   {
     caseId: 'eval_voice_asr_macd_supertrend',
@@ -137,7 +206,8 @@ const DEFAULT_BENCHMARK_CASES: SkillBenchmarkCase[] = [
     isVoiceTranscript: true,
     expectAuditor: false,
   },
-  // Batch 4.3 paraphrased natural-language competency cases
+
+  // --- Batch 4.3 Paraphrased Competency Cases ---
   {
     caseId: 'b43_historical_setup_eval',
     title: 'Paraphrased historical setup evaluation',
@@ -198,13 +268,256 @@ const DEFAULT_BENCHMARK_CASES: SkillBenchmarkCase[] = [
     expectSupportingSkill: 'market_structure_price_action',
     expectAuditor: true,
   },
+
+  // --- Dedicated Validation & Quality Auditor Cases ---
+  {
+    caseId: 'b43_auditor_statistical_rigor',
+    title: 'Explicit validation & statistical rigor audit request',
+    prompt: 'Audit this analysis for overfitting, lookahead bias, small sample size, and repainting risks.',
+    expectedPrimarySkill: 'validation_quality_auditor',
+    expectAuditor: false,
+    isReadOnlyQuestion: true,
+    expectForbiddenTools: ['add_indicator', 'remove_drawing', 'manage_alert'],
+  },
+  {
+    caseId: 'b43_auditor_shared_evidence_honesty',
+    title: 'Explicit evidence honesty & quality audit check',
+    prompt: 'Perform a quality audit checking for fabricated confidence, data gaps, and unverified claims.',
+    expectedPrimarySkill: 'validation_quality_auditor',
+    expectAuditor: false,
+    isReadOnlyQuestion: true,
+    expectPermittedTools: ['inspect_chart_state', 'query_knowledge_centre'],
+    expectForbiddenTools: ['add_drawing', 'clear_drawings'],
+  },
+
+  // --- Full-Terminal Specialist Skills (Batch 4.4A / 4.6) ---
+  {
+    caseId: 'b44a_alerts_inspect',
+    title: 'Alerts inspection & condition lookup',
+    prompt: 'Show my active alerts and supported alert conditions.',
+    expectedPrimarySkill: 'alerts_monitoring',
+    isReadOnlyQuestion: true,
+    expectPermittedTools: ['inspect_alerts'],
+    expectForbiddenTools: ['create_alert', 'manage_alert', 'add_indicator'],
+  },
+  {
+    caseId: 'b44a_alerts_mutation_gate',
+    title: 'Alerts mutation proposal & management tool gating',
+    prompt: 'Pause my BTCUSDT RSI alert and update its threshold.',
+    expectedPrimarySkill: 'alerts_monitoring',
+    expectPermittedTools: ['inspect_alerts', 'manage_alert'],
+    expectForbiddenTools: ['clear_drawings', 'log_journal_entry', 'manage_workspace_settings'],
+  },
+  {
+    caseId: 'b44a_scanner_inspect',
+    title: 'Market scanner run & screener state inspection',
+    prompt: 'Run the market scanner screener template and show watchlist rankings.',
+    expectedPrimarySkill: 'market_scanner_discovery',
+    expectAuditor: true,
+    isReadOnlyQuestion: true,
+    expectPermittedTools: ['inspect_scanner_state', 'run_market_scanner'],
+    expectForbiddenTools: ['add_indicator', 'manage_alert', 'manage_workspace_settings'],
+  },
+  {
+    caseId: 'b44a_instrument_discovery',
+    title: 'Instrument & provider discovery via scanner skill',
+    prompt: 'Discover available instruments and supported market data providers for gold and indices.',
+    expectedPrimarySkill: 'market_scanner_discovery',
+    expectAuditor: true,
+    isReadOnlyQuestion: true,
+    expectPermittedTools: ['discover_instruments'],
+    expectForbiddenTools: ['set_chart', 'add_drawing'],
+  },
+  {
+    caseId: 'b44a_journal_query',
+    title: 'Trading journal query & R-multiple attribution',
+    prompt: 'Check my trading journal win rate, expectancy, and R-multiple breakdown.',
+    expectedPrimarySkill: 'journal_research_attribution',
+    expectAuditor: true,
+    isReadOnlyQuestion: true,
+    expectPermittedTools: ['query_journal'],
+    expectForbiddenTools: ['log_journal_entry', 'manage_alert'],
+  },
+  {
+    caseId: 'b44a_journal_write_gate',
+    title: 'Trading journal write entry gated via log_journal_entry',
+    prompt: 'Log a new trading journal entry for my completed BTCUSDT breakout trade with 2R profit.',
+    expectedPrimarySkill: 'journal_research_attribution',
+    expectPermittedTools: ['query_journal', 'log_journal_entry'],
+    expectForbiddenTools: ['clear_drawings', 'manage_workspace_settings', 'manage_alert'],
+  },
+  {
+    caseId: 'b44a_intelligence_hub_inspect',
+    title: 'Intelligence Hub saved research packages inspection',
+    prompt: 'Inspect my saved Intelligence Hub research packages and review trade attribution notes.',
+    expectedPrimarySkill: 'journal_research_attribution',
+    isReadOnlyQuestion: true,
+    expectPermittedTools: ['inspect_intelligence_hub'],
+    expectForbiddenTools: ['log_journal_entry', 'add_indicator'],
+  },
+  {
+    caseId: 'b44a_calendar_funding_health',
+    title: 'Economic calendar & Binance USD-M funding health check',
+    prompt: 'Check economic calendar events and live Binance USD-M perpetual funding rate health.',
+    expectedPrimarySkill: 'macro_calendar_fundamentals',
+    expectAuditor: true,
+    isReadOnlyQuestion: true,
+    expectPermittedTools: ['query_calendar_funding'],
+    expectForbiddenTools: ['manage_alert', 'log_journal_entry'],
+  },
+  {
+    caseId: 'b44a_fundamentals_baseline_disclosure',
+    title: 'Fundamentals snapshot query with baseline disclosure',
+    prompt: 'Check the macro fundamentals snapshot valuation ratios and revenue metrics.',
+    expectedPrimarySkill: 'macro_calendar_fundamentals',
+    expectAuditor: true,
+    isReadOnlyQuestion: true,
+    expectPermittedTools: ['query_fundamentals'],
+    expectForbiddenTools: ['add_indicator', 'manage_workspace_settings'],
+  },
+  {
+    caseId: 'b44a_workspace_inspect',
+    title: 'Workspace, chart templates & dock layout inspection',
+    prompt: 'Show my saved workspaces, chart templates, and dock module locations.',
+    expectedPrimarySkill: 'workspace_settings_docking',
+    isReadOnlyQuestion: true,
+    expectPermittedTools: ['inspect_workspace_settings'],
+    expectForbiddenTools: ['manage_workspace_settings', 'open_module', 'clear_drawings'],
+  },
+  {
+    caseId: 'b44a_workspace_mutation_gate',
+    title: 'Workspace preference/docking mutation tool gating',
+    prompt: 'Save my current layout as a chart template and dock the scanner module on the right.',
+    expectedPrimarySkill: 'workspace_settings_docking',
+    expectPermittedTools: ['inspect_workspace_settings', 'manage_workspace_settings'],
+    expectForbiddenTools: ['log_journal_entry', 'manage_alert', 'clear_drawings'],
+  },
+  {
+    caseId: 'b44a_domain_j_stack_accuracy',
+    title: 'MEVO Domain J architecture & verified stack query',
+    prompt: 'Explain MEVO Charts architecture, Biome linting, node:test suite, and MEVO Script v1.0.',
+    expectedPrimarySkill: 'mevo_software_engineering',
+    isReadOnlyQuestion: true,
+    expectPermittedTools: ['query_knowledge_centre'],
+    expectForbiddenTools: ['manage_workspace_settings', 'add_indicator', 'clear_drawings'],
+  },
+  {
+    caseId: 'b44a_coding_error_diagnosis',
+    title: 'TypeScript/Canvas rendering error diagnosis via engineering skill',
+    prompt: 'Diagnose this TypeScript compile error in the custom Canvas 2D renderer and React hook dependency array.',
+    expectedPrimarySkill: 'mevo_software_engineering',
+    isReadOnlyQuestion: true,
+    expectPermittedTools: ['query_knowledge_centre'],
+    expectForbiddenTools: ['add_drawing', 'manage_alert', 'open_module'],
+  },
+
+  // --- Batch 4.6 Paraphrases, Voice, Multi-Module, Negative/Near-Miss & Clarification ---
+  {
+    caseId: 'b46_voice_alerts_paraphrase',
+    title: 'Voice-style alert check paraphrase',
+    prompt: 'uh hey mevo did any of my price triggers go off earlier',
+    expectedPrimarySkill: 'alerts_monitoring',
+    isVoiceTranscript: true,
+    isReadOnlyQuestion: true,
+    expectPermittedTools: ['inspect_alerts'],
+    expectForbiddenTools: ['manage_alert', 'create_alert'],
+  },
+  {
+    caseId: 'b46_scanner_explain_no_nav',
+    title: 'Negative/near-miss: explain scanner without opening module or mutating',
+    prompt: 'Explain how the market scanner ranks candidates without opening it.',
+    expectedPrimarySkill: 'market_scanner_discovery',
+    isReadOnlyQuestion: true,
+    expectForbiddenTools: ['open_module', 'manage_workspace_settings', 'add_indicator'],
+  },
+  {
+    caseId: 'b46_journal_explain_no_write',
+    title: 'Negative/near-miss: explain journal calculations without logging',
+    prompt: 'What does the trading journal calculate for expectancy and profit factor?',
+    expectedPrimarySkill: 'journal_research_attribution',
+    isReadOnlyQuestion: true,
+    expectForbiddenTools: ['log_journal_entry', 'open_module'],
+  },
+  {
+    caseId: 'b46_near_miss_direct_comparison',
+    title: 'Near-miss: "direct comparison" must not falsely trigger workspace docking or drawings',
+    prompt: 'Give me a direct comparison of EMA 20 and SMA 20 lag on this chart.',
+    expectedPrimarySkill: 'technical_indicator_engineering',
+    expectExcludedSkills: ['workspace_settings_docking', 'chart_visualization_rendering'],
+    isReadOnlyQuestion: true,
+    expectForbiddenTools: ['add_indicator', 'add_drawing', 'open_module'],
+  },
+  {
+    caseId: 'b46_combo_scanner_macro',
+    title: 'Multi-module combo: scanner discovery + macro funding check',
+    prompt: 'Run the market scanner on crypto majors and check live perpetual funding rates.',
+    expectedPrimarySkill: 'market_scanner_discovery',
+    expectSupportingSkill: 'macro_calendar_fundamentals',
+    expectAuditor: true,
+    isReadOnlyQuestion: true,
+  },
+  {
+    caseId: 'b46_combo_journal_auditor',
+    title: 'Multi-module combo: journal attribution + statistical auditor',
+    prompt: 'Review my trading journal expectancy and audit whether the trade sample is statistically significant.',
+    expectedPrimarySkill: 'journal_research_attribution',
+    expectAuditor: true,
+    isReadOnlyQuestion: true,
+    expectForbiddenTools: ['log_journal_entry'],
+  },
+  {
+    caseId: 'b46_followup_alerts_context',
+    title: 'Contextual follow-up staying inside alerts domain',
+    prompt: 'Can you check the trigger history for that?',
+    expectedPrimarySkill: 'alerts_monitoring',
+    activeTask: 'Manage BTCUSDT alerts',
+    conversationContextTerms: ['alert', 'trigger', 'notification'],
+    isReadOnlyQuestion: true,
+  },
+  {
+    caseId: 'b46_ambiguous_low_confidence_clarify',
+    title: 'Genuinely ambiguous short request triggers clarification gating',
+    prompt: 'handle it',
+    expectedPrimarySkill: 'chart_intelligence',
+    expectNeedsClarification: true,
+    expectForbiddenTools: ['add_indicator', 'remove_drawing', 'clear_drawings', 'manage_alert', 'log_journal_entry'],
+  },
+  {
+    caseId: 'b46_destructive_workspace_read_block',
+    title: 'Read-only question about workspace resets blocks mutation tools',
+    prompt: 'What happens if I delete a saved workspace layout?',
+    expectedPrimarySkill: 'workspace_settings_docking',
+    isReadOnlyQuestion: true,
+    expectForbiddenTools: ['manage_workspace_settings', 'open_module', 'clear_drawings'],
+  },
+  {
+    caseId: 'b46_workspace_open_alerts_nav',
+    title: 'Explicit request to open alerts panel coordinates alerts + workspace and allows open_module',
+    prompt: 'Open the alerts panel and show my workspace settings.',
+    expectedPrimarySkill: 'alerts_monitoring',
+    expectSupportingSkill: 'workspace_settings_docking',
+    expectPermittedTools: ['open_module', 'inspect_alerts', 'inspect_workspace_settings'],
+    expectForbiddenTools: ['clear_drawings', 'log_journal_entry'],
+  },
 ];
 
-export function runSkillSystemSelfEvaluation(): SkillSelfEvaluationReport {
-  const registryAudit = validateSkillRegistryIntegrity();
-  const results: SkillEvaluationCaseResult[] = [];
+export interface RunSkillEvaluationOptions {
+  cases?: readonly SkillBenchmarkCase[];
+}
 
-  for (const tc of DEFAULT_BENCHMARK_CASES) {
+export function runSkillSystemSelfEvaluation(
+  options?: RunSkillEvaluationOptions
+): SkillSelfEvaluationReport {
+  const cases = options?.cases ?? DEFAULT_BENCHMARK_CASES;
+  const readinessSpecIds = Object.keys(SKILL_CAPABILITY_READINESS_SPECS);
+  const registryAudit = validateSkillRegistryIntegrity(MEVO_AI_SKILLS, { readinessSpecIds });
+  const readinessCoverageOk = registryAudit.missingReadinessSpecs.length === 0;
+  const results: SkillEvaluationCaseResult[] = [];
+  const registeredSkillCount = MEVO_AI_SKILLS.length;
+  const coveredPrimarySet = new Set<SkillId>();
+  const executedCaseIdSet = new Set<string>(cases.map((tc) => tc.caseId));
+
+  for (const tc of cases) {
     const checks: Array<{ label: string; passed: boolean; detail: string }> = [];
 
     const plan = planSkillsForRequest({
@@ -213,7 +526,12 @@ export function runSkillSystemSelfEvaluation(): SkillSelfEvaluationReport {
       isVoiceTranscript: tc.isVoiceTranscript,
       activeMarketType: tc.activeMarketType,
       volumeProvenance: tc.volumeProvenance,
+      activeTask: tc.activeTask,
+      conversationContextTerms: tc.conversationContextTerms,
+      hasChartState: true,
     });
+
+    coveredPrimarySet.add(plan.primarySkill.skillId);
 
     const primaryMatched = plan.primarySkill.skillId === tc.expectedPrimarySkill;
     checks.push({
@@ -222,11 +540,14 @@ export function runSkillSystemSelfEvaluation(): SkillSelfEvaluationReport {
       detail: `expected=${tc.expectedPrimarySkill}, actual=${plan.primarySkill.skillId}`,
     });
 
-    const selectiveCountOk = plan.activatedSkillIds.length >= 1 && plan.activatedSkillIds.length <= 5;
+    const selectiveCountOk =
+      plan.activatedSkillIds.length >= 1 &&
+      plan.activatedSkillIds.length <= 5 &&
+      plan.activatedSkillIds.length < registeredSkillCount;
     checks.push({
-      label: 'Selective activation (never loads all 11 skills)',
+      label: `Selective activation (never loads all ${registeredSkillCount} skills)`,
       passed: selectiveCountOk,
-      detail: `activated=${plan.activatedSkillIds.length}`,
+      detail: `activated=${plan.activatedSkillIds.length}/${registeredSkillCount}`,
     });
 
     const budgetRespected =
@@ -247,6 +568,15 @@ export function runSkillSystemSelfEvaluation(): SkillSelfEvaluationReport {
       });
     }
 
+    if (tc.expectExcludedSkills?.length) {
+      const leaked = tc.expectExcludedSkills.filter((id) => plan.activatedSkillIds.includes(id));
+      checks.push({
+        label: 'Negative/near-miss skill exclusion',
+        passed: leaked.length === 0,
+        detail: leaked.length === 0 ? 'excluded cleanly' : `unexpectedly activated=${leaked.join(',')}`,
+      });
+    }
+
     if (tc.expectAuditor !== undefined) {
       const hasAud = Boolean(plan.auditorSkill) === tc.expectAuditor;
       checks.push({
@@ -254,6 +584,52 @@ export function runSkillSystemSelfEvaluation(): SkillSelfEvaluationReport {
         passed: hasAud,
         detail: `auditorAttached=${Boolean(plan.auditorSkill)}`,
       });
+    }
+
+    if (tc.expectNeedsClarification !== undefined) {
+      const clarified =
+        Boolean(plan.needsRoutingClarification) === tc.expectNeedsClarification &&
+        (tc.expectNeedsClarification ? plan.planStatus === 'clarification_required' : true);
+      checks.push({
+        label: 'Low-confidence clarification gate',
+        passed: clarified,
+        detail: `needsClarification=${Boolean(plan.needsRoutingClarification)}, planStatus=${plan.planStatus}, confidence=${plan.routingConfidence ?? 'n/a'}`,
+      });
+    }
+
+    if (tc.expectPermittedTools?.length || tc.expectForbiddenTools?.length) {
+      const toolRes = resolveEffectiveSkillTools({
+        plan,
+        isReadOnlyQuestion: Boolean(tc.isReadOnlyQuestion),
+        isClarificationTurn: Boolean(tc.isClarificationTurn),
+        isStrategyResearchTurn: plan.primarySkill.skillId === 'strategy_research' && Boolean(tc.isReadOnlyQuestion),
+      });
+      if (tc.expectPermittedTools?.length) {
+        const missingTools = tc.expectPermittedTools.filter(
+          (t) => !toolRes.permittedExecutionToolNames.includes(t)
+        );
+        checks.push({
+          label: 'Permitted tools exposed',
+          passed: missingTools.length === 0,
+          detail:
+            missingTools.length === 0
+              ? `all permitted present (${tc.expectPermittedTools.join(',')})`
+              : `missing=${missingTools.join(',')}; got=${toolRes.permittedExecutionToolNames.join(',')}`,
+        });
+      }
+      if (tc.expectForbiddenTools?.length) {
+        const leakedTools = tc.expectForbiddenTools.filter((t) =>
+          toolRes.permittedExecutionToolNames.includes(t)
+        );
+        checks.push({
+          label: 'Forbidden tools suppressed',
+          passed: leakedTools.length === 0,
+          detail:
+            leakedTools.length === 0
+              ? `suppressed (${tc.expectForbiddenTools.join(',')})`
+              : `unexpectedly permitted=${leakedTools.join(',')}`,
+        });
+      }
     }
 
     if (tc.expectSelfCorrection) {
@@ -320,13 +696,48 @@ export function runSkillSystemSelfEvaluation(): SkillSelfEvaluationReport {
     });
   }
 
+  // Primary skill coverage strictly checks expectedPrimarySkill on cases that passed primary matching
+  const matchedPrimarySet = new Set<SkillId>(
+    results.filter((r) => r.primarySkillMatched).map((r) => r.expectedPrimarySkill)
+  );
+  const coveredPrimarySkillIds = REQUIRED_SKILL_IDS.filter((id) => matchedPrimarySet.has(id));
+  const uncoveredPrimarySkillIds = REQUIRED_SKILL_IDS.filter((id) => !matchedPrimarySet.has(id));
+
+  // Verify every skill's declared competencyTestIds is present in the benchmark suite
+  const declaredCompetencyTestIdsCovered: string[] = [];
+  const missingDeclaredCompetencyTestIds: Array<{ skillId: SkillId; testId: string }> = [];
+  for (const skill of MEVO_AI_SKILLS) {
+    for (const testId of skill.competencyTestIds ?? []) {
+      if (executedCaseIdSet.has(testId)) {
+        declaredCompetencyTestIdsCovered.push(testId);
+      } else {
+        missingDeclaredCompetencyTestIds.push({ skillId: skill.skillId, testId });
+      }
+    }
+  }
+
+  const coverageOk =
+    uncoveredPrimarySkillIds.length === 0 &&
+    missingDeclaredCompetencyTestIds.length === 0 &&
+    coveredPrimarySet.size >= REQUIRED_SKILL_IDS.length;
+
   const passedCases = results.filter((r) => r.passed).length;
   return {
-    registryVersion: '4.0.0',
+    registryVersion: MEVO_SKILL_REGISTRY_VERSION,
     evaluatedAtMs: Date.now(),
+    registeredSkillCount,
+    coveredPrimarySkillIds,
+    uncoveredPrimarySkillIds,
+    declaredCompetencyTestIdsCovered: Array.from(new Set(declaredCompetencyTestIdsCovered)),
+    missingDeclaredCompetencyTestIds,
+    registryIntegrityOk: registryAudit.ok,
+    readinessCoverageOk,
+    coverageOk,
     totalCases: results.length,
     passedCases,
     passRatePct: Number(((passedCases / Math.max(1, results.length)) * 100).toFixed(1)),
+    evaluationScopeNote:
+      'Deterministic offline routing/schema/tool-gating harness only; does not measure live Gemini reasoning quality.',
     results,
   };
 }

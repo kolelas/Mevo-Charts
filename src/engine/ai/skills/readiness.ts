@@ -566,7 +566,7 @@ export interface BuildCapabilityReadinessOptions {
 }
 
 /**
- * Builds a live capability readiness snapshot for all 11 skills separating availability,
+ * Builds a live capability readiness snapshot for all 17 skills separating availability,
  * activation, actual execution state, per-skill evidence support level, and validation status.
  * Intentionally emits NO fabricated percentage scores or maturity ratings.
  */

@@ -84,15 +84,15 @@ function makeChart(overrides: Partial<ChartConfig> = {}): ChartConfig {
 }
 
 describe('Batch 4.4A — Skill Registry, Routing & Domain J Integrity', () => {
-  it('preserves all 11 required skills alongside 6 additive terminal/engineering skills', () => {
+  it('registers all 17 canonical skills as required in registry integrity validation', () => {
     const audit = validateSkillRegistryIntegrity();
     assert.equal(audit.ok, true, audit.errors.join('; '));
-    assert.equal(REQUIRED_SKILL_IDS.length, 11);
+    assert.equal(REQUIRED_SKILL_IDS.length, 17);
     assert.equal(MEVO_AI_SKILLS.length, 17);
     for (const id of REQUIRED_SKILL_IDS) {
       assert.ok(MEVO_AI_SKILLS.some((s) => s.skillId === id), `Missing required skill ${id}`);
     }
-    const additiveIds = [
+    const terminalIds = [
       'alerts_monitoring',
       'market_scanner_discovery',
       'journal_research_attribution',
@@ -100,8 +100,12 @@ describe('Batch 4.4A — Skill Registry, Routing & Domain J Integrity', () => {
       'workspace_settings_docking',
       'mevo_software_engineering',
     ];
-    for (const id of additiveIds) {
-      assert.ok(MEVO_AI_SKILLS.some((s) => s.skillId === id), `Missing additive skill ${id}`);
+    for (const id of terminalIds) {
+      assert.ok(
+        REQUIRED_SKILL_IDS.includes(id as (typeof REQUIRED_SKILL_IDS)[number]),
+        `Terminal skill ${id} must be mandatory in REQUIRED_SKILL_IDS`
+      );
+      assert.ok(MEVO_AI_SKILLS.some((s) => s.skillId === id), `Missing terminal skill ${id}`);
     }
   });
 

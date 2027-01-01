@@ -1,11 +1,19 @@
 # MEVO CHARTS — BATCH 4 PROGRESS & ARCHITECTURE REPORT
 
-## Status Summary
-- **Registry Version:** `4.0.0` (`MEVO_SKILL_REGISTRY_VERSION`)
-- **Registered Skills:** 11 modular, versioned skills across chart intelligence, indicator engineering, market structure, order flow, multi-timeframe/sessions, quantitative math, MEVO Script creation, strategy research, multi-asset intelligence, visualization/rendering, and validation/quality auditing.
-- **Preservation Verification:**
+## Current Status (Batch 4.6 — Full-Terminal 17-Skill Coverage)
+- **Registry Version:** `4.4.0` (`MEVO_SKILL_REGISTRY_VERSION`)
+- **Registered & Required Skills:** All **17** canonical skills are mandatory in `CANONICAL_SKILL_IDS` / `REQUIRED_SKILL_IDS` (`src/engine/ai/skills/types.ts` & `registry.ts`), covering the original 11 chart/quant/auditor skills plus 6 full-terminal & engineering skills (`alerts_monitoring`, `market_scanner_discovery`, `journal_research_attribution`, `macro_calendar_fundamentals`, `workspace_settings_docking`, `mevo_software_engineering`).
+- **Registry & Readiness Integrity:** `validateSkillRegistryIntegrity()` enforces all 17 canonical IDs, uniqueness, valid `specialistId`, non-empty `analyticalProcedures`, `failureConditions`, `competencyTestIds`, valid `learningResourceIds` in `KNOWLEDGE_SOURCE_MAP`, valid `relatedSkills`, canonical `permittedToolOperations`, DAG acyclicity, and optional readiness-spec coverage (`SKILL_CAPABILITY_READINESS_SPECS`).
+- **Deterministic Offline Benchmark:** `src/engine/ai/skills/evaluation.ts` runs **50** deterministic offline cases covering all 17 primary skills, all declared `competencyTestIds`, voice/paraphrase prompts, negative/near-miss exclusions, read-only vs mutation tool gating, and low-confidence clarification gating. Reports live `MEVO_SKILL_REGISTRY_VERSION` and actual registered skill count (17). Passing this offline harness does **not** prove live Gemini reasoning quality.
+- **Router Hardening (Batch 4.6):** Fixed explicit `validation_quality_auditor` primary confidence calculation (preventing false low-confidence clarification), added voice alert paraphrase cues (`price triggers` / `went off`), added `alerts`/`workspace`/`settings` to `OPEN_MODULE_CUE_RE`, strengthened explicit instrument-discovery routing over incidental asset nouns, and added terminal `conv_domain:*` context inheritance boosts for short follow-ups.
+- **Knowledge Centre & Tool Contracts:** `KNOWLEDGE_DOMAINS.length === 10` (Domains A–J), `MEVO_CHART_TOOLS.length === 37`, `MEVO_CLARIFICATION_TOOLS.length === 2`. No paid APIs, extra Gemini calls, or duplicate registries were introduced.
+
+## Historical Record — Original Batch 4.0 Implementation
+- **Historical Registry Version (Batch 4.0):** `4.0.0` (`MEVO_SKILL_REGISTRY_VERSION`)
+- **Historical Registered Skills (Batch 4.0):** 11 modular, versioned skills across chart intelligence, indicator engineering, market structure, order flow, multi-timeframe/sessions, quantitative math, MEVO Script creation, strategy research, multi-asset intelligence, visualization/rendering, and validation/quality auditing.
+- **Historical Preservation Verification (Batch 4.0):**
   - `server/aiModels.ts` free-tier Gemini model routing & fallback untouched.
-  - `MEVO_CHART_TOOLS.length === 23`, `MEVO_CLARIFICATION_TOOLS.length === 2`, and `KNOWLEDGE_DOMAINS.length === 9` strictly preserved.
+  - `MEVO_CHART_TOOLS.length === 23`, `MEVO_CLARIFICATION_TOOLS.length === 2`, and `KNOWLEDGE_DOMAINS.length === 9` strictly preserved at Batch 4.0.
   - No paid AI APIs, paid embeddings, paid speech APIs, or live order execution introduced.
 
 ## Files Created & Modified
@@ -30,7 +38,8 @@
 - `src/engine/ai/skills/router.ts` — Selective per-turn router (`planSkillsForRequest`, `summarizeSkillPlan`) picking 1 primary + 0–3 supporting + conditional auditor under prompt budgets (`<= 620` chars fast path, `<= 2100` chars analytical path).
 - `src/engine/ai/skills/collaboration.ts` — `synthesizeSpecialistEvidence` & `runAuditorCrossChecks` generating 6-bucket epistemic separation (`facts`, `directObservations`, `calculatedMetrics`, `interpretations`, `hypotheses`, `unavailableInformation`), automated auditor blocker/warning flags, and honest deterministic/single-model attribution (`methodologyNote`).
 - `src/engine/ai/skills/mevoScriptWorkflow.ts` — `checkMevoScriptClarificationNeed`, `inspectMevoScriptSource`, `applySafeMevoScriptHeaderFix`, `buildIndicatorConfigFromCompiledScript`.
-- `src/engine/ai/skills/evaluation.ts` — Deterministic 10-case benchmark suite (`runSkillSystemSelfEvaluation`).
+- `src/engine/ai/skills/terminalSkills.ts` — Terminal & engineering skills 12–17 (added in Batch 4.4A, made mandatory in Batch 4.6): `alerts_monitoring`, `market_scanner_discovery`, `journal_research_attribution`, `macro_calendar_fundamentals`, `workspace_settings_docking`, `mevo_software_engineering`.
+- `src/engine/ai/skills/evaluation.ts` — Historically 10-case benchmark suite (Batch 4.0); expanded to 50 deterministic offline cases covering all 17 skills and declared `competencyTestIds` in Batch 4.6 (`runSkillSystemSelfEvaluation`).
 - `src/engine/ai/skills/index.ts` — Barrel exports.
 
 ### Knowledge Centre Enrichments (`src/engine/knowledge/`)
@@ -48,4 +57,5 @@
 - `src/components/ai/MevoAiStudioCards.tsx` — Integrated `inspectMevoScriptSource` and `buildIndicatorConfigFromCompiledScript` into `MevoScriptInlineCard` with live causal anti-repaint status.
 
 ### Automated Verification
-- `tests/batch4SkillSystem.test.ts` — Registered in `package.json` (`npm test`), verifying all 11 skills, voice/NL normalization, self-corrections, clarification gating, auditor blockers, MEVO Script workflow, Stage G knowledge sources + injection sanitization, end-to-end SSE routing + failover resilience, and 100% pass rate on `runSkillSystemSelfEvaluation()`.
+- `tests/batch4SkillSystem.test.ts` — Registered in `package.json` (`npm test`), verifying required skills, voice/NL normalization, self-corrections, clarification gating, auditor blockers, MEVO Script workflow, Stage G knowledge sources + injection sanitization, end-to-end SSE routing + failover resilience, and 100% pass rate on `runSkillSystemSelfEvaluation()`.
+- `tests/batch46SkillCoverage.test.ts` — Registered in `package.json` (`npm test`), verifying canonical 17-skill mandatory integrity checks, missing/duplicate/invalid skill detection, readiness spec coverage, Knowledge Source traceability, self-evaluation version & 17-skill coverage enforcement, and Batch 4.6 router regressions.
