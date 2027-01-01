@@ -41,7 +41,8 @@
   - **GitHub Actions CI Run 69:** `53185212743` (`https://github.com/kolelas/Mevo-Charts/actions/runs/53185212743`) — status: **completed**, conclusion: **success** (TypeScript typecheck passed; Biome lint passed with 0 errors, **673 warnings**, **65 infos**; 619 passed, 0 failed; production Vite build passed; public prompt asset deletion confirmed).
 - **Batch 4.5C–4.5E Final Evidence Semantics Correction implementation commit (`main`):** `cf14c9e191012728f10ea7b60e26b08cbcb84100` (`https://github.com/kolelas/Mevo-Charts/commit/cf14c9e191012728f10ea7b60e26b08cbcb84100`) — verified implementation HEAD for Unified Batch 4.5C–4.5E final acceptance closeout.
   - **GitHub Actions CI Run 70:** `53186337709` (`https://github.com/kolelas/Mevo-Charts/actions/runs/53186337709`) — status: **completed**, conclusion: **success** (TypeScript typecheck passed; Biome lint passed with 0 errors, **673 warnings**, **65 infos**; **621 tests passed**, **157 suites**, **0 failed**; production Vite build passed).
-- **Batch 4.5C–4.5E Final Acceptance & Tracker Closeout Git notice:** Documentation-only update prepared in `/app/applet`, which contains no `.git` directory; committing, pushing to `main`, and observing its remote GitHub Actions CI run must be performed from a Git checkout.
+- **Batch 4.5C–4.5E Final Acceptance & Tracker Closeout documentation commit (`main`):** `460713893eeed7c95b16e9d1fcae69ea88f97605` (`https://github.com/kolelas/Mevo-Charts/commit/460713893eeed7c95b16e9d1fcae69ea88f97605`) — changed file: `BATCH_4_5_PROGRESS.md` only.
+  - **GitHub Actions CI Run 71:** `53186726302` (`https://github.com/kolelas/Mevo-Charts/actions/runs/53186726302`) — status: **completed**, conclusion: **success** (TypeScript typecheck passed; Biome lint passed with **0 errors**, **673 warnings**, **65 infos**; **621 tests passed**, **157 suites**, **0 failed**; production build passed).
 
 ---
 
@@ -414,6 +415,17 @@ The AI Studio-managed Gemini authentication compatibility layer (`server/geminiA
 - **Automated deterministic test suite:** **621 tests passed**, **157 suites**, **0 failed**
 - **Production Vite build:** **passed**
 
+### Batch 4.5C–4.5E Final Acceptance & Tracker Closeout — Verified Remote GitHub Actions CI (Run 71)
+- **Documentation commit:** `460713893eeed7c95b16e9d1fcae69ea88f97605` (`https://github.com/kolelas/Mevo-Charts/commit/460713893eeed7c95b16e9d1fcae69ea88f97605`)
+- **Changed file:** `BATCH_4_5_PROGRESS.md` only
+- **CI Run:** Run `71`, ID `53186726302` (`https://github.com/kolelas/Mevo-Charts/actions/runs/53186726302`)
+- **Workflow status:** **completed**
+- **Workflow conclusion:** **success**
+- **TypeScript typecheck:** **passed**
+- **Biome lint:** **passed**, **0 errors**, **673 warnings**, **65 infos**
+- **Automated deterministic test suite:** **621 tests passed**, **157 suites**, **0 failed**
+- **Production build:** **passed**
+
 ### Batch 4.5C–4.5E Final Evidence Semantics Correction Pass — Historical Local Verification Record
 - **Targeted suite (`npx tsx --test tests/batch45CDECoordinatedEvidence.test.ts`):** **24 / 24 passed** (7 suites, 0 failures, 0 cancelled, 0 skipped)
 - **Full test suite (`npm test`):** **621 / 621 passed** (157 suites, 0 failures, 0 cancelled, 0 skipped)
@@ -531,8 +543,11 @@ The AI Studio-managed Gemini authentication compatibility layer (`server/geminiA
 - `tests/batch45CDECoordinatedEvidence.test.ts` — Expanded from 22 to 24 tests across 7 suites adding all 15 targeted compound-HTF (6) and explicit-reference (9) regression assertions exercising `coordinateSpecialistEvidence()` with canonical snapshot/skill/specialist types.
 - `BATCH_4_5_PROGRESS.md` — Recorded `624b9665ed998d25e8f487d0a14514054a3181ce` / CI Run 69 `53185212743` as verified and documented the Final Evidence Semantics Correction Pass.
 
-### Batch 4.5C–4.5E Final Acceptance & Tracker Closeout (this change — documentation only)
+### Batch 4.5C–4.5E Final Acceptance & Tracker Closeout Commit (`460713893eeed7c95b16e9d1fcae69ea88f97605`, CI Run 71 `53186726302`: success)
 - `BATCH_4_5_PROGRESS.md` — **Only modified file.** Marked Batches **4.5C**, **4.5D**, and **4.5E** as **Completed**, recorded verified implementation commit `cf14c9e191012728f10ea7b60e26b08cbcb84100` and completed GitHub Actions CI Run 70 (`53186337709`, **success** — typecheck passed; Biome lint 0 errors, 673 warnings, 65 infos; 621 tests passed, 157 suites, 0 failed; production Vite build passed), replaced outdated local-only/awaiting-CI statements for the final evidence-semantics correction pass, preserved historical records for Runs 67, 68, and 69, documented all final accepted capabilities, and kept all future roadmap batches unstarted. No application code, tests, UI, AI routing, credentials, or environment variables were modified.
+
+### Batch 4.5 Tracker Final Documentation Correction (this change — documentation only)
+- `BATCH_4_5_PROGRESS.md` — **Only modified file.** Removed the obsolete Git-notice stating that the closeout documentation update still required committing, pushing, and remote CI, recorded verified documentation commit `460713893eeed7c95b16e9d1fcae69ea88f97605` and CI Run 71 (`53186726302`, **success** — typecheck passed; Biome lint 0 errors, 673 warnings, 65 infos; 621 tests passed, 157 suites, 0 failed; production build passed), preserved **Completed** status for Batches **4.5C**, **4.5D**, and **4.5E**, preserved all prior historical records, and kept future roadmap batches marked **Not started**. No application code, tests, AI routing, Gemini authentication, credentials, chart functionality, UI, or market-data code were modified.
 
 ### Strictly Preserved
 
