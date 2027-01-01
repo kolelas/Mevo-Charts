@@ -21,6 +21,7 @@ export const REPLAY_LEARNING_PACKAGES: readonly FeatureLearningPackage[] = [
     title: 'Historical Replay Engine, Bar Slicing, Seeking & Temporal Safeguards',
     moduleId: 'replay',
     featureIds: [
+      'replay.module_root',
       'replay.inspect_state',
       'replay.inspect_coverage',
       'replay.inspect_gaps',
@@ -34,6 +35,7 @@ export const REPLAY_LEARNING_PACKAGES: readonly FeatureLearningPackage[] = [
       'replay.jump_end',
       'replay.jump_previous_session',
       'replay.jump_next_session',
+      'replay.live_broker_execution',
     ],
     skillIds: ['market_replay_intelligence', 'multi_timeframe_sessions', 'validation_quality_auditor'],
     learningResourceIds: ['src_mevo_replay_engine', 'src_mevo_quant_strategy'],

@@ -2,8 +2,9 @@
  * MEVO CHARTS AI — Honest Feature Coverage Auditor & Permanent AI-Readiness Gate
  *
  * Cross-references live codebase discovery against registered feature definitions,
- * skills, learning packages, operational bindings, and competency verification.
- * Explicitly enumerates uncovered items rather than inflating percentages.
+ * skills, bidirectional learning packages, operational bindings, and competency
+ * verification. Supports multi-feature discovery mapping (`mappedFeatureIds`) and
+ * refuses inflated coverage when any discovered supported surface is orphaned.
  */
 
 import { KNOWLEDGE_SOURCE_MAP } from '../../knowledge/sources.ts';
@@ -19,6 +20,13 @@ import type {
   FeatureModuleCoverageBreakdown,
   FeatureStatusSummary,
 } from './types.ts';
+
+function getItemMappedIds(item: FeatureDiscoveryItem): string[] {
+  if (item.mappedFeatureIds && item.mappedFeatureIds.length > 0) {
+    return [...item.mappedFeatureIds];
+  }
+  return item.mappedFeatureId ? [item.mappedFeatureId] : [];
+}
 
 export function classifyFeatureStatus(
   feature: FeatureCapabilityDefinition,
@@ -42,22 +50,34 @@ export function classifyFeatureStatus(
   const hasKnownResources =
     feature.learningResourceIds.length > 0 &&
     feature.learningResourceIds.every((rid) => Boolean(KNOWLEDGE_SOURCE_MAP[rid]));
+  const matchedPkg = feature.learningPackageId
+    ? options?.learningPackageMap?.get(feature.learningPackageId)
+    : undefined;
   const hasLearningPackage = Boolean(
     feature.learningPackageId &&
-      (!options?.learningPackageMap || options.learningPackageMap.has(feature.learningPackageId))
+      (!options?.learningPackageMap ||
+        (matchedPkg &&
+          matchedPkg.featureIds.includes(feature.id) &&
+          matchedPkg.workflowChecklist.length > 0 &&
+          Boolean(matchedPkg.compactPromptSnippet.trim())))
   );
   if (!hasKnownResources || !hasLearningPackage) {
     missingAreas.push('missing_learning');
   }
 
+  const hasOperationalBacking = feature.isAiOperable
+    ? Boolean(feature.handlerOrToolName)
+    : Boolean(
+        feature.executionBackingKind === 'ui_handler' ||
+          feature.executionBackingKind === 'local_storage' ||
+          feature.handlerOrToolName
+      ) && feature.uiEntryPoints.length > 0;
+
   const hasOperational =
     feature.procedures.length > 0 &&
     feature.preconditions.length > 0 &&
-    Boolean(
-      feature.executionBackingKind === 'ui_handler' ||
-        feature.executionBackingKind === 'local_storage' ||
-        feature.handlerOrToolName
-    );
+    feature.entrySymbols.length > 0 &&
+    hasOperationalBacking;
   if (!hasOperational) {
     missingAreas.push('missing_operational_integration');
   }
@@ -91,10 +111,11 @@ export function classifyFeatureStatus(
 }
 
 /**
- * Permanent architectural AI-readiness gate (Batch 4.7A Part A #8):
+ * Permanent architectural AI-readiness gate:
  * A new supported feature is NOT considered "AI-ready" until it satisfies
- * skill mapping, learning package & knowledge source linkage, operational
- * contracts/safety boundaries, failure/limitation specs, and validation tests.
+ * skill mapping, learning package & bidirectional backlink, knowledge source
+ * linkage, operational contracts/safety boundaries, failure/limitation specs,
+ * and validation tests.
  */
 export function assertFeatureAiReady(
   feature: FeatureCapabilityDefinition,
@@ -150,11 +171,19 @@ export function auditFeatureCoverage(
   const featureById = new Map(features.map((f) => [f.id, f]));
 
   const uncoveredInventory: FeatureCoverageReport['uncoveredInventory'] = [];
-  const mappedDiscoveryCount = discovered.filter(
-    (d) => d.mappedFeatureId && featureById.has(d.mappedFeatureId)
-  ).length;
+  let mappedDiscoveryCount = 0;
 
+  const discoveredMappedIds = new Set<string>();
   for (const item of discovered) {
+    const mappedIds = getItemMappedIds(item);
+    const resolvedIds = mappedIds.filter((id) => featureById.has(id));
+    if (resolvedIds.length > 0 && resolvedIds.length === mappedIds.length) {
+      mappedDiscoveryCount += 1;
+    }
+    for (const id of resolvedIds) {
+      discoveredMappedIds.add(id);
+    }
+
     if (!item.isSupported) {
       uncoveredInventory.push({
         discoveryId: item.id,
@@ -167,7 +196,8 @@ export function auditFeatureCoverage(
       });
       continue;
     }
-    if (!item.mappedFeatureId || !featureById.has(item.mappedFeatureId)) {
+
+    if (mappedIds.length === 0 || resolvedIds.length !== mappedIds.length) {
       uncoveredInventory.push({
         discoveryId: item.id,
         sourceAdapter: item.sourceAdapter,
@@ -179,24 +209,27 @@ export function auditFeatureCoverage(
       });
       continue;
     }
-    const fStatus = statusByFeatureId.get(item.mappedFeatureId);
-    if (fStatus && fStatus.status !== 'fully_covered') {
+
+    const incompleteIds = resolvedIds.filter((id) => statusByFeatureId.get(id)?.status !== 'fully_covered');
+    if (incompleteIds.length > 0) {
+      const details = incompleteIds
+        .map((id) => {
+          const fs = statusByFeatureId.get(id);
+          return `${id} (${fs?.missingAreas.join(', ') || fs?.status || 'incomplete'})`;
+        })
+        .join('; ');
       uncoveredInventory.push({
         discoveryId: item.id,
         sourceAdapter: item.sourceAdapter,
         moduleId: item.moduleId,
         name: item.name,
         surfaceType: item.surfaceType,
-        reason: `Mapped to "${item.mappedFeatureId}" with incomplete coverage: ${fStatus.missingAreas.join(', ') || fStatus.status}.`,
+        reason: `Mapped capability has incomplete coverage: ${details}.`,
         isSupported: true,
       });
     }
   }
 
-  // Also ensure any registered feature with incomplete status not covered by a discovery item appears honestly
-  const discoveredMappedIds = new Set(
-    discovered.map((d) => d.mappedFeatureId).filter((x): x is string => Boolean(x))
-  );
   for (const fs of featureStatuses) {
     if (!discoveredMappedIds.has(fs.featureId) && fs.status !== 'fully_covered') {
       uncoveredInventory.push({
@@ -214,7 +247,6 @@ export function auditFeatureCoverage(
     }
   }
 
-  // Module breakdown combining both discovery items and registered features
   const moduleIds = Array.from(
     new Set([...discovered.map((d) => d.moduleId), ...featureStatuses.map((f) => f.moduleId)])
   ).sort();
@@ -222,13 +254,17 @@ export function auditFeatureCoverage(
   const moduleBreakdown: FeatureModuleCoverageBreakdown[] = moduleIds.map((moduleId) => {
     const modDisc = discovered.filter((d) => d.moduleId === moduleId);
     const modFeat = featureStatuses.filter((f) => f.moduleId === moduleId);
+    const modMappedCount =
+      modDisc.length > 0
+        ? modDisc.filter((d) => {
+            const ids = getItemMappedIds(d);
+            return ids.length > 0 && ids.every((id) => featureById.has(id));
+          }).length
+        : modFeat.length;
     return {
       moduleId,
       discoveredCount: modDisc.length,
-      mappedCount:
-        modDisc.length > 0
-          ? modDisc.filter((d) => d.mappedFeatureId && featureById.has(d.mappedFeatureId)).length
-          : modFeat.length,
+      mappedCount: modMappedCount,
       fullyCoveredCount: modFeat.filter((f) => f.status === 'fully_covered').length,
       partiallyCoveredCount: modFeat.filter((f) => f.status === 'partially_covered').length,
       missingLearningCount: modFeat.filter((f) => f.missingAreas.includes('missing_learning')).length,
@@ -278,6 +314,6 @@ export function auditFeatureCoverage(
     featureStatuses,
     uncoveredInventory,
     validation,
-    honestSummaryNote: `${discoveredCount} codebase surfaces discovered; ${mappedCount} mapped to feature definitions; ${fullyCoveredCount} registered features fully covered; ${missingLearningCount} lacking granular learning packages; ${unavailableOrUnsupportedCount} explicitly unsupported.`,
+    honestSummaryNote: `${discoveredCount} codebase surfaces discovered; ${mappedCount} mapped cleanly; ${fullyCoveredCount} registered features fully covered; ${missingLearningCount} lacking learning packages; ${unavailableOrUnsupportedCount} explicitly unsupported.`,
   };
 }

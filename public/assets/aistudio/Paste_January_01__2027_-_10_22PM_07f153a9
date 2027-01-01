@@ -1,0 +1,980 @@
+# MEVO CHARTS — BATCH 4.7B
+# COMPLETE TERMINAL-WIDE FEATURE INTELLIGENCE, SKILLS, LEARNING & OPERATIONAL COVERAGE
+
+Repository: https://github.com/kolelas/Mevo-Charts  
+Branch: `main`
+
+## 0. EXACT STARTING BASELINE
+
+Current verified HEAD:
+
+`0fbf6b68018fb138492b4f63eb8b7741d8655062`
+
+Starting commit:
+
+https://github.com/kolelas/Mevo-Charts/commit/0fbf6b68018fb138492b4f63eb8b7741d8655062
+
+Latest CI:
+
+https://github.com/kolelas/Mevo-Charts/actions/runs/53193804672
+
+Verified baseline:
+- TypeScript typecheck passed.
+- Biome: 0 errors, 682 warnings, 65 infos.
+- 656 automated tests passed.
+- Production build passed.
+
+Inspect the actual current `main` HEAD before implementation. If it has changed, identify and reconcile the new changes without overwriting them.
+
+## 1. PRIMARY OBJECTIVE — NO FEATURE WITHOUT ITS REQUIRED INTELLIGENCE
+
+MEVO Charts must adopt a permanent architecture in which every user-facing modal, module, function, control, operation, workflow and supported integration is built with the complete AI knowledge necessary to understand, explain, operate, validate and troubleshoot it.
+
+This is a requirement for the WHOLE terminal, not just Replay.
+
+The AI must understand:
+- What each feature does.
+- Why it exists.
+- How it works internally.
+- Which calculations, rules or algorithms it uses.
+- How its UI and runtime state work.
+- Which other features it depends on.
+- Which specialist skills are required.
+- Which learning resources teach it.
+- Which operations it supports.
+- How to execute those operations correctly.
+- What inputs and outputs are valid.
+- What permissions and approvals are required.
+- What can fail and how to recover.
+- What the AI cannot do.
+- How to verify that an operation really succeeded.
+
+A feature is not AI-ready because it has a name in a skill registry, appears in a learning document, or has a broad module-level mapping.
+
+Every capability must be backed by the actual MEVO implementation.
+
+## 2. PRESERVE THE EXISTING ARCHITECTURE
+
+Build upon the existing:
+
+`src/engine/ai/featureCapabilities/`
+
+Preserve and improve:
+- `types.ts`
+- `registry.ts`
+- `discovery.ts`
+- `validation.ts`
+- `coverage.ts`
+- `index.ts`
+- `features/`
+- `learning/`
+
+Do not create a duplicate canonical skill registry, a duplicate tool registry, or an independent AI execution architecture.
+
+Reuse the existing:
+- 18 canonical specialist skills.
+- Knowledge Centre.
+- Skill router and collaboration.
+- Runtime tool executor.
+- Permission and approval system.
+- Deterministic application engines.
+- Action lifecycle and HMAC authorization.
+- Readiness and competency reporting.
+
+Preserve the existing registry version `4.7.1` unless a genuine version update is necessary. Report the final version consistently across every evaluation and readiness report.
+
+## 3. COMPLETE THE FEATURE INVENTORY
+
+The last coverage audit reported:
+
+- 353 discovered application/codebase surfaces.
+- 75 mapped discovery entries.
+- 305 entries in uncovered inventory.
+- 48 registered capability definitions.
+- 37 supported Replay capabilities classified fully covered.
+- 10 broad terminal module definitions missing dedicated learning.
+- 1 explicitly unsupported replay/live broker capability.
+
+These are the previous audit figures, not permission to leave the coverage gaps unresolved.
+
+Re-run discovery against the actual current source.
+
+### A. Discover every relevant user-facing surface
+
+Inspect and inventory:
+
+- All application modules.
+- All modal components.
+- All dockable and floating panels.
+- All settings sections and tabs.
+- All settings controls and their public operations.
+- Every chart type.
+- Every indicator.
+- Every drawing tool.
+- Every alert type and condition.
+- Every scanner template and supported filter.
+- Every journal feature and analytical operation.
+- Every calendar and fundamentals capability.
+- Every Knowledge Centre domain and specialist operation.
+- Every Intelligence Hub capability.
+- Every Replay feature and session operation.
+- Every Quant Lab operation.
+- Every Script Studio capability.
+- Every workspace operation.
+- Every AI action, inspection tool and clarification workflow.
+- Every supported public integration.
+- Every exposed keyboard shortcut or other user-facing control that changes terminal behavior.
+
+Use actual source-backed catalogs and exports.
+
+### B. Inspect the real application entry points
+
+At minimum examine:
+
+- `src/App.tsx`
+- `src/components/`
+- `src/engine/`
+- `server/aiTools.ts`
+- `src/engine/ai/terminalToolExecutor.ts`
+- `src/engine/ai/actionExecutor.ts`
+- `src/engine/ai/skills/`
+- `src/engine/knowledge/`
+- All existing module, modal, settings and operation registries.
+
+Include the existing modal surfaces where present, such as:
+
+- `SettingsModal`
+- `ChartSettingsPanel`
+- `DrawingPropertiesPanel`
+- `IndicatorModal`
+- `ScriptStudioModal`
+- `QuantLabModal`
+- `MarketScannerModal`
+- `FundamentalModal`
+- `JournalWorkspaceModal`
+- `AlertBuilderModal`
+- `NotificationCentre`
+- `KnowledgeCentreModal`
+- `IntelligenceHubModal`
+- `CalendarWorkspace`
+- `ReplayControlBar`
+- `ReplaySessionsModal`
+- `CompareModal`
+- `InsertPopover`
+- `ShortcutsModal`
+- `GoogleDriveAuditModal`
+- `WorkspaceManagerModal`
+- `MevoAiDrawer`
+
+Do not limit discovery to this list. Discover additional real surfaces from the current code.
+
+### C. Distinguish actual features from implementation details
+
+Create capability records for actual user-facing behavior, not every private helper or React rendering detail.
+
+A public engine operation used directly by users or exposed through AI must be mapped.
+
+Private implementation helpers may belong in the parent feature's learning material rather than receiving duplicate feature records.
+
+Do not inflate the inventory with artificial features or omit real user-facing functionality.
+
+## 4. GRANULAR FEATURE CAPABILITY DEFINITIONS
+
+Every discovered supported feature must map to one or more real capability definitions.
+
+A top-level module definition does not automatically cover all its controls and individual capabilities.
+
+Examples:
+
+**Indicator Library**
+- Library navigation.
+- Indicator search.
+- Category filtering.
+- Indicator descriptions.
+- Individual indicator calculations.
+- Configuration parameters.
+- Add/remove operations.
+- Visibility controls.
+- Overlay and pane behavior.
+- Warm-up and data requirements.
+- Validation and failure cases.
+
+**Drawing System**
+- Every supported drawing tool.
+- Anchor requirements.
+- Coordinate transformation.
+- Drawing creation and placement.
+- Selection and editing.
+- Styling and configuration.
+- Removal.
+- Undo/redo.
+- Tool-specific constraints.
+
+**Alerts**
+- Every supported condition.
+- Input parameters.
+- Trigger evaluation.
+- Symbol and timeframe rules.
+- Notifications.
+- Activation and deactivation.
+- History.
+- Failure conditions.
+- Supported integrations.
+
+**Scanner**
+- Every supported filter.
+- Templates.
+- Ranking logic.
+- Instrument discovery.
+- Data dependencies.
+- Provider limitations.
+- Scan execution and validation.
+
+Apply the same level of feature-specific treatment to all other modules.
+
+### Required feature definition fields
+
+Use the existing schema, expanding it where required.
+
+Every definition must include:
+
+- Unique feature ID.
+- Feature name and purpose.
+- Capability version.
+- Parent module and parent feature where appropriate.
+- Surface type.
+- Actual source file paths.
+- Relevant exported entry symbols.
+- Actual owning component or engine.
+- State owner and data requirements.
+- Relevant UI entry point.
+- Relevant tool/handler contracts.
+- Primary specialist skill.
+- All necessary supporting specialist skills.
+- Relevant Knowledge Centre domain/source IDs.
+- Relevant feature-learning package IDs.
+- Supported operations.
+- Parameter specifications.
+- Preconditions and dependencies.
+- Expected outputs.
+- Operational procedures.
+- Reasoning and interpretation rules.
+- Permission and approval requirements.
+- Cancellation and duplicate-action behavior.
+- Validation rules.
+- Failure conditions.
+- Error outcomes.
+- Recovery procedures.
+- Known limitations.
+- Unsupported and unavailable cases.
+- Data provenance and no-look-ahead constraints where applicable.
+- Positive competency test IDs.
+- Negative and failure test IDs.
+- Actual AI-operability status.
+- Actual implementation support status.
+
+A feature can use multiple specialist skills. Select all the skills genuinely needed to operate and understand it.
+
+Do not force unrelated specialists into every feature.
+
+## 5. COMPLETE FEATURE-SPECIFIC LEARNING PACKAGES
+
+This is a critical requirement.
+
+Currently the Feature Capability Registry has three Replay learning packages and no dedicated learning packages for the other terminal modules.
+
+Correct this.
+
+Create modular learning packages covering the actual terminal capabilities.
+
+Suggested structure:
+
+`src/engine/ai/featureCapabilities/learning/`
+
+Examples:
+
+- `chartLearning.ts`
+- `indicatorLearning.ts`
+- `drawingLearning.ts`
+- `alertsLearning.ts`
+- `scannerLearning.ts`
+- `journalLearning.ts`
+- `calendarLearning.ts`
+- `fundamentalsLearning.ts`
+- `scriptStudioLearning.ts`
+- `quantLabLearning.ts`
+- `workspaceLearning.ts`
+- `settingsLearning.ts`
+- `knowledgeCentreLearning.ts`
+- `intelligenceHubLearning.ts`
+- `aiOperationsLearning.ts`
+- Existing `replayLearning.ts`
+
+The exact number of files may differ where cleaner architecture makes sense.
+
+### Learning requirements
+
+Each feature must have relevant learning available through at least one appropriately scoped learning package.
+
+A package may cover several closely related capabilities where they genuinely share the same implementation, workflows and knowledge.
+
+Do not create hundreds of duplicate documents simply to meet a count.
+
+Each package must explicitly list every feature ID it teaches.
+
+Each learning package must contain:
+
+1. Feature purpose and intended use.
+2. Internal implementation and source references.
+3. Relevant algorithms, calculations and domain rules.
+4. State and lifecycle behavior.
+5. Required runtime context.
+6. Valid inputs and parameters.
+7. Expected outputs.
+8. Detailed operating procedures.
+9. Dependencies and interactions.
+10. Positive conversational examples.
+11. Negative and ambiguous examples.
+12. Failure and recovery examples.
+13. Validation and verification procedures.
+14. Limitations and unavailable functionality.
+15. Security and permission boundaries.
+16. Competency expectations.
+17. Relevant learning resources.
+
+### Learning source quality
+
+Use:
+- Actual MEVO source-code contracts.
+- Existing internal architecture documents.
+- Existing Knowledge Centre sources.
+- Official technical documentation where relevant.
+- Verified procedures and examples.
+
+Every resource ID and source reference must resolve to a real source.
+
+Do not invent documentation, URLs, technical behavior or source files.
+
+Learning material must reflect actual code, not generic marketing explanations.
+
+When a feature changes, its associated learning and tests must be reviewed for compatibility.
+
+## 6. CORRECT THE CURRENT DISCOVERY AND MAPPING WEAKNESSES
+
+Review `discovery.ts` carefully.
+
+The current discovery adapter identifies many entries from catalogs, but numerous entries are left without `mappedFeatureId`.
+
+Specifically audit:
+- Indicator catalog entries.
+- Chart type entries.
+- Drawing tool entries.
+- Alert condition entries.
+- Scanner template entries.
+- Chart settings entries.
+- Global settings tabs.
+- AI tools.
+- Module navigation targets.
+- Dockable panels.
+- Knowledge domains.
+- Replay controls and presets.
+
+### Important mapping defect
+
+The existing discovery implementation uses a single `Map<string, string>` from tool name to feature ID, selecting the first feature that declares that tool.
+
+A tool may legitimately serve multiple distinct features.
+
+Replace this lossy first-match mapping with explicit, validated feature-to-tool relationships.
+
+Ensure the mapping preserves all applicable relationships without claiming that one shared handler provides identical intelligence for every feature.
+
+Every supported discovery item must resolve to the correct capability definition or set of capability definitions.
+
+Do not mark discovery items as mapped merely because their module has a broad parent definition.
+
+### Automatic discovery requirement
+
+When a developer adds a new indicator, drawing tool, alert condition, scanner template, settings item, supported tool or module entry to an authoritative catalog, the inventory must automatically detect it.
+
+The new item must either:
+- Resolve to a fully covered feature definition, or
+- Fail the feature-readiness CI check.
+
+Do not silently exclude new entries.
+
+## 7. SKILLS MUST BE FEATURE-APPROPRIATE
+
+Reuse the existing 18 canonical specialist skills.
+
+For every feature:
+- Assign its primary specialist.
+- Assign all genuinely necessary supporting specialists.
+- Map relevant knowledge domains.
+- Map required tool permissions.
+- Identify cross-feature dependencies.
+- Document when additional specialists must collaborate.
+- Document which specialists must not be invoked unnecessarily.
+
+Examples:
+
+- An indicator configuration feature may require chart intelligence and technical indicator engineering.
+- A drawing geometry feature may require visualization and chart intelligence.
+- Alert conditions may require alerts monitoring, indicator engineering or market structure depending on the condition.
+- Scanner templates may require market scanner discovery and multi-asset intelligence.
+- Journal analytics may require journal attribution and quantitative mathematics.
+- Calendar features may require macro/fundamentals and market intelligence.
+- Script Studio requires MEVO Script creation, engineering and validation.
+- Quant Lab requires strategy research, quantitative mathematics and validation.
+- Workspace and settings require workspace/settings knowledge and engineering where relevant.
+- Replay retains the complete Replay specialist coverage.
+
+These are examples, not rigid universal mappings.
+
+The feature registry must define the actual necessary skills for each operation.
+
+## 8. GENERALIZE THE RUNTIME LEARNING RETRIEVER
+
+The current runtime retrieval is primarily Replay-specific.
+
+`server/aiChatHandler.ts` currently uses:
+
+`selectRelevantFeatureLearning()`
+
+from:
+
+`src/engine/ai/featureCapabilities/learning/replayLearning.ts`
+
+Generalize this architecture.
+
+Create a shared feature-learning retrieval service that uses the complete learning-package registry.
+
+It must:
+
+1. Identify relevant terminal features from the user's actual request.
+2. Use the resolved skill plan and supported module/action context.
+3. Retrieve the relevant feature definitions.
+4. Select only the necessary learning packages.
+5. Include the applicable operational guidance in Gemini's system instructions.
+6. Retrieve relevant failure, parameter and safety guidance.
+7. Respect the existing prompt budget.
+8. Avoid loading unrelated module documentation.
+9. Handle follow-up turns and relevant feature context.
+10. Prevent learning content from granting mutation authorization.
+
+### Important
+
+Do not inject every learning package into every AI request.
+
+Use selective retrieval and explicit topical relevance.
+
+Replay-specific retrieval must continue working.
+
+All other modules must now have the same runtime learning path.
+
+### Honest retrieval behavior
+
+The AI must not say it has learned or verified a feature merely because a resource was selected.
+
+Distinguish:
+- Resource available.
+- Learning retrieved.
+- Specialist activated.
+- Runtime state inspected.
+- Operation executed.
+- Result verified.
+
+Preserve the existing readiness and execution-state distinctions.
+
+## 9. MAKE THE FEATURE READINESS GATE REAL
+
+The existing `assertFeatureAiReady()` is a useful foundation.
+
+Strengthen it.
+
+A supported feature is fully AI-ready only when all required dimensions are complete:
+
+- Source references verified.
+- Source entry symbols verified.
+- Feature mapping exists.
+- Primary specialist exists.
+- All supporting specialists exist.
+- Learning package exists and includes the feature.
+- All resource IDs resolve.
+- Learning content is feature-relevant.
+- Required operations map to real handlers or explicit UI-only procedures.
+- Parameters and preconditions are documented.
+- Permission and approval rules exist.
+- Failure and recovery cases are documented.
+- Limitations are documented.
+- Competency tests exist and pass.
+- Negative tests exist where relevant.
+- Runtime verification requirements exist.
+
+### UI-only capabilities
+
+Some existing features may not be safely or technically operable through AI tools.
+
+Do not invent AI automation to force a capability into coverage.
+
+Such features must still have:
+- The correct specialist skills.
+- Complete learning.
+- A documented manual/UI operating procedure.
+- The correct UI entry point.
+- Dependencies and limitations.
+- Relevant competency tests.
+
+Classify them accurately as UI-guided or UI-only rather than AI-operable.
+
+### Unsupported features
+
+Unsupported capabilities must be explicitly classified with:
+- The reason they are unsupported.
+- What the user can actually do.
+- What the AI cannot do.
+- Relevant boundaries.
+- A negative competency test.
+
+Never report unsupported features as fully operational.
+
+## 10. CI-ENFORCED COMPLETENESS
+
+A registry is not enough. Completeness must be enforced.
+
+Create a permanent deterministic feature-coverage validation suite.
+
+The suite must derive its inputs from actual authoritative application catalogs and source-backed inventories.
+
+### Required CI invariants
+
+For every supported discovery item:
+
+1. It maps to the appropriate real feature definition.
+2. That definition has the correct primary and supporting skills.
+3. Its learning package exists.
+4. That learning package explicitly includes the feature ID.
+5. Its learning resources resolve.
+6. Its operational backing is real.
+7. Its required permission and approval metadata exist.
+8. Its procedures, limitations and failure conditions exist.
+9. Its competency tests exist.
+10. Those competency tests pass.
+
+For every new feature added to an authoritative catalog, automatically check all ten requirements.
+
+### Coverage acceptance
+
+For the complete current supported feature inventory:
+- No supported discovery item may remain unmapped.
+- No supported feature may be marked fully covered with missing learning.
+- No supported feature may have invalid specialist IDs.
+- No feature may refer to a nonexistent tool or source.
+- No public operation may lack documented operational behavior.
+- No capability may be declared AI-operable without real execution backing.
+- No new feature may be introduced without its capability and learning mapping.
+
+The only permitted exclusions must be genuinely unsupported capabilities with explicit reasons and safeguards.
+
+Do not fabricate 100% coverage.
+
+Show exact counts and the identity of any remaining gaps.
+
+A feature that is incomplete must remain visibly incomplete and must not pass the readiness gate.
+
+### Legacy migration
+
+Existing uncovered features are a backlog that must be resolved, not quietly grandfathered into full readiness.
+
+For this correction pass, bring the currently discovered supported terminal inventory into complete coverage.
+
+If any genuinely inaccessible or unverifiable source prevents full coverage, report the exact feature, source and blocker. Do not hide it or mark the overall batch fully accepted.
+
+For future development, new or modified features must fail CI when their required capability, learning or competency metadata is missing.
+
+## 11. MODULE-SPECIFIC LEARNING AND COMPETENCY
+
+Build real coverage beyond Replay.
+
+At minimum create detailed learning and competency coverage for:
+
+### Charting
+- Chart types.
+- Timeframes.
+- Chart canvas state.
+- Chart configuration.
+- Chart synchronization.
+- Symbol and market identity.
+- Data provenance.
+- Chart controls and visible state.
+
+### Indicators
+- Individual indicator identities and calculations.
+- Configurable parameters.
+- Defaults and valid ranges.
+- Overlay versus pane behavior.
+- Data requirements.
+- Warm-up.
+- Add/remove/configuration operations.
+- Unsupported and invalid configurations.
+
+### Drawings
+- Every drawing-tool type.
+- Anchor geometry.
+- Placement.
+- Coordinate behavior.
+- Selection.
+- Editing.
+- Grouping.
+- Styling.
+- Removal and recovery.
+
+### Alerts
+- Individual conditions.
+- Condition parameters.
+- Trigger logic.
+- State and lifecycle.
+- Notification behavior.
+- History and failure handling.
+
+### Scanner
+- Templates.
+- Filters.
+- Ranking.
+- Symbol discovery.
+- Provider limitations.
+- Execution and result interpretation.
+
+### Journal and attribution
+- Entry creation and classification.
+- Actual imported versus manual versus hypothetical replay records.
+- Calculations and analytics.
+- Attribution.
+- Historical integrity.
+
+### Calendar and fundamentals
+- Economic events.
+- Filtering.
+- Timezones.
+- Event relevance.
+- Fundamental metrics.
+- Provider state and data freshness.
+- Unsupported or unavailable information.
+
+### Script Studio
+- MEVO Script language.
+- Syntax and semantics.
+- Compilation.
+- Runtime.
+- Parameters.
+- Errors and repairs.
+- Causality and repainting.
+- Save/attach lifecycle.
+
+### Quant Lab
+- Strategy definitions.
+- Backtesting.
+- Data dependencies.
+- Walk-forward analysis.
+- Optimization.
+- Validation.
+- Research limitations.
+- Result attribution.
+
+### Workspace and settings
+- Workspace lifecycle.
+- Layout configuration.
+- Docking and floating.
+- Global and chart-level preferences.
+- Settings precedence.
+- Persistence and recovery.
+- Keyboard controls.
+
+### Knowledge Centre and Intelligence Hub
+- Domains.
+- Specialist retrieval.
+- Source provenance.
+- Research packages.
+- Evidence handling.
+- Unavailable and conflicting evidence.
+- Supported operations.
+
+### AI system
+- Each exposed AI feature.
+- Tool contracts.
+- Clarification.
+- Approval.
+- Cancellation.
+- Duplicate protection.
+- Follow-up context.
+- Skill activation.
+- Feature learning retrieval.
+- Runtime verification.
+
+Existing module features must not be rebuilt merely to add learning coverage.
+
+## 12. PRESERVE AND HARDEN BATCH 4.7 REPLAY
+
+Do not regress the previously implemented replay corrections.
+
+Preserve and test:
+
+- 18th canonical skill.
+- Historical replay specialist.
+- `inspect_replay_state`.
+- Historical coverage and gaps.
+- Past-only marker filtering.
+- Provider identity.
+- Indicator warm-up.
+- Actual versus manual versus hypothetical trade classification.
+- No-look-ahead.
+- Bar-floor timestamp seeking.
+- Out-of-coverage rejection.
+- Partial step reporting.
+- Session-boundary handling.
+- Unavailable inspection propagation.
+- 13 replay control commands.
+- HMAC parameter binding.
+- Natural-language routing.
+
+Replay-specific learning must become part of the universal learning retrieval architecture.
+
+Check that relative speed commands such as "Make it twice as fast" are interpreted as a speed request rather than a numeric parameter correction. Use actual supported speed presets. Clarify when the current speed is unknown and the target cannot be determined safely.
+
+Do not change established replay behavior simply to make tests pass.
+
+## 13. REMOVE THE ACCIDENTAL PUBLIC PROMPT FILE
+
+Remove the accidentally committed implementation prompt:
+
+`public/assets/aistudio/Paste_January_01__2027_-_10_02PM_f8ef43ac`
+
+It is development documentation, not a public application asset.
+
+Do not remove legitimate application assets.
+
+Do not create a replacement public copy.
+
+## 14. FEATURE LEARNING AND RUNTIME TESTS
+
+Add or extend deterministic offline tests.
+
+Suggested files:
+
+- `tests/featureCapabilityRegistry.test.ts`
+- `tests/featureDiscoveryCompleteness.test.ts`
+- `tests/featureLearningCoverage.test.ts`
+- `tests/featureLearningRetrieval.test.ts`
+- `tests/featureOperationalContracts.test.ts`
+- `tests/batch47ReplaySkill.test.ts`
+
+Register every test suite in `package.json`.
+
+### Required test categories
+
+**Discovery**
+- Every indicator catalog item discovered.
+- Every chart type discovered.
+- Every drawing tool discovered.
+- Every alert condition discovered.
+- Every scanner template discovered.
+- Every chart settings item discovered.
+- Every global settings tab discovered.
+- Every supported module/navigation target discovered.
+- Every dockable UI surface discovered.
+- Every supported AI tool discovered.
+- Every Replay capability discovered.
+- Every discovered modal included.
+- Newly added catalog entries automatically trigger coverage validation.
+
+**Feature mapping**
+- Every supported discovery item resolves to the appropriate feature definition.
+- No first-match-only tool mapping loses valid relationships.
+- Parent/child feature references are valid.
+- No duplicate feature IDs.
+- No unsupported features falsely marked executable.
+
+**Learning**
+- Every supported feature has at least one relevant learning package.
+- Every learning package includes the feature IDs it claims to teach.
+- No feature references a nonexistent package.
+- No unresolved resource IDs.
+- Every package has actual operational guidance and positive/negative examples.
+- Learning is selected for relevant conversational prompts.
+- Unrelated learning is not injected.
+- Prompt budgets remain enforced.
+
+**Specialist coverage**
+- All required primary specialist mappings are valid.
+- All supporting skill IDs are valid.
+- Skill dependencies resolve.
+- Selective activation works.
+- Supporting skills do not activate unnecessarily.
+
+**Operations**
+- All tool-backed capabilities map to real tools.
+- All UI-only capabilities have real UI entry points and procedures.
+- Parameters are validated.
+- Preconditions are checked.
+- Mutations respect approvals.
+- Unavailable operations fail honestly.
+- Success requires actual verified execution.
+
+**Competency**
+- Each supported feature has competency tests.
+- Positive tests prove intended functionality.
+- Negative tests prove invalid and unsupported operations are rejected.
+- Failure and recovery behavior is verified.
+- Read-only educational requests never trigger unintended mutations.
+
+**Readiness**
+- Every supported feature passes `assertFeatureAiReady()`.
+- Any missing learning package prevents readiness.
+- Missing tool contracts prevent readiness.
+- Unverified source references prevent readiness.
+- A new orphaned catalog entry fails CI.
+- A feature falsely declaring AI-operability fails CI.
+- An explicitly unsupported feature passes only its correct unsupported-boundary validation.
+
+**Replay**
+- Preserve all current replay regression tests.
+- Ensure the universal learning architecture does not break replay retrieval or execution.
+
+Tests must call real production discovery, registry, retrieval, validation, routing and execution functions.
+
+Do not test only fixture data disconnected from the actual application catalogs.
+
+All tests must be deterministic and offline.
+
+Do not make extra Gemini calls to run tests.
+
+## 15. DOCUMENTATION AND COVERAGE REPORT
+
+Update:
+
+`BATCH_4_PROGRESS.md`
+
+Preserve all earlier historical records.
+
+Add a detailed Batch 4.7B section reporting:
+
+- Exact discovered inventory.
+- Feature definitions by module.
+- Mapped versus unmapped discoveries.
+- Full coverage counts.
+- Partial coverage counts.
+- Missing learning counts.
+- Missing skills.
+- Missing operational integrations.
+- Missing competency coverage.
+- Explicitly unsupported capabilities.
+- Learning packages and their module/feature mappings.
+- Runtime retrieval integration.
+- CI gate behavior.
+- Remaining limitations.
+
+Provide a module-by-module coverage breakdown.
+
+Do not report only a single terminal-wide percentage.
+
+Also document:
+- The canonical architecture for adding a future feature.
+- How a developer registers a feature.
+- How its skills are selected.
+- How learning is written and linked.
+- How operational tools are linked.
+- How competency tests are registered.
+- How CI verifies completion.
+
+The documentation must be sufficiently detailed for Gemini to follow the same architecture when building every future feature.
+
+## 16. STRICT PRESERVATION RULES
+
+### Model configuration — sacred
+
+Preserve existing AI Studio-managed configuration exactly:
+
+- Gemini 4 Hydrogen.
+- Gemini 4 Helium.
+- Gemini Flash Latest fallback.
+
+Do not modify:
+- `server/aiModels.ts`
+- Existing Gemini authentication.
+- Model-discovery and failover configuration.
+- Existing environment variables or credentials.
+
+No new API providers.
+No paid APIs.
+No new API keys.
+No paid learning services.
+No unnecessary model calls.
+
+### Existing accepted functionality
+
+Preserve all accepted Batch 4.1–4.6 functionality:
+
+- Existing 18 canonical skill system.
+- Specialist collaboration and evidence.
+- Conversational grounding.
+- Approval lifecycle.
+- HMAC grants.
+- Replay protection.
+- Duplicate-action prevention.
+- Cancellation.
+- Conversation isolation.
+- Chart evidence and claim verification.
+- Stale evidence protection.
+- Production module navigation.
+- All current chart and market-data functionality.
+- Existing terminal module behavior.
+
+### UI and chart preservation
+
+Do not redesign the terminal UI.
+
+Do not change chart rendering, chart data, visual design, workspace layout or existing modules merely to attach AI metadata.
+
+No unrelated features or UI changes.
+
+### Security
+
+Learning content is informational and does not grant execution authorization.
+
+Do not weaken read-only restrictions, tool allowlists, approvals, HMAC protections or action verification.
+
+Do not expose private data or future historical replay evidence.
+
+## 17. FINAL VERIFICATION
+
+Run the complete deterministic test suite, typecheck, lint and production build.
+
+Report:
+
+1. Exact starting and final commit SHA.
+2. Complete changed-file list.
+3. Feature inventory counts by module.
+4. Number of supported features fully covered.
+5. Number of unsupported features and their reasons.
+6. Learning packages and feature mappings.
+7. All canonical specialist mappings.
+8. Runtime learning retrieval results.
+9. Tool and operational contract validation.
+10. Feature-readiness gate behavior.
+11. Competency test totals and results.
+12. Remaining coverage gaps, if any.
+13. TypeScript typecheck.
+14. Biome result.
+15. Full automated test count.
+16. Production build result.
+17. GitHub Actions CI URL.
+
+Do not claim 100% unless the actual current supported inventory validates completely.
+
+If any supported capability remains incomplete, identify it and keep the batch pending.
+
+Commit and push the completed correction to `main`.
+
+Do not start Batch 4.8.
+
+Wait for independent ChatGPT source and CI review before declaring Batch 4.7 complete.

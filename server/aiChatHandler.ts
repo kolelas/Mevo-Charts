@@ -86,7 +86,7 @@ import {
   issueClarificationIntentGrant,
   type ClarificationReplayStore,
 } from './clarificationGrant.ts';
-import { selectRelevantFeatureLearning } from '../src/engine/ai/featureCapabilities/learning/replayLearning.ts';
+import { selectRelevantFeatureLearning } from '../src/engine/ai/featureCapabilities/learning/retriever.ts';
 
 export { validateCallResultPairing, formatPairingErrorSummary };
 export type { CallResultPairingReport, InteractionStepPayload };
@@ -1238,6 +1238,7 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
         prompt,
         primarySkillId: skillPlan.primarySkill.skillId,
         supportingSkillIds: skillPlan.supportingSkills.map((s) => s.skillId),
+        conversationContextTerms,
         maxChars: 520,
       });
 

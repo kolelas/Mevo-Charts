@@ -56,6 +56,8 @@ export interface FeatureCapabilityDefinition {
   moduleId: string;
   category: string;
   surfaceType: FeatureSurfaceType;
+  version?: string;
+  owningComponentOrEngine?: string;
   parentFeatureId?: string;
   childFeatureIds?: readonly string[];
   description: string;
@@ -66,6 +68,7 @@ export interface FeatureCapabilityDefinition {
   stateModelOrStore: string;
   uiEntryPoints: readonly string[];
   apiOrToolContracts: readonly string[];
+  supportedOperations?: readonly string[];
 
   // 3. AI Intelligence & Learning Coverage
   primarySkillId: SkillId | null;
@@ -143,6 +146,7 @@ export interface FeatureDiscoveryItem {
   description: string;
   handlerOrToolName?: string;
   mappedFeatureId?: string;
+  mappedFeatureIds?: readonly string[];
   isSupported: boolean;
 }
 
@@ -153,10 +157,14 @@ export interface FeatureValidationIssue {
     | 'invalid_source_reference'
     | 'missing_primary_skill'
     | 'invalid_skill_id'
+    | 'invalid_skill_dependency'
     | 'missing_learning_resource'
     | 'unknown_learning_resource'
     | 'missing_learning_package'
+    | 'learning_package_missing_feature_id'
+    | 'invalid_learning_package_content'
     | 'unknown_handler_or_tool'
+    | 'invalid_ai_operable_backing'
     | 'invalid_parent_reference'
     | 'invalid_child_reference'
     | 'circular_dependency'
@@ -166,6 +174,7 @@ export interface FeatureValidationIssue {
     | 'missing_known_limitations'
     | 'missing_permission_metadata'
     | 'missing_competency_tests'
+    | 'missing_negative_tests_on_unsupported'
     | 'unsupported_marked_executable'
     | 'missing_read_only_or_mutation_boundary';
   severity: 'error' | 'warning';

@@ -1,7 +1,12 @@
 export * from './types.ts';
-export * from './learning/replayLearning.ts';
+export { REPLAY_LEARNING_PACKAGES } from './learning/replayLearning.ts';
+export * from './learning/retriever.ts';
 export * from './features/replayFeatures.ts';
-export * from './features/terminalInventoryFeatures.ts';
+export * from './features/chartAndIndicatorFeatures.ts';
+export * from './features/drawingFeatures.ts';
+export * from './features/alertsAndScannerFeatures.ts';
+export * from './features/researchWorkspaceFeatures.ts';
+export * from './features/workspaceSettingsAiFeatures.ts';
 export * from './discovery.ts';
 export * from './validation.ts';
 export * from './coverage.ts';
