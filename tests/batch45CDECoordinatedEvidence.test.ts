@@ -828,6 +828,457 @@ describe('Correction A — Specialist Evidence Integrity', () => {
       'explicit_reference'
     );
   });
+
+  it('enforces compound HTF direction+alignment predicates without conflating trend, confluence, or availability', () => {
+    const baseSnap = makeSnapshot();
+    const withHtf = (
+      status: string | null,
+      timeframe: ChartEvidenceSnapshot['structure']['higherTimeframeConfluence']['timeframe'] = '4h',
+      verified = true
+    ): ChartEvidenceSnapshot => ({
+      ...baseSnap,
+      structure: {
+        ...baseSnap.structure,
+        higherTimeframeConfluence: {
+          ...baseSnap.structure.higherTimeframeConfluence,
+          verified,
+          status,
+          timeframe,
+        },
+      },
+    });
+
+    const runHtf = (snapshot: ChartEvidenceSnapshot, statement: string) =>
+      coordinateSpecialistEvidence({
+        snapshot,
+        synthesis: makeSynthesis([
+          makePacket({
+            skillId: 'market_structure_price_action',
+            skillName: 'Structure Specialist',
+            specialistId: 'market_structure_engine',
+            findings: [statement],
+          }),
+        ]),
+      });
+
+    // 1. Bullish HTF direction with DIVERGENT alignment CANNOT support bullish HTF confluence
+    const divBullSnap = withHtf('DIVERGENT (Chart=BEARISH_TREND vs Higher-TF=BULLISH_TREND)', '4h');
+    const c1 = runHtf(divBullSnap, '4h HTF bullish confluence.');
+    assert.equal(c1.summary.supportedCount, 0);
+    assert.equal(c1.summary.unsupportedCount, 1);
+
+    // 2. Bearish HTF direction with DIVERGENT alignment CANNOT support bearish HTF confluence
+    const divBearSnap = withHtf('DIVERGENT (Chart=BULLISH_TREND vs Higher-TF=BEARISH_TREND)', '4h');
+    const c2 = runHtf(divBearSnap, '4h HTF bearish confluence.');
+    assert.equal(c2.summary.supportedCount, 0);
+    assert.equal(c2.summary.unsupportedCount, 1);
+
+    // 3. Aligned bullish HTF confluence IS supported
+    const alignedBullSnap = withHtf('ALIGNED (BULLISH_TREND matches higher-TF BULLISH_TREND)', '4h');
+    const c3 = runHtf(alignedBullSnap, '4h HTF bullish confluence.');
+    assert.equal(c3.summary.supportedCount, 1);
+    assert.equal(c3.summary.unsupportedCount, 0);
+
+    // 4. Aligned bearish HTF confluence IS supported
+    const alignedBearSnap = withHtf('ALIGNED (BEARISH_TREND matches higher-TF BEARISH_TREND)', '4h');
+    const c4 = runHtf(alignedBearSnap, '4h HTF bearish confluence.');
+    assert.equal(c4.summary.supportedCount, 1);
+    assert.equal(c4.summary.unsupportedCount, 0);
+
+    // 5. Directional-only HTF trend vs alignment/confluence semantics are distinct on the same divergent snapshot
+    const c5Trend = runHtf(divBullSnap, '4h HTF trend is bullish.');
+    assert.equal(c5Trend.summary.supportedCount, 1);
+    assert.equal(c5Trend.summary.unsupportedCount, 0);
+    const c5Confluence = runHtf(divBullSnap, '4h HTF bullish confluence.');
+    assert.equal(c5Confluence.summary.supportedCount, 0);
+    assert.equal(c5Confluence.summary.unsupportedCount, 1);
+
+    // 6. Missing or ambiguous alignment CANNOT support HTF confluence claims (nor conflicting timeframe)
+    const missingAlignSnap = withHtf('Higher-TF=BULLISH_TREND', '4h');
+    const ambiguousAlignSnap = withHtf('ALIGNED and DIVERGENT Higher-TF=BULLISH_TREND', '4h');
+    const c6a = runHtf(missingAlignSnap, '4h HTF bullish confluence.');
+    const c6b = runHtf(ambiguousAlignSnap, '4h HTF bullish confluence.');
+    const c6c = runHtf(alignedBullSnap, '1d HTF bullish confluence.');
+    assert.equal(c6a.summary.supportedCount, 0);
+    assert.equal(c6b.summary.supportedCount, 0);
+    assert.equal(c6c.summary.supportedCount, 0);
+  });
+
+  it('enforces strict per-category explicit evidence-reference semantic validation and positive controls', () => {
+    const baseSnap = makeSnapshot({
+      chart: makeChart({
+        indicators: [
+          { uid: 'ind_rsi_14', id: 'rsi', name: 'RSI', period: 14, visible: true },
+          { uid: 'ind_ema_20', id: 'ema', name: 'EMA', period: 20, visible: true },
+        ] as unknown as ChartConfig['indicators'],
+      }),
+    });
+
+    const rsiValue = 54.2;
+    const rsiPrior = 49.8;
+    const emaValue = 64_950;
+    const bosLevel = 65_100;
+    const pocValue = 64_880;
+    const lcbClose = baseSnap.marketData.latestCompletedBar?.c ?? 65_000;
+
+    const snap: ChartEvidenceSnapshot = {
+      ...baseSnap,
+      indicators: [
+        {
+          uid: 'ind_rsi_14',
+          id: 'rsi',
+          name: 'RSI',
+          kind: 'builtin',
+          overlay: false,
+          period: 14,
+          parameters: { period: 14 },
+          visible: true,
+          status: 'valid',
+          barIndex: 58,
+          barTimestamp: BASE_TIME + 58 * HOUR_MS,
+          isFromCompletedBar: true,
+          value: rsiValue,
+          priorValue: rsiPrior,
+          formingBarValue: 55.0,
+          outputs: { value: rsiValue },
+        },
+        {
+          uid: 'ind_ema_20',
+          id: 'ema',
+          name: 'EMA',
+          kind: 'builtin',
+          overlay: true,
+          period: 20,
+          parameters: { period: 20 },
+          visible: true,
+          status: 'valid',
+          barIndex: 58,
+          barTimestamp: BASE_TIME + 58 * HOUR_MS,
+          isFromCompletedBar: true,
+          value: emaValue,
+          priorValue: 64_890,
+          formingBarValue: 64_970,
+          outputs: { value: emaValue },
+        },
+      ],
+      orderFlow: {
+        ...baseSnap.orderFlow,
+        cvdAvailable: true,
+        takerVolumeVerified: true,
+        cvd: 120.5,
+        volumeProfileAvailable: true,
+        volumeProfile: {
+          poc: pocValue,
+          vah: 65_300,
+          val: 64_400,
+          totalVolume: 10_000,
+          distributionMethod: 'range-weighted',
+        },
+      },
+      marketData: {
+        ...baseSnap.marketData,
+        barCount: 60,
+        duplicateTimestamps: 0,
+        missingBars: 2,
+        gapIntervalCount: 2,
+      },
+      dataQuality: {
+        ...baseSnap.dataQuality,
+        duplicateTimestamps: 0,
+        missingBarsDetected: 2,
+      },
+      structure: {
+        ...baseSnap.structure,
+        regime: 'BULLISH_TREND',
+        confirmedEvents: [
+          {
+            index: 58,
+            t: BASE_TIME + 58 * HOUR_MS,
+            type: 'BOS',
+            direction: 'BULLISH',
+            level: bosLevel,
+            brokenSwingIndex: 52,
+            evidence: 'Closed above swing high',
+          },
+        ],
+      },
+    };
+
+    const runRef = (
+      statement: string,
+      skillId: SpecialistCollaborationPacket['skillId'],
+      specialistId: NonNullable<SpecialistCollaborationPacket['specialistId']>,
+      ref: {
+        evidenceCategory: CoordinatedRefCategory;
+        snapshotPath: string;
+        observedValue?: string | number | boolean | null;
+      }
+    ) =>
+      coordinateSpecialistEvidence({
+        snapshot: snap,
+        synthesis: makeSynthesis([
+          makePacket({
+            skillId,
+            skillName: 'Test Specialist',
+            specialistId,
+            findings: [statement],
+          }),
+        ]),
+        evidenceReferences: [
+          {
+            findingText: statement,
+            originatingSpecialistId: specialistId,
+            evidenceCategory: ref.evidenceCategory,
+            snapshotPath: ref.snapshotPath,
+            observedValue: ref.observedValue,
+            snapshotId: snap.snapshotId,
+          },
+        ],
+      });
+
+    type CoordinatedRefCategory = Parameters<
+      typeof coordinateSpecialistEvidence
+    >[0]['evidenceReferences'] extends ReadonlyArray<infer R> | undefined
+      ? R extends { evidenceCategory: infer C }
+        ? C
+        : never
+      : never;
+
+    // 7. RSI claim CANNOT bind to an EMA indicator UID
+    const r7 = runRef(
+      `RSI is ${emaValue}.`,
+      'technical_indicator_engineering',
+      'indicator_engineering_engine',
+      {
+        evidenceCategory: 'indicator',
+        snapshotPath: 'indicators[uid=ind_ema_20].value',
+        observedValue: emaValue,
+      }
+    );
+    assert.equal(r7.summary.supportedCount, 0);
+    assert.equal(r7.summary.unsupportedCount, 1);
+
+    // 8. Current indicator .value path CANNOT prove a prior-value claim
+    const r8 = runRef(
+      `Prior RSI reading was ${rsiValue}.`,
+      'technical_indicator_engineering',
+      'indicator_engineering_engine',
+      {
+        evidenceCategory: 'indicator',
+        snapshotPath: 'indicators[uid=ind_rsi_14].value',
+        observedValue: rsiValue,
+      }
+    );
+    assert.equal(r8.summary.supportedCount, 0);
+    assert.equal(r8.summary.unsupportedCount, 1);
+
+    // 9. Delta/CVD assertion CANNOT bind to orderFlow.volumeProfile.poc
+    const r9 = runRef(
+      `Delta reading is ${pocValue}.`,
+      'volume_order_flow',
+      'order_flow_engine',
+      {
+        evidenceCategory: 'order_flow',
+        snapshotPath: 'orderFlow.volumeProfile.poc',
+        observedValue: pocValue,
+      }
+    );
+    assert.equal(r9.summary.supportedCount, 0);
+    assert.equal(r9.summary.unsupportedCount, 1);
+
+    // 10. Duplicate-timestamp claim CANNOT bind to marketData.barCount (even when numeric values match)
+    const dupCountSnap: ChartEvidenceSnapshot = {
+      ...snap,
+      marketData: { ...snap.marketData, barCount: 60, duplicateTimestamps: 60 },
+      dataQuality: { ...snap.dataQuality, duplicateTimestamps: 60 },
+    };
+    const r10 = coordinateSpecialistEvidence({
+      snapshot: dupCountSnap,
+      synthesis: makeSynthesis([
+        makePacket({
+          skillId: 'chart_intelligence',
+          skillName: 'Chart Intelligence',
+          specialistId: 'chart_intelligence_engine',
+          findings: ['Duplicate timestamps: 60.'],
+        }),
+      ]),
+      evidenceReferences: [
+        {
+          findingText: 'Duplicate timestamps: 60.',
+          originatingSpecialistId: 'chart_intelligence_engine',
+          evidenceCategory: 'data_quality',
+          snapshotPath: 'marketData.barCount',
+          observedValue: 60,
+          snapshotId: dupCountSnap.snapshotId,
+        },
+      ],
+    });
+    assert.equal(r10.summary.supportedCount, 0);
+    assert.equal(r10.summary.unsupportedCount, 1);
+
+    // 11. Missing-bars assertion CANNOT bind to marketData.gapIntervalCount (even when numeric values match)
+    const r11 = runRef(
+      'Missing bars: 2.',
+      'chart_intelligence',
+      'chart_intelligence_engine',
+      {
+        evidenceCategory: 'data_quality',
+        snapshotPath: 'marketData.gapIntervalCount',
+        observedValue: 2,
+      }
+    );
+    assert.equal(r11.summary.supportedCount, 0);
+    assert.equal(r11.summary.unsupportedCount, 1);
+
+    // 12. BOS claim CANNOT bind to structure.regime
+    const r12 = runRef(
+      `Confirmed bullish BOS at ${bosLevel}.`,
+      'market_structure_price_action',
+      'market_structure_engine',
+      {
+        evidenceCategory: 'structure',
+        snapshotPath: 'structure.regime',
+        observedValue: 'BULLISH_TREND',
+      }
+    );
+    assert.equal(r12.summary.supportedCount, 0);
+    assert.equal(r12.summary.unsupportedCount, 1);
+
+    // 13. Regime claim CANNOT bind to structure.confirmedEvents[0]
+    const r13 = runRef(
+      'Structure regime is bullish.',
+      'market_structure_price_action',
+      'market_structure_engine',
+      {
+        evidenceCategory: 'structure',
+        snapshotPath: 'structure.confirmedEvents[0]',
+        observedValue: 'BULLISH_TREND',
+      }
+    );
+    assert.equal(r13.summary.supportedCount, 0);
+    assert.equal(r13.summary.unsupportedCount, 1);
+
+    // 14. Symbol assertion CANNOT bind to identity.exchange
+    const r14 = runRef(
+      'Active symbol is BTCUSDT.',
+      'chart_intelligence',
+      'chart_intelligence_engine',
+      {
+        evidenceCategory: 'identity',
+        snapshotPath: 'identity.exchange',
+        observedValue: 'BINANCE-SPOT',
+      }
+    );
+    assert.equal(r14.summary.supportedCount, 0);
+    assert.equal(r14.summary.unsupportedCount, 1);
+
+    // 15. Positive explicit-reference controls continue to pass
+    const positiveCases: Array<{
+      label: string;
+      result: ReturnType<typeof coordinateSpecialistEvidence>;
+    }> = [
+      {
+        label: 'exact RSI value',
+        result: runRef(
+          `RSI is ${rsiValue}.`,
+          'technical_indicator_engineering',
+          'indicator_engineering_engine',
+          {
+            evidenceCategory: 'indicator',
+            snapshotPath: 'indicators[uid=ind_rsi_14].value',
+            observedValue: rsiValue,
+          }
+        ),
+      },
+      {
+        label: 'exact prior RSI value',
+        result: runRef(
+          `Prior RSI reading was ${rsiPrior}.`,
+          'technical_indicator_engineering',
+          'indicator_engineering_engine',
+          {
+            evidenceCategory: 'indicator',
+            snapshotPath: 'indicators[uid=ind_rsi_14].priorValue',
+            observedValue: rsiPrior,
+          }
+        ),
+      },
+      {
+        label: 'exact identity symbol',
+        result: runRef(
+          'Active symbol is BTCUSDT.',
+          'chart_intelligence',
+          'chart_intelligence_engine',
+          {
+            evidenceCategory: 'identity',
+            snapshotPath: 'identity.symbol',
+            observedValue: 'BTCUSDT',
+          }
+        ),
+      },
+      {
+        label: 'exact duplicate timestamps',
+        result: runRef(
+          'Duplicate timestamps: 0.',
+          'chart_intelligence',
+          'chart_intelligence_engine',
+          {
+            evidenceCategory: 'data_quality',
+            snapshotPath: 'dataQuality.duplicateTimestamps',
+            observedValue: 0,
+          }
+        ),
+      },
+      {
+        label: 'exact structure regime',
+        result: runRef(
+          'Structure regime is bullish.',
+          'market_structure_price_action',
+          'market_structure_engine',
+          {
+            evidenceCategory: 'structure',
+            snapshotPath: 'structure.regime',
+            observedValue: 'BULLISH_TREND',
+          }
+        ),
+      },
+      {
+        label: 'exact confirmed BOS event',
+        result: runRef(
+          `Confirmed bullish BOS at ${bosLevel}.`,
+          'market_structure_price_action',
+          'market_structure_engine',
+          {
+            evidenceCategory: 'structure',
+            snapshotPath: 'structure.confirmedEvents[0]',
+            observedValue: bosLevel,
+          }
+        ),
+      },
+      {
+        label: 'exact candle close',
+        result: runRef(
+          `Latest completed candle closed at ${lcbClose.toFixed(2)}.`,
+          'chart_intelligence',
+          'chart_intelligence_engine',
+          {
+            evidenceCategory: 'candle',
+            snapshotPath: 'marketData.latestCompletedBar.c',
+            observedValue: lcbClose,
+          }
+        ),
+      },
+    ];
+    for (const pc of positiveCases) {
+      assert.equal(pc.result.summary.supportedCount, 1, `Expected positive control to pass: ${pc.label}`);
+      assert.equal(pc.result.summary.unsupportedCount, 0, `Unexpected unsupported finding: ${pc.label}`);
+      assert.equal(
+        pc.result.supportedFindings[0]?.evidenceBinding,
+        'explicit_reference',
+        `Expected explicit_reference binding for ${pc.label}`
+      );
+    }
+  });
 });
 
 describe('Correction B — Unsupported Findings in Prompt Coordination Brief', () => {

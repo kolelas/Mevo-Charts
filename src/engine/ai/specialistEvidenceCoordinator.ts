@@ -211,7 +211,7 @@ function classifyCategory(skillId: string, statement: string): CoordinatedEviden
     return 'statistics';
   }
   if (
-    /\b(synthetic|demo|delayed|stale|missing|gap|repaint|lookahead|provenance|bar\s+count|bars\s+loaded)\b/i.test(
+    /\b(synthetic|demo|delayed|eod|end-of-day|stale|freshness|bar\s+age|missing|gap|duplicate\w*|repaint|lookahead|provenance|bar\s+count|bars\s+loaded)\b/i.test(
       statement
     )
   ) {
@@ -222,6 +222,9 @@ function classifyCategory(skillId: string, statement: string): CoordinatedEviden
   }
   if (/\b(knowledge\s+spec|textbook|definition|rag\s+reference)\b/i.test(statement)) {
     return 'knowledge';
+  }
+  if (/\b(symbol|pair|exchange|market\s+type|timeframe|chart\s+type|provider)\b/i.test(statement)) {
+    return 'identity';
   }
   if (skillId.includes('order_flow')) return 'order_flow';
   if (skillId.includes('structure')) return 'structure';
@@ -360,6 +363,13 @@ function resolveSnapshotPathValue(
       segments.push(`__uid:${indMatch[1]}`);
       continue;
     }
+    const arrMatch = part.match(/^([a-zA-Z][a-zA-Z0-9_]*)\[(\d{1,3})\]$/);
+    if (arrMatch) {
+      if (UNSAFE_PATH_KEYS.has(arrMatch[1])) return { found: false, value: undefined };
+      segments.push(arrMatch[1]);
+      segments.push(`__idx:${arrMatch[2]}`);
+      continue;
+    }
     if (UNSAFE_PATH_KEYS.has(part)) return { found: false, value: undefined };
     segments.push(part);
   }
@@ -379,6 +389,15 @@ function resolveSnapshotPathValue(
       );
       if (!hit) return { found: false, value: undefined };
       cursor = hit;
+      continue;
+    }
+    if (seg.startsWith('__idx:')) {
+      if (!Array.isArray(cursor)) return { found: false, value: undefined };
+      const idx = Number(seg.slice(6));
+      if (!Number.isInteger(idx) || idx < 0 || idx >= cursor.length) {
+        return { found: false, value: undefined };
+      }
+      cursor = cursor[idx];
       continue;
     }
     if (typeof cursor !== 'object' || Array.isArray(cursor)) {
@@ -483,11 +502,14 @@ function parseHtfConfluenceDirection(status: string | null): {
   if (!status?.trim()) {
     return { direction: 'ambiguous', alignment: 'unknown' };
   }
-  const alignment: 'aligned' | 'divergent' | 'unknown' = /\baligned\b/i.test(status)
-    ? 'aligned'
-    : /\bdivergent\b/i.test(status)
-      ? 'divergent'
-      : 'unknown';
+  const hasAligned = /\baligned\b/i.test(status);
+  const hasDivergent = /\bdivergent\b/i.test(status);
+  const alignment: 'aligned' | 'divergent' | 'unknown' =
+    hasAligned && !hasDivergent
+      ? 'aligned'
+      : hasDivergent && !hasAligned
+        ? 'divergent'
+        : 'unknown';
 
   const explicitHtfMatch = status.match(
     /higher-?tf[=:\s]+(BULLISH_TREND|BEARISH_TREND|CONSOLIDATION|EXPANSION|INSUFFICIENT_DATA)/i
@@ -517,7 +539,6 @@ function checkHtfStatementAgainstConfluence(
       return false;
     }
     if (mentionedTimeframes.length === 0 && !lower.includes(expectedTf)) {
-      // Allow directional HTF check only when no conflicting timeframe is named, or require timeframe when unambiguous
       return false;
     }
   } else if (mentionedTimeframes.length > 0) {
@@ -526,20 +547,40 @@ function checkHtfStatementAgainstConfluence(
 
   const wantsBull = /\b(bullish|uptrend)\b/i.test(statement);
   const wantsBear = /\b(bearish|downtrend)\b/i.test(statement);
-  const wantsAligned = /\b(aligned|confluence|agrees|confirms)\b/i.test(statement);
-  const wantsDivergent = /\b(divergent|diverges|conflicts|opposes)\b/i.test(statement);
+  const wantsAligned = /\b(aligned|confluence|confluent|agrees|agreeing|confirms|in\s+alignment|matches)\b/i.test(
+    statement
+  );
+  const wantsDivergent = /\b(divergent|diverges|diverging|conflicts|conflicting|opposes|opposing|disagrees)\b/i.test(
+    statement
+  );
+  const wantsAvailability = /\b(verified|available)\b/i.test(statement);
 
   if (wantsBull && wantsBear) return false;
   if (wantsAligned && wantsDivergent) return false;
 
   const parsed = parseHtfConfluenceDirection(htf.status);
-  if (wantsBull) return parsed.direction === 'bullish';
-  if (wantsBear) return parsed.direction === 'bearish';
-  if (wantsAligned) return parsed.alignment === 'aligned';
-  if (wantsDivergent) return parsed.alignment === 'divergent';
+  let assertedCount = 0;
+  if (wantsBull) {
+    assertedCount++;
+    if (parsed.direction !== 'bullish') return false;
+  }
+  if (wantsBear) {
+    assertedCount++;
+    if (parsed.direction !== 'bearish') return false;
+  }
+  if (wantsAligned) {
+    assertedCount++;
+    if (parsed.alignment !== 'aligned') return false;
+  }
+  if (wantsDivergent) {
+    assertedCount++;
+    if (parsed.alignment !== 'divergent') return false;
+  }
 
-  // Non-directional statement: only allow explicit availability/verification facts
-  return /\b(verified|available)\b/i.test(statement);
+  if (assertedCount === 0) {
+    return wantsAvailability;
+  }
+  return true;
 }
 
 function isPathCompatibleWithCategory(
@@ -547,45 +588,86 @@ function isPathCompatibleWithCategory(
   category: CoordinatedEvidenceCategory
 ): boolean {
   const path = rawPath.trim();
-  if (category === 'identity') return path === 'identity' || path.startsWith('identity.');
+  if (category === 'identity') {
+    return /^identity\.(?:symbol|pair|exchange|provider|marketType|timeframe|chartType|seriesType|contractType|compareSymbol)$/.test(
+      path
+    );
+  }
   if (category === 'candle') {
-    return /^marketData\.(?:latestCompletedBar|priorCompletedBar|incompleteBar)(?:\.(?:o|h|l|c|v|t))?$/.test(
+    return /^marketData\.(?:latestCompletedBar|priorCompletedBar|incompleteBar)\.(?:o|h|l|c|v|t)$/.test(
       path
     );
   }
   if (category === 'indicator') {
-    return /^indicators\[uid=[a-zA-Z0-9_-]+\](?:\.(?:value|priorValue|formingBarValue|status))?$/.test(
-      path
-    );
+    return /^indicators\[uid=[a-zA-Z0-9_-]+\]\.(?:value|priorValue|formingBarValue)$/.test(path);
   }
   if (category === 'structure') {
-    return path.startsWith('structure.') && !path.startsWith('structure.higherTimeframeConfluence');
+    return (
+      path === 'structure.regime' ||
+      path === 'structure.structuralLevels.latestEventLevel' ||
+      /^structure\.confirmedEvents\[\d{1,3}\]$/.test(path) ||
+      /^structure\.fairValueGaps\[\d{1,3}\]$/.test(path) ||
+      /^structure\.orderBlocks\[\d{1,3}\]$/.test(path)
+    );
   }
   if (category === 'htf') {
     return (
       path === 'structure.higherTimeframeConfluence' ||
-      path.startsWith('structure.higherTimeframeConfluence.')
+      path === 'structure.higherTimeframeConfluence.status' ||
+      path === 'structure.higherTimeframeConfluence.timeframe'
     );
   }
-  if (category === 'order_flow') return path.startsWith('orderFlow.');
+  if (category === 'order_flow') {
+    return (
+      path === 'orderFlow.cvd' ||
+      path === 'orderFlow.volumeProfile.poc' ||
+      path === 'orderFlow.volumeProfile.vah' ||
+      path === 'orderFlow.volumeProfile.val' ||
+      path === 'orderFlow.footprintAvailable' ||
+      path === 'orderFlow.liveDepthAvailable'
+    );
+  }
   if (category === 'data_quality') {
     return (
-      path.startsWith('dataQuality.') ||
-      /^marketData\.(?:barCount|closedBarCount|missingBars|duplicateTimestamps|gapIntervalCount|freshnessBand|isDemoSample|isDelayedOrEod)$/.test(
-        path
-      )
+      path === 'dataQuality.duplicateTimestamps' ||
+      path === 'marketData.duplicateTimestamps' ||
+      path === 'dataQuality.missingBarsDetected' ||
+      path === 'marketData.missingBars' ||
+      path === 'marketData.gapIntervalCount' ||
+      path === 'marketData.barCount' ||
+      path === 'marketData.closedBarCount' ||
+      path === 'marketData.freshnessBand' ||
+      path === 'marketData.freshnessReference' ||
+      path === 'dataQuality.isDemoSample' ||
+      path === 'marketData.isDemoSynthetic' ||
+      path === 'dataQuality.isDelayedOrEod' ||
+      path === 'marketData.isDelayedOrEod'
     );
   }
   return false;
+}
+
+const AGGREGATE_STRUCTURE_COUNT_RE =
+  /\b(?:total|exact|all|no|zero|\d+)\s+(?:active\s+|unmitigated\s+|open\s+|confirmed\s+)?(?:fvgs?|fair\s+value\s+gaps?|order\s+blocks?|obs?)\b/i;
+
+function isWordBoundaryMatch(haystackLower: string, needleRaw: string): boolean {
+  const needle = needleRaw.trim().toLowerCase();
+  if (!needle) return false;
+  const escaped = needle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`\\b${escaped}\\b`, 'i').test(haystackLower);
 }
 
 function isReferencePathSemanticallyCompatible(
   statement: string,
   category: CoordinatedEvidenceCategory,
   rawPath: string,
-  snapshot: ChartEvidenceSnapshot
+  snapshot: ChartEvidenceSnapshot,
+  resolvedValue: unknown,
+  observedValue: SpecialistEvidenceReference['observedValue']
 ): { ok: boolean; reason?: string } {
   const path = rawPath.trim();
+  const lower = statement.toLowerCase();
+
   if (category === 'candle') {
     const slotInfo = detectRequestedCandleSlot(statement);
     if (slotInfo.ambiguous) {
@@ -595,10 +677,10 @@ function isReferencePathSemanticallyCompatible(
       };
     }
     const barMatch = path.match(
-      /^marketData\.(latestCompletedBar|priorCompletedBar|incompleteBar)(?:\.(o|h|l|c|v|t))?$/
+      /^marketData\.(latestCompletedBar|priorCompletedBar|incompleteBar)\.(o|h|l|c|v|t)$/
     );
     if (!barMatch) {
-      return { ok: false, reason: 'Evidence reference path does not point to a candle entry.' };
+      return { ok: false, reason: 'Evidence reference path does not point to a candle field.' };
     }
     if (barMatch[1] !== slotInfo.slot) {
       return {
@@ -607,7 +689,7 @@ function isReferencePathSemanticallyCompatible(
       };
     }
     const mentionedFields = detectMentionedCandleFields(statement);
-    const pathField = barMatch[2] as CandleFieldKey | undefined;
+    const pathField = barMatch[2];
     if (mentionedFields.size === 1) {
       const [expectedField] = Array.from(mentionedFields);
       if (pathField !== expectedField) {
@@ -621,34 +703,363 @@ function isReferencePathSemanticallyCompatible(
         ok: false,
         reason: 'A single evidence reference cannot substantiate multiple OHLC fields.',
       };
+    } else if (pathField !== 'v' && pathField !== 't') {
+      return {
+        ok: false,
+        reason: 'Candle claim must specify which OHLC field is being asserted.',
+      };
     }
+    return { ok: true };
   }
 
-  if (category === 'order_flow') {
-    if (/\bcvd\b/i.test(statement) && path !== 'orderFlow.cvd') {
-      return { ok: false, reason: 'Evidence reference does not point to CVD.' };
+  if (category === 'indicator') {
+    const m = path.match(/^indicators\[uid=([a-zA-Z0-9_-]+)\]\.(value|priorValue|formingBarValue)$/);
+    if (!m) {
+      return { ok: false, reason: 'Evidence reference path does not point to an indicator value field.' };
     }
-    if (/\bpoc\b/i.test(statement) && path !== 'orderFlow.volumeProfile.poc') {
-      return { ok: false, reason: 'Evidence reference does not point to POC.' };
+    const [, uid, field] = m;
+    const ind = snapshot.indicators.find((i) => i.uid === uid);
+    if (ind?.status !== 'valid') {
+      return { ok: false, reason: 'Referenced indicator does not exist or is not valid.' };
     }
-    if (/\bvah\b/i.test(statement) && path !== 'orderFlow.volumeProfile.vah') {
-      return { ok: false, reason: 'Evidence reference does not point to VAH.' };
+    const namedIndicators = snapshot.indicators.filter(
+      (i) => isWordBoundaryMatch(lower, i.id) || isWordBoundaryMatch(lower, i.name)
+    );
+    if (namedIndicators.length !== 1 || namedIndicators[0].uid !== uid) {
+      return {
+        ok: false,
+        reason: 'Indicator evidence reference does not uniquely match the indicator named in the claim.',
+      };
     }
-    if (/\bval\b/i.test(statement) && path !== 'orderFlow.volumeProfile.val') {
-      return { ok: false, reason: 'Evidence reference does not point to VAL.' };
+    const wantsPrior = /\b(?:prior|previous|preceding)\b/i.test(statement);
+    const wantsForming = /\b(?:forming|unclosed|incomplete|live)\b/i.test(statement);
+    if (wantsPrior && wantsForming) {
+      return { ok: false, reason: 'Ambiguous indicator temporal reference.' };
     }
+    const expectedField = wantsPrior ? 'priorValue' : wantsForming ? 'formingBarValue' : 'value';
+    if (field !== expectedField) {
+      return {
+        ok: false,
+        reason: 'Indicator evidence reference points to the wrong bar field for this claim.',
+      };
+    }
+    return { ok: true };
+  }
+
+  if (category === 'structure') {
+    const eventMatch = statement.match(/\b(BOS|CHoCH|MSS)\b/i);
+    const mentionsRegime = /\b(regime|trend\s+state)\b/i.test(statement);
+    const mentionsFvg = /\b(fvg|fair\s+value\s+gap)\b/i.test(statement);
+    const mentionsOb = /\border\s+block\b/i.test(statement);
+    const claimKinds =
+      (eventMatch ? 1 : 0) + (mentionsRegime ? 1 : 0) + (mentionsFvg ? 1 : 0) + (mentionsOb ? 1 : 0);
+    if (claimKinds !== 1) {
+      return { ok: false, reason: 'Structure claim must refer unambiguously to one structural construct.' };
+    }
+
+    if ((mentionsFvg || mentionsOb) && AGGREGATE_STRUCTURE_COUNT_RE.test(statement)) {
+      return {
+        ok: false,
+        reason: 'Aggregate FVG/order-block counts cannot be substantiated from bounded retained entries.',
+      };
+    }
+
+    if (eventMatch) {
+      const isEventPath =
+        path === 'structure.structuralLevels.latestEventLevel' ||
+        /^structure\.confirmedEvents\[\d{1,3}\]$/.test(path);
+      if (!isEventPath || !resolvedValue || typeof resolvedValue !== 'object') {
+        return { ok: false, reason: 'Structural event claim must bind to a confirmed event entry.' };
+      }
+      const ev = resolvedValue as { type?: unknown; direction?: unknown; level?: unknown };
+      if (typeof ev.type !== 'string' || ev.type.toUpperCase() !== eventMatch[1].toUpperCase()) {
+        return { ok: false, reason: 'Referenced structural event type does not match the claim.' };
+      }
+      const wantsBull = /\bbullish\b/i.test(statement);
+      const wantsBear = /\bbearish\b/i.test(statement);
+      if (wantsBull && wantsBear) {
+        return { ok: false, reason: 'Contradictory directional structural event claim.' };
+      }
+      if (wantsBull && ev.direction !== 'BULLISH') {
+        return { ok: false, reason: 'Referenced structural event direction is not bullish.' };
+      }
+      if (wantsBear && ev.direction !== 'BEARISH') {
+        return { ok: false, reason: 'Referenced structural event direction is not bearish.' };
+      }
+      const assertedNums = extractAssertionNumbers(statement);
+      if (assertedNums.length === 1) {
+        if (typeof ev.level !== 'number' || !numericApproxEqual(assertedNums[0], ev.level, 0.05, 0.001)) {
+          return { ok: false, reason: 'Referenced structural event level does not match the claim.' };
+        }
+        if (typeof observedValue !== 'number' || !numericApproxEqual(observedValue, ev.level, 0.05, 0.001)) {
+          return { ok: false, reason: 'Observed value must match the referenced structural event level.' };
+        }
+      }
+      return { ok: true };
+    }
+
+    if (mentionsRegime) {
+      if (path !== 'structure.regime' || typeof resolvedValue !== 'string') {
+        return { ok: false, reason: 'Regime claim must bind strictly to structure.regime.' };
+      }
+      const wantsBull = /\b(bullish|uptrend)\b/i.test(statement);
+      const wantsBear = /\b(bearish|downtrend)\b/i.test(statement);
+      const wantsConsol = /\b(consolidation|ranging|sideways)\b/i.test(statement);
+      const wantsExp = /\bexpansion\b/i.test(statement);
+      if ((wantsBull && wantsBear) || extractAssertionNumbers(statement).length > 0) {
+        return { ok: false, reason: 'Ambiguous or numeric regime claim cannot bind to regime enum.' };
+      }
+      if (wantsBull && resolvedValue !== 'BULLISH_TREND') {
+        return { ok: false, reason: 'Structure regime is not bullish.' };
+      }
+      if (wantsBear && resolvedValue !== 'BEARISH_TREND') {
+        return { ok: false, reason: 'Structure regime is not bearish.' };
+      }
+      if (wantsConsol && resolvedValue !== 'CONSOLIDATION') {
+        return { ok: false, reason: 'Structure regime is not consolidation.' };
+      }
+      if (wantsExp && resolvedValue !== 'EXPANSION') {
+        return { ok: false, reason: 'Structure regime is not expansion.' };
+      }
+      if (!wantsBull && !wantsBear && !wantsConsol && !wantsExp) {
+        return { ok: false, reason: 'Regime claim must state a verifiable regime value.' };
+      }
+      return { ok: true };
+    }
+
+    if (mentionsFvg) {
+      if (!/^structure\.fairValueGaps\[\d{1,3}\]$/.test(path) || !resolvedValue || typeof resolvedValue !== 'object') {
+        return { ok: false, reason: 'FVG claim must bind to an individual retained FVG entry.' };
+      }
+      const fvg = resolvedValue as { direction?: unknown; kind?: unknown; low?: unknown; high?: unknown };
+      const dir = String(fvg.direction ?? fvg.kind ?? '').toUpperCase();
+      if (/\bbullish\b/i.test(statement) && !dir.includes('BULL')) {
+        return { ok: false, reason: 'Referenced FVG direction is not bullish.' };
+      }
+      if (/\bbearish\b/i.test(statement) && !dir.includes('BEAR')) {
+        return { ok: false, reason: 'Referenced FVG direction is not bearish.' };
+      }
+      const nums = extractAssertionNumbers(statement);
+      if (nums.length === 1 && (typeof fvg.low !== 'number' || typeof fvg.high !== 'number' || nums[0] < fvg.low - 0.05 || nums[0] > fvg.high + 0.05)) {
+        return { ok: false, reason: 'Asserted price does not lie within the referenced FVG.' };
+      }
+      return { ok: true };
+    }
+
+    if (mentionsOb) {
+      if (!/^structure\.orderBlocks\[\d{1,3}\]$/.test(path) || !resolvedValue || typeof resolvedValue !== 'object') {
+        return { ok: false, reason: 'Order-block claim must bind to an individual retained order-block entry.' };
+      }
+      const ob = resolvedValue as { direction?: unknown; kind?: unknown; low?: unknown; high?: unknown };
+      const dir = String(ob.direction ?? ob.kind ?? '').toUpperCase();
+      if (/\bbullish\b/i.test(statement) && !dir.includes('BULL')) {
+        return { ok: false, reason: 'Referenced order block direction is not bullish.' };
+      }
+      if (/\bbearish\b/i.test(statement) && !dir.includes('BEAR')) {
+        return { ok: false, reason: 'Referenced order block direction is not bearish.' };
+      }
+      const nums = extractAssertionNumbers(statement);
+      if (nums.length === 1 && (typeof ob.low !== 'number' || typeof ob.high !== 'number' || nums[0] < ob.low - 0.05 || nums[0] > ob.high + 0.05)) {
+        return { ok: false, reason: 'Asserted price does not lie within the referenced order block.' };
+      }
+      return { ok: true };
+    }
+
+    return { ok: false, reason: 'Unsupported structure reference semantics.' };
   }
 
   if (category === 'htf') {
+    if (path === 'structure.higherTimeframeConfluence.timeframe') {
+      const wantsDirectionalOrAlign =
+        /\b(bullish|bearish|uptrend|downtrend|aligned|confluence|confluent|divergent|diverges|conflicts|opposes|agrees|confirms)\b/i.test(
+          statement
+        );
+      if (wantsDirectionalOrAlign) {
+        return {
+          ok: false,
+          reason: 'Higher-timeframe timeframe field cannot substantiate directional or alignment claims.',
+        };
+      }
+      if (!snapshot.structure.higherTimeframeConfluence.verified) {
+        return { ok: false, reason: 'Higher-timeframe data is not verified.' };
+      }
+      return { ok: true };
+    }
     if (!checkHtfStatementAgainstConfluence(statement, snapshot.structure.higherTimeframeConfluence)) {
       return {
         ok: false,
-        reason: 'Verified higher-timeframe confluence does not support the claimed direction or status.',
+        reason: 'Verified higher-timeframe confluence does not satisfy all claimed HTF conditions.',
       };
     }
+    return { ok: true };
   }
 
-  return { ok: true };
+  if (category === 'order_flow') {
+    const hasCvd = /\b(cvd|delta)\b/i.test(statement);
+    const hasPoc = /\bpoc\b/i.test(statement);
+    const hasVah = /\bvah\b/i.test(statement);
+    const hasVal = /\bval\b/i.test(statement);
+    const hasFootprint = /\bfootprint\b/i.test(statement);
+    const hasDepth = /\b(l2|depth|order\s*book)\b/i.test(statement);
+    const count =
+      (hasCvd ? 1 : 0) +
+      (hasPoc ? 1 : 0) +
+      (hasVah ? 1 : 0) +
+      (hasVal ? 1 : 0) +
+      (hasFootprint ? 1 : 0) +
+      (hasDepth ? 1 : 0);
+    if (count !== 1) {
+      return { ok: false, reason: 'Order-flow claim must bind to exactly one specific metric.' };
+    }
+    if (hasCvd) {
+      if (path !== 'orderFlow.cvd' || !snapshot.orderFlow.cvdAvailable || !snapshot.orderFlow.takerVolumeVerified) {
+        return { ok: false, reason: 'CVD/delta claim must bind to verified orderFlow.cvd.' };
+      }
+      return { ok: true };
+    }
+    if (hasPoc) {
+      return path === 'orderFlow.volumeProfile.poc'
+        ? { ok: true }
+        : { ok: false, reason: 'POC claim must bind to orderFlow.volumeProfile.poc.' };
+    }
+    if (hasVah) {
+      return path === 'orderFlow.volumeProfile.vah'
+        ? { ok: true }
+        : { ok: false, reason: 'VAH claim must bind to orderFlow.volumeProfile.vah.' };
+    }
+    if (hasVal) {
+      return path === 'orderFlow.volumeProfile.val'
+        ? { ok: true }
+        : { ok: false, reason: 'VAL claim must bind to orderFlow.volumeProfile.val.' };
+    }
+    if (hasFootprint) {
+      return path === 'orderFlow.footprintAvailable' && resolvedValue === true
+        ? { ok: true }
+        : { ok: false, reason: 'Footprint claim must bind to available footprint evidence.' };
+    }
+    if (hasDepth) {
+      return path === 'orderFlow.liveDepthAvailable' && resolvedValue === true
+        ? { ok: true }
+        : { ok: false, reason: 'Depth/L2 claim must bind to available live depth evidence.' };
+    }
+    return { ok: false, reason: 'Unsupported order-flow reference semantics.' };
+  }
+
+  if (category === 'data_quality') {
+    const hasDup = /\bduplicate\w*\b/i.test(statement);
+    const hasMissing = /\bmissing\s+bars?\b/i.test(statement);
+    const hasGap = /\bgaps?\b/i.test(statement);
+    const hasBarCount = /\b(?:\d+\s+bars?|bar\s+count|bars?\s+loaded)\b/i.test(statement);
+    const hasFreshness = /\b(freshness|bar\s+age|stale)\b/i.test(statement);
+    const hasDemo = /\b(demo|synthetic|sample)\b/i.test(statement);
+    const hasDelayed = /\b(delayed|eod|end-of-day)\b/i.test(statement);
+    const count =
+      (hasDup ? 1 : 0) +
+      (hasMissing ? 1 : 0) +
+      (hasGap ? 1 : 0) +
+      (hasBarCount ? 1 : 0) +
+      (hasFreshness ? 1 : 0) +
+      (hasDemo ? 1 : 0) +
+      (hasDelayed ? 1 : 0);
+    if (count !== 1) {
+      return { ok: false, reason: 'Data-quality claim must bind to exactly one specific metric.' };
+    }
+    if (hasDup) {
+      return path === 'dataQuality.duplicateTimestamps' || path === 'marketData.duplicateTimestamps'
+        ? { ok: true }
+        : { ok: false, reason: 'Duplicate-timestamp claim must bind to duplicateTimestamps.' };
+    }
+    if (hasMissing) {
+      return path === 'dataQuality.missingBarsDetected' || path === 'marketData.missingBars'
+        ? { ok: true }
+        : { ok: false, reason: 'Missing-bar claim must bind to missingBars evidence.' };
+    }
+    if (hasGap) {
+      return path === 'marketData.gapIntervalCount'
+        ? { ok: true }
+        : { ok: false, reason: 'Gap-count claim must bind to marketData.gapIntervalCount.' };
+    }
+    if (hasBarCount) {
+      const wantsClosed = /\b(?:closed|completed)\b/i.test(statement);
+      const ok = wantsClosed
+        ? path === 'marketData.closedBarCount'
+        : path === 'marketData.barCount';
+      return ok
+        ? { ok: true }
+        : { ok: false, reason: 'Bar-count claim must bind to the matching barCount field.' };
+    }
+    if (hasFreshness) {
+      return path === 'marketData.freshnessBand' || path === 'marketData.freshnessReference'
+        ? { ok: true }
+        : { ok: false, reason: 'Freshness claim must bind to freshness fields.' };
+    }
+    if (hasDemo) {
+      return (path === 'dataQuality.isDemoSample' || path === 'marketData.isDemoSynthetic') &&
+        resolvedValue === true
+        ? { ok: true }
+        : { ok: false, reason: 'Demo/synthetic claim must bind to true demo/synthetic flag.' };
+    }
+    if (hasDelayed) {
+      return (path === 'dataQuality.isDelayedOrEod' || path === 'marketData.isDelayedOrEod') &&
+        resolvedValue === true
+        ? { ok: true }
+        : { ok: false, reason: 'Delayed/EOD claim must bind to true delayed/EOD flag.' };
+    }
+    return { ok: false, reason: 'Unsupported data-quality reference semantics.' };
+  }
+
+  if (category === 'identity') {
+    const hasSymbol = /\bsymbol\b/i.test(statement);
+    const hasPair = /\bpair\b/i.test(statement);
+    const hasExchange = /\bexchange\b/i.test(statement);
+    const hasProvider = /\bprovider\b/i.test(statement);
+    const hasMarketType = /\bmarket\s+type\b/i.test(statement);
+    const hasTimeframe = /\btimeframe\b/i.test(statement);
+    const hasChartType = /\bchart\s+type\b/i.test(statement);
+    const count =
+      (hasSymbol ? 1 : 0) +
+      (hasPair ? 1 : 0) +
+      (hasExchange ? 1 : 0) +
+      (hasProvider ? 1 : 0) +
+      (hasMarketType ? 1 : 0) +
+      (hasTimeframe ? 1 : 0) +
+      (hasChartType ? 1 : 0);
+    if (count !== 1) {
+      return { ok: false, reason: 'Identity claim must bind to exactly one specific identity field.' };
+    }
+    const expectedPath = hasSymbol
+      ? 'identity.symbol'
+      : hasPair
+        ? 'identity.pair'
+        : hasExchange
+          ? 'identity.exchange'
+          : hasProvider
+            ? 'identity.provider'
+            : hasMarketType
+              ? 'identity.marketType'
+              : hasTimeframe
+                ? 'identity.timeframe'
+                : 'identity.chartType';
+    if (path !== expectedPath) {
+      return {
+        ok: false,
+        reason: `Identity claim must bind to ${expectedPath}, not ${path}.`,
+      };
+    }
+    if (typeof resolvedValue !== 'string' || !resolvedValue.trim()) {
+      return { ok: false, reason: 'Referenced identity field is empty or unavailable.' };
+    }
+    if (!isWordBoundaryMatch(lower, resolvedValue)) {
+      return { ok: false, reason: 'Claim text does not match the referenced identity value.' };
+    }
+    return { ok: true };
+  }
+
+  // Universal fail-closed rule: never allow an unimplemented category to succeed
+  return {
+    ok: false,
+    reason: 'No explicit reference semantic validator supports this category.',
+  };
 }
 
 function validateExplicitEvidenceReference(params: {
@@ -712,7 +1123,8 @@ function validateExplicitEvidenceReference(params: {
         reason: 'Evidence reference resolves to an unavailable value.',
       };
     }
-    if (ref.observedValue !== undefined && !valuesMatchStrictly(ref.observedValue, resolved.value)) {
+    const isObjectEntry = typeof resolved.value === 'object' && resolved.value !== null;
+    if (!isObjectEntry && ref.observedValue !== undefined && !valuesMatchStrictly(ref.observedValue, resolved.value)) {
       return {
         matched: false,
         evidencePath: null,
@@ -749,7 +1161,9 @@ function validateExplicitEvidenceReference(params: {
       params.statement,
       params.findingCategory,
       ref.snapshotPath,
-      params.snapshot
+      params.snapshot,
+      resolved.value,
+      ref.observedValue
     );
     if (!semantic.ok) {
       return {
@@ -1285,6 +1699,11 @@ export function coordinateSpecialistEvidence(
             reason = pkt.isSharedEvidence
               ? 'Bound to shared validated chart evidence (not an independent confirmation).'
               : 'Bound to validated claim-specific chart evidence reference.';
+          } else if (explicitRef.reason) {
+            // Fail closed: a supplied explicit reference that failed validation must NOT fall back to text matching.
+            state = 'unsupported';
+            unsupported = true;
+            reason = explicitRef.reason;
           } else {
             const snapMatch = matchStatementAgainstSnapshot(category, statement, input.snapshot);
             if (snapMatch.matched && snapMatch.evidencePath) {
@@ -1298,7 +1717,6 @@ export function coordinateSpecialistEvidence(
               state = 'unsupported';
               unsupported = true;
               reason =
-                explicitRef.reason ??
                 'No claim-specific evidence reference or matching verified snapshot value supports this finding.';
             }
           }
