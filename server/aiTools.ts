@@ -43,10 +43,24 @@ const VALID_OVERLAY_ENUM = [
   'vp', 'sessions', 'footprint', 'events', 'drawings', 'logScale', 'autoScale',
 ] as const;
 
-const VALID_MODULE_ENUM = [
+export const VALID_MODULE_ENUM = [
   'script_studio', 'quant_lab', 'scanner', 'journal', 'calendar',
   'fundamentals', 'intelligence', 'replay', 'indicators', 'knowledge_centre',
+  'alerts', 'workspace', 'settings',
 ] as const;
+
+export const EXPLICIT_OPEN_MODULE_RE =
+  /\b(open|launch|go\s+to|navigate\s+to|show\s+me(?:\s+the)?|switch\s+to)\b.*\b(scanner|quant\s*lab|script\s*studio|journal|calendar|fundamentals|intelligence|alerts?(?:\s+panel)?|workspaces?(?:\s+manager)?|(?:workspace\s+|global\s+)?settings|replay(?:\s+sessions)?|indicator\s+library|knowledge\s*cent(?:re|er))\b/i;
+
+const NEGATED_OPEN_MODULE_RE =
+  /\b(?:without\s+(?:opening|launching|switching\s+to|navigating\s+to)|don'?t\s+(?:open|launch|switch\s+to|navigate\s+to)|do\s+not\s+(?:open|launch|switch\s+to|navigate\s+to)|never\s+open)\b/i;
+
+export function isExplicitModuleNavigationRequest(prompt: string): boolean {
+  const q = prompt.trim();
+  if (!q) return false;
+  if (NEGATED_OPEN_MODULE_RE.test(q)) return false;
+  return EXPLICIT_OPEN_MODULE_RE.test(q);
+}
 
 const ANCHOR_SCHEMA = {
   type: 'object',
@@ -552,7 +566,7 @@ export const MEVO_CHART_TOOLS: GeminiFunctionDeclaration[] = [
     type: 'function',
     name: 'open_module',
     description:
-      'Open a workspace module screen. ONLY call when the user explicitly asks to open or switch to that module.',
+      'Open an existing workspace module screen (script_studio, quant_lab, scanner, journal, calendar, fundamentals, intelligence, replay, indicators, knowledge_centre, alerts, workspace, settings). ONLY call when the user explicitly asks to open or switch to that destination.',
     parameters: {
       type: 'object',
       properties: {
@@ -1029,6 +1043,12 @@ export function classifyUserIntent(prompt: string, hasAttachment = false): AiReq
     return 'draw_object';
   }
 
+  // Explicit module navigation to real existing UI destinations (checked before generic chart_action
+  // so prompts like "Open workspace settings and check the chart" or "Open the alerts panel" route cleanly)
+  if (isExplicitModuleNavigationRequest(ql)) {
+    return 'open_module';
+  }
+
   // Explicit or conversational follow-up indicator modification ("actually make it 50", "change its period to 21", "make that one a little slower", "actually use 21 instead")
   if (
     (/\b(change|update|modify|set|adjust|switch|make|bump|lower|raise|revert|use)\b.*\b(period|length|colou?r|width|thickness|slower|faster|quicker|longer|shorter|ema|sma|wma|hma|kama|rsi|macd|bb|bollinger|stoch|stochastic|atr|adx|cci|mfi|obv|kc|keltner|dc|donchian|supertrend|ichimoku|vwap|cvd|its|it|that|that\s+one|back|\d+)\b/i.test(ql) &&
@@ -1073,11 +1093,6 @@ export function classifyUserIntent(prompt: string, hasAttachment = false): AiReq
   // Explicit replay controls
   if (/\b(start|stop|play|pause|resume|step)\b.*\b(replay|playback|bar)\b/i.test(ql)) {
     return 'chart_action';
-  }
-
-  // Explicit module navigation
-  if (/\b(open|launch|go to|navigate to|show me the)\b.*\b(scanner|quant lab|script studio|journal|calendar|fundamentals|intelligence|replay sessions|indicator library|knowledge\s*cent(?:re|er))\b/i.test(ql)) {
-    return 'open_module';
   }
 
   if (hasAttachment || /\b(analy[sz]e|scan|review|audit|compare|regime|divergence|structure|order flow|backtest|summary|summarise|summarize)\b/i.test(ql)) {

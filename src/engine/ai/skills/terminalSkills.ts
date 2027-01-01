@@ -41,7 +41,7 @@ export const TERMINAL_SKILLS: MevoSkillDefinition[] = [
       'condition catalog',
       'price alert',
     ],
-    naturalLanguageIntents: ['create_alert', 'analyze', 'explain', 'chart_action'],
+    naturalLanguageIntents: ['create_alert', 'open_module', 'analyze', 'explain', 'chart_action'],
     knowledgeDomains: ['terminal_architecture', 'technical_analysis', 'indicators'],
     requiredChartContext: ['symbol', 'timeframe'],
     requiredMarketDataFields: ['t', 'c'],
@@ -52,6 +52,7 @@ export const TERMINAL_SKILLS: MevoSkillDefinition[] = [
       'inspect_alerts',
       'create_alert',
       'manage_alert',
+      'open_module',
       'ask_clarification',
     ],
     analyticalProcedures: [

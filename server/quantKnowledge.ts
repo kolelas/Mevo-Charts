@@ -114,7 +114,7 @@ IN-CHAT CHART ACTIONS (INDICATORS, OVERLAYS, DRAWINGS, TRENDLINES & NAVIGATION):
   6. \`{ "type": "delete_last_drawing", "tool": "trend" }\` (optional \`tool\`)
   7. \`{ "type": "clear_drawings", "tool": "trend" }\` (optional \`tool\`)
   8. \`{ "type": "set_chart", "symbol": "BTCUSDT", "timeframe": "4h", "chartType": "candle"|"hollow"|"ohlc"|"line"|"area"|"baseline"|"heikin"|"renko"|"range" }\`
-  9. \`{ "type": "open_module", "module": "script_studio"|"quant_lab"|"scanner"|"journal"|"calendar"|"fundamentals"|"intelligence"|"replay"|"indicators", "reason": "..." }\`
+  9. \`{ "type": "open_module", "module": "script_studio"|"quant_lab"|"scanner"|"journal"|"calendar"|"fundamentals"|"intelligence"|"replay"|"indicators"|"knowledge_centre"|"alerts"|"workspace"|"settings", "reason": "..." }\`
      STRICT RULE: NEVER emit \`open_module\` unless the user explicitly asks to open, launch, or switch to that screen/module. Default to doing everything right inside the chat!
 
 MEVO MARKET SCANNER (BATCH 6):

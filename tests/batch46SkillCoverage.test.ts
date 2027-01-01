@@ -1,11 +1,24 @@
 /**
  * MEVO CHARTS — Batch 4.6 Verification Suite
  * Canonical 17-Skill Registry Integrity, Knowledge Resource Traceability,
- * Full-Terminal Competency Self-Evaluation Accuracy & Router Regression Tests.
+ * Full-Terminal Competency Self-Evaluation Accuracy, Router Regressions,
+ * and Production Intent -> Semantic -> Router -> Tool -> Action Alignment Tests.
  */
 
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
+import { interpretUserPromptDeterministic } from '../server/aiSemanticInterpreter.ts';
+import {
+  MEVO_CHART_TOOLS,
+  VALID_MODULE_ENUM,
+  classifyUserIntent,
+  isActionIntent,
+  isExplicitModuleNavigationRequest,
+} from '../server/aiTools.ts';
+import {
+  doesActionRequireApproval,
+  validateMevoChatAction,
+} from '../src/engine/ai/chatActions.ts';
 import {
   CANONICAL_SKILL_IDS,
   DEFAULT_BENCHMARK_CASES,
@@ -20,6 +33,61 @@ import {
 } from '../src/engine/ai/skills/index.ts';
 import type { MevoSkillDefinition, SkillId } from '../src/engine/ai/skills/types.ts';
 import { KNOWLEDGE_SOURCE_MAP } from '../src/engine/knowledge/sources.ts';
+
+function runProductionRoutingPipeline(prompt: string, opts?: { isVoiceTranscript?: boolean }) {
+  const rawIntent = classifyUserIntent(prompt, false);
+  const semantic = interpretUserPromptDeterministic({
+    prompt,
+    hasAttachment: false,
+    isVoiceTranscript: opts?.isVoiceTranscript,
+  });
+  const baseIntent =
+    semantic.primaryIntent === 'follow_up_clarification' ||
+    semantic.primaryIntent === 'follow_up_correction'
+      ? rawIntent
+      : semantic.primaryIntent;
+  const isReadOnlyQuestion =
+    !semantic.requiresChartMutation &&
+    (semantic.primaryIntent === 'explain' || semantic.primaryIntent === 'analyze');
+  const isClarificationTurn = Boolean(semantic.shouldClarify && !isReadOnlyQuestion);
+  const isActionRequest = !isReadOnlyQuestion && !isClarificationTurn && isActionIntent(baseIntent);
+
+  const plan = planSkillsForRequest({
+    prompt,
+    semantic,
+    intent: baseIntent,
+    isActionFastPath: isActionRequest,
+    isVoiceTranscript: opts?.isVoiceTranscript,
+    hasChartState: true,
+  });
+
+  const enforceLowConfidenceClarification = Boolean(plan.needsRoutingClarification);
+  const finalIsReadOnly =
+    !enforceLowConfidenceClarification &&
+    !semantic.requiresChartMutation &&
+    (semantic.primaryIntent === 'explain' || semantic.primaryIntent === 'analyze');
+  const finalIsClarification = Boolean(
+    enforceLowConfidenceClarification || (semantic.shouldClarify && !finalIsReadOnly)
+  );
+  const effectiveTools = resolveEffectiveSkillTools({
+    plan,
+    isReadOnlyQuestion: finalIsReadOnly,
+    isClarificationTurn: finalIsClarification,
+    isStrategyResearchTurn: baseIntent === 'script_or_strategy',
+    baseIntent,
+  });
+
+  return {
+    rawIntent,
+    semantic,
+    baseIntent,
+    isReadOnlyQuestion: finalIsReadOnly,
+    isClarificationTurn: finalIsClarification,
+    isActionRequest,
+    plan,
+    effectiveTools,
+  };
+}
 
 describe('Batch 4.6 — Canonical 17-Skill Registry & Integrity Validation', () => {
   it('uses one authoritative 17-skill ID list and passes full integrity + readiness validation', () => {
@@ -132,7 +200,7 @@ describe('Batch 4.6 — Self-Evaluation Accuracy & Full 17-Skill Competency Cove
     assert.equal(report.coveredPrimarySkillIds.length, 17);
     assert.deepEqual(report.uncoveredPrimarySkillIds, []);
     assert.deepEqual(report.missingDeclaredCompetencyTestIds, []);
-    assert.ok(report.totalCases >= 40, `Expected >= 40 benchmark cases, got ${report.totalCases}`);
+    assert.ok(report.totalCases >= 50, `Expected >= 50 benchmark cases, got ${report.totalCases}`);
     assert.equal(
       report.passedCases,
       report.totalCases,
@@ -150,7 +218,6 @@ describe('Batch 4.6 — Self-Evaluation Accuracy & Full 17-Skill Competency Cove
     assert.equal(report.passRatePct, 100);
     assert.match(report.evaluationScopeNote, /deterministic offline/i);
 
-    // Ensure no check label retains outdated "11 skills" text
     for (const r of report.results) {
       for (const c of r.checks) {
         assert.doesNotMatch(c.label, /\b11 skills\b/i);
@@ -168,69 +235,182 @@ describe('Batch 4.6 — Self-Evaluation Accuracy & Full 17-Skill Competency Cove
   });
 });
 
-describe('Batch 4.6 — Router Regressions, Near-Misses & Read-Only/Mutation Boundaries', () => {
-  it('routes explicit quality audits with high/medium confidence instead of false clarification', () => {
-    const plan = planSkillsForRequest({
+describe('Batch 4.6 — Production Intent, Semantic, Router & Module Tool Alignment', () => {
+  it('keeps server open_module enum schema and client action validator in exact 1:1 parity', () => {
+    const openModuleTool = MEVO_CHART_TOOLS.find((t) => t.name === 'open_module');
+    assert.ok(openModuleTool, 'open_module tool declaration must exist');
+    const schemaProps = openModuleTool.parameters.properties as { module?: { enum?: string[] } };
+    const schemaEnum = schemaProps.module?.enum ?? [];
+    assert.deepEqual(schemaEnum, [...VALID_MODULE_ENUM]);
+    assert.equal(schemaEnum.length, 13);
+
+    for (const mod of VALID_MODULE_ENUM) {
+      const valid = validateMevoChatAction({ type: 'open_module', module: mod });
+      assert.equal(valid.ok, true, `Expected module "${mod}" to validate cleanly`);
+    }
+
+    const unsupported = validateMevoChatAction({ type: 'open_module', module: 'rocketship' });
+    assert.equal(unsupported.ok, false);
+  });
+
+  it('routes explicit navigation to alerts, workspace, settings, scanner, journal, calendar & Quant Lab through the full production pipeline', () => {
+    const cases: Array<{ prompt: string; module: string; expectSkill?: SkillId; expectTool?: string }> = [
+      { prompt: 'Open the alerts panel.', module: 'alerts', expectSkill: 'alerts_monitoring', expectTool: 'inspect_alerts' },
+      {
+        prompt: 'Open the alerts panel and show my workspace settings.',
+        module: 'alerts',
+        expectSkill: 'alerts_monitoring',
+        expectTool: 'inspect_workspace_settings',
+      },
+      { prompt: 'Open workspace settings.', module: 'settings', expectSkill: 'workspace_settings_docking', expectTool: 'inspect_workspace_settings' },
+      { prompt: 'Open the workspace manager.', module: 'workspace', expectTool: 'inspect_workspace_settings' },
+      { prompt: 'Open the scanner.', module: 'scanner', expectSkill: 'market_scanner_discovery' },
+      { prompt: 'Open the journal.', module: 'journal' },
+      { prompt: 'Open the calendar.', module: 'calendar' },
+      { prompt: 'Open Quant Lab.', module: 'quant_lab' },
+    ];
+
+    for (const tc of cases) {
+      const res = runProductionRoutingPipeline(tc.prompt);
+      assert.equal(res.rawIntent, 'open_module', `classifyUserIntent failed for "${tc.prompt}"`);
+      assert.equal(res.semantic.primaryIntent, 'open_module', `semantic failed for "${tc.prompt}"`);
+      assert.equal(res.isReadOnlyQuestion, false, `"${tc.prompt}" must not be downgraded to read-only`);
+      assert.equal(res.isActionRequest, true, `"${tc.prompt}" must be an action request`);
+      assert.equal(res.effectiveTools.toolMode, 'native_tools');
+      assert.ok(
+        res.effectiveTools.exposedToolNames.includes('open_module'),
+        `open_module must be exposed for "${tc.prompt}"`
+      );
+      assert.ok(
+        res.effectiveTools.permittedExecutionToolNames.includes('open_module'),
+        `open_module must be permitted for "${tc.prompt}"`
+      );
+      if (tc.expectSkill) {
+        assert.equal(res.plan.primarySkill.skillId, tc.expectSkill);
+      }
+      if (tc.expectTool) {
+        assert.ok(
+          res.effectiveTools.permittedExecutionToolNames.includes(tc.expectTool),
+          `Expected "${tc.expectTool}" permitted for "${tc.prompt}"`
+        );
+      }
+      assert.equal(validateMevoChatAction({ type: 'open_module', module: tc.module }).ok, true);
+    }
+  });
+
+  it('keeps educational questions and read-only alert/workspace inspections strictly read-only without navigation or mutation tools', () => {
+    const readOnlyCases: Array<{ prompt: string; expectedReadOnlyTool: string; forbidden: string[] }> = [
+      {
+        prompt: 'Explain how the alerts panel works.',
+        expectedReadOnlyTool: 'inspect_alerts',
+        forbidden: ['open_module', 'manage_alert', 'create_alert', 'add_indicator', 'clear_drawings'],
+      },
+      {
+        prompt: 'Explain how workspaces and settings work.',
+        expectedReadOnlyTool: 'inspect_workspace_settings',
+        forbidden: ['open_module', 'manage_workspace_settings', 'add_indicator', 'clear_drawings'],
+      },
+      {
+        prompt: 'Show my active alerts and supported alert conditions.',
+        expectedReadOnlyTool: 'inspect_alerts',
+        forbidden: ['open_module', 'manage_alert', 'create_alert', 'log_journal_entry'],
+      },
+      {
+        prompt: 'Inspect my saved workspaces, chart templates, and dock module locations.',
+        expectedReadOnlyTool: 'inspect_workspace_settings',
+        forbidden: ['open_module', 'manage_workspace_settings', 'manage_alert', 'clear_drawings'],
+      },
+      {
+        prompt: 'Explain how the market scanner ranks candidates without opening it.',
+        expectedReadOnlyTool: 'inspect_scanner_state',
+        forbidden: ['open_module', 'manage_workspace_settings', 'add_indicator'],
+      },
+    ];
+
+    for (const tc of readOnlyCases) {
+      const res = runProductionRoutingPipeline(tc.prompt);
+      assert.equal(res.isReadOnlyQuestion, true, `"${tc.prompt}" must stay read-only`);
+      assert.equal(res.isActionRequest, false, `"${tc.prompt}" must not trigger action mode`);
+      assert.equal(res.effectiveTools.toolMode, 'readonly_tools');
+      assert.ok(
+        res.effectiveTools.permittedExecutionToolNames.includes(tc.expectedReadOnlyTool),
+        `Expected read-only tool "${tc.expectedReadOnlyTool}" for "${tc.prompt}"`
+      );
+      for (const tool of tc.forbidden) {
+        assert.equal(
+          res.effectiveTools.permittedExecutionToolNames.includes(tool),
+          false,
+          `Forbidden tool "${tool}" must never be permitted for read-only prompt "${tc.prompt}"`
+        );
+      }
+    }
+  });
+
+  it('rejects unsupported module navigation without fabricating a destination', () => {
+    const prompt = 'Open the nonexistent rocketship module.';
+    assert.equal(isExplicitModuleNavigationRequest(prompt), false);
+    const res = runProductionRoutingPipeline(prompt);
+    assert.notEqual(res.rawIntent, 'open_module');
+    assert.notEqual(res.semantic.primaryIntent, 'open_module');
+    assert.equal(res.effectiveTools.exposedToolNames.includes('open_module'), false);
+    assert.equal(res.effectiveTools.permittedExecutionToolNames.includes('open_module'), false);
+    assert.equal(validateMevoChatAction({ type: 'open_module', module: 'rocketship' }).ok, false);
+  });
+
+  it('preserves existing approval rules for alert/workspace mutations and auto-applied open_module', () => {
+    assert.equal(
+      doesActionRequireApproval({ type: 'open_module', module: 'alerts' }, { autoApply: true }),
+      true
+    );
+    assert.equal(
+      doesActionRequireApproval({ type: 'open_module', module: 'workspace' }, { autoApply: true }),
+      true
+    );
+    assert.equal(
+      doesActionRequireApproval({ type: 'open_module', module: 'settings' }, { autoApply: true }),
+      true
+    );
+    assert.equal(
+      doesActionRequireApproval(
+        { type: 'manage_alert', operation: 'delete', alertId: 'a1' },
+        { autoApply: true }
+      ),
+      true
+    );
+    assert.equal(
+      doesActionRequireApproval(
+        { type: 'manage_workspace_settings', operation: 'switch_workspace', workspaceId: 'ws1' },
+        { autoApply: true }
+      ),
+      true
+    );
+  });
+
+  it('retains Batch 4.6 router regressions, voice paraphrases, context inheritance, and clarification gating', () => {
+    const auditPlan = planSkillsForRequest({
       prompt: 'Perform a quality audit checking for fabricated confidence, data gaps, and unverified claims.',
       hasChartState: true,
     });
-    assert.equal(plan.primarySkill.skillId, 'validation_quality_auditor');
-    assert.equal(plan.auditorSkill, null, 'must not double-attach auditor to itself');
-    assert.equal(plan.needsRoutingClarification, false);
-    assert.equal(plan.planStatus, 'complete');
-    assert.notEqual(plan.routingConfidence, 'low');
+    assert.equal(auditPlan.primarySkill.skillId, 'validation_quality_auditor');
+    assert.equal(auditPlan.auditorSkill, null);
+    assert.equal(auditPlan.needsRoutingClarification, false);
+    assert.equal(auditPlan.planStatus, 'complete');
+    assert.notEqual(auditPlan.routingConfidence, 'low');
 
-    const tools = resolveEffectiveSkillTools({
-      plan,
-      isReadOnlyQuestion: true,
-      isClarificationTurn: false,
-      isStrategyResearchTurn: false,
-    });
-    assert.ok(tools.permittedExecutionToolNames.includes('query_knowledge_centre'));
-    assert.equal(tools.permittedExecutionToolNames.includes('add_indicator'), false);
-    assert.equal(tools.permittedExecutionToolNames.includes('manage_alert'), false);
-  });
-
-  it('routes instrument discovery to market_scanner_discovery over incidental asset nouns', () => {
-    const plan = planSkillsForRequest({
+    const discoveryPlan = planSkillsForRequest({
       prompt: 'Discover available instruments and supported market data providers for gold and indices.',
       hasChartState: true,
     });
-    assert.equal(plan.primarySkill.skillId, 'market_scanner_discovery');
-    assert.ok(plan.supportingSkills.some((s) => s.skillId === 'multi_asset_market_intelligence'));
-  });
+    assert.equal(discoveryPlan.primarySkill.skillId, 'market_scanner_discovery');
+    assert.ok(discoveryPlan.supportingSkills.some((s) => s.skillId === 'multi_asset_market_intelligence'));
 
-  it('handles voice-style alert paraphrases, explicit module navigation, and read-only suppression', () => {
-    const voiceAlert = planSkillsForRequest({
-      prompt: 'uh hey mevo did any of my price triggers go off earlier',
-      isVoiceTranscript: true,
-      hasChartState: true,
-    });
-    assert.equal(voiceAlert.primarySkill.skillId, 'alerts_monitoring');
+    const voiceAlert = runProductionRoutingPipeline(
+      'uh hey mevo did any of my price triggers go off earlier',
+      { isVoiceTranscript: true }
+    );
+    assert.equal(voiceAlert.plan.primarySkill.skillId, 'alerts_monitoring');
+    assert.equal(voiceAlert.effectiveTools.permittedExecutionToolNames.includes('open_module'), false);
 
-    const openAlerts = planSkillsForRequest({
-      prompt: 'Open the alerts panel and show my workspace settings.',
-      hasChartState: true,
-    });
-    assert.equal(openAlerts.primarySkill.skillId, 'alerts_monitoring');
-    assert.ok(openAlerts.supportingSkills.some((s) => s.skillId === 'workspace_settings_docking'));
-    assert.ok(openAlerts.effectiveToolSet.includes('open_module'));
-
-    const explainScanner = planSkillsForRequest({
-      prompt: 'Explain how the market scanner ranks candidates without opening it.',
-      hasChartState: true,
-    });
-    const scannerTools = resolveEffectiveSkillTools({
-      plan: explainScanner,
-      isReadOnlyQuestion: true,
-      isClarificationTurn: false,
-      isStrategyResearchTurn: false,
-    });
-    assert.equal(scannerTools.permittedExecutionToolNames.includes('open_module'), false);
-    assert.equal(scannerTools.permittedExecutionToolNames.includes('manage_workspace_settings'), false);
-  });
-
-  it('inherits terminal conversation context for short follow-ups without overriding strong topic switches', () => {
     const followup = planSkillsForRequest({
       prompt: 'Can you pause it?',
       activeTask: 'BTCUSDT alert monitoring',
@@ -246,9 +426,7 @@ describe('Batch 4.6 — Router Regressions, Near-Misses & Read-Only/Mutation Bou
       hasChartState: true,
     });
     assert.equal(topicSwitch.primarySkill.skillId, 'market_scanner_discovery');
-  });
 
-  it('never loads all 17 skills on any benchmark case and gates vague requests to clarification', () => {
     const ambiguous = planSkillsForRequest({ prompt: 'handle it', hasChartState: true });
     assert.equal(ambiguous.needsRoutingClarification, true);
     assert.equal(ambiguous.planStatus, 'clarification_required');

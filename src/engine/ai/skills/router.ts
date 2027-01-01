@@ -96,7 +96,14 @@ const SET_CHART_CUE_RE =
   /\b(switch|change|set|flip|move|go)\b.*\b(symbol|pair|ticker|timeframe|tf|chart\s*type|candlestick|candles|hollow|ohlc|line\s*chart|heikin|renko|1s|1m|3m|5m|15m|30m|1h|2h|4h|6h|12h|1d|1w)\b|\b(switch|change|flip)\s+(?:to\s+)?(?:btc|eth|sol|eur\/?usd|gbp\/?usd|1m|5m|15m|1h|4h|1d|1w)\b/i;
 
 const OPEN_MODULE_CUE_RE =
-  /\b(open|launch|go\s+to|navigate\s+to|show\s+me(?:\s+the)?|switch\s+to)\b.*\b(scanner|quant\s*lab|script\s*studio|journal|calendar|fundamentals|intelligence|alerts?(?:\s+panel)?|workspace|settings|replay\s+sessions|indicator\s+library|knowledge\s*cent(?:re|er)|module)\b/i;
+  /\b(open|launch|go\s+to|navigate\s+to|show\s+me(?:\s+the)?|switch\s+to)\b.*\b(scanner|quant\s*lab|script\s*studio|journal|calendar|fundamentals|intelligence|alerts?(?:\s+panel)?|workspaces?(?:\s+manager)?|(?:workspace\s+|global\s+)?settings|replay(?:\s+sessions)?|indicator\s+library|knowledge\s*cent(?:re|er))\b/i;
+
+const NEGATED_OPEN_MODULE_RE =
+  /\b(?:without\s+(?:opening|launching|switching\s+to|navigating\s+to)|don'?t\s+(?:open|launch|switch\s+to|navigate\s+to)|do\s+not\s+(?:open|launch|switch\s+to|navigate\s+to)|never\s+open)\b/i;
+
+function isExplicitOpenModuleCue(text: string): boolean {
+  return !NEGATED_OPEN_MODULE_RE.test(text) && OPEN_MODULE_CUE_RE.test(text);
+}
 
 const REPLAY_CUE_RE = /\b(replay|playback|step\s+forward|step\s+back)\b/i;
 
@@ -227,7 +234,7 @@ function scoreSkills(
   }
   if (
     SET_CHART_CUE_RE.test(normText) ||
-    OPEN_MODULE_CUE_RE.test(normText) ||
+    isExplicitOpenModuleCue(normText) ||
     REPLAY_CUE_RE.test(normText)
   ) {
     bump('chart_intelligence', 3.6, 'chart_control_navigation_alert');
@@ -624,7 +631,7 @@ function resolveConflictsAndTools(params: {
     if (
       unionOps.has('open_module') &&
       input.intent !== 'open_module' &&
-      !OPEN_MODULE_CUE_RE.test(normText)
+      !isExplicitOpenModuleCue(normText)
     ) {
       suppressedSet.add('open_module');
       navSuppressed.push('open_module');
@@ -693,7 +700,7 @@ function resolveConflictsAndTools(params: {
     if (
       unionOps.has('open_module') &&
       input.intent !== 'open_module' &&
-      !OPEN_MODULE_CUE_RE.test(normText)
+      !isExplicitOpenModuleCue(normText)
     ) {
       deferredSuppressed.add('open_module');
     }
@@ -943,7 +950,7 @@ export function planSkillsForRequest(input: SkillRoutingInput): SkillExecutionPl
         EXPLICIT_OVERLAY_ACTION_RE.test(effectiveText) ||
         SET_CHART_CUE_RE.test(effectiveText) ||
         COMPOUND_SCRIPT_RE.test(effectiveText))) ||
-      (COMPOUND_SCRIPT_RE.test(effectiveText) && OPEN_MODULE_CUE_RE.test(effectiveText)));
+      (COMPOUND_SCRIPT_RE.test(effectiveText) && isExplicitOpenModuleCue(effectiveText)));
 
   const maxDirectSupporting = actionFastPath ? (isCompoundAction ? 2 : 1) : 3;
   const supportingSkills: MevoSkillDefinition[] = [];
@@ -983,7 +990,7 @@ export function planSkillsForRequest(input: SkillRoutingInput): SkillExecutionPl
 
   // Deadlock prevention for explicit module navigation or chart switch paired with other actions
   if (
-    (input.intent === 'open_module' || OPEN_MODULE_CUE_RE.test(effectiveText)) &&
+    (input.intent === 'open_module' || isExplicitOpenModuleCue(effectiveText)) &&
     !selectedIds.has('chart_intelligence') &&
     !selectedIds.has('indicator_mevo_script_creation') &&
     !selectedIds.has('strategy_research')

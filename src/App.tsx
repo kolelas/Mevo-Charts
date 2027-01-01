@@ -4693,6 +4693,15 @@ export default function App() {
                 }
                 else if (mod === 'replay') setReplaySessionsOpen(true);
                 else if (mod === 'indicators') setIndOpen(true);
+                else if (mod === 'alerts') {
+                  setBottomTab('alerts');
+                  setBottomCollapsed(false);
+                }
+                else if (mod === 'workspace') setWsManagerOpen(true);
+                else if (mod === 'settings') {
+                  setSettingsInitialTab('general');
+                  setSettingsOpen(true);
+                }
               }}
               onOpenKnowledgeCentre={(entryId) => {
                 setKnowledgeFocusEntryId(entryId ?? null);
