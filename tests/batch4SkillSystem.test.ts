@@ -213,8 +213,8 @@ describe('MEVO Batch 4 — Modular 11-Skill Registry & Schema Integrity', () => 
   it('registers all 11 required versioned skills with valid learning sources and category/domain lookups', () => {
     const audit = validateSkillRegistryIntegrity();
     assert.equal(audit.ok, true, `Registry audit failed: ${audit.errors.join('; ')}`);
-    assert.equal(audit.totalSkills, 17);
-    assert.equal(MEVO_AI_SKILLS.length, 17);
+    assert.equal(audit.totalSkills, 18);
+    assert.equal(MEVO_AI_SKILLS.length, 18);
     assert.equal(MEVO_SKILL_REGISTRY_VERSION, '4.4.0');
 
     for (const id of REQUIRED_SKILL_IDS) {
@@ -239,7 +239,7 @@ describe('MEVO Batch 4 — Modular 11-Skill Registry & Schema Integrity', () => 
   });
 
   it('strictly preserves existing Gemini tool & Knowledge domain compatibility contracts', () => {
-    assert.equal(MEVO_CHART_TOOLS.length, 37);
+    assert.equal(MEVO_CHART_TOOLS.length, 38);
     assert.equal(MEVO_CLARIFICATION_TOOLS.length, 2);
     assert.equal(KNOWLEDGE_DOMAINS.length, 10);
   });

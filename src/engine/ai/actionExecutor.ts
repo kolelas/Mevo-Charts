@@ -84,7 +84,10 @@ export interface ActionExecutionAdapters {
   changeSymbol?: (symbol: string) => void;
   changeTimeframe?: (tf: Timeframe) => void;
   changeChartType?: (type: ChartType) => void;
-  controlReplay?: (command: ReplayCommand) => boolean | void;
+  controlReplay?: (
+    command: ReplayCommand,
+    opts?: { timestampMs?: number; speedMs?: number; stepBars?: number }
+  ) => boolean | { ok: boolean; message?: string } | void;
   openModule?: (module: ChatModuleTarget) => void;
   manageAlert?: (action: ManageAlertAction) => { ok: boolean; message: string };
   logJournalEntry?: (action: LogJournalEntryAction) => { ok: boolean; message: string };
@@ -1462,15 +1465,35 @@ export function executeValidatedActionBatch(
             });
             break;
           }
-          const ok = adapters.controlReplay(action.command);
+          const replayOpts =
+            action.timestampMs !== undefined ||
+            action.speedMs !== undefined ||
+            action.stepBars !== undefined
+              ? {
+                  ...(action.timestampMs !== undefined ? { timestampMs: action.timestampMs } : {}),
+                  ...(action.speedMs !== undefined ? { speedMs: action.speedMs } : {}),
+                  ...(action.stepBars !== undefined ? { stepBars: action.stepBars } : {}),
+                }
+              : undefined;
+          const outcome = replayOpts
+            ? adapters.controlReplay(action.command, replayOpts)
+            : adapters.controlReplay(action.command);
+          const failed =
+            outcome === false ||
+            (typeof outcome === 'object' && outcome !== null && outcome.ok === false);
+          const customMsg =
+            typeof outcome === 'object' && outcome !== null && typeof outcome.message === 'string'
+              ? outcome.message
+              : undefined;
           results.push({
             id: item.id,
             label,
-            status: ok === false ? 'failed' : 'applied',
+            status: failed ? 'failed' : 'applied',
             message:
-              ok === false
+              customMsg ||
+              (failed
                 ? `Could not run replay command "${action.command}".`
-                : `Replay command "${action.command}" executed.`,
+                : `Replay command "${action.command}" executed.`),
             rawAction: action as unknown as Record<string, unknown>,
           });
           break;

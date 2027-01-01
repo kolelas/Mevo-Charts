@@ -134,7 +134,7 @@ const MUTATION_PRIMARY_INTENTS = new Set<SemanticInterpretation['primaryIntent']
  * contain an imperative request to mutate the chart.
  */
 const EXPLICIT_NO_MUTATION_RE =
-  /\b(?:without\s+(?:changing|modifying|touching|mutating|altering)\s+(?:my\s+|the\s+)?chart|don'?t\s+(?:change|modify|touch|mutate|alter)\s+(?:anything|my\s+chart|the\s+chart)|explain(?:\s+that|\s+it)?\s+before\s+(?:doing|making|applying|changing)\s+(?:anything|any\s+changes?)|ask\s+me\s+before\s+(?:applying|making|doing)\s+(?:any\s+)?changes?)\b/i;
+  /\b(?:without\s+(?:changing|modifying|touching|mutating|altering)\s+(?:my\s+|the\s+)?chart|don'?t\s+(?:change|modify|touch|mutate|alter)\s+(?:anything|my\s+chart|the\s+chart)|don'?t\s+(?:start|stop|play|pause|resume|step|move|jump|seek)\s+(?:the\s+)?replay|do\s+not\s+(?:start|stop|play|pause|resume|step|move|jump|seek)\s+(?:the\s+)?replay|explain(?:\s+that|\s+it)?\s+before\s+(?:doing|making|applying|changing)\s+(?:anything|any\s+changes?)|ask\s+me\s+before\s+(?:applying|making|doing)\s+(?:any\s+)?changes?)\b/i;
 
 const READONLY_FOLLOWUP_RE =
   /^(?:why\s+did\s+you\s+(?:choose|pick|select|recommend|suggest|use)\s+(?:that|this|it)|(?:can|could)\s+you\s+(?:make|put|explain)\s+(?:that|this|it)\s+(?:clearer|simpler|in\s+simpler\s+terms)|make\s+(?:that|it)\s+(?:clearer|simpler)|(?:(?:yes|yeah|sure|ok|okay)\s*[,!]?\s*)?compare\s+both(?:\s+of\s+them)?|what(?:'s|\s+is)\s+happening\s+here|can\s+you\s+show\s+me\s+where\s+(?:the\s+)?(?:previous|last|current)\s+(?:move|leg|swing|rally|drop|trend)\s+started)[.!?]*$/i;
@@ -146,17 +146,17 @@ export function isAdvisoryOrEducationalPrompt(prompt: string): boolean {
     return true;
   }
   const hasAdvisoryPattern =
-    /^(why|would|should|could\s+you\s+(explain|recommend|suggest|advise|compare)|can\s+you\s+(explain|recommend|suggest|advise|compare|show\s+me\s+where)|what(?:['’]?s|\s+is|\s+are|\s+does|\s+would|\s+do)|how\s+(does|do|to\s+read)|explain|define|describe|compare|tell\s+me\s+about|is\s+.+\s+(useful|worth|good|different))\b/i.test(
+    /^(why|would|should|could\s+you\s+(explain|recommend|suggest|advise|compare)|can\s+you\s+(explain|recommend|suggest|advise|compare|show\s+me\s+where)|what(?:['’]?s|\s+is|\s+are|\s+does|\s+would|\s+do)|how\s+(does|do|to\s+read|much|many|far)|are\s+(?:any|there)|is\s+replay\s+active|explain|define|describe|compare|tell\s+me\s+about|is\s+.+\s+(useful|worth|good|different))\b/i.test(
       ql
     ) ||
-    /\b(useful here|good here|help on this|would you recommend|what would you recommend|what should i add|would .* be useful|looking weaker|looking stronger|difference between|different reading|what do you see)\b/i.test(
+    /\b(useful here|good here|help on this|would you recommend|what would you recommend|what should i add|would .* be useful|looking weaker|looking stronger|difference between|different reading|what do you see|still\s+warming\s+up|historical\s+data\s+gaps?|historical\s+coverage)\b/i.test(
       ql
     );
   const hasImperativeMutation =
-    /\b(and\s+(add|put|remove|drop|delete|draw|plot|show|hide|change|switch|mark|set)|then\s+(add|put|remove|drop|delete|draw|plot|show|hide|change|switch|mark|set)|please\s+(add|put|remove|drop|delete|draw|plot|change|switch|mark|set)|go\s+ahead\s+and\s+(add|put|remove|drop|delete|draw|change|switch|set))\b/i.test(
+    /\b(and\s+(add|put|remove|drop|delete|draw|plot|show|hide|change|switch|mark|set|start|stop|pause|play|step|jump|seek)|then\s+(add|put|remove|drop|delete|draw|plot|show|hide|change|switch|mark|set|start|stop|pause|play|step|jump|seek)|please\s+(add|put|remove|drop|delete|draw|plot|change|switch|mark|set|start|stop|pause|play|step|jump|seek)|go\s+ahead\s+and\s+(add|put|remove|drop|delete|draw|change|switch|set|start|stop|pause|play|step|jump|seek))\b/i.test(
       ql
     ) ||
-    /^(add|put|throw\s+on|attach|apply|remove|drop|delete|draw|plot|mark|change|switch|set|hide|show|make)\b/i.test(
+    /^(add|put|throw\s+on|attach|apply|remove|drop|delete|draw|plot|mark|change|switch|set|hide|show|make|start|stop|play|pause|resume|step|move\s+(?:forward|back)|go\s+back|jump|take\s+me|seek|rewind)\b/i.test(
       ql
     );
   return hasAdvisoryPattern && !hasImperativeMutation;
@@ -748,11 +748,11 @@ export function interpretUserPromptDeterministic(ctx: InterpretHeuristicContext)
 
   // Pure discussion / advisory / comparative / educational questions
   const asksAdvisoryOrWhy =
-    (/^(why|would|should|could|what(?:['’]?s|\s+is|\s+are|\s+does|\s+would|\s+do)|how\s+(?:does|do|to\s+read)|explain|compare|define|describe)\b/i.test(ql) ||
-      /\b(useful here|good here|help on this|would you recommend|what would you recommend|what should i add|would .* be useful|looking weaker|looking stronger|difference between|different reading|what do you see)\b/i.test(ql)) &&
-    !/\b(add|put|throw\s+on|attach|apply|remove|drop|delete|draw|plot|mark|change|switch|set|hide|show|make)\b/i.test(ql);
+    (/^(why|would|should|could|what(?:['’]?s|\s+is|\s+are|\s+does|\s+would|\s+do|\s+happens|\s+would\s+happen)|how\s+(?:does|do|to\s+read|much|many|far)|are\s+(?:any|there)|is\s+replay\s+active|explain|compare|define|describe)\b/i.test(ql) ||
+      /\b(useful here|good here|help on this|would you recommend|what would you recommend|what should i add|would .* be useful|looking weaker|looking stronger|difference between|different reading|what do you see|still\s+warming\s+up|historical\s+data\s+gaps?|historical\s+coverage)\b/i.test(ql)) &&
+    !/\b(add|put|throw\s+on|attach|apply|remove|drop|delete|draw|plot|mark|change|switch|set|hide|show|make|start|stop|play|pause|resume|step|jump|seek|rewind)\b/i.test(ql);
   if (asksAdvisoryOrWhy) {
-    const needsAnalysis = /\b(here|this chart|current|market|price|4h|1h|15m|1d|1w|trend|setup|looking|structure|price action|move)\b/i.test(ql);
+    const needsAnalysis = /\b(here|this chart|current|market|price|4h|1h|15m|1d|1w|trend|setup|looking|structure|price action|move|replay|timestamp|coverage|warm(?:ing)?[\s-]*up|gaps?)\b/i.test(ql);
     return {
       primaryIntent: needsAnalysis ? 'analyze' : 'explain',
       ...buildBaseExtras(needsAnalysis ? 'analyze' : 'explain', true),

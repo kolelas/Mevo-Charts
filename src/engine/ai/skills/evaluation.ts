@@ -499,6 +499,44 @@ export const DEFAULT_BENCHMARK_CASES: readonly SkillBenchmarkCase[] = [
     expectPermittedTools: ['open_module', 'inspect_alerts', 'inspect_workspace_settings'],
     expectForbiddenTools: ['clear_drawings', 'log_journal_entry'],
   },
+  // ---- Batch 4.7 Market Replay Intelligence Skill Cases (18th canonical skill) ----
+  {
+    caseId: 'b47_replay_inspect_state',
+    title: 'Read-only replay timestamp and coverage inspection exposes inspect_replay_state and blocks control_replay',
+    prompt: 'What timestamp are we currently replaying and how much historical coverage do we have?',
+    expectedPrimarySkill: 'market_replay_intelligence',
+    isReadOnlyQuestion: true,
+    expectPermittedTools: ['inspect_replay_state', 'inspect_chart_state'],
+    expectForbiddenTools: ['control_replay', 'open_module', 'clear_drawings', 'add_indicator'],
+  },
+  {
+    caseId: 'b47_replay_control_action',
+    title: 'Explicit replay navigation command permits control_replay and inspect_replay_state',
+    prompt: 'Move forward five candles in historical replay.',
+    expectedPrimarySkill: 'market_replay_intelligence',
+    isActionFastPath: true,
+    expectPermittedTools: ['control_replay', 'inspect_replay_state'],
+    expectForbiddenTools: ['clear_drawings', 'add_indicator', 'manage_alert'],
+  },
+  {
+    caseId: 'b47_replay_readonly_explain',
+    title: 'Educational replay explanation stays read-only without exposing control_replay or open_module',
+    prompt: 'Explain how historical market replay prevents look-ahead bias.',
+    expectedPrimarySkill: 'market_replay_intelligence',
+    isReadOnlyQuestion: true,
+    expectPermittedTools: ['inspect_replay_state', 'query_knowledge_centre'],
+    expectForbiddenTools: ['control_replay', 'open_module', 'clear_drawings'],
+  },
+  {
+    caseId: 'b47_replay_temporal_integrity',
+    title: 'Warm-up and historical data gap audit routes to market_replay_intelligence with auditor coordination',
+    prompt: 'Are any indicators still warming up and are there historical data gaps in this replay?',
+    expectedPrimarySkill: 'market_replay_intelligence',
+    isReadOnlyQuestion: true,
+    expectAuditor: true,
+    expectPermittedTools: ['inspect_replay_state', 'inspect_chart_state'],
+    expectForbiddenTools: ['control_replay', 'open_module', 'manage_workspace_settings'],
+  },
 ];
 
 export interface RunSkillEvaluationOptions {

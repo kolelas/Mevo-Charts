@@ -10,6 +10,7 @@ import { buildAlertDraftProposalFromPrompt, type InstitutionalAlert } from '../e
 import type { AlertEngineManager } from '../engine/alerts/manager';
 import type { DockableModuleId, DockLocation } from '../engine/docking/dockingManager';
 import type { WatchlistRecord } from '../engine/scanner/types';
+import type { ReplayInspectionSnapshot } from '../engine/replay/types';
 import { applyTemplateToChart } from '../engine/templates';
 import type { ChartTemplateRecord } from '../types/mevo';
 import {
@@ -148,7 +149,10 @@ interface MevoAiDrawerProps {
   onClearDrawings?: (tool?: DrawingTool) => void;
   onChangeTf?: (tf: Timeframe) => void;
   onChangeChartType?: (type: ChartType) => void;
-  onControlReplay?: (command: ReplayCommand) => boolean | void;
+  onControlReplay?: (
+    command: ReplayCommand,
+    opts?: { timestampMs?: number; speedMs?: number; stepBars?: number }
+  ) => boolean | { ok: boolean; message?: string } | void;
   onOpenModule?: (module: ChatModuleTarget) => void;
   getAlertManager?: () => AlertEngineManager | null;
   onApplyTemplateById?: (templateId: string) => { ok: boolean; message: string; template?: ChartTemplateRecord };
@@ -156,6 +160,7 @@ interface MevoAiDrawerProps {
   onSetDockLocation?: (moduleId: DockableModuleId, loc: DockLocation) => { ok: boolean; message: string };
   getWatchlists?: () => WatchlistRecord[];
   getFavorites?: () => string[];
+  getReplaySnapshot?: () => ReplayInspectionSnapshot | null;
   replayContextSummary?: string;
   journalContextSummary?: string;
   intelligenceContextSummary?: string;
@@ -552,6 +557,7 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
   onSetDockLocation,
   getWatchlists,
   getFavorites,
+  getReplaySnapshot,
   replayContextSummary,
   journalContextSummary,
   intelligenceContextSummary,
@@ -2192,6 +2198,7 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
         getAlertManager,
         getWatchlists,
         getFavorites,
+        getReplaySnapshot,
         runActionBatch: runActionBatchVerified,
         onMeta: (meta) => {
           updateAssistantMsg((m) => ({

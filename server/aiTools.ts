@@ -50,15 +50,19 @@ export const VALID_MODULE_ENUM = [
 ] as const;
 
 export const EXPLICIT_OPEN_MODULE_RE =
-  /\b(open|launch|go\s+to|navigate\s+to|show\s+me(?:\s+the)?|switch\s+to)\b.*\b(scanner|quant\s*lab|script\s*studio|journal|calendar|fundamentals|intelligence|alerts?(?:\s+panel)?|workspaces?(?:\s+manager)?|(?:workspace\s+|global\s+)?settings|replay(?:\s+sessions)?|indicator\s+library|knowledge\s*cent(?:re|er))\b/i;
+  /\b(?:open|launch|go\s+to|navigate\s+to|switch\s+to)\s+(?:the\s+|my\s+)?(?:(?:market\s+)?scanner|quant\s*lab|(?:mevo\s+)?script\s*studio|(?:trading\s+)?journal|(?:economic\s+|macro\s+)?calendar|fundamentals|intelligence(?:\s+hub)?|alerts?(?:\s+panel)?|workspaces?(?:\s+manager)?|(?:workspace\s+|global\s+)?settings|replay(?:\s+sessions)?|indicator\s+library|knowledge\s*cent(?:re|er))\b|\bshow\s+(?:me\s+)?(?:the\s+)?saved\s+replay\s+sessions?\b/i;
 
 const NEGATED_OPEN_MODULE_RE =
   /\b(?:without\s+(?:opening|launching|switching\s+to|navigating\s+to)|don'?t\s+(?:open|launch|switch\s+to|navigate\s+to)|do\s+not\s+(?:open|launch|switch\s+to|navigate\s+to)|never\s+open)\b/i;
+
+const QUESTION_ABOUT_OPEN_MODULE_RE =
+  /^(?:what\s+(?:happens|would\s+happen|is|are|does)|how\s+(?:do|does|to)|explain|describe|tell\s+me\s+about|why\s+(?:do|does|is|are|would))\b/i;
 
 export function isExplicitModuleNavigationRequest(prompt: string): boolean {
   const q = prompt.trim();
   if (!q) return false;
   if (NEGATED_OPEN_MODULE_RE.test(q)) return false;
+  if (QUESTION_ABOUT_OPEN_MODULE_RE.test(q)) return false;
   return EXPLICIT_OPEN_MODULE_RE.test(q);
 }
 
@@ -530,14 +534,42 @@ export const MEVO_CHART_TOOLS: GeminiFunctionDeclaration[] = [
   {
     type: 'function',
     name: 'control_replay',
-    description: 'Control historical market replay playback on the active chart.',
+    description:
+      'Control historical market replay playback on the active chart. Validated commands only; seek_timestamp must lie within loaded coverage (never clamped) and set_speed must use supported preset intervalMs values (2000, 850, 420, 210, 90, 45). Historical simulation only — never places broker orders.',
     parameters: {
       type: 'object',
       properties: {
         command: {
           type: 'string',
-          enum: ['start', 'stop', 'play', 'pause', 'step_forward', 'step_back'],
+          enum: [
+            'start',
+            'stop',
+            'play',
+            'pause',
+            'step_forward',
+            'step_back',
+            'jump_start',
+            'jump_end',
+            'jump_previous_session',
+            'jump_next_session',
+            'step_multiple',
+            'seek_timestamp',
+            'set_speed',
+          ],
           description: 'Replay action to perform.',
+        },
+        timestampMs: {
+          type: 'number',
+          description: 'Target Unix timestamp in milliseconds for seek_timestamp (must be inside loaded coverage).',
+        },
+        speedMs: {
+          type: 'number',
+          enum: [2000, 850, 420, 210, 90, 45],
+          description: 'Playback interval in ms per bar for set_speed (0.2x=2000, 0.5x=850, 1x=420, 2x=210, 5x=90, 10x=45).',
+        },
+        stepBars: {
+          type: 'number',
+          description: 'Non-zero integer bar delta for step_multiple (bounded -500..500).',
         },
         label: { type: 'string' },
       },
@@ -786,6 +818,16 @@ export const MEVO_CHART_TOOLS: GeminiFunctionDeclaration[] = [
       properties: {},
     },
   },
+  {
+    type: 'function',
+    name: 'inspect_replay_state',
+    description:
+      'Read-only bounded inspection of live historical replay runtime state (active/playing/timestamp/timezone/speed/session, chart identity, coverage/index/outOfCoverage/gaps, indicator warm-up status, data source provenance/fingerprint/limitations, and past-only event markers strictly <= current replay timestamp). Never exposes future bars/events or raw OHLCV arrays.',
+    parameters: {
+      type: 'object',
+      properties: {},
+    },
+  },
   // ---- Batch 4.4A Confirmation-Gated Mutation Tools ----
   {
     type: 'function',
@@ -909,6 +951,7 @@ export const READONLY_TERMINAL_TOOL_NAMES = new Set<string>([
   'inspect_orderflow_state',
   'inspect_intelligence_hub',
   'inspect_workspace_settings',
+  'inspect_replay_state',
 ]);
 
 export function isReadOnlyResearchTool(name: string): boolean {
@@ -1027,7 +1070,7 @@ export function classifyUserIntent(prompt: string, hasAttachment = false): AiReq
   // Conversational chart-inspection & read-only analysis phrases ("What's happening here?", "Can you show me where the previous move started?", "Compare that with the 4h chart.")
   if (
     (/\b(?:show\s+me\s+where\b|what(?:'s|\s+is)\s+happening\s+(?:here|on\s+(?:the\s+|this\s+)?chart)|where\s+(?:the\s+)?(?:previous|last|current)\s+(?:move|leg|swing|rally|drop|trend)\s+started)\b/i.test(ql) ||
-      /^(what(?:['’]?s|\s+is|\s+are|\s+does|\s+would)|explain|define|how\s+(?:does|do|to\s+read)|tell\s+me\s+about|describe|compare|why\s+(?:is|does|are|did|do)|would\b|should\s+i|could\s+you\s+(explain|recommend|suggest|compare)|can\s+you\s+(explain|recommend|suggest|compare|show\s+me\s+where)|is\s+.+\s+(useful|worth|good|different))\b/i.test(ql) ||
+      /^(what(?:['’]?s|\s+is|\s+are|\s+does|\s+would|\s+happens|\s+would\s+happen)|explain|define|how\s+(?:does|do|to\s+read)|tell\s+me\s+about|describe|compare|why\s+(?:is|does|are|did|do)|would\b|should\s+i|could\s+you\s+(explain|recommend|suggest|compare)|can\s+you\s+(explain|recommend|suggest|compare|show\s+me\s+where)|is\s+.+\s+(useful|worth|good|different))\b/i.test(ql) ||
       /\b(why is|why does|difference between|different reading|what do you see|what is happening|would you recommend|what would you recommend|what should i add|would .* be useful|good for this|useful here|looking weaker|looking stronger)\b/i.test(ql)) &&
     !/\b((?:and|then)\s+(add|put|remove|drop|draw|plot|show|hide|change|switch|mark|set)|please\s+(add|put|remove|draw|plot|change|switch))\b/i.test(ql) &&
     !/^(draw|add|put|remove|delete|drop|change|switch|set|hide|show|open)\b/i.test(ql)
@@ -1090,9 +1133,27 @@ export function classifyUserIntent(prompt: string, hasAttachment = false): AiReq
     return 'chart_action';
   }
 
-  // Explicit replay controls
-  if (/\b(start|stop|play|pause|resume|step)\b.*\b(replay|playback|bar)\b/i.test(ql)) {
+  // Explicit replay controls (strictly guarded against negations and read-only questions)
+  if (
+    !/\b(?:don'?t|do\s+not|without|never)\s+(?:start|stop|play|pause|resume|step|move|go|jump|seek|change|set)\b/i.test(ql) &&
+    !/^(?:what|how|why|explain|describe|are\s+there|are\s+any|is\s+replay|is\s+there|tell\s+me)\b/i.test(ql) &&
+    (/\b(?:start|stop|play|pause|resume|rewind|fast[\s-]*forward)\b.*\b(?:replay|playback)\b/i.test(ql) ||
+      /\b(?:step|move|go|advance|rewind)\s+(?:forward|back(?:ward)?)\s+(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|twenty|fifty)\s+(?:bars?|candles?)\b/i.test(ql) ||
+      /\b(?:step|move|go)\s+(?:forward|back(?:ward)?)\b.*\b(?:bar|candle|replay|playback|session|one\s+more)\b/i.test(ql) ||
+      /\b(?:jump|go|take\s+me|skip|seek|move)\s+(?:back\s+)?to\s+(?:the\s+)?(?:previous|prev|next)\s+(?:trading\s+)?session\b/i.test(ql) ||
+      /\b(?:jump|go|take\s+me|seek|move)\s+(?:back\s+)?to\s+(?:the\s+)?(?:beginning|start|end)\s+of\s+(?:the\s+)?(?:loaded\s+)?(?:history|replay|bars?|candles?)\b/i.test(ql) ||
+      /\b(?:seek|jump)\s+(?:replay\s+)?to\s+(?:\d{4}-\d{2}-\d{2}(?:[t\s]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?z?)?|\d{10,13})\b/i.test(ql) ||
+      /\b(?:make|set|change)\s+(?:the\s+)?(?:replay(?:\s+speed)?|playback(?:\s+speed)?|it)\b.*\b(?:speed|twice\s+(?:the\s+speed|as\s+fast)|half\s+(?:the\s+speed|as\s+fast)|faster|slower|(?:0\.2|0\.5|1|2|5|10)\s*[x×])\b/i.test(ql) ||
+      /^(?:pause|play|resume|stop)\s+(?:it|replay)(?:\s+(?:there|now))?[.!?]*$/i.test(ql))
+  ) {
     return 'chart_action';
+  }
+
+  // Read-only replay state / coverage / gap / warm-up / timestamp / provenance questions
+  if (
+    /\b(?:what\s+(?:timestamp|bar|date|time|speed|session|data\s+source)|how\s+much\s+(?:historical\s+)?coverage|are\s+any\s+indicators?\s+(?:still\s+)?warm(?:ing)?[\s-]*up|are\s+there\s+(?:any\s+)?(?:historical\s+)?(?:data\s+)?gaps?|is\s+replay\s+active)\b/i.test(ql)
+  ) {
+    return 'analyze';
   }
 
   if (hasAttachment || /\b(analy[sz]e|scan|review|audit|compare|regime|divergence|structure|order flow|backtest|summary|summarise|summarize)\b/i.test(ql)) {

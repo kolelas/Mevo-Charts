@@ -89,17 +89,17 @@ function runProductionRoutingPipeline(prompt: string, opts?: { isVoiceTranscript
   };
 }
 
-describe('Batch 4.6 — Canonical 17-Skill Registry & Integrity Validation', () => {
-  it('uses one authoritative 17-skill ID list and passes full integrity + readiness validation', () => {
-    assert.equal(CANONICAL_SKILL_IDS.length, 17);
+describe('Batch 4.6 — Canonical 18-Skill Registry & Integrity Validation', () => {
+  it('uses one authoritative 18-skill ID list and passes full integrity + readiness validation', () => {
+    assert.equal(CANONICAL_SKILL_IDS.length, 18);
     assert.equal(REQUIRED_SKILL_IDS, CANONICAL_SKILL_IDS);
-    assert.equal(MEVO_AI_SKILLS.length, 17);
+    assert.equal(MEVO_AI_SKILLS.length, 18);
 
     const audit = validateSkillRegistryIntegrity(MEVO_AI_SKILLS, {
       readinessSpecIds: Object.keys(SKILL_CAPABILITY_READINESS_SPECS),
     });
     assert.equal(audit.ok, true, audit.errors.join('; '));
-    assert.equal(audit.totalSkills, 17);
+    assert.equal(audit.totalSkills, 18);
     assert.equal(audit.missingRequiredSkills.length, 0);
     assert.equal(audit.invalidSkillIds.length, 0);
     assert.equal(audit.duplicateSkillIds.length, 0);
@@ -115,9 +115,9 @@ describe('Batch 4.6 — Canonical 17-Skill Registry & Integrity Validation', () 
     assert.equal(audit.missingReadinessSpecs.length, 0);
   });
 
-  it('detects a missing skill even when 16 of 17 remain, including terminal skills', () => {
+  it('detects a missing skill even when 17 of 18 remain, including terminal skills', () => {
     const missingTerminal = MEVO_AI_SKILLS.filter((s) => s.skillId !== 'alerts_monitoring');
-    assert.equal(missingTerminal.length, 16);
+    assert.equal(missingTerminal.length, 17);
     const audit = validateSkillRegistryIntegrity(missingTerminal);
     assert.equal(audit.ok, false);
     assert.deepEqual(audit.missingRequiredSkills, ['alerts_monitoring']);
@@ -189,15 +189,15 @@ describe('Batch 4.6 — Canonical 17-Skill Registry & Integrity Validation', () 
   });
 });
 
-describe('Batch 4.6 — Self-Evaluation Accuracy & Full 17-Skill Competency Coverage', () => {
-  it('matches MEVO_SKILL_REGISTRY_VERSION, covers all 17 skills & declared competencyTestIds, and passes 100%', () => {
+describe('Batch 4.6 — Self-Evaluation Accuracy & Full 18-Skill Competency Coverage', () => {
+  it('matches MEVO_SKILL_REGISTRY_VERSION, covers all 18 skills & declared competencyTestIds, and passes 100%', () => {
     const report = runSkillSystemSelfEvaluation();
     assert.equal(report.registryVersion, MEVO_SKILL_REGISTRY_VERSION);
-    assert.equal(report.registeredSkillCount, 17);
+    assert.equal(report.registeredSkillCount, 18);
     assert.equal(report.registryIntegrityOk, true);
     assert.equal(report.readinessCoverageOk, true);
     assert.equal(report.coverageOk, true);
-    assert.equal(report.coveredPrimarySkillIds.length, 17);
+    assert.equal(report.coveredPrimarySkillIds.length, 18);
     assert.deepEqual(report.uncoveredPrimarySkillIds, []);
     assert.deepEqual(report.missingDeclaredCompetencyTestIds, []);
     assert.ok(report.totalCases >= 50, `Expected >= 50 benchmark cases, got ${report.totalCases}`);
@@ -319,6 +319,26 @@ describe('Batch 4.6 — Production Intent, Semantic, Router & Module Tool Alignm
         prompt: 'Inspect my saved workspaces, chart templates, and dock module locations.',
         expectedReadOnlyTool: 'inspect_workspace_settings',
         forbidden: ['open_module', 'manage_workspace_settings', 'manage_alert', 'clear_drawings'],
+      },
+      {
+        prompt: 'Show me my active alerts.',
+        expectedReadOnlyTool: 'inspect_alerts',
+        forbidden: ['open_module', 'manage_alert', 'create_alert', 'clear_drawings'],
+      },
+      {
+        prompt: 'Show me my workspace settings.',
+        expectedReadOnlyTool: 'inspect_workspace_settings',
+        forbidden: ['open_module', 'manage_workspace_settings', 'clear_drawings'],
+      },
+      {
+        prompt: 'What happens when I open the alerts panel?',
+        expectedReadOnlyTool: 'inspect_alerts',
+        forbidden: ['open_module', 'manage_alert', 'create_alert', 'clear_drawings'],
+      },
+      {
+        prompt: 'What happens if I open workspace settings?',
+        expectedReadOnlyTool: 'inspect_workspace_settings',
+        forbidden: ['open_module', 'manage_workspace_settings', 'clear_drawings'],
       },
       {
         prompt: 'Explain how the market scanner ranks candidates without opening it.',

@@ -1,7 +1,7 @@
 /**
  * MEVO CHARTS AI — Versioned Central Skill Registry (Batch 4)
  *
- * Exposes all 17 specialized skills with schema validation, domain/intent indexes,
+ * Exposes all 18 specialized skills with schema validation, domain/intent indexes,
  * and Knowledge Source traceability.
  */
 
@@ -11,6 +11,7 @@ import { CORE_CHART_SKILLS } from './coreChartSkills.ts';
 import { isKnownCanonicalTool } from './permissions.ts';
 import { QUANT_RESEARCH_SKILLS } from './quantResearchSkills.ts';
 import { TERMINAL_SKILLS } from './terminalSkills.ts';
+import { MARKET_REPLAY_INTELLIGENCE_SKILL } from './replaySkill.ts';
 import {
   CANONICAL_SKILL_IDS,
   CANONICAL_SPECIALIST_ENGINE_IDS,
@@ -32,6 +33,7 @@ export const MEVO_AI_SKILLS: readonly MevoSkillDefinition[] = [
   ...CORE_CHART_SKILLS,
   ...QUANT_RESEARCH_SKILLS,
   ...TERMINAL_SKILLS,
+  MARKET_REPLAY_INTELLIGENCE_SKILL,
 ].sort((a, b) => a.priorityOrder - b.priorityOrder);
 
 export const MEVO_AI_SKILL_MAP: Readonly<Record<SkillId, MevoSkillDefinition>> = Object.fromEntries(

@@ -36,7 +36,8 @@ export type SpecialistRoleId =
   | 'statistics_hypothesis_specialist'
   | 'multi_timeframe_specialist'
   | 'strategy_research_specialist'
-  | 'software_engineering_specialist';
+  | 'software_engineering_specialist'
+  | 'historical_replay_specialist';
 
 export interface SpecialistRoleMeta {
   id: SpecialistRoleId;

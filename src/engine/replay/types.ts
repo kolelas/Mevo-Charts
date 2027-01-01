@@ -162,3 +162,71 @@ export interface ReplayRuntimeState {
   showMarkers: boolean;
   timezone: string;
 }
+
+export interface ReplayInspectionSnapshot {
+  status: 'active' | 'inactive' | 'no_history';
+  active: boolean;
+  playing: boolean;
+  currentTimestampMs: number | null;
+  currentTimestampIso: string | null;
+  formattedTimestamp: string | null;
+  timezone: string;
+  speedMs: number;
+  speedLabel: string;
+  activeSessionId: string | null;
+  activeSessionName: string | null;
+  chart: {
+    symbol: string;
+    timeframe: Timeframe;
+    marketType: MarketType;
+    exchange: string | null;
+    seriesType: SeriesType | null;
+    contractType: ContinuousContractType | null;
+  };
+  coverage: {
+    totalBars: number;
+    visibleBars: number;
+    currentIndex: number | null;
+    coverageStartMs: number | null;
+    coverageEndMs: number | null;
+    coverageStartIso: string | null;
+    coverageEndIso: string | null;
+    outOfCoverage: boolean;
+    isInsufficientData: boolean;
+    coverageNote: string | null;
+    hasGapBeforeCurrent: boolean;
+    currentGapMs: number | null;
+  };
+  gaps: {
+    count: number;
+    truncated: boolean;
+    intervals: HistoricalGapInterval[];
+  };
+  warmup: {
+    totalIndicators: number;
+    pendingCount: number;
+    pendingLabels: string[];
+    items: IndicatorWarmupStatus[];
+  };
+  dataSource: {
+    providerId: string | null;
+    provider: string | null;
+    exchange: string | null;
+    sourceKind: string | null;
+    datasetFingerprint: string | null;
+    missingIntervalsCount: number | null;
+    limitations: string[];
+  };
+  markers: {
+    totalPastOnly: number;
+    truncated: boolean;
+    actualHistoricalCount: number;
+    hypotheticalReplayCount: number;
+    items: ReplayEventMarker[];
+  };
+  annotationsPastCount: number;
+  supportedSpeedsMs: number[];
+  noLookAheadEnforced: boolean;
+  researchOnlyNote: string;
+}
+

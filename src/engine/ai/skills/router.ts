@@ -2,7 +2,7 @@
  * MEVO CHARTS AI — Skill Router, Execution Plan Builder & Token Budgeter (Batch 4, Stages D, E & J)
  *
  * Dynamically selects ONLY the needed primary skill + 0..3 supporting skills +
- * conditional Validation & Quality Auditor (never loading all 17 skills on every turn),
+ * conditional Validation & Quality Auditor (never loading all 18 skills on every turn),
  * resolves dependencies & conflicts, respects prompt token budgets, and exposes a compact
  * serializable `CompactSkillPlanSummary` resilient across quota failovers.
  */
@@ -96,16 +96,42 @@ const SET_CHART_CUE_RE =
   /\b(switch|change|set|flip|move|go)\b.*\b(symbol|pair|ticker|timeframe|tf|chart\s*type|candlestick|candles|hollow|ohlc|line\s*chart|heikin|renko|1s|1m|3m|5m|15m|30m|1h|2h|4h|6h|12h|1d|1w)\b|\b(switch|change|flip)\s+(?:to\s+)?(?:btc|eth|sol|eur\/?usd|gbp\/?usd|1m|5m|15m|1h|4h|1d|1w)\b/i;
 
 const OPEN_MODULE_CUE_RE =
-  /\b(open|launch|go\s+to|navigate\s+to|show\s+me(?:\s+the)?|switch\s+to)\b.*\b(scanner|quant\s*lab|script\s*studio|journal|calendar|fundamentals|intelligence|alerts?(?:\s+panel)?|workspaces?(?:\s+manager)?|(?:workspace\s+|global\s+)?settings|replay(?:\s+sessions)?|indicator\s+library|knowledge\s*cent(?:re|er))\b/i;
+  /\b(?:open|launch|go\s+to|navigate\s+to|switch\s+to)\s+(?:the\s+|my\s+)?(?:(?:market\s+)?scanner|quant\s*lab|(?:mevo\s+)?script\s*studio|(?:trading\s+)?journal|(?:economic\s+|macro\s+)?calendar|fundamentals|intelligence(?:\s+hub)?|alerts?(?:\s+panel)?|workspaces?(?:\s+manager)?|(?:workspace\s+|global\s+)?settings|replay(?:\s+sessions)?|indicator\s+library|knowledge\s*cent(?:re|er))\b|\bshow\s+(?:me\s+)?(?:the\s+)?saved\s+replay\s+sessions?\b/i;
 
 const NEGATED_OPEN_MODULE_RE =
   /\b(?:without\s+(?:opening|launching|switching\s+to|navigating\s+to)|don'?t\s+(?:open|launch|switch\s+to|navigate\s+to)|do\s+not\s+(?:open|launch|switch\s+to|navigate\s+to)|never\s+open)\b/i;
 
+const QUESTION_ABOUT_OPEN_MODULE_RE =
+  /^(?:what\s+(?:happens|would\s+happen|is|are|does)|how\s+(?:do|does|to)|explain|describe|tell\s+me\s+about|why\s+(?:do|does|is|are|would))\b/i;
+
 function isExplicitOpenModuleCue(text: string): boolean {
-  return !NEGATED_OPEN_MODULE_RE.test(text) && OPEN_MODULE_CUE_RE.test(text);
+  const q = text.trim();
+  return (
+    !NEGATED_OPEN_MODULE_RE.test(q) &&
+    !QUESTION_ABOUT_OPEN_MODULE_RE.test(q) &&
+    OPEN_MODULE_CUE_RE.test(q)
+  );
 }
 
-const REPLAY_CUE_RE = /\b(replay|playback|step\s+forward|step\s+back)\b/i;
+const REPLAY_TOPIC_RE =
+  /\b(market\s+replay|historical\s+replay|bar\s+replay|replay(?:\s+(?:mode|state|session|sessions|speed|coverage|timestamp|candle|candles|bar|bars|history|controls?|data|gaps?|markers?|status))?|playback|step\s+(?:forward|back(?:ward)?)|move\s+(?:forward|back(?:ward)?)\s+(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten)\s+(?:bars?|candles?)|previous\s+(?:trading\s+)?session|next\s+(?:trading\s+)?session|(?:beginning|start|end)\s+of\s+(?:the\s+)?(?:loaded\s+)?(?:history|bars?|candles?)|warm(?:ing)?[\s-]*up|historical\s+(?:coverage|data\s+gaps?)|hypothetical\s+replay|no[\s-]*look[\s-]*ahead|rewind|fast[\s-]*forward|twice\s+(?:the\s+speed|as\s+fast)|half\s+(?:the\s+speed|as\s+fast)|go\s+back\s+one\s+more|pause\s+it\s+there)\b/i;
+
+const REPLAY_CONTROL_ACTION_RE =
+  /\b(?:start|stop|play|pause|resume|rewind|fast[\s-]*forward)\b.*\b(?:replay|playback)\b|\b(?:step|move|go|advance|rewind)\s+(?:forward|back(?:ward)?)\s+(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|twenty|fifty)\s+(?:bars?|candles?)\b|\b(?:step|move|go)\s+(?:forward|back(?:ward)?)\b.*\b(?:bar|candle|replay|playback|session|one\s+more)\b|\b(?:jump|go|take\s+me|skip|seek|move)\s+(?:back\s+)?to\s+(?:the\s+)?(?:previous|prev|next)\s+(?:trading\s+)?session\b|\b(?:jump|go|take\s+me|seek|move)\s+(?:back\s+)?to\s+(?:the\s+)?(?:beginning|start|end)\s+of\s+(?:the\s+)?(?:loaded\s+)?(?:history|replay|bars?|candles?)\b|\b(?:seek|jump)\s+(?:replay\s+)?to\s+(?:\d{4}-\d{2}-\d{2}(?:[t\s]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?z?)?|\d{10,13})\b|\b(?:make|set|change)\s+(?:the\s+)?(?:replay(?:\s+speed)?|playback(?:\s+speed)?|it)\b.*\b(?:speed|twice\s+(?:the\s+speed|as\s+fast)|half\s+(?:the\s+speed|as\s+fast)|faster|slower|(?:0\.2|0\.5|1|2|5|10)\s*[x×])\b|^(?:pause|play|resume|stop)\s+(?:it|replay)(?:\s+(?:there|now))?[.!?]*$/i;
+
+const NEGATED_REPLAY_CONTROL_RE =
+  /\b(?:don'?t|do\s+not|without|never)\s+(?:start|stop|play|pause|resume|step|move|go|jump|seek|change|set)\b/i;
+
+const QUESTION_ABOUT_REPLAY_RE =
+  /^(?:what|how|why|explain|describe|are\s+there|are\s+any|is\s+replay|is\s+there|tell\s+me|compare)\b/i;
+
+function isExplicitReplayControlCue(text: string): boolean {
+  const q = text.trim();
+  if (!q) return false;
+  if (NEGATED_REPLAY_CONTROL_RE.test(q)) return false;
+  if (QUESTION_ABOUT_REPLAY_RE.test(q)) return false;
+  return REPLAY_CONTROL_ACTION_RE.test(q);
+}
 
 const ALERT_CUE_RE =
   /\b(alert|alerts|notify|notification|notifications|reminder|pause\s+alert|resume\s+alert|delete\s+alert|trigger\s+history|price\s+triggers?|triggers?\s+(?:go|went|firing|fired)|went\s+off)\b/i;
@@ -232,12 +258,14 @@ function scoreSkills(
   if (AUDITOR_EXPLICIT_RE.test(normText)) {
     bump('validation_quality_auditor', 3.8, 'auditor_explicit');
   }
-  if (
-    SET_CHART_CUE_RE.test(normText) ||
-    isExplicitOpenModuleCue(normText) ||
-    REPLAY_CUE_RE.test(normText)
-  ) {
+  if (SET_CHART_CUE_RE.test(normText) || isExplicitOpenModuleCue(normText)) {
     bump('chart_intelligence', 3.6, 'chart_control_navigation_alert');
+  }
+  if (REPLAY_TOPIC_RE.test(normText)) {
+    bump('market_replay_intelligence', 6.4, 'market_replay_pattern');
+  }
+  if (isExplicitReplayControlCue(normText)) {
+    bump('market_replay_intelligence', 3.2, 'explicit_replay_control');
   }
   if (ALERT_CUE_RE.test(normText)) {
     bump('alerts_monitoring', 5.2, 'alerts_monitoring_pattern');
@@ -332,7 +360,7 @@ function scoreSkills(
 
   // Specific chart intelligence fallback signal (before measuring direct vs context signal strength)
   if (
-    /\b(chart|what'?s\s+happening|overview|summarize|summarise|latest\s+bar|price|replay|journal|previous\s+move\s+started|where\s+the\s+move)\b/i.test(
+    /\b(chart|what'?s\s+happening|overview|summarize|summarise|latest\s+bar|price|journal|previous\s+move\s+started|where\s+the\s+move)\b/i.test(
       normText
     )
   ) {
@@ -413,6 +441,9 @@ function scoreSkills(
     }
     if (SOFTWARE_ENGINEERING_RE.test(convTermsText)) {
       bump('mevo_software_engineering', 2.4, 'conv_domain:engineering', 'conversation');
+    }
+    if (REPLAY_TOPIC_RE.test(convTermsText)) {
+      bump('market_replay_intelligence', 2.6, 'conv_domain:replay', 'conversation');
     }
   }
 
@@ -507,6 +538,7 @@ function shouldAttachQualityAuditor(params: {
     'macro_calendar_fundamentals',
     'market_scanner_discovery',
     'journal_research_attribution',
+    'market_replay_intelligence',
   ];
 
   return auditorWorthyPrimaryOrSupport.some((id) => allSelectedIds.has(id));
@@ -636,7 +668,7 @@ function resolveConflictsAndTools(params: {
       suppressedSet.add('open_module');
       navSuppressed.push('open_module');
     }
-    if (unionOps.has('control_replay') && !REPLAY_CUE_RE.test(normText)) {
+    if (unionOps.has('control_replay') && !isExplicitReplayControlCue(normText)) {
       suppressedSet.add('control_replay');
       navSuppressed.push('control_replay');
     }
@@ -704,7 +736,7 @@ function resolveConflictsAndTools(params: {
     ) {
       deferredSuppressed.add('open_module');
     }
-    if (unionOps.has('control_replay') && !REPLAY_CUE_RE.test(normText)) {
+    if (unionOps.has('control_replay') && !isExplicitReplayControlCue(normText)) {
       deferredSuppressed.add('control_replay');
     }
     const chartIntelWasDependencyOnly =

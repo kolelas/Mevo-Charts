@@ -9,14 +9,17 @@ import { formatTimestampInTimezone, resolveEffectiveTimezone } from '../sessions
 import { estimateBarStepMs, findNearestBarIndexByTimestamp } from '../sync';
 import { TF_MS } from '../timeframes';
 import type { AdapterMeta, Bar, ChartConfig, IndicatorConfig, MarketType } from '../../types/mevo';
-import type {
-  HistoricalGapInterval,
-  IndicatorWarmupStatus,
-  ReplayAnnotation,
-  ReplayDataSourceIdentity,
-  ReplayEventMarker,
-  ReplaySessionRecord,
-  ReplaySliceResult,
+import {
+  REPLAY_SPEED_OPTIONS,
+  type HistoricalGapInterval,
+  type IndicatorWarmupStatus,
+  type ReplayAnnotation,
+  type ReplayDataSourceIdentity,
+  type ReplayEventMarker,
+  type ReplayInspectionSnapshot,
+  type ReplayRuntimeState,
+  type ReplaySessionRecord,
+  type ReplaySliceResult,
 } from './types';
 
 export const MIN_REPLAY_WARMUP_BARS = 1;
@@ -482,3 +485,186 @@ export function findBarIndexForReplayTimestamp(bars: Bar[], tsMs: number): numbe
   const match = findNearestBarIndexByTimestamp(bars, tsMs, Infinity);
   return match ? match.index : 0;
 }
+
+const MAX_INSPECT_GAPS = 12;
+const MAX_INSPECT_MARKERS = 25;
+
+/**
+ * Pure, bounded read-only runtime snapshot builder for MEVO AI `inspect_replay_state`.
+ * Reuses existing replay slicing, gap detection, indicator warm-up, dataset fingerprinting,
+ * and past-only event markers. Never leaks future bars/events, never includes raw OHLCV arrays,
+ * never mutates saved sessions, and preserves missing values as `null`.
+ */
+export function buildReplayInspectionSnapshot(params: {
+  replay: Pick<
+    ReplayRuntimeState,
+    'active' | 'playing' | 'sessionId' | 'currentTimestampMs' | 'speedMs' | 'timezone'
+  >;
+  chart: ChartConfig;
+  meta: AdapterMeta | null | undefined;
+  fullBars: Bar[];
+  activeSession?: Pick<ReplaySessionRecord, 'id' | 'name'> | null;
+  journalTrades?: JournalTradeRecord[];
+  annotations?: ReplayAnnotation[];
+  alertHistory?: AlertTriggerEvent[];
+  calendarEvents?: CalendarEvent[];
+}): ReplayInspectionSnapshot {
+  const { replay, chart, meta, fullBars, activeSession } = params;
+  const speedOpt = REPLAY_SPEED_OPTIONS.find((s) => s.intervalMs === replay.speedMs);
+  const marketType: MarketType = chart.marketType || 'spot';
+  const hasHistory = fullBars.length > 0;
+  const effectiveTs = replay.active ? replay.currentTimestampMs : null;
+  const slice = sliceBarsAtReplayTimestamp(fullBars, effectiveTs);
+  const gapsAll = hasHistory ? detectHistoricalGaps(fullBars, chart.tf) : [];
+  const warmupItems = hasHistory
+    ? computeIndicatorWarmupReport(
+        replay.active ? slice.visibleBars.length : fullBars.length,
+        chart.indicators
+      )
+    : [];
+  const pendingItems = warmupItems.filter((w) => !w.ready);
+
+  const dataSourceObj =
+    hasHistory && meta
+      ? buildReplayDataSourceIdentity(chart, meta, fullBars, gapsAll)
+      : null;
+
+  const limitations: string[] = [];
+  if (!hasHistory) limitations.push('No historical bars are currently loaded for this chart.');
+  if (gapsAll.length > 0) limitations.push(`${gapsAll.length} historical gap interval(s) detected in loaded bars.`);
+  if (slice.outOfCoverage && slice.coverageNote) limitations.push(slice.coverageNote);
+  if (pendingItems.length > 0) {
+    limitations.push(`${pendingItems.length} indicator(s) still warming up at current replay bar.`);
+  }
+  if (!dataSourceObj?.provider) limitations.push('Data source provider metadata is unavailable.');
+
+  const cutoffMs = replay.active ? replay.currentTimestampMs : null;
+  const journalTrades = params.journalTrades ?? [];
+  const annotations = params.annotations ?? [];
+  const alertHistory = params.alertHistory ?? [];
+  const calendarEvents = params.calendarEvents ?? [];
+
+  const pastMarkersAll =
+    replay.active && cutoffMs != null && Number.isFinite(cutoffMs)
+      ? buildReplayEventMarkers({
+          symbol: chart.symbol,
+          currentTimestampMs: cutoffMs,
+          journalTrades,
+          annotations,
+          alertHistory,
+          calendarEvents,
+          marketType,
+        }).filter((m) => m.timestampMs <= cutoffMs)
+      : [];
+
+  const tradeClassById = new Map<string, JournalTradeRecord['classification']>();
+  for (const t of journalTrades) tradeClassById.set(t.id, t.classification);
+
+  let actualHistoricalCount = 0;
+  let hypotheticalReplayCount = 0;
+  for (const m of pastMarkersAll) {
+    if (m.kind === 'annotation' || m.kind === 'structure_obs') {
+      hypotheticalReplayCount += 1;
+    } else if (m.kind === 'alert_event' || m.kind === 'economic_event') {
+      actualHistoricalCount += 1;
+    } else if (m.kind === 'trade_entry_long' || m.kind === 'trade_entry_short' || m.kind === 'trade_exit') {
+      const cls = m.sourceId ? tradeClassById.get(m.sourceId) : undefined;
+      if (cls === 'hypothetical_replay') hypotheticalReplayCount += 1;
+      else actualHistoricalCount += 1;
+    }
+  }
+
+  const symUpper = chart.symbol.toUpperCase();
+  const annotationsPastCount =
+    replay.active && cutoffMs != null && Number.isFinite(cutoffMs)
+      ? annotations.filter(
+          (a) => a.symbol.toUpperCase() === symUpper && a.timestampMs <= cutoffMs
+        ).length
+      : 0;
+
+  const status: ReplayInspectionSnapshot['status'] = !hasHistory
+    ? 'no_history'
+    : replay.active
+      ? 'active'
+      : 'inactive';
+
+  const currentTsIso =
+    replay.active && replay.currentTimestampMs != null && Number.isFinite(replay.currentTimestampMs)
+      ? new Date(replay.currentTimestampMs).toISOString()
+      : null;
+
+  return {
+    status,
+    active: replay.active,
+    playing: replay.active ? replay.playing : false,
+    currentTimestampMs:
+      replay.active && replay.currentTimestampMs != null && Number.isFinite(replay.currentTimestampMs)
+        ? replay.currentTimestampMs
+        : null,
+    currentTimestampIso: currentTsIso,
+    formattedTimestamp:
+      replay.active && replay.currentTimestampMs != null && Number.isFinite(replay.currentTimestampMs)
+        ? formatReplayTimestamp(replay.currentTimestampMs, replay.timezone, marketType)
+        : null,
+    timezone: replay.timezone || 'exchange',
+    speedMs: replay.speedMs,
+    speedLabel: speedOpt ? speedOpt.label : `${replay.speedMs}ms`,
+    activeSessionId: activeSession?.id ?? replay.sessionId ?? null,
+    activeSessionName: activeSession?.name ?? null,
+    chart: {
+      symbol: chart.symbol,
+      timeframe: chart.tf,
+      marketType,
+      exchange: meta?.exchange ?? dataSourceObj?.exchange ?? null,
+      seriesType: chart.seriesType ?? null,
+      contractType: chart.contractType ?? null,
+    },
+    coverage: {
+      totalBars: slice.totalBars,
+      visibleBars: replay.active ? slice.visibleBars.length : fullBars.length,
+      currentIndex: hasHistory && replay.active ? slice.currentIndex : null,
+      coverageStartMs: slice.coverageStartMs,
+      coverageEndMs: slice.coverageEndMs,
+      coverageStartIso: slice.coverageStartMs != null ? new Date(slice.coverageStartMs).toISOString() : null,
+      coverageEndIso: slice.coverageEndMs != null ? new Date(slice.coverageEndMs).toISOString() : null,
+      outOfCoverage: replay.active ? slice.outOfCoverage : false,
+      isInsufficientData: !hasHistory || slice.isInsufficientData,
+      coverageNote: slice.coverageNote,
+      hasGapBeforeCurrent: replay.active ? slice.hasGapBeforeCurrent : false,
+      currentGapMs: replay.active && slice.currentGapMs > 0 ? slice.currentGapMs : null,
+    },
+    gaps: {
+      count: gapsAll.length,
+      truncated: gapsAll.length > MAX_INSPECT_GAPS,
+      intervals: gapsAll.slice(0, MAX_INSPECT_GAPS),
+    },
+    warmup: {
+      totalIndicators: warmupItems.length,
+      pendingCount: pendingItems.length,
+      pendingLabels: pendingItems.map((w) => w.label),
+      items: warmupItems,
+    },
+    dataSource: {
+      providerId: dataSourceObj?.providerId ?? null,
+      provider: dataSourceObj?.provider ?? null,
+      exchange: dataSourceObj?.exchange ?? null,
+      sourceKind: dataSourceObj?.sourceKind ?? null,
+      datasetFingerprint: dataSourceObj?.datasetFingerprint ?? null,
+      missingIntervalsCount: dataSourceObj ? dataSourceObj.missingIntervalsCount : null,
+      limitations,
+    },
+    markers: {
+      totalPastOnly: pastMarkersAll.length,
+      truncated: pastMarkersAll.length > MAX_INSPECT_MARKERS,
+      actualHistoricalCount,
+      hypotheticalReplayCount,
+      items: pastMarkersAll.slice(-MAX_INSPECT_MARKERS),
+    },
+    annotationsPastCount,
+    supportedSpeedsMs: REPLAY_SPEED_OPTIONS.map((s) => s.intervalMs),
+    noLookAheadEnforced: true,
+    researchOnlyNote:
+      'Historical replay is simulation/research only — no look-ahead bias, no live brokerage orders.',
+  };
+}
+

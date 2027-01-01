@@ -223,6 +223,20 @@ export const SKILL_CAPABILITY_READINESS_SPECS: Readonly<Record<SkillId, SkillCap
     validationBasis: 'Grounded in Domain J verified repository specifications and compiler rules; no shell execution',
     knownGaps: ['No unrestricted filesystem, shell, package-install, or repository modification tools are exposed to AI'],
   },
+  market_replay_intelligence: {
+    skillId: 'market_replay_intelligence',
+    availability: 'configured',
+    executionBackingKind: 'tool_backed',
+    realModules: ['src/engine/replay/engine.ts', 'src/engine/replay/types.ts'],
+    realTools: ['inspect_replay_state', 'control_replay', 'inspect_chart_state', 'open_module', 'query_knowledge_centre'],
+    activationCriteria: 'Historical replay state inspection, coverage/gap/warm-up audits, past-only replay explanations, or validated playback navigation commands',
+    evidenceSupportCeiling: 'Strongly supported',
+    validationBasis: 'Backed deterministically by existing replay engine slicing, gap detection, warm-up, provenance fingerprinting, past-only event markers, and validated runtime replay callbacks',
+    knownGaps: [
+      'Coverage is bounded to loaded chart bars; no live brokerage orders or future-bar synthesis',
+      'Saved replay sessions persist in local browser storage and are not mutated by inspect_replay_state',
+    ],
+  },
 };
 
 export function getSkillCapabilityReadinessSpec(skillId: SkillId): SkillCapabilityReadinessSpec {

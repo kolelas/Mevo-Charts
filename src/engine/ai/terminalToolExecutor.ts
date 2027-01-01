@@ -17,6 +17,7 @@
  */
 
 import type { Bar, ChartConfig, MarketType, Timeframe } from '../../types/mevo.ts';
+import type { ReplayInspectionSnapshot } from '../replay/types.ts';
 import {
   ALERT_CONDITION_CATALOG,
   ALERT_CONDITION_MAP,
@@ -132,6 +133,7 @@ export const READONLY_TERMINAL_TOOL_NAMES = new Set<string>([
   'inspect_orderflow_state',
   'inspect_intelligence_hub',
   'inspect_workspace_settings',
+  'inspect_replay_state',
 ]);
 
 export function isReadOnlyTerminalTool(name: string): boolean {
@@ -276,6 +278,7 @@ export async function executeTerminalReadOnlyToolCall(params: {
   alertManager?: AlertEngineManager | null;
   watchlists?: WatchlistRecord[];
   favorites?: string[];
+  replaySnapshot?: ReplayInspectionSnapshot | null;
   signal?: AbortSignal;
 }): Promise<TerminalToolExecutionResult> {
   const { toolName, args, chart, bars } = params;
@@ -1474,6 +1477,48 @@ export async function executeTerminalReadOnlyToolCall(params: {
               location: docking[id as DockableModuleId] ?? 'docked',
             })),
           },
+        };
+      }
+
+      case 'inspect_replay_state': {
+        const snap = params.replaySnapshot ?? null;
+        if (!snap) {
+          return {
+            toolName,
+            ok: true,
+            summary:
+              'Replay runtime snapshot is unavailable in this context (no active replay state connected). No replay bars or timestamps were fabricated.',
+            data: {
+              status: 'unavailable',
+              active: false,
+              playing: false,
+              currentTimestampMs: null,
+              currentTimestampIso: null,
+              formattedTimestamp: null,
+              activeSessionId: null,
+              activeSessionName: null,
+              noLookAheadEnforced: true,
+              researchOnlyNote:
+                'Historical replay is simulation/research only — no look-ahead bias, no live brokerage orders.',
+              limitations: ['Replay runtime snapshot provider is not connected.'],
+            },
+          };
+        }
+        const pendingSummary =
+          snap.warmup.pendingCount > 0
+            ? `${snap.warmup.pendingCount} warming up (${snap.warmup.pendingLabels.join(', ')})`
+            : 'all ready';
+        const summary =
+          snap.status === 'no_history'
+            ? `Replay (${snap.chart.symbol} ${snap.chart.timeframe}): no historical bars loaded.`
+            : snap.status === 'inactive'
+              ? `Replay (${snap.chart.symbol} ${snap.chart.timeframe}): inactive. Loaded coverage: ${snap.coverage.totalBars} bars (${snap.coverage.coverageStartIso ?? '—'} → ${snap.coverage.coverageEndIso ?? '—'}), gaps=${snap.gaps.count}, speed=${snap.speedLabel}.`
+              : `Replay ACTIVE (${snap.playing ? 'PLAYING' : 'PAUSED'}) ${snap.chart.symbol} ${snap.chart.timeframe} @ ${snap.formattedTimestamp ?? snap.currentTimestampIso ?? '—'} | visible=${snap.coverage.visibleBars}/${snap.coverage.totalBars} (idx=${snap.coverage.currentIndex ?? '—'}) | speed=${snap.speedLabel} | gaps=${snap.gaps.count} | warmup=${pendingSummary} | markers(past-only)=${snap.markers.totalPastOnly} (actual=${snap.markers.actualHistoricalCount}, hypothetical=${snap.markers.hypotheticalReplayCount})${snap.coverage.outOfCoverage ? ' | OUT_OF_COVERAGE' : ''}.`;
+        return {
+          toolName,
+          ok: true,
+          summary,
+          data: snap as unknown as Record<string, unknown>,
         };
       }
 

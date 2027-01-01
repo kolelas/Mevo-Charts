@@ -633,9 +633,10 @@ describe('MEVO AI Intelligence & Real Chart Action Execution Upgrade', () => {
   });
 
   it('streams native Gemini function_call tool events and handles malformed JSON and tools fallback retry', async () => {
-    // Verify MEVO_CHART_TOOLS declares all 37 tools cleanly (23 prior + 10 read-only terminal + 4 confirmation-gated mutations)
-    assert.equal(MEVO_CHART_TOOLS.length, 37);
+    // Verify MEVO_CHART_TOOLS declares all 38 tools cleanly (23 prior + 11 read-only terminal incl. inspect_replay_state + 4 confirmation-gated mutations)
+    assert.equal(MEVO_CHART_TOOLS.length, 38);
     assert.ok(MEVO_CHART_TOOLS.some((t) => t.name === 'inspect_chart_state'));
+    assert.ok(MEVO_CHART_TOOLS.some((t) => t.name === 'inspect_replay_state'));
     assert.ok(MEVO_CHART_TOOLS.some((t) => t.name === 'query_knowledge_centre'));
     assert.ok(MEVO_CHART_TOOLS.some((t) => t.name === 'search_historical_analogues'));
     assert.ok(MEVO_CHART_TOOLS.some((t) => t.name === 'build_strategy_research'));

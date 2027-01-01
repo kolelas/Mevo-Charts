@@ -84,11 +84,11 @@ function makeChart(overrides: Partial<ChartConfig> = {}): ChartConfig {
 }
 
 describe('Batch 4.4A — Skill Registry, Routing & Domain J Integrity', () => {
-  it('registers all 17 canonical skills as required in registry integrity validation', () => {
+  it('registers all 18 canonical skills as required in registry integrity validation', () => {
     const audit = validateSkillRegistryIntegrity();
     assert.equal(audit.ok, true, audit.errors.join('; '));
-    assert.equal(REQUIRED_SKILL_IDS.length, 17);
-    assert.equal(MEVO_AI_SKILLS.length, 17);
+    assert.equal(REQUIRED_SKILL_IDS.length, 18);
+    assert.equal(MEVO_AI_SKILLS.length, 18);
     for (const id of REQUIRED_SKILL_IDS) {
       assert.ok(MEVO_AI_SKILLS.some((s) => s.skillId === id), `Missing required skill ${id}`);
     }
@@ -163,9 +163,9 @@ describe('Batch 4.4A — Skill Registry, Routing & Domain J Integrity', () => {
 });
 
 describe('Batch 4.4A — Read-Only vs Confirmation-Gated Permission Separation', () => {
-  it('registers all 37 tools, routes 10 read-only terminal tools through research dispatch, and excludes mutations from read-only set', () => {
-    assert.equal(MEVO_CHART_TOOLS.length, 37);
-    assert.equal(READONLY_TERMINAL_TOOL_NAMES.size, 10);
+  it('registers all 38 tools, routes 11 read-only terminal tools through research dispatch, and excludes mutations from read-only set', () => {
+    assert.equal(MEVO_CHART_TOOLS.length, 38);
+    assert.equal(READONLY_TERMINAL_TOOL_NAMES.size, 11);
     for (const name of READONLY_TERMINAL_TOOL_NAMES) {
       assert.ok(MEVO_READONLY_TOOLS.some((t) => t.name === name), `Read-only set missing ${name}`);
       const mapped = mapToolCallToActionPayload(name, {});

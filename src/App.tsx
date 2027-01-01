@@ -112,6 +112,7 @@ const CalendarWorkspace = lazy(() =>
 import {
   buildReplayDataSourceIdentity,
   buildReplayEventMarkers,
+  buildReplayInspectionSnapshot,
   computeIndicatorWarmupReport,
   detectHistoricalGaps,
   duplicateReplaySession,
@@ -119,6 +120,7 @@ import {
   generateReplayId,
   loadReplaySessions,
   REPLAY_SCHEMA_VERSION,
+  REPLAY_SPEED_OPTIONS,
   saveReplaySessions,
   sliceBarsAtReplayTimestamp,
   stepReplayTimestamp,
@@ -1450,26 +1452,56 @@ export default function App() {
     ]
   );
 
+  const getReplaySnapshot = useCallback(() => {
+    const meta = adapter.getMeta(
+      activeChart.symbol,
+      activeChart.tf,
+      activeMarket,
+      activeChart.seriesType,
+      activeChart.contractType,
+      activeChart.pair
+    );
+    return buildReplayInspectionSnapshot({
+      replay,
+      chart: activeChart,
+      meta,
+      fullBars: activeFullBars,
+      activeSession: activeReplaySession,
+      journalTrades,
+      annotations: sessionAnnotations,
+      alertHistory: alertSnap.history,
+      calendarEvents: calendarEventsList,
+    });
+  }, [
+    adapter,
+    activeChart,
+    activeMarket,
+    replay,
+    activeFullBars,
+    activeReplaySession,
+    journalTrades,
+    sessionAnnotations,
+    alertSnap.history,
+    calendarEventsList,
+  ]);
+
   const replayContextSummary = useMemo(() => {
     if (!replay.active) return undefined;
-    const unready = activeWarmupReport.filter((w) => !w.ready).map((w) => w.label);
-    return `ACTIVE REPLAY (${activeChart.symbol} ${activeChart.tf}) | Session="${activeReplaySession?.name || 'Unsaved'}" | Timestamp=${
-      replay.currentTimestampMs ? new Date(replay.currentTimestampMs).toISOString() : '—'
-    } | VisibleBars=${activeReplaySlice.visibleBars.length}/${activeReplaySlice.totalBars} | GapsDetected=${activeReplayGaps.length} | WarmupPending=${
+    const snap = getReplaySnapshot();
+    const unready = snap.warmup.pendingLabels;
+    const gapDurNote =
+      snap.coverage.currentGapMs != null ? `, CurrentGapMs=${snap.coverage.currentGapMs}` : '';
+    const srcNote = snap.dataSource.provider
+      ? ` | Source=${snap.dataSource.provider}${snap.dataSource.datasetFingerprint ? ` (fp=${snap.dataSource.datasetFingerprint.slice(0, 12)})` : ''}`
+      : '';
+    return `ACTIVE REPLAY (${activeChart.symbol} ${activeChart.tf}, ${snap.playing ? 'PLAYING' : 'PAUSED'}, Speed=${snap.speedLabel}) | Session="${activeReplaySession?.name || 'Unsaved'}" | Timestamp=${
+      snap.currentTimestampIso ?? '—'
+    } | VisibleBars=${snap.coverage.visibleBars}/${snap.coverage.totalBars}${
+      snap.coverage.outOfCoverage ? ' [OUT_OF_COVERAGE]' : ''
+    } | GapsDetected=${snap.gaps.count}${gapDurNote} | WarmupPending=${
       unready.length ? unready.join(', ') : 'None'
-    } | Annotations=${sessionAnnotations.length}`;
-  }, [
-    replay.active,
-    replay.currentTimestampMs,
-    activeChart.symbol,
-    activeChart.tf,
-    activeReplaySession,
-    activeReplaySlice.visibleBars.length,
-    activeReplaySlice.totalBars,
-    activeReplayGaps.length,
-    activeWarmupReport,
-    sessionAnnotations.length,
-  ]);
+    } | PastMarkers=${snap.markers.totalPastOnly} (actual=${snap.markers.actualHistoricalCount}, hypothetical=${snap.markers.hypotheticalReplayCount}) | AnnotationsPast=${snap.annotationsPastCount}${srcNote}`;
+  }, [replay.active, getReplaySnapshot, activeChart.symbol, activeChart.tf, activeReplaySession]);
 
   const journalContextSummary = useMemo(() => {
     if (!journalTrades.length && !journalNotesList.length) return 'No trading journal records stored yet.';
@@ -4374,6 +4406,7 @@ export default function App() {
               showSessions={showSessions}
               showDrawings={showDrawings}
               externalPrompt={externalAiPrompt}
+              getReplaySnapshot={getReplaySnapshot}
               replayContextSummary={replayContextSummary}
               journalContextSummary={journalContextSummary}
               intelligenceContextSummary={intelligenceContextSummary}
@@ -4641,9 +4674,11 @@ export default function App() {
               }}
               onChangeTf={handleTfChange}
               onChangeChartType={handleTypeChange}
-              onControlReplay={(command) => {
+              onControlReplay={(command, opts) => {
                 if (command === 'start') {
-                  if (!activeFullBars.length) return false;
+                  if (!activeFullBars.length) {
+                    return { ok: false, message: 'No historical bars are loaded on this chart to start replay.' };
+                  }
                   const idx = Math.max(0, activeFullBars.length - 50);
                   setReplay((prev) => ({
                     ...prev,
@@ -4651,33 +4686,167 @@ export default function App() {
                     playing: false,
                     currentTimestampMs: activeFullBars[idx].t,
                   }));
-                  return true;
+                  return { ok: true, message: `Replay started at ${new Date(activeFullBars[idx].t).toISOString()}.` };
                 }
                 if (command === 'stop') {
                   setReplay((prev) => ({ ...prev, active: false, playing: false }));
-                  return true;
+                  return { ok: true, message: 'Replay stopped and returned to live chart view.' };
                 }
                 if (command === 'play') {
-                  setReplay((prev) => ({ ...prev, active: true, playing: true }));
-                  return true;
+                  if (!activeFullBars.length) {
+                    return { ok: false, message: 'No historical bars are loaded for replay playback.' };
+                  }
+                  const fallbackTs = activeFullBars[Math.max(0, activeFullBars.length - 50)].t;
+                  setReplay((prev) => ({
+                    ...prev,
+                    active: true,
+                    playing: true,
+                    currentTimestampMs: prev.currentTimestampMs ?? fallbackTs,
+                  }));
+                  return { ok: true, message: 'Replay playback started.' };
                 }
                 if (command === 'pause') {
                   setReplay((prev) => ({ ...prev, playing: false }));
-                  return true;
+                  return { ok: true, message: 'Replay paused.' };
                 }
                 if (command === 'step_forward' || command === 'step_back') {
+                  if (!activeFullBars.length) {
+                    return { ok: false, message: 'No historical bars are loaded to step replay.' };
+                  }
                   const delta = command === 'step_forward' ? 1 : -1;
                   const st = stepReplayTimestamp(activeFullBars, replay.currentTimestampMs, delta);
-                  if (!st) return false;
+                  if (!st) {
+                    return { ok: false, message: `Could not step replay ${delta > 0 ? 'forward' : 'back'}.` };
+                  }
                   setReplay((prev) => ({
                     ...prev,
                     active: true,
                     playing: false,
                     currentTimestampMs: st.timestampMs,
                   }));
-                  return true;
+                  return { ok: true, message: `Replay stepped ${delta > 0 ? 'forward' : 'back'} to ${new Date(st.timestampMs).toISOString()}.` };
                 }
-                return false;
+                if (command === 'step_multiple') {
+                  if (!activeFullBars.length) {
+                    return { ok: false, message: 'No historical bars are loaded to step replay.' };
+                  }
+                  const delta = opts?.stepBars;
+                  if (typeof delta !== 'number' || !Number.isInteger(delta) || delta === 0) {
+                    return { ok: false, message: 'step_multiple requires a non-zero integer stepBars.' };
+                  }
+                  const st = stepReplayTimestamp(activeFullBars, replay.currentTimestampMs, delta);
+                  if (!st) {
+                    return { ok: false, message: `Could not step replay by ${delta} bar(s).` };
+                  }
+                  setReplay((prev) => ({
+                    ...prev,
+                    active: true,
+                    playing: false,
+                    currentTimestampMs: st.timestampMs,
+                  }));
+                  return {
+                    ok: true,
+                    message: `Replay stepped ${delta > 0 ? `+${delta}` : delta} bar(s) to ${new Date(st.timestampMs).toISOString()}.`,
+                  };
+                }
+                if (command === 'jump_start') {
+                  if (!activeFullBars.length) {
+                    return { ok: false, message: 'No historical bars are loaded to jump to start.' };
+                  }
+                  const firstTs = activeFullBars[0].t;
+                  setReplay((prev) => ({
+                    ...prev,
+                    active: true,
+                    playing: false,
+                    currentTimestampMs: firstTs,
+                  }));
+                  return { ok: true, message: `Replay jumped to start of loaded history (${new Date(firstTs).toISOString()}).` };
+                }
+                if (command === 'jump_end') {
+                  if (!activeFullBars.length) {
+                    return { ok: false, message: 'No historical bars are loaded to jump to end.' };
+                  }
+                  const lastTs = activeFullBars[activeFullBars.length - 1].t;
+                  setReplay((prev) => ({
+                    ...prev,
+                    active: true,
+                    playing: false,
+                    currentTimestampMs: lastTs,
+                  }));
+                  return { ok: true, message: `Replay jumped to end of loaded history (${new Date(lastTs).toISOString()}).` };
+                }
+                if (command === 'jump_previous_session' || command === 'jump_next_session') {
+                  if (!activeFullBars.length) {
+                    return { ok: false, message: 'No historical bars are loaded for session jump.' };
+                  }
+                  const dir = command === 'jump_previous_session' ? 'prev' : 'next';
+                  const jmp = findSessionJumpTimestamp(
+                    activeFullBars,
+                    replay.currentTimestampMs,
+                    dir,
+                    replay.timezone,
+                    activeChart.marketType
+                  );
+                  if (jmp == null) {
+                    return {
+                      ok: false,
+                      message: `No ${dir === 'prev' ? 'previous' : 'next'} session boundary found within loaded history.`,
+                    };
+                  }
+                  setReplay((prev) => ({
+                    ...prev,
+                    active: true,
+                    playing: false,
+                    currentTimestampMs: jmp.timestampMs,
+                  }));
+                  return {
+                    ok: true,
+                    message: `Replay jumped to ${dir === 'prev' ? 'previous' : 'next'} session (${new Date(jmp.timestampMs).toISOString()}).`,
+                  };
+                }
+                if (command === 'seek_timestamp') {
+                  if (!activeFullBars.length) {
+                    return { ok: false, message: 'No historical bars are loaded to seek.' };
+                  }
+                  const target = opts?.timestampMs;
+                  if (typeof target !== 'number' || !Number.isFinite(target)) {
+                    return { ok: false, message: 'seek_timestamp requires a finite timestampMs.' };
+                  }
+                  const minTs = activeFullBars[0].t;
+                  const maxTs = activeFullBars[activeFullBars.length - 1].t;
+                  if (target < minTs || target > maxTs) {
+                    return {
+                      ok: false,
+                      message: `Requested timestamp ${new Date(target).toISOString()} is outside loaded history coverage (${new Date(minTs).toISOString()} → ${new Date(maxTs).toISOString()}). Request rejected without clamping.`,
+                    };
+                  }
+                  setReplay((prev) => ({
+                    ...prev,
+                    active: true,
+                    playing: false,
+                    currentTimestampMs: target,
+                  }));
+                  return {
+                    ok: true,
+                    message: `Replay sought to ${new Date(target).toISOString()}.`,
+                  };
+                }
+                if (command === 'set_speed') {
+                  const speedMs = opts?.speedMs;
+                  const matched = REPLAY_SPEED_OPTIONS.find((s) => s.intervalMs === speedMs);
+                  if (!matched) {
+                    return {
+                      ok: false,
+                      message: `Unsupported replay speedMs "${String(speedMs)}". Valid presets: ${REPLAY_SPEED_OPTIONS.map((s) => `${s.label}=${s.intervalMs}ms`).join(', ')}.`,
+                    };
+                  }
+                  setReplay((prev) => ({ ...prev, speedMs: matched.intervalMs }));
+                  return {
+                    ok: true,
+                    message: `Replay speed set to ${matched.label} (${matched.intervalMs}ms/bar).`,
+                  };
+                }
+                return { ok: false, message: `Unsupported replay command "${String(command)}".` };
               }}
               onOpenModule={(mod) => {
                 if (mod === 'script_studio') handleOpenScriptStudio();

@@ -71,6 +71,7 @@ const ENGINE_PRIMARY_OWNER_SKILL: Readonly<Record<SpecialistEngineId, SkillId>> 
   macro_fundamentals_engine: 'macro_calendar_fundamentals',
   workspace_settings_engine: 'workspace_settings_docking',
   terminal_engineering_engine: 'mevo_software_engineering',
+  replay_intelligence_engine: 'market_replay_intelligence',
 };
 
 export interface AuditorChallengeDisplayInfo {

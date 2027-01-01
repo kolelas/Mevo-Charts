@@ -19,6 +19,7 @@
 
 import { DEFAULT_FIB_EXTENSION_LEVELS, DEFAULT_FIB_RETRACEMENT_LEVELS, TOOL_META_MAP } from '../drawings/catalog';
 import { IND_CATALOG } from '../indicators';
+import { REPLAY_SPEED_OPTIONS } from '../replay/types';
 import { compileMevoScript } from '../mevoscript';
 import type { CompiledScript } from '../mevoscript/types';
 import { DEFAULT_RISK_CONFIG, getDefaultCostModelForMarket } from '../quant/lab/costsAndRisk';
@@ -151,7 +152,14 @@ export type ReplayCommand =
   | 'play'
   | 'pause'
   | 'step_forward'
-  | 'step_back';
+  | 'step_back'
+  | 'jump_start'
+  | 'jump_end'
+  | 'jump_previous_session'
+  | 'jump_next_session'
+  | 'step_multiple'
+  | 'seek_timestamp'
+  | 'set_speed';
 
 export interface AddDrawingAction {
   type: 'add_drawing';
@@ -271,6 +279,9 @@ export interface SetChartAction {
 export interface ControlReplayAction {
   type: 'control_replay';
   command: ReplayCommand;
+  timestampMs?: number;
+  speedMs?: number;
+  stepBars?: number;
   label?: string;
 }
 
@@ -451,7 +462,17 @@ const VALID_REPLAY_COMMANDS = new Set<ReplayCommand>([
   'pause',
   'step_forward',
   'step_back',
+  'jump_start',
+  'jump_end',
+  'jump_previous_session',
+  'jump_next_session',
+  'step_multiple',
+  'seek_timestamp',
+  'set_speed',
 ]);
+
+export const MAX_REPLAY_STEP_BARS = 500;
+const VALID_REPLAY_SPEEDS_MS = new Set<number>(REPLAY_SPEED_OPTIONS.map((s) => s.intervalMs));
 
 function sanitizeColor(raw: unknown): string | undefined {
   if (typeof raw !== 'string') return undefined;
@@ -910,7 +931,97 @@ export function validateMevoChatAction(raw: unknown): {
       if (!VALID_REPLAY_COMMANDS.has(cmd as ReplayCommand)) {
         return { ok: false, error: `Unknown replay command "${cmd}".` };
       }
-      return { ok: true, action: { type: 'control_replay', command: cmd as ReplayCommand, label } };
+      const typedCmd = cmd as ReplayCommand;
+      let timestampMs: number | undefined;
+      let speedMs: number | undefined;
+      let stepBars: number | undefined;
+
+      if (typedCmd === 'step_multiple') {
+        if (
+          typeof obj.stepBars !== 'number' ||
+          !Number.isFinite(obj.stepBars) ||
+          !Number.isInteger(obj.stepBars) ||
+          obj.stepBars === 0 ||
+          Math.abs(obj.stepBars) > MAX_REPLAY_STEP_BARS
+        ) {
+          return {
+            ok: false,
+            error: `step_multiple requires a non-zero integer stepBars between -${MAX_REPLAY_STEP_BARS} and ${MAX_REPLAY_STEP_BARS}.`,
+          };
+        }
+        stepBars = obj.stepBars;
+      } else if (obj.stepBars !== undefined) {
+        if (
+          typeof obj.stepBars !== 'number' ||
+          !Number.isFinite(obj.stepBars) ||
+          !Number.isInteger(obj.stepBars) ||
+          obj.stepBars === 0 ||
+          Math.abs(obj.stepBars) > MAX_REPLAY_STEP_BARS
+        ) {
+          return {
+            ok: false,
+            error: `Invalid stepBars value "${String(obj.stepBars)}".`,
+          };
+        }
+        stepBars = obj.stepBars;
+      }
+
+      if (typedCmd === 'seek_timestamp') {
+        if (
+          typeof obj.timestampMs !== 'number' ||
+          !Number.isFinite(obj.timestampMs) ||
+          obj.timestampMs <= 0
+        ) {
+          return {
+            ok: false,
+            error: 'seek_timestamp requires a finite positive Unix timestampMs.',
+          };
+        }
+        timestampMs = obj.timestampMs;
+      } else if (obj.timestampMs !== undefined) {
+        if (typeof obj.timestampMs !== 'number' || !Number.isFinite(obj.timestampMs) || obj.timestampMs <= 0) {
+          return { ok: false, error: `Invalid timestampMs "${String(obj.timestampMs)}".` };
+        }
+        timestampMs = obj.timestampMs;
+      }
+
+      if (typedCmd === 'set_speed') {
+        if (
+          typeof obj.speedMs !== 'number' ||
+          !Number.isFinite(obj.speedMs) ||
+          !VALID_REPLAY_SPEEDS_MS.has(obj.speedMs)
+        ) {
+          return {
+            ok: false,
+            error: `set_speed requires speedMs to be one of the supported presets: ${[...VALID_REPLAY_SPEEDS_MS].join(', ')}.`,
+          };
+        }
+        speedMs = obj.speedMs;
+      } else if (obj.speedMs !== undefined) {
+        if (
+          typeof obj.speedMs !== 'number' ||
+          !Number.isFinite(obj.speedMs) ||
+          !VALID_REPLAY_SPEEDS_MS.has(obj.speedMs)
+        ) {
+          return {
+            ok: false,
+            error: `Invalid speedMs "${String(obj.speedMs)}". Supported presets: ${[...VALID_REPLAY_SPEEDS_MS].join(', ')}.`,
+          };
+        }
+        speedMs = obj.speedMs;
+      }
+
+      return {
+        ok: true,
+        action: {
+          type: 'control_replay',
+          command: typedCmd,
+          ...(timestampMs !== undefined ? { timestampMs } : {}),
+          ...(speedMs !== undefined ? { speedMs } : {}),
+          ...(stepBars !== undefined ? { stepBars } : {}),
+          label,
+        },
+      };
     }
 
     case 'open_module': {
@@ -2004,8 +2115,20 @@ export function summarizeActionLabel(action: MevoChatAction): string {
       if (action.chartType) parts.push(action.chartType);
       return `Switch chart → ${parts.join(' · ')}`;
     }
-    case 'control_replay':
-      return `Replay: ${action.command.replace(/_/g, ' ')}`;
+    case 'control_replay': {
+      const base = `Replay: ${action.command.replace(/_/g, ' ')}`;
+      if (action.command === 'step_multiple' && action.stepBars !== undefined) {
+        return `${base} (${action.stepBars > 0 ? '+' : ''}${action.stepBars} bars)`;
+      }
+      if (action.command === 'set_speed' && action.speedMs !== undefined) {
+        const opt = REPLAY_SPEED_OPTIONS.find((s) => s.intervalMs === action.speedMs);
+        return `${base} (${opt ? opt.label : `${action.speedMs}ms`})`;
+      }
+      if (action.command === 'seek_timestamp' && action.timestampMs !== undefined) {
+        return `${base} (${new Date(action.timestampMs).toISOString()})`;
+      }
+      return base;
+    }
     case 'open_module':
       return `Open ${action.module.replace(/_/g, ' ')}`;
     case 'manage_alert':

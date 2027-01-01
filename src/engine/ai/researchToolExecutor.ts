@@ -35,6 +35,7 @@ import type { AlertEngineManager } from '../alerts/manager.ts';
 import type { MarketDataAdapter } from '../marketData.ts';
 import type { MarketScannerEngine } from '../scanner/scannerEngine.ts';
 import type { WatchlistRecord } from '../scanner/types.ts';
+import type { ReplayInspectionSnapshot } from '../replay/types.ts';
 import {
   executeTerminalReadOnlyToolCall,
   isReadOnlyTerminalTool,
@@ -173,6 +174,7 @@ export async function executeResearchToolCall(params: {
   alertManager?: AlertEngineManager | null;
   watchlists?: WatchlistRecord[];
   favorites?: string[];
+  replaySnapshot?: ReplayInspectionSnapshot | null;
   signal?: AbortSignal;
 }): Promise<ResearchToolExecutionResult> {
   const { toolName, args, chart, bars } = params;
@@ -190,6 +192,7 @@ export async function executeResearchToolCall(params: {
         alertManager: params.alertManager,
         watchlists: params.watchlists,
         favorites: params.favorites,
+        replaySnapshot: params.replaySnapshot ?? null,
         signal: params.signal,
       });
     }

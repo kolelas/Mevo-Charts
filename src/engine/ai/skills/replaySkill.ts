@@ -1,0 +1,131 @@
+/**
+ * MEVO CHARTS AI — Market Replay Intelligence Skill (Batch 4.7)
+ *
+ * Canonical 18th skill connecting MEVO AI to the deterministic historical replay engine
+ * for verified context inspection, no-look-ahead discipline, coverage/gap/warm-up audits,
+ * actual-vs-hypothetical separation, and natural conversational playback control.
+ */
+
+import type { MevoSkillDefinition } from './types.ts';
+
+export const MARKET_REPLAY_INTELLIGENCE_SKILL: MevoSkillDefinition = {
+  skillId: 'market_replay_intelligence',
+  name: 'Market Replay Intelligence Skill',
+  version: '4.7.0',
+  category: 'research_operations',
+  specialistId: 'replay_intelligence_engine',
+  specialistAgentName: 'Historical Replay Specialist',
+  description:
+    'Inspects verified runtime replay state, historical coverage, data gaps, indicator warm-up, provenance, and past-only event markers, and controls existing replay playback strictly through validated commands with zero look-ahead bias.',
+  supportedTasks: [
+    'Inspect active or inactive replay state, playback timestamp, timezone, speed, active session identity, and chart binding',
+    'Audit historical bar coverage, current replay index, out-of-coverage status, detected gaps, and indicator warm-up readiness',
+    'Explain price action, structure, and past events strictly up to the current replay timestamp without leaking future bars',
+    'Control existing replay playback (start, stop, play, pause, single/multi-bar steps, start/end jumps, session jumps, validated timestamp seek, and preset speed changes)',
+    'Distinguish actual imported/historical market data and events from hypothetical replay activity and journal records',
+  ],
+  triggerConcepts: [
+    'replay',
+    'market replay',
+    'historical replay',
+    'bar replay',
+    'replay state',
+    'replay speed',
+    'replay session',
+    'replay coverage',
+    'replay timestamp',
+    'step forward',
+    'step back',
+    'previous session',
+    'next session',
+    'warming up',
+    'warm-up',
+    'rewind',
+    'fast forward',
+    'loaded history',
+    'hypothetical replay',
+    'no look-ahead',
+  ],
+  naturalLanguageIntents: ['explain', 'analyze', 'chart_action', 'open_module'],
+  knowledgeDomains: [
+    'multi_timeframe',
+    'technical_analysis',
+    'strategy_research',
+    'terminal_architecture',
+  ],
+  requiredChartContext: [
+    'symbol',
+    'timeframe',
+    'marketType',
+    'activeIndicators',
+    'replayState',
+  ],
+  requiredMarketDataFields: ['t', 'o', 'h', 'l', 'c', 'v', 'isClosed'],
+  requiredAnalyticalTools: ['inspect_replay_state', 'inspect_chart_state'],
+  permittedToolOperations: [
+    'inspect_replay_state',
+    'inspect_chart_state',
+    'control_replay',
+    'open_module',
+    'query_knowledge_centre',
+    'ask_clarification',
+  ],
+  analyticalProcedures: [
+    'Call inspect_replay_state before answering factual questions about replay status, timestamp, coverage, gaps, warm-up, provenance, or replay markers.',
+    'Keep all observations, structure interpretations, and event markers strictly bounded at or before the current replay timestamp (zero look-ahead).',
+    'Separate verified historical market data/events from hypothetical replay annotations or hypothetical_replay journal records.',
+    'Surface indicator warm-up pending flags, historical gap intervals, dataset fingerprints, and out-of-coverage states before interpreting signals.',
+    'For explicit playback control, validate step counts, seek timestamps against loaded coverage, and speeds against REPLAY_SPEED_OPTIONS; never silently clamp invalid requests or claim success before the replay callback confirms.',
+  ],
+  expectedOutputStructure: [
+    'Verified Replay State & Timestamp Context',
+    'Coverage, Gaps, Warm-Up & Data Provenance',
+    'Past-Only Observations (Actual vs Hypothetical Separated)',
+    'Action Outcome or Limitations',
+  ],
+  evidenceRequirements: [
+    'Cite exact replay active/playing state, ISO/localized timestamp, visibleBars/totalBars, gap counts, and warm-up status directly from inspect_replay_state.',
+    'Cite dataset provider/exchange/fingerprint and explicitly mark unavailable metadata or missing values as unavailable rather than zero.',
+    'Do not claim any replay command succeeded until control_replay returns confirmed execution status from the runtime replay adapter.',
+  ],
+  qualityValidationRules: [
+    'Enforce strict no-look-ahead discipline: never reference candles, highs/lows, alerts, trades, or macro releases occurring after the current replay timestamp.',
+    'Explicitly distinguish actual historical data/events (actual_imported / alert / economic_event) from hypothetical replay trades/observations (hypothetical_replay / annotation).',
+    'Treat replay as historical research only — never imply live brokerage execution or future outcome certainty.',
+    'Flag indicators that are still warming up (ready=false) and refuse to treat unready indicator outputs as reliable signals.',
+    'Never fabricate missing bars, timestamps, prices, events, or saved replay sessions.',
+  ],
+  failureConditions: [
+    'Referencing or leaking any candle, price, indicator reading, trade, alert, or calendar event after the active replay timestamp.',
+    'Reporting a replay command as completed when the replay callback is missing, rejected, out of coverage, or used an invalid speed/step parameter.',
+    'Silently clamping an out-of-coverage seek_timestamp request instead of rejecting it transparently.',
+    'Presenting hypothetical replay trades or observations as actual live/historical broker fills.',
+    'Invoking control_replay on a read-only replay inspection or educational question.',
+  ],
+  knownLimitations: [
+    'Historical replay is strictly simulation/research only and cannot place live broker orders.',
+    'Coverage is bounded to currently loaded bars in the active chart buffer; requests outside loaded coverage are rejected rather than fabricated.',
+    'Historical gap detection uses timeframe step estimation and cannot synthesize missing OHLCV candles.',
+    'Saved replay sessions live in browser localStorage and are read/opened only through existing Replay Sessions UI.',
+  ],
+  competencyTestIds: [
+    'b47_replay_inspect_state',
+    'b47_replay_control_action',
+    'b47_replay_readonly_explain',
+    'b47_replay_temporal_integrity',
+  ],
+  dependencies: ['chart_intelligence'],
+  relatedSkills: [
+    'market_structure_price_action',
+    'multi_timeframe_sessions',
+    'quantitative_mathematics',
+    'strategy_research',
+    'journal_research_attribution',
+    'macro_calendar_fundamentals',
+    'validation_quality_auditor',
+  ],
+  learningResourceIds: ['src_mevo_architecture'],
+  executionPhase: 'context_acquisition',
+  priorityOrder: 18,
+  maxPromptChars: 420,
+};

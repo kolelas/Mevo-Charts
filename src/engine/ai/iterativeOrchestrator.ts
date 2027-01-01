@@ -41,6 +41,7 @@ import {
   type RuntimeSkillToolObservation,
 } from './skills/readiness';
 import { IND_CATALOG } from '../indicators';
+import type { ReplayInspectionSnapshot } from '../replay/types';
 import { buildKnowledgeRagPacket } from '../knowledge/index';
 import type {
   ActionExecutionItem,
@@ -320,6 +321,7 @@ export interface RunIterativeAiTurnParams {
   getAlertManager?: () => AlertEngineManager | null;
   getWatchlists?: () => WatchlistRecord[];
   getFavorites?: () => string[];
+  getReplaySnapshot?: () => ReplayInspectionSnapshot | null;
   runActionBatch: (
     items: ActionExecutionItem[],
     opts?: {
@@ -1354,6 +1356,7 @@ export async function runIterativeAiTurn(
                 alertManager: params.getAlertManager?.() ?? null,
                 watchlists: params.getWatchlists?.(),
                 favorites: params.getFavorites?.(),
+                replaySnapshot: params.getReplaySnapshot?.() ?? null,
                 signal: params.signal,
               });
               const ledgerEntry = createActionLedgerEntry({

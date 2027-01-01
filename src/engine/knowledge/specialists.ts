@@ -139,6 +139,19 @@ export const SPECIALIST_ROLES: SpecialistRoleMeta[] = [
       'Never claim to have run shell commands, tsc, biome, or tests without an actual tool outcome.',
     ],
   },
+  {
+    id: 'historical_replay_specialist',
+    title: 'Historical Replay Specialist',
+    primaryDomains: ['multi_timeframe', 'strategy_research'],
+    responsibilities: [
+      'Verify historical replay runtime state, playback timestamp, coverage bounds, detected gaps, and indicator warm-up status.',
+      'Enforce strict past-only context slicing and separate actual historical events from hypothetical replay activity.',
+    ],
+    requiredSafeguards: [
+      'Never reference candles, prices, indicators, alerts, trades, or macro events after the active replay timestamp.',
+      'Never treat hypothetical replay activity as actual broker execution or fabricate missing historical bars.',
+    ],
+  },
 ];
 
 export const SPECIALIST_ROLE_MAP: Record<SpecialistRoleId, SpecialistRoleMeta> = Object.fromEntries(
@@ -230,6 +243,13 @@ const ROUTE_SIGNAL_RULES: RouteSignalRule[] = [
       /\b(typescript|tsconfig|react|hook|vite|biome|node:test|express|canvas\s*2d|lightweight.?charts|vitest|eslint|stack\s*trace|type\s*error|compile|architecture|module|mevo.?script\s*ast|chartrenderer|actionexecutor|approval\s*lifecycle|hmac|endpoint|workspace\s*storage)\b/i,
     weight: 3.5,
   },
+  {
+    roleId: 'historical_replay_specialist',
+    domains: ['multi_timeframe', 'strategy_research'],
+    pattern:
+      /\b(market\s*replay|historical\s*replay|bar\s*replay|replay(?:\s+(?:mode|state|session|speed|coverage|timestamp|candle|bar|history|controls?))?|step\s+(?:forward|back)|previous\s+(?:trading\s+)?session|next\s+(?:trading\s+)?session|warm(?:ing)?[\s-]*up|no[\s-]*look[\s-]*ahead|rewind)\b/i,
+    weight: 3.6,
+  },
 ];
 
 /**
@@ -256,6 +276,7 @@ export const SKILL_TO_SPECIALIST_ROLE_MAP: Readonly<Record<string, SpecialistRol
   macro_calendar_fundamentals: 'quantitative_research_specialist',
   workspace_settings_docking: 'software_engineering_specialist',
   mevo_software_engineering: 'software_engineering_specialist',
+  market_replay_intelligence: 'historical_replay_specialist',
 };
 
 export interface RouteSpecialistOptions {

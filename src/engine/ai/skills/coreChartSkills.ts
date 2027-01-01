@@ -32,7 +32,6 @@ export const CORE_CHART_SKILLS: MevoSkillDefinition[] = [
       'summary',
       'overview',
       'inspect',
-      'replay',
       'journal',
     ],
     naturalLanguageIntents: ['explain', 'analyze', 'chart_action'],

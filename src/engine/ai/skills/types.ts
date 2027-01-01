@@ -27,6 +27,7 @@ export const CANONICAL_SKILL_IDS = [
   'macro_calendar_fundamentals',
   'workspace_settings_docking',
   'mevo_software_engineering',
+  'market_replay_intelligence',
 ] as const;
 
 export type SkillId = (typeof CANONICAL_SKILL_IDS)[number];
@@ -65,6 +66,7 @@ export const CANONICAL_SPECIALIST_ENGINE_IDS = [
   'macro_fundamentals_engine',
   'workspace_settings_engine',
   'terminal_engineering_engine',
+  'replay_intelligence_engine',
 ] as const;
 
 export type SpecialistEngineId = (typeof CANONICAL_SPECIALIST_ENGINE_IDS)[number];
