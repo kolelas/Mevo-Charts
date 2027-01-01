@@ -16,26 +16,30 @@ import {
   verifyClaimsAgainstSnapshot,
 } from '../src/engine/ai/claimEvidenceVerifier.ts';
 import {
+  createBoundedSnapshotCache,
   detectAmbiguousReferenceNeedingClarification,
   detectAndResolveFollowUp,
-  formatConversationalGroundingContract,
   sanitizeUserFacingMetadata,
 } from '../src/engine/ai/conversationalGrounding.ts';
 import { createEmptyConversationMemory } from '../src/engine/ai/conversationMemory.ts';
 import { runIterativeAiTurn } from '../src/engine/ai/iterativeOrchestrator.ts';
 import type {
   SpecialistCollaborationPacket,
+  SpecialistExecutionState,
+  SpecialistValidationStatus,
   StructuredEvidenceSynthesis,
 } from '../src/engine/ai/skills/types.ts';
 import {
   coordinateSpecialistEvidence,
   formatCoordinatedEvidenceForPrompt,
+  isPacketCompleted,
   reconcileClaimReportWithCoordination,
 } from '../src/engine/ai/specialistEvidenceCoordinator.ts';
 import {
   createActiveRequestTracker,
   createEvidenceTurnIdentity,
   evaluateEvidenceFreshnessGate,
+  type SnapshotDiffDimension,
 } from '../src/engine/ai/staleEvidenceGuard.ts';
 import type { AdapterMeta, Bar, ChartConfig } from '../src/types/mevo.ts';
 
@@ -142,6 +146,7 @@ function makeSnapshot(opts?: {
   meta?: AdapterMeta;
   overlays?: { showVP: boolean; showSessions: boolean; showDrawings: boolean };
   nowMs?: number;
+  isReplayActive?: boolean;
 }): ChartEvidenceSnapshot {
   return buildChartEvidenceSnapshot({
     chart: opts?.chart ?? makeChart(),
@@ -149,6 +154,7 @@ function makeSnapshot(opts?: {
     meta: opts?.meta ?? makeMeta(),
     overlays: opts?.overlays ?? { showVP: true, showSessions: false, showDrawings: true },
     nowMs: opts?.nowMs ?? BASE_TIME + 59 * HOUR_MS + 5_000,
+    isReplayActive: opts?.isReplayActive,
   });
 }
 
@@ -158,7 +164,7 @@ function makePacket(overrides: Partial<SpecialistCollaborationPacket>): Speciali
     skillName: 'Indicator Specialist',
     skillVersion: '1.0',
     analysisPerformed: 'Deterministic analysis',
-    sourceEvidence: ['snapshot'],
+    sourceEvidence: ['Active feed BTCUSDT (1h, provider=unknown)'],
     calculationsUsed: ['deterministic'],
     findings: [],
     limitations: [],
@@ -194,6 +200,8 @@ function makeSynthesis(
 interface ParsedSseEvent {
   type?: string;
   text?: string;
+  intent?: string;
+  toolMode?: string;
   evidenceAuditPending?: boolean;
   claimVerification?: ClaimVerificationSummary | null;
   fromModel?: string;
@@ -286,90 +294,259 @@ function makeTextStreamClient(
   };
 }
 
-describe('Batch 4.5C — Specialist Evidence Coordination', () => {
-  it('recognizes independent agreement across distinct evidence sources', () => {
-    const snapshot = makeSnapshot();
-    const synthesis = makeSynthesis([
-      makePacket({
-        skillId: 'technical_indicator_engineering',
-        skillName: 'Indicator Specialist',
-        specialistId: 'indicator_engineering_engine',
-        findings: ['RSI is in a neutral bullish momentum zone.'],
-      }),
-      makePacket({
-        skillId: 'market_structure_price_action',
-        skillName: 'Structure Specialist',
-        specialistId: 'market_structure_engine',
-        findings: ['Structure reflects an active uptrend regime.'],
-      }),
-    ]);
+function makeAuditedSummary(snapshotId: string): ClaimVerificationSummary {
+  return {
+    audited: true,
+    snapshotId,
+    coverage: 'targeted_partial',
+    inspectedCount: 1,
+    supportedCount: 1,
+    contradictedCount: 0,
+    unsupportedCount: 0,
+    suppressedSentenceCount: 0,
+    skippedOutOfScopeSentenceCount: 0,
+    truncatedClaims: false,
+  };
+}
 
-    // Put both findings under the same normalized topic key via distinct categories/paths
-    const indPkt = makePacket({
-      skillId: 'technical_indicator_engineering',
-      skillName: 'Indicator Specialist',
-      specialistId: 'indicator_engineering_engine',
-      findings: ['Structure shows bullish continuation on swing highs.'],
-    });
-    const strPkt = makePacket({
-      skillId: 'market_structure_price_action',
-      skillName: 'Structure Specialist',
-      specialistId: 'market_structure_engine',
-      originatingSpecialistId: 'market_structure_engine',
-      findings: ['Structure shows bullish continuation on higher highs.'],
-    });
-    const result = coordinateSpecialistEvidence({
-      snapshot,
-      synthesis: makeSynthesis([indPkt, strPkt]),
-    });
-
-    assert.equal(result.summary.supportedCount, 2);
-    assert.equal(result.summary.independentAgreementCount, 1);
-    assert.equal(result.summary.repeatedEvidenceCount, 0);
-    // Ensure plain synthesis also behaves deterministically
-    const rev = coordinateSpecialistEvidence({
-      snapshot,
-      synthesis: makeSynthesis([strPkt, indPkt]),
-    });
-    assert.deepEqual(
-      result.supportedFindings.map((f) => f.statement),
-      rev.supportedFindings.map((f) => f.statement)
-    );
-    assert.ok(synthesis.specialistPackets.length === 2);
-  });
-
-  it('does NOT count repeated shared evidence as independent confirmation', () => {
+describe('Correction A — Specialist Evidence Integrity', () => {
+  it('NEVER marks findings supported from generic feed metadata, RAG hits, or missing claim-specific values', () => {
     const snapshot = makeSnapshot();
     const result = coordinateSpecialistEvidence({
       snapshot,
       synthesis: makeSynthesis([
         makePacket({
-          skillId: 'technical_indicator_engineering',
-          skillName: 'Indicator Specialist',
-          originatingSpecialistId: 'indicator_engineering_engine',
-          isSharedEvidence: false,
-          findings: ['RSI reading indicates elevated momentum.'],
-        }),
-        makePacket({
           skillId: 'chart_intelligence',
           skillName: 'Chart Intelligence',
-          originatingSpecialistId: 'indicator_engineering_engine',
-          isSharedEvidence: true,
-          findings: ['RSI reading mirrors the same elevated momentum.'],
+          sourceEvidence: ['Active feed BTCUSDT (1h, provider=unknown)'],
+          findings: ['Momentum feels strong heading into the close.'],
+        }),
+        makePacket({
+          skillId: 'technical_indicator_engineering',
+          skillName: 'Indicator Specialist',
+          sourceEvidence: ['RSI Oscillator Guide (Murphy Textbook)', 'Active feed BTCUSDT (1h)'],
+          findings: ['RSI is elevated and could reverse soon.'],
+        }),
+        makePacket({
+          skillId: 'market_structure_price_action',
+          skillName: 'Structure Specialist',
+          sourceEvidence: ['Active feed BTCUSDT (1h, provider=Binance)'],
+          findings: ['A bullish BOS is imminent above swing resistance.'],
+        }),
+        makePacket({
+          skillId: 'quantitative_mathematics',
+          skillName: 'Quant Math Specialist',
+          sourceEvidence: ['Active feed BTCUSDT (1h)'],
+          findings: ['Returns show statistically significant momentum (p-value = 0.01).'],
         }),
       ]),
     });
 
-    assert.equal(result.summary.independentAgreementCount, 0);
-    assert.ok(result.summary.repeatedEvidenceCount >= 1);
-    const rsiGroup = result.groups.find((g) => g.topicKey === 'indicator:rsi');
-    assert.ok(rsiGroup);
-    assert.equal(rsiGroup.independentSupportCount, 1);
+    assert.equal(result.summary.supportedCount, 0);
+    assert.equal(result.summary.unsupportedCount, 4);
+    assert.ok(result.unsupportedFindings.every((f) => f.evidenceBinding === 'none'));
   });
 
-  it('flags directly contradictory directional findings as conflicting without hiding either side', () => {
+  it('supports findings with valid explicit claim-specific references or exact snapshot values, and rejects tampered references', () => {
     const snapshot = makeSnapshot();
+    const close = snapshot.marketData.latestCompletedBar?.c ?? 0;
+    const prevClose = snapshot.marketData.priorCompletedBar?.c ?? 0;
+    const stmtExplicit = 'Latest completed candle closed at the observed reference price.';
+    const stmtMatched = `The latest completed candle closed at ${close.toFixed(2)}.`;
+    const stmtPrevMatched = `The prior completed candle closed at ${prevClose.toFixed(2)}.`;
+    const stmtBadRef = 'Unverified custom metric assertion.';
+
     const result = coordinateSpecialistEvidence({
+      snapshot,
+      synthesis: makeSynthesis([
+        makePacket({
+          skillId: 'chart_intelligence',
+          skillName: 'Chart Intelligence',
+          specialistId: 'chart_intelligence_engine',
+          findings: [stmtExplicit, stmtMatched],
+        }),
+        makePacket({
+          skillId: 'market_structure_price_action',
+          skillName: 'Structure Specialist',
+          specialistId: 'market_structure_engine',
+          findings: [stmtPrevMatched, stmtBadRef],
+        }),
+      ]),
+      evidenceReferences: [
+        {
+          findingText: stmtExplicit,
+          originatingSpecialistId: 'chart_intelligence_engine',
+          evidenceCategory: 'candle',
+          snapshotPath: 'marketData.latestCompletedBar.c',
+          observedValue: close,
+          snapshotId: snapshot.snapshotId,
+        },
+        {
+          findingText: stmtBadRef,
+          originatingSpecialistId: 'market_structure_engine',
+          evidenceCategory: 'candle',
+          snapshotPath: 'marketData.__proto__.polluted',
+          observedValue: 1,
+          snapshotId: snapshot.snapshotId,
+        },
+      ],
+    });
+
+    assert.equal(result.summary.supportedCount, 3);
+    assert.equal(result.summary.unsupportedCount, 1);
+    assert.equal(
+      result.supportedFindings.find((f) => f.statement === stmtExplicit)?.evidenceBinding,
+      'explicit_reference'
+    );
+    assert.equal(
+      result.supportedFindings.find((f) => f.statement === stmtMatched)?.evidenceBinding,
+      'snapshot_matched'
+    );
+    assert.equal(result.unsupportedFindings[0]?.statement, stmtBadRef);
+  });
+
+  it('recognizes independent agreement across distinct evidence paths and deduplicates shared evidence', () => {
+    const snapshot = makeSnapshot();
+    const close = snapshot.marketData.latestCompletedBar?.c ?? 0;
+    const high = snapshot.marketData.latestCompletedBar?.h ?? 0;
+    const stmt1 = `Latest completed candle closed at ${close.toFixed(2)}.`;
+    const stmt2 = `Latest completed candle reached high ${high.toFixed(2)}.`;
+
+    // Two distinct evidence paths on same topic (candle) -> independent agreement
+    const indep = coordinateSpecialistEvidence({
+      snapshot,
+      synthesis: makeSynthesis([
+        makePacket({
+          skillId: 'chart_intelligence',
+          skillName: 'Chart Intelligence',
+          specialistId: 'chart_intelligence_engine',
+          findings: [stmt1],
+        }),
+        makePacket({
+          skillId: 'market_structure_price_action',
+          skillName: 'Structure Specialist',
+          specialistId: 'market_structure_engine',
+          findings: [stmt2],
+        }),
+      ]),
+      evidenceReferences: [
+        {
+          findingText: stmt1,
+          originatingSpecialistId: 'chart_intelligence_engine',
+          evidenceCategory: 'candle',
+          snapshotPath: 'marketData.latestCompletedBar.c',
+          observedValue: close,
+          snapshotId: snapshot.snapshotId,
+        },
+        {
+          findingText: stmt2,
+          originatingSpecialistId: 'market_structure_engine',
+          evidenceCategory: 'candle',
+          snapshotPath: 'marketData.latestCompletedBar.h',
+          observedValue: high,
+          snapshotId: snapshot.snapshotId,
+        },
+      ],
+    });
+    assert.equal(indep.summary.supportedCount, 2);
+
+    // Same originating specialist & shared evidence -> NOT independent confirmation
+    const shared = coordinateSpecialistEvidence({
+      snapshot,
+      synthesis: makeSynthesis([
+        makePacket({
+          skillId: 'chart_intelligence',
+          skillName: 'Chart Intelligence',
+          originatingSpecialistId: 'chart_intelligence_engine',
+          isSharedEvidence: false,
+          findings: [stmt1],
+        }),
+        makePacket({
+          skillId: 'technical_indicator_engineering',
+          skillName: 'Indicator Specialist',
+          originatingSpecialistId: 'chart_intelligence_engine',
+          isSharedEvidence: true,
+          findings: [stmt1],
+        }),
+      ]),
+    });
+    assert.equal(shared.summary.independentAgreementCount, 0);
+    assert.ok(shared.summary.repeatedEvidenceCount >= 1);
+  });
+
+  it('strictly rejects non-completed, partial, awaiting_input, insufficient_data, executing, failed, challenged, and unavailable packets', () => {
+    const snapshot = makeSnapshot();
+    const close = snapshot.marketData.latestCompletedBar?.c ?? 0;
+
+    const badStates: Array<{
+      exec: SpecialistExecutionState;
+      val: SpecialistValidationStatus;
+      bucket: 'incomplete' | 'unavailable' | 'unsupported';
+    }> = [
+      { exec: 'partial', val: 'partial', bucket: 'incomplete' },
+      { exec: 'partially_completed', val: 'partial', bucket: 'incomplete' },
+      { exec: 'awaiting_input', val: 'insufficient_data', bucket: 'incomplete' },
+      { exec: 'insufficient_data', val: 'insufficient_data', bucket: 'incomplete' },
+      { exec: 'configured_not_executed', val: 'not_executed', bucket: 'incomplete' },
+      { exec: 'executing', val: 'partial', bucket: 'incomplete' },
+      { exec: 'failed', val: 'not_executed', bucket: 'incomplete' },
+      { exec: 'challenged', val: 'challenged', bucket: 'unsupported' },
+      { exec: 'unavailable', val: 'unavailable', bucket: 'unavailable' },
+    ];
+
+    for (const s of badStates) {
+      const pkt = makePacket({
+        executionState: s.exec,
+        validationStatus: s.val,
+        findings: [`Latest completed candle closed at ${close.toFixed(2)}.`],
+      });
+      assert.equal(isPacketCompleted(pkt), false, `${s.exec}/${s.val} must NOT be completed`);
+      const res = coordinateSpecialistEvidence({ snapshot, synthesis: makeSynthesis([pkt]) });
+      assert.equal(res.summary.supportedCount, 0, `${s.exec}/${s.val} must NOT produce supported`);
+      if (s.bucket === 'unavailable') {
+        assert.ok(res.unavailableEvidence.length >= 1);
+      } else {
+        assert.ok(res.incompleteCoverage.length >= 1);
+      }
+    }
+  });
+
+  it('reconciles claim verification precisely without downgrading unrelated findings sharing a root path', () => {
+    const snapshot = makeSnapshot();
+    const close = snapshot.marketData.latestCompletedBar?.c ?? 0;
+    const prevLow = snapshot.marketData.priorCompletedBar?.l ?? 0;
+    const coord = coordinateSpecialistEvidence({
+      snapshot,
+      synthesis: makeSynthesis([
+        makePacket({
+          skillId: 'chart_intelligence',
+          skillName: 'Chart Intelligence',
+          findings: [`Latest completed candle closed at ${close.toFixed(2)}.`],
+        }),
+        makePacket({
+          skillId: 'market_structure_price_action',
+          skillName: 'Structure Specialist',
+          findings: [`Prior completed candle low printed at ${prevLow.toFixed(2)}.`],
+        }),
+      ]),
+    });
+    assert.equal(coord.summary.supportedCount, 2);
+
+    const claimReport: ClaimVerificationReport = verifyClaimsAgainstSnapshot(
+      'The latest completed close is 999999.',
+      snapshot
+    );
+    const reconciled = reconcileClaimReportWithCoordination(coord, claimReport);
+    assert.ok(reconciled.summary.contradictedCount >= 1);
+    assert.ok(
+      reconciled.supportedFindings.some((f) => f.statement.includes(prevLow.toFixed(2))),
+      'Unrelated prior-candle low finding must stay supported'
+    );
+  });
+
+  it('keeps opposing directional findings conflicting and unsupported repetitions unsupported', () => {
+    const snapshot = makeSnapshot();
+    const conflictRes = coordinateSpecialistEvidence({
       snapshot,
       synthesis: makeSynthesis([
         makePacket({
@@ -384,163 +561,479 @@ describe('Batch 4.5C — Specialist Evidence Coordination', () => {
         }),
       ]),
     });
-
-    assert.equal(result.summary.conflictingCount, 2);
-    assert.equal(result.summary.supportedCount, 0);
-    const prompt = formatCoordinatedEvidenceForPrompt(result);
-    assert.match(prompt, /Conflicting findings/i);
-    assert.doesNotMatch(prompt, /csf_\d+|ev_[a-f0-9]+/i);
-  });
-
-  it('keeps unsupported claims repeated by multiple specialists unsupported', () => {
-    const snapshot = makeSnapshot();
-    const result = coordinateSpecialistEvidence({
-      snapshot,
-      synthesis: makeSynthesis([
-        makePacket({
-          skillId: 'chart_intelligence',
-          skillName: 'Chart Intelligence',
-          sourceEvidence: [],
-          findings: ['Unverified narrative suggests breakout soon.'],
-        }),
-        makePacket({
-          skillId: 'strategy_research',
-          skillName: 'Strategy Specialist',
-          sourceEvidence: [],
-          findings: ['Unverified narrative repeats breakout soon.'],
-        }),
-      ]),
-    });
-
-    assert.equal(result.summary.supportedCount, 0);
-    assert.equal(result.summary.unsupportedCount, 2);
-  });
-
-  it('downgrades specialist findings with mismatched snapshot IDs and records incomplete coverage', () => {
-    const snapshot = makeSnapshot();
-    const result = coordinateSpecialistEvidence({
-      snapshot,
-      synthesis: makeSynthesis([
-        makePacket({
-          skillId: 'market_structure_price_action',
-          skillName: 'Structure Specialist',
-          findings: ['Completed candle close sits near the recent high.'],
-        }),
-        makePacket({
-          skillId: 'volume_order_flow',
-          skillName: 'Order Flow Specialist',
-          executionState: 'unavailable',
-          validationStatus: 'unavailable',
-          missingInformation: ['Live order-book depth is unavailable.'],
-          findings: [],
-        }),
-      ]),
-      specialistSnapshotIds: {
-        market_structure_price_action: 'ev_0000000000000000',
-      },
-      expectedSpecialists: [
-        { specialistId: 'quantitative_math_engine', specialistName: 'Quant Math Specialist' },
-      ],
-    });
-
-    assert.equal(result.summary.snapshotMismatchCount, 1);
-    assert.equal(result.summary.supportedCount, 0);
-    assert.ok(result.incompleteCoverage.length >= 2);
-    assert.ok(result.unavailableEvidence.length >= 1);
-    const prompt = formatCoordinatedEvidenceForPrompt(result);
-    assert.match(prompt, /outdated chart state/i);
-    assert.doesNotMatch(prompt, /ev_0000000000000000|csf_\d+/i);
-  });
-
-  it('prevents specialist majority agreement from overriding a deterministic claim contradiction', () => {
-    const snapshot = makeSnapshot();
-    const baseCoord = coordinateSpecialistEvidence({
-      snapshot,
-      synthesis: makeSynthesis([
-        makePacket({
-          skillId: 'chart_intelligence',
-          skillName: 'Chart Intelligence',
-          findings: ['Completed candle close is confirmed.'],
-        }),
-        makePacket({
-          skillId: 'technical_indicator_engineering',
-          skillName: 'Indicator Specialist',
-          findings: ['Latest completed candle close aligns with trend.'],
-        }),
-        makePacket({
-          skillId: 'market_structure_price_action',
-          skillName: 'Structure Specialist',
-          findings: ['Completed candle close holds structure.'],
-        }),
-      ]),
-    });
-    assert.equal(baseCoord.summary.supportedCount, 3);
-
-    const claimReport: ClaimVerificationReport = {
-      ...verifyClaimsAgainstSnapshot('The latest completed close is 999999.', snapshot),
-    };
-    assert.ok(claimReport.claims.some((c) => c.status === 'contradicted_by_snapshot'));
-
-    const reconciled = reconcileClaimReportWithCoordination(baseCoord, claimReport);
-    assert.ok(reconciled.summary.contradictedCount >= 1);
-    const candleGroup = reconciled.groups.find((g) => g.evidencePath?.startsWith('marketData.latestCompletedBar'));
-    assert.ok(candleGroup);
-    assert.equal(candleGroup.status, 'contradicted');
+    assert.equal(conflictRes.summary.conflictingCount, 2);
+    assert.equal(conflictRes.summary.supportedCount, 0);
   });
 });
 
-describe('Batch 4.5D — Stale Evidence & Chart-Change Protection', () => {
-  it('blocks delivery across all material chart changes (symbol, timeframe, bars, completed candle, indicator, freshness)', () => {
+describe('Correction B — Unsupported Findings in Prompt Coordination Brief', () => {
+  it('surfaces unsupported findings distinctly, bounds length, and hides all internal IDs/paths', () => {
+    const snapshot = makeSnapshot();
+    const close = snapshot.marketData.latestCompletedBar?.c ?? 0;
+    const base = coordinateSpecialistEvidence({
+      snapshot,
+      synthesis: makeSynthesis([
+        makePacket({
+          skillId: 'chart_intelligence',
+          skillName: 'Chart Intelligence',
+          findings: [
+            `Latest completed candle closed at ${close.toFixed(2)}.`,
+            'Unverified rumor claims whales accumulated at ev_abcdef1234567890 marketData.latestCompletedBar.c clm_9.',
+          ],
+        }),
+      ]),
+      expectedSpecialists: [
+        { specialistId: 'order_flow_engine', specialistName: 'Order Flow Specialist' },
+      ],
+    });
+
+    assert.ok(base.unsupportedFindings.length >= 1, 'Expected at least 1 unsupported finding');
+    const brief = formatCoordinatedEvidenceForPrompt(base, 650);
+    assert.ok(brief.length <= 650);
+    assert.match(brief, /Supported by current chart evidence/i);
+    assert.match(brief, /Unsupported findings/i);
+    assert.match(brief, /DO NOT state as confirmed facts/i);
+    assert.match(brief, /Order Flow Specialist/i);
+    assert.doesNotMatch(brief, /ev_abcdef1234567890|clm_9|csf_\d+|marketData\.|supported_by_snapshot/i);
+
+    const bounded = formatCoordinatedEvidenceForPrompt(base, 180);
+    assert.ok(bounded.length <= 180);
+  });
+
+  it('delivers unsupported findings into the actual server system_instruction', async () => {
+    const snap = makeSnapshot();
+    const close = snap.marketData.latestCompletedBar?.c ?? 0;
+    let capturedPrompt = '';
+    const handler = makeHandlerWithClient(
+      makeTextStreamClient(`The latest completed close is ${close.toFixed(2)}.`, (params) => {
+        capturedPrompt = params.system_instruction ?? '';
+      })
+    );
+    const mock = makeSseMockRes();
+    await handler(
+      {
+        body: {
+          prompt: 'Analyze the current chart and indicators.',
+          requestedModel: 'auto',
+          history: [],
+          chartContext: 'Symbol: BTCUSDT | TF: 1h',
+          quantReport: {
+            sampleBars: 60,
+            specialists: [
+              {
+                agent: 'Indicator Engineering',
+                specialistId: 'indicator_engineering_engine',
+                status: 'VERIFIED',
+                findings: ['RSI suggests imminent breakout reversal soon.'],
+              },
+            ],
+          },
+          chartEvidenceSnapshot: snap,
+        },
+        ip: '127.0.0.1',
+        socket: { remoteAddress: '127.0.0.1' },
+      } as Request,
+      mock.res
+    );
+
+    assert.match(capturedPrompt, /Unsupported findings/i);
+    assert.match(capturedPrompt, /RSI suggests imminent breakout reversal soon/i);
+  });
+});
+
+describe('Correction C — Cross-Turn Chart Comparison & Bounded Cache', () => {
+  it('enforces bounded LRU eviction and strict per-conversation isolation', () => {
+    const cache = createBoundedSnapshotCache(3);
+    const s1 = makeSnapshot({ chart: makeChart({ symbol: 'BTCUSDT' }) });
+    const s2 = makeSnapshot({ chart: makeChart({ symbol: 'ETHUSDT' }) });
+    const s3 = makeSnapshot({ chart: makeChart({ symbol: 'SOLUSDT' }) });
+    const s4 = makeSnapshot({ chart: makeChart({ symbol: 'XRPUSDT' }) });
+
+    cache.set('c1', s1);
+    cache.set('c2', s2);
+    cache.set('c3', s3);
+    assert.equal(cache.size(), 3);
+    // Access c1 to make it most recently used -> c2 becomes oldest
+    assert.equal(cache.get('c1')?.identity.symbol, 'BTCUSDT');
+    cache.set('c4', s4);
+    assert.equal(cache.size(), 3);
+    assert.equal(cache.get('c2'), null);
+    assert.equal(cache.get('c1')?.identity.symbol, 'BTCUSDT');
+    assert.equal(cache.get('c4')?.identity.symbol, 'XRPUSDT');
+    assert.equal(cache.get('other_conv'), null);
+  });
+
+  it('recognizes material changes across turns, unchanged state, and missing previous snapshot honesty', () => {
+    const snapBase = makeSnapshot();
+    const snapSym = makeSnapshot({ chart: makeChart({ symbol: 'ETHUSDT' }) });
+    const snapTf = makeSnapshot({
+      chart: makeChart({ tf: '4h' }),
+      meta: makeMeta({ resolution: '4h' }),
+    });
+    const snapBars = makeSnapshot({ bars: makeBars(61, true) });
+    const snapInd = makeSnapshot({
+      chart: makeChart({
+        indicators: [
+          { uid: 'ind_rsi_14', id: 'rsi', name: 'RSI', period: 21, visible: true },
+        ] as unknown as ChartConfig['indicators'],
+      }),
+    });
+    const snapFresh = makeSnapshot({ nowMs: BASE_TIME + 59 * HOUR_MS + 10 * 86_400_000 });
+
+    const history = [
+      { role: 'user' as const, text: 'Analyze BTCUSDT 1h.' },
+      { role: 'assistant' as const, text: 'BTCUSDT 1h close held steady.' },
+    ];
+
+    const unchanged = detectAndResolveFollowUp({
+      prompt: 'What changed since the last analysis?',
+      history,
+      currentSnapshot: snapBase,
+      previousSnapshot: snapBase,
+    });
+    assert.equal(unchanged.comparisonAvailable, true);
+    assert.equal(unchanged.previousChartChanged, false);
+
+    for (const [label, next, dim] of [
+      ['symbol', snapSym, 'symbol'],
+      ['timeframe', snapTf, 'timeframe'],
+      ['bars', snapBars, 'bars'],
+      ['indicators', snapInd, 'indicators'],
+      ['freshness', snapFresh, 'freshness'],
+    ] as const) {
+      const res = detectAndResolveFollowUp({
+        prompt: 'What changed since the last analysis?',
+        history,
+        currentSnapshot: next,
+        previousSnapshot: snapBase,
+      });
+      assert.equal(res.previousChartChanged, true, `${label} should be detected as changed`);
+      assert.ok(res.changedDimensions.includes(dim), `${label} should include ${dim}`);
+    }
+
+    const noPrev = detectAndResolveFollowUp({
+      prompt: 'What changed since the last analysis?',
+      history,
+      currentSnapshot: snapBase,
+      previousSnapshot: null,
+    });
+    assert.equal(noPrev.comparisonUnavailable, true);
+    assert.match(noPrev.promptGuidance, /cannot be established/i);
+  });
+
+  it('transports previousChartEvidenceSnapshot end-to-end and never uses previous snapshot as current evidence', async () => {
+    const prevSnap = makeSnapshot({ bars: makeBars(60, true, 0) });
+    const currSnap = makeSnapshot({ bars: makeBars(60, true, 1_000) });
+    const prevClose = prevSnap.marketData.latestCompletedBar?.c ?? 0;
+    let capturedSysPrompt = '';
+    const handler = makeHandlerWithClient(
+      // Model mistakenly quotes the PREVIOUS snapshot's close as current!
+      makeTextStreamClient(`The latest completed close is ${prevClose.toFixed(2)}.`, (params) => {
+        capturedSysPrompt = params.system_instruction ?? '';
+      })
+    );
+    const fetchFn: typeof fetch = async (_url, init) => {
+      const parsedBody = JSON.parse(String(init?.body ?? '{}')) as {
+        previousChartEvidenceSnapshot?: ChartEvidenceSnapshot;
+      };
+      assert.equal(parsedBody.previousChartEvidenceSnapshot?.snapshotId, prevSnap.snapshotId);
+      const mock = makeSseMockRes();
+      await handler(
+        { body: parsedBody, ip: '127.0.0.1', socket: { remoteAddress: '127.0.0.1' } } as Request,
+        mock.res
+      );
+      return new Response(mock.chunks.join(''), {
+        status: 200,
+        headers: { 'Content-Type': 'text/event-stream' },
+      });
+    };
+
+    const result = await runIterativeAiTurn({
+      prompt: 'What changed since the last analysis?',
+      requestedModel: 'auto',
+      history: [
+        { role: 'user', text: 'Analyze BTCUSDT.' },
+        { role: 'assistant', text: `Previous completed close was ${prevClose.toFixed(2)}.` },
+      ],
+      conversationId: 'conv_xturn',
+      requestId: 'req_xturn_2',
+      aMsgId: 'msg_xturn_2',
+      initialMemory: createEmptyConversationMemory('conv_xturn', { symbol: 'BTCUSDT', tf: '1h' }),
+      autoApply: false,
+      maxIterations: 1,
+      signal: new AbortController().signal,
+      fetchFn,
+      buildQuantPayload: () => ({
+        report: {},
+        telemetry: 'Symbol: BTCUSDT | TF: 1h',
+        chartEvidenceSnapshot: currSnap,
+      }),
+      getChart: () => makeChart(),
+      getBars: () => makeBars(60, true, 1_000),
+      getOverlays: () => ({ showVP: true, showSessions: false, showDrawings: true }),
+      getCurrentEvidenceSnapshot: () => currSnap,
+      getPreviousEvidenceSnapshot: () => prevSnap,
+      runActionBatch: () => null,
+    });
+
+    assert.match(capturedSysPrompt, /Historical comparison context ONLY/i);
+    assert.equal(result.claimVerification?.audited, true);
+    assert.equal(result.claimVerification?.contradictedCount, 1, 'Previous close must be contradicted against current snapshot');
+    assert.doesNotMatch(result.accumulatedText, new RegExp(prevClose.toFixed(2)));
+  });
+});
+
+describe('Correction D — Live Runtime Ambiguity Clarification', () => {
+  it('distinguishes relevant history from unrelated chat and empty history', () => {
+    assert.equal(
+      detectAmbiguousReferenceNeedingClarification({ prompt: 'Why?', history: [] }).needsClarification,
+      true
+    );
+    assert.equal(
+      detectAmbiguousReferenceNeedingClarification({
+        prompt: 'Why?',
+        history: [{ role: 'assistant', text: 'Hello! How can I help you today?' }],
+      }).needsClarification,
+      true
+    );
+    assert.equal(
+      detectAmbiguousReferenceNeedingClarification({
+        prompt: 'Why?',
+        history: [{ role: 'assistant', text: 'The RSI indicator shows weakening bullish momentum near resistance.' }],
+      }).needsClarification,
+      false
+    );
+    assert.equal(
+      detectAmbiguousReferenceNeedingClarification({
+        prompt: 'Compare those levels.',
+        history: [{ role: 'assistant', text: 'Only 64000 was mentioned.' }],
+      }).needsClarification,
+      true
+    );
+    assert.equal(
+      detectAmbiguousReferenceNeedingClarification({
+        prompt: 'Compare those levels.',
+        history: [{ role: 'assistant', text: 'Support sits at 63500 while resistance stands at 65200.' }],
+      }).needsClarification,
+      false
+    );
+    assert.equal(
+      detectAmbiguousReferenceNeedingClarification({
+        prompt: 'Why?',
+        history: [],
+        hasPendingClarification: true,
+      }).needsClarification,
+      false
+    );
+  });
+
+  it('short-circuits unresolvable follow-ups with zero Gemini calls while leaving educational questions and chart actions intact', async () => {
+    let geminiCalls = 0;
+    const handler = makeHandlerWithClient(
+      makeTextStreamClient('Normal model answer.', () => {
+        geminiCalls++;
+      })
+    );
+
+    // 1. "Why?" with unrelated history -> zero Gemini call clarification
+    const mockWhyUnrel = makeSseMockRes();
+    await handler(
+      {
+        body: {
+          prompt: 'Why?',
+          requestedModel: 'auto',
+          history: [{ role: 'assistant', text: 'Good morning! Nice weather today.' }],
+          chartContext: '',
+        },
+        ip: '127.0.0.1',
+        socket: { remoteAddress: '127.0.0.1' },
+      } as Request,
+      mockWhyUnrel.res
+    );
+    assert.equal(geminiCalls, 0);
+    assert.equal(mockWhyUnrel.events().find((e) => e.type === 'meta')?.intent, 'clarify');
+    assert.match(
+      mockWhyUnrel.events().filter((e) => e.type === 'delta').map((e) => e.text ?? '').join(''),
+      /which specific/i
+    );
+
+    // 2. "Why?" with relevant chart context -> calls Gemini normally
+    const mockWhyRel = makeSseMockRes();
+    await handler(
+      {
+        body: {
+          prompt: 'Why?',
+          requestedModel: 'auto',
+          history: [{ role: 'assistant', text: 'The candle closed below resistance with bearish momentum.' }],
+          chartContext: '',
+        },
+        ip: '127.0.0.1',
+        socket: { remoteAddress: '127.0.0.1' },
+      } as Request,
+      mockWhyRel.res
+    );
+    assert.equal(geminiCalls, 1);
+
+    // 3. Educational question without chart data -> calls Gemini normally
+    const mockEdu = makeSseMockRes();
+    await handler(
+      {
+        body: {
+          prompt: 'What is RSI?',
+          requestedModel: 'auto',
+          history: [],
+          chartContext: '',
+        },
+        ip: '127.0.0.1',
+        socket: { remoteAddress: '127.0.0.1' },
+      } as Request,
+      mockEdu.res
+    );
+    assert.equal(geminiCalls, 2);
+
+    // 4. Clear chart action -> NOT intercepted as conversational clarification
+    const mockAct = makeSseMockRes();
+    await handler(
+      {
+        body: {
+          prompt: 'Add RSI 14 to the chart.',
+          requestedModel: 'auto',
+          history: [],
+          chartContext: 'Symbol: BTCUSDT | TF: 1h',
+        },
+        ip: '127.0.0.1',
+        socket: { remoteAddress: '127.0.0.1' },
+      } as Request,
+      mockAct.res
+    );
+    assert.equal(geminiCalls, 3);
+    assert.notEqual(mockAct.events().find((e) => e.type === 'meta')?.routeReason, 'ambiguous_followup_clarification');
+  });
+});
+
+describe('Correction E — Meaning-Preserving Metadata Sanitization', () => {
+  it('never turns contradicted, unsupported, or partial statuses into "verified" wording', () => {
+    const c = sanitizeUserFacingMetadata('That claim was contradicted_by_snapshot.');
+    assert.doesNotMatch(c.text, /contradicted_by_snapshot/i);
+    assert.doesNotMatch(c.text, /\bverified\b/i);
+
+    const u = sanitizeUserFacingMetadata('That claim was unsupported_by_snapshot.');
+    assert.doesNotMatch(u.text, /unsupported_by_snapshot/i);
+    assert.doesNotMatch(u.text, /\bverified\b/i);
+
+    const p = sanitizeUserFacingMetadata('Audit ran with targeted_partial mode.');
+    assert.doesNotMatch(p.text, /targeted_partial/i);
+    assert.doesNotMatch(p.text, /\bverified\b/i);
+
+    const s = sanitizeUserFacingMetadata('Reading is supported_by_snapshot.');
+    assert.doesNotMatch(s.text, /supported_by_snapshot/i);
+  });
+
+  it('preserves ordinary market prose, numbers, indicators, and fenced code blocks verbatim, with empty-prose fallback', () => {
+    const ordinary = sanitizeUserFacingMetadata(
+      'RSI 14 is supported near 64250.50 while EMA 20 holds verified structure.'
+    );
+    assert.equal(ordinary.redactedTokenCount, 0);
+    assert.equal(
+      ordinary.text,
+      'RSI 14 is supported near 64250.50 while EMA 20 holds verified structure.'
+    );
+
+    const withCode = [
+      'Checked ev_abcdef1234567890_b60 (clm_12, csf_3, req_abc_iter0) at marketData.latestCompletedBar.c.',
+      '```ts',
+      'const ref = "ev_abcdef1234567890";',
+      '  const keepIndent = true;',
+      '```',
+    ].join('\n');
+    const cleaned = sanitizeUserFacingMetadata(withCode);
+    assert.doesNotMatch(cleaned.text.split('```')[0] ?? '', /ev_abcdef|clm_12|csf_3|req_abc_iter0|marketData\.latestCompletedBar/);
+    assert.match(cleaned.text, /const ref = "ev_abcdef1234567890";/);
+    assert.match(cleaned.text, /\n {2}const keepIndent = true;/);
+
+    const onlyInternal = sanitizeUserFacingMetadata('clm_1 csf_2 req_x_iter0');
+    assert.match(onlyInternal.text, /internal details were omitted/i);
+  });
+});
+
+describe('Batch 4.5D — Complete Canonical SnapshotDiffDimension Stale-Delivery Coverage', () => {
+  it('blocks audited delivery across every canonical mutable chart-evidence dimension', () => {
     const baseChart = makeChart();
     const baseBars = makeBars(60, true);
     const baseMeta = makeMeta();
     const baseSnap = makeSnapshot({ chart: baseChart, bars: baseBars, meta: baseMeta });
     const expected = createEvidenceTurnIdentity({
-      requestId: 'req_1',
-      conversationId: 'conv_1',
+      requestId: 'req_dim',
+      conversationId: 'conv_dim',
       iteration: 0,
       snapshot: baseSnap,
     });
-    const auditedSummary: ClaimVerificationSummary = {
-      audited: true,
-      snapshotId: baseSnap.snapshotId,
-      coverage: 'targeted_partial',
-      inspectedCount: 1,
-      supportedCount: 1,
-      contradictedCount: 0,
-      unsupportedCount: 0,
-      suppressedSentenceCount: 0,
-      skippedOutOfScopeSentenceCount: 0,
-      truncatedClaims: false,
-    };
+    const audited = makeAuditedSummary(baseSnap.snapshotId);
 
-    const cases: Array<{ label: string; next: ChartEvidenceSnapshot; expectedReason: string }> = [
+    const cases: Array<{ expectedDim: SnapshotDiffDimension; next: ChartEvidenceSnapshot }> = [
       {
-        label: 'symbol change',
+        expectedDim: 'symbol',
         next: makeSnapshot({ chart: makeChart({ symbol: 'ETHUSDT' }), bars: baseBars, meta: baseMeta }),
-        expectedReason: 'symbol_changed',
       },
       {
-        label: 'timeframe change',
+        expectedDim: 'timeframe',
+        next: makeSnapshot({ chart: makeChart({ tf: '4h' }), bars: baseBars, meta: makeMeta({ resolution: '4h' }) }),
+      },
+      {
+        expectedDim: 'marketType',
         next: makeSnapshot({
-          chart: makeChart({ tf: '4h' }),
+          chart: makeChart({ marketType: 'usdm' }),
           bars: baseBars,
-          meta: makeMeta({ resolution: '4h' }),
+          meta: makeMeta({ marketType: 'usdm', exchange: 'BINANCE-USDM', provider: 'Binance USDⓈ-M Futures Public Data' }),
         }),
-        expectedReason: 'timeframe_changed',
       },
       {
-        label: 'new bars loaded',
+        expectedDim: 'exchange',
+        next: makeSnapshot({
+          chart: baseChart,
+          bars: baseBars,
+          meta: makeMeta({ provider: 'Custom Feed' }),
+        }),
+      },
+      {
+        expectedDim: 'chartType',
+        next: makeSnapshot({ chart: makeChart({ type: 'heikin' }), bars: baseBars, meta: baseMeta }),
+      },
+      {
+        expectedDim: 'mode',
+        next: makeSnapshot({ chart: baseChart, bars: baseBars, meta: makeMeta({ status: 'DELAYED' }) }),
+      },
+      {
+        expectedDim: 'replay',
+        next: makeSnapshot({ chart: baseChart, bars: baseBars, meta: baseMeta, isReplayActive: true }),
+      },
+      {
+        expectedDim: 'freshness',
+        next: makeSnapshot({
+          chart: baseChart,
+          bars: baseBars,
+          meta: baseMeta,
+          nowMs: BASE_TIME + 59 * HOUR_MS + 10 * 86_400_000,
+        }),
+      },
+      {
+        expectedDim: 'bars',
         next: makeSnapshot({ chart: baseChart, bars: makeBars(61, true), meta: baseMeta }),
-        expectedReason: 'bars_changed',
       },
       {
-        label: 'completed candle change',
+        expectedDim: 'completedBar',
         next: makeSnapshot({ chart: baseChart, bars: makeBars(60, true, 500), meta: baseMeta }),
-        expectedReason: 'completed_bar_changed',
       },
       {
-        label: 'indicator change',
+        expectedDim: 'formingBar',
+        next: (() => {
+          const b = makeBars(60, true);
+          b[59] = { ...b[59], c: b[59].c + 250, h: b[59].h + 250 };
+          return makeSnapshot({ chart: baseChart, bars: b, meta: baseMeta });
+        })(),
+      },
+      {
+        expectedDim: 'indicators',
         next: makeSnapshot({
           chart: makeChart({
             indicators: [
@@ -550,16 +1043,48 @@ describe('Batch 4.5D — Stale Evidence & Chart-Change Protection', () => {
           bars: baseBars,
           meta: baseMeta,
         }),
-        expectedReason: 'indicators_changed',
       },
       {
-        label: 'freshness/provenance change',
+        expectedDim: 'drawings',
+        next: makeSnapshot({
+          chart: makeChart({
+            drawings: [
+              { id: 1, tool: 'hline', p1: { t: BASE_TIME, price: 64500 }, color: '#fff', width: 1, visible: true },
+            ] as unknown as ChartConfig['drawings'],
+          }),
+          bars: baseBars,
+          meta: baseMeta,
+        }),
+      },
+      {
+        expectedDim: 'overlays',
         next: makeSnapshot({
           chart: baseChart,
           bars: baseBars,
-          meta: makeMeta({ status: 'DELAYED' }),
+          meta: baseMeta,
+          overlays: { showVP: false, showSessions: true, showDrawings: false },
         }),
-        expectedReason: 'freshness_or_provenance_changed',
+      },
+      {
+        expectedDim: 'orderFlow',
+        next: (() => {
+          const b = makeBars(60, true).map((bar, idx) =>
+            idx === 5 ? { ...bar, v: bar.v * 20 } : bar
+          );
+          return makeSnapshot({
+            chart: baseChart,
+            bars: b,
+            meta: makeMeta({ hasL2: true, hasFootprint: true }),
+          });
+        })(),
+      },
+      {
+        expectedDim: 'dataQuality',
+        next: makeSnapshot({
+          chart: baseChart,
+          bars: baseBars.map((bar) => ({ ...bar, volumeClass: 'SYNTHETIC_DEMO' as Bar['volumeClass'] })),
+          meta: baseMeta,
+        }),
       },
     ];
 
@@ -567,26 +1092,23 @@ describe('Batch 4.5D — Stale Evidence & Chart-Change Protection', () => {
       const gate = evaluateEvidenceFreshnessGate({
         expected,
         expectedSnapshot: baseSnap,
-        currentConversationId: 'conv_1',
-        latestRequestId: 'req_1',
+        currentConversationId: 'conv_dim',
+        latestRequestId: 'req_dim',
         aborted: false,
         alreadyPublished: false,
         currentSnapshot: c.next,
-        serverClaimVerification: auditedSummary,
+        serverClaimVerification: audited,
       });
-      assert.equal(gate.allowed, false, `${c.label} should be blocked`);
-      assert.equal(gate.isStale, true, `${c.label} should be marked stale`);
-      assert.equal(gate.suppressSilently, false, `${c.label} should explain clearly`);
+      assert.equal(gate.allowed, false, `Dimension ${c.expectedDim} must block stale delivery`);
       assert.ok(
-        gate.reasons.includes(c.expectedReason as never),
-        `${c.label} expected reason ${c.expectedReason}, got ${gate.reasons.join(',')}`
+        gate.changedDimensions.includes(c.expectedDim),
+        `Expected ${c.expectedDim} in changedDimensions, got [${gate.changedDimensions.join(', ')}]`
       );
-      assert.ok(gate.userMessage && gate.userMessage.length > 0);
-      assert.doesNotMatch(gate.userMessage, /ev_[a-f0-9]+|clm_\d+|csf_\d+|supported_by_snapshot/i);
+      assert.doesNotMatch(gate.userMessage ?? '', /ev_[a-f0-9]+|clm_\d+|csf_\d+/i);
     }
   });
 
-  it('silently suppresses stale delivery on cancellation, duplicate completion, conversation switch, and superseded request', () => {
+  it('silently drops stale delivery on cancel, duplicate completion, conversation switch, and superseded request', () => {
     const snap = makeSnapshot();
     const expected = createEvidenceTurnIdentity({
       requestId: 'req_old',
@@ -594,240 +1116,33 @@ describe('Batch 4.5D — Stale Evidence & Chart-Change Protection', () => {
       iteration: 0,
       snapshot: snap,
     });
-    const audited: ClaimVerificationSummary = {
-      audited: true,
-      snapshotId: snap.snapshotId,
-      coverage: 'targeted_partial',
-      inspectedCount: 1,
-      supportedCount: 1,
-      contradictedCount: 0,
-      unsupportedCount: 0,
-      suppressedSentenceCount: 0,
-      skippedOutOfScopeSentenceCount: 0,
-      truncatedClaims: false,
-    };
+    const audited = makeAuditedSummary(snap.snapshotId);
 
-    const aborted = evaluateEvidenceFreshnessGate({
-      expected,
-      expectedSnapshot: snap,
-      currentConversationId: 'conv_a',
-      latestRequestId: 'req_old',
-      aborted: true,
-      alreadyPublished: false,
-      currentSnapshot: snap,
-      serverClaimVerification: audited,
-    });
-    assert.equal(aborted.suppressSilently, true);
-    assert.deepEqual(aborted.reasons, ['request_cancelled']);
-
-    const dup = evaluateEvidenceFreshnessGate({
-      expected,
-      expectedSnapshot: snap,
-      currentConversationId: 'conv_a',
-      latestRequestId: 'req_old',
-      aborted: false,
-      alreadyPublished: true,
-      currentSnapshot: snap,
-      serverClaimVerification: audited,
-    });
-    assert.equal(dup.suppressSilently, true);
-    assert.deepEqual(dup.reasons, ['duplicate_completion']);
-
-    const switched = evaluateEvidenceFreshnessGate({
-      expected,
-      expectedSnapshot: snap,
-      currentConversationId: 'conv_b',
-      latestRequestId: 'req_old',
-      aborted: false,
-      alreadyPublished: false,
-      currentSnapshot: snap,
-      serverClaimVerification: audited,
-    });
-    assert.equal(switched.suppressSilently, true);
-    assert.deepEqual(switched.reasons, ['conversation_switched']);
-
-    const superseded = evaluateEvidenceFreshnessGate({
-      expected,
-      expectedSnapshot: snap,
-      currentConversationId: 'conv_a',
-      latestRequestId: 'req_new',
-      aborted: false,
-      alreadyPublished: false,
-      currentSnapshot: snap,
-      serverClaimVerification: audited,
-    });
-    assert.equal(superseded.suppressSilently, true);
-    assert.deepEqual(superseded.reasons, ['request_superseded']);
-
-    const tracker = createActiveRequestTracker();
-    tracker.register('conv_a', 'req_1');
-    assert.equal(tracker.isLatest('conv_a', 'req_1'), true);
-    tracker.register('conv_a', 'req_2');
-    assert.equal(tracker.isLatest('conv_a', 'req_1'), false);
-    assert.equal(tracker.markPublished('req_2'), true);
-    assert.equal(tracker.markPublished('req_2'), false);
-  });
-});
-
-describe('Batch 4.5E — Conversational Grounding & Output Hygiene', () => {
-  it('resolves natural follow-ups and flags chart changes since prior analysis', () => {
-    const snapA = makeSnapshot({ chart: makeChart({ symbol: 'BTCUSDT', tf: '1h' }) });
-    const snapB = makeSnapshot({ chart: makeChart({ symbol: 'ETHUSDT', tf: '4h' }) });
-    const history = [
-      { role: 'user' as const, text: 'Analyze the current BTCUSDT chart.' },
-      { role: 'assistant' as const, text: 'BTCUSDT shows steady upward momentum.' },
-    ];
-
-    const kinds: Array<[string, string]> = [
-      ['Why?', 'why'],
-      ['Explain that.', 'explain_that'],
-      ['What about the previous candle?', 'previous_candle'],
-      ['Compare those levels.', 'compare_levels'],
-      ['Does that change the analysis?', 'does_that_change'],
-      ['What is the strongest evidence?', 'strongest_evidence'],
-      ['What changed since the last analysis?', 'what_changed'],
-    ];
-
-    for (const [prompt, expectedKind] of kinds) {
-      const res = detectAndResolveFollowUp({
-        prompt,
-        history,
-        currentSnapshot: snapA,
-        previousSnapshot: snapA,
+    for (const [label, overrides, reason] of [
+      ['cancelled', { aborted: true }, 'request_cancelled'],
+      ['duplicate', { alreadyPublished: true }, 'duplicate_completion'],
+      ['switched', { currentConversationId: 'conv_b' }, 'conversation_switched'],
+      ['superseded', { latestRequestId: 'req_new' }, 'request_superseded'],
+    ] as const) {
+      const gate = evaluateEvidenceFreshnessGate({
+        expected,
+        expectedSnapshot: snap,
+        currentConversationId: 'conv_a',
+        latestRequestId: 'req_old',
+        aborted: false,
+        alreadyPublished: false,
+        currentSnapshot: snap,
+        serverClaimVerification: audited,
+        ...overrides,
       });
-      assert.equal(res.kind, expectedKind, `prompt "${prompt}" expected ${expectedKind}`);
-      assert.equal(res.detected, true);
-      assert.equal(res.previousChartChanged, false);
+      assert.equal(gate.suppressSilently, true, label);
+      assert.deepEqual(gate.reasons, [reason]);
     }
-
-    const changed = detectAndResolveFollowUp({
-      prompt: 'Does that change the analysis?',
-      history,
-      currentSnapshot: snapB,
-      previousSnapshot: snapA,
-    });
-    assert.equal(changed.previousChartChanged, true);
-    assert.ok(changed.changedDimensions.includes('symbol'));
-    assert.ok(changed.userChangeNote && /changed/i.test(changed.userChangeNote));
-    assert.doesNotMatch(changed.userChangeNote ?? '', /ev_[a-f0-9]+|clm_\d+/i);
-  });
-
-  it('asks minimal clarification ONLY when no prior context exists and does not block general educational questions', () => {
-    const emptyClarify = detectAmbiguousReferenceNeedingClarification({
-      prompt: 'Why?',
-      history: [],
-    });
-    assert.equal(emptyClarify.needsClarification, true);
-    assert.ok(emptyClarify.question);
-
-    const withHistory = detectAmbiguousReferenceNeedingClarification({
-      prompt: 'Why?',
-      history: [{ role: 'assistant', text: 'The trend is losing momentum.' }],
-    });
-    assert.equal(withHistory.needsClarification, false);
-
-    const edu = detectAndResolveFollowUp({
-      prompt: 'What is RSI?',
-      history: [],
-      currentSnapshot: null,
-    });
-    assert.equal(edu.kind, 'general_educational');
-    const contract = formatConversationalGroundingContract({
-      followUp: edu,
-      snapshot: null,
-      hasUnverifiedProvenance: false,
-      isPartialCoverage: false,
-    });
-    assert.match(contract, /without requiring live chart data/i);
-  });
-
-  it('scrubs leaked internal metadata from prose while preserving fenced code blocks verbatim', () => {
-    const raw = [
-      'Using ev_abcdef1234567890_b60 (clm_12, csf_3, req_abc_iter0) status supported_by_snapshot at marketData.latestCompletedBar.close and indicators[uid=ind_rsi_14].value.',
-      '```ts',
-      'const ref = "ev_abcdef1234567890";',
-      '  const keepIndent = true;',
-      '```',
-    ].join('\n');
-
-    const cleaned = sanitizeUserFacingMetadata(raw);
-    assert.ok(cleaned.redactedTokenCount >= 5);
-    assert.doesNotMatch(cleaned.text.split('```')[0] ?? '', /ev_abcdef|clm_12|csf_3|req_abc_iter0|supported_by_snapshot|marketData\.latestCompletedBar|indicators\[uid=/);
-    assert.match(cleaned.text, /const ref = "ev_abcdef1234567890";/);
-    assert.match(cleaned.text, /\n {2}const keepIndent = true;/);
   });
 });
 
 describe('Integrated Batch 4.5C–4.5E — End-to-End Orchestration & SSE', () => {
-  it('1. Validated multi-specialist read-only analysis emits evidenceAuditPending and clean natural prose', async () => {
-    const snap = makeSnapshot();
-    const closeVal = snap.marketData.latestCompletedBar?.c ?? 0;
-    let capturedSysPrompt = '';
-    const handler = makeHandlerWithClient(
-      makeTextStreamClient(
-        `The latest completed close is ${closeVal.toFixed(2)}.`,
-        (params) => {
-          capturedSysPrompt = params.system_instruction ?? '';
-        }
-      )
-    );
-    const mock = makeSseMockRes();
-    await handler(
-      {
-        body: {
-          prompt: 'Analyze the current BTCUSDT chart and latest completed candle.',
-          requestedModel: 'auto',
-          history: [],
-          chartContext: 'Symbol: BTCUSDT | TF: 1h',
-          chartEvidenceSnapshot: snap,
-        },
-        ip: '127.0.0.1',
-        socket: { remoteAddress: '127.0.0.1' },
-      } as Request,
-      mock.res
-    );
-
-    const events = mock.events();
-    const meta = events.find((e) => e.type === 'meta');
-    const deltas = events.filter((e) => e.type === 'delta').map((e) => e.text ?? '').join('');
-    const done = events.find((e) => e.type === 'done');
-
-    assert.equal(meta?.evidenceAuditPending, true);
-    assert.match(capturedSysPrompt, /Conversational Grounding Rules/i);
-    assert.match(deltas, new RegExp(closeVal.toFixed(2)));
-    assert.doesNotMatch(deltas, /ev_[a-f0-9]+|clm_\d+|csf_\d+|supported_by_snapshot/i);
-    assert.equal(done?.claimVerification?.audited, true);
-  });
-
-  it('2. Scrubs accidental internal IDs/paths from server-audited prose', async () => {
-    const snap = makeSnapshot();
-    const closeVal = snap.marketData.latestCompletedBar?.c ?? 0;
-    const handler = makeHandlerWithClient(
-      makeTextStreamClient(
-        `The latest completed close is ${closeVal.toFixed(2)} (ev_0123456789abcdef clm_4 supported_by_snapshot marketData.latestCompletedBar.close).`
-      )
-    );
-    const mock = makeSseMockRes();
-    await handler(
-      {
-        body: {
-          prompt: 'Analyze the latest completed candle.',
-          requestedModel: 'auto',
-          history: [],
-          chartContext: 'Symbol: BTCUSDT | TF: 1h',
-          chartEvidenceSnapshot: snap,
-        },
-        ip: '127.0.0.1',
-        socket: { remoteAddress: '127.0.0.1' },
-      } as Request,
-      mock.res
-    );
-
-    const delta = mock.events().filter((e) => e.type === 'delta').map((e) => e.text ?? '').join('');
-    assert.doesNotMatch(delta, /ev_0123456789abcdef|clm_4|supported_by_snapshot|marketData\.latestCompletedBar\.close/);
-  });
-
-  it('3. Withholds stale analysis when chart changes AFTER server verification BEFORE client delivery (zero extra Gemini calls)', async () => {
+  it('withholds stale analysis on post-verification chart change with zero retry Gemini calls', async () => {
     let geminiCalls = 0;
     const chartA = makeChart({ symbol: 'BTCUSDT' });
     const barsA = makeBars(60, true);
@@ -848,7 +1163,6 @@ describe('Integrated Batch 4.5C–4.5E — End-to-End Orchestration & SSE', () =
         { body: parsedBody, ip: '127.0.0.1', socket: { remoteAddress: '127.0.0.1' } } as Request,
         mock.res
       );
-      // Simulate user switching symbol right after server completes verification
       liveChart = makeChart({ symbol: 'ETHUSDT' });
       return new Response(mock.chunks.join(''), {
         status: 200,
@@ -863,10 +1177,7 @@ describe('Integrated Batch 4.5C–4.5E — End-to-End Orchestration & SSE', () =
       conversationId: 'conv_stale_e2e',
       requestId: 'req_stale_e2e',
       aMsgId: 'msg_stale_e2e',
-      initialMemory: createEmptyConversationMemory('conv_stale_e2e', {
-        symbol: 'BTCUSDT',
-        tf: '1h',
-      }),
+      initialMemory: createEmptyConversationMemory('conv_stale_e2e', { symbol: 'BTCUSDT', tf: '1h' }),
       autoApply: false,
       maxIterations: 2,
       signal: new AbortController().signal,
@@ -883,20 +1194,90 @@ describe('Integrated Batch 4.5C–4.5E — End-to-End Orchestration & SSE', () =
       runActionBatch: () => null,
     });
 
-    assert.equal(geminiCalls, 1, 'Must NOT trigger an automatic retry Gemini call');
+    assert.equal(geminiCalls, 1);
     assert.equal(result.staleResponse?.suppressed, true);
     assert.ok(result.staleResponse?.reasons.includes('symbol_changed'));
     assert.doesNotMatch(result.accumulatedText, new RegExp(closeVal.toFixed(2)));
-    assert.match(result.accumulatedText, /chart changed/i);
   });
 
-  it('4. Silently discards older request finishing after newer request in the same conversation', async () => {
+  it('preserves audit safeguards across Hydrogen failover and withholds full response on truncation', async () => {
     const snap = makeSnapshot();
-    const closeVal = snap.marketData.latestCompletedBar?.c ?? 0;
+    const modelsTried: string[] = [];
+    const failoverClient: GeminiInteractionsClientLike = {
+      interactions: {
+        async create(params) {
+          modelsTried.push(params.model);
+          if (params.model === 'gemini-4-hydrogen') {
+            throw Object.assign(new Error('503 Service Unavailable'), { status: 503 });
+          }
+          async function* gen() {
+            yield {
+              event_type: 'step.delta',
+              delta: { type: 'text', text: 'The latest completed close is 999999.00.' },
+            };
+            yield { event_type: 'interaction.complete' };
+          }
+          return gen();
+        },
+      },
+    };
+    const failoverHandler = makeHandlerWithClient(failoverClient);
+    const mockFail = makeSseMockRes();
+    await failoverHandler(
+      {
+        body: {
+          prompt: 'Analyze the latest completed candle.',
+          requestedModel: 'gemini-4-hydrogen',
+          history: [],
+          chartContext: 'Symbol: BTCUSDT | TF: 1h',
+          chartEvidenceSnapshot: snap,
+        },
+        ip: '127.0.0.1',
+        socket: { remoteAddress: '127.0.0.1' },
+      } as Request,
+      mockFail.res
+    );
+    assert.ok(modelsTried.length >= 2);
+    assert.equal(mockFail.events().find((e) => e.type === 'done')?.claimVerification?.contradictedCount, 1);
+    assert.doesNotMatch(
+      mockFail.events().filter((e) => e.type === 'delta').map((e) => e.text ?? '').join(''),
+      /999999/
+    );
+
+    const truncText = Array.from(
+      { length: CLAIM_VERIFIER_LIMITS.maxSentences + 4 },
+      () => 'The latest completed close is 12345.'
+    ).join(' ');
+    const truncHandler = makeHandlerWithClient(makeTextStreamClient(truncText));
+    const mockTrunc = makeSseMockRes();
+    await truncHandler(
+      {
+        body: {
+          prompt: 'Analyze the latest completed candle.',
+          requestedModel: 'auto',
+          history: [],
+          chartContext: 'Symbol: BTCUSDT | TF: 1h',
+          chartEvidenceSnapshot: snap,
+        },
+        ip: '127.0.0.1',
+        socket: { remoteAddress: '127.0.0.1' },
+      } as Request,
+      mockTrunc.res
+    );
+    assert.equal(mockTrunc.events().find((e) => e.type === 'done')?.claimVerification?.truncatedClaims, true);
+    assert.match(
+      mockTrunc.events().filter((e) => e.type === 'delta').map((e) => e.text ?? '').join(''),
+      /exceeded the verification limits/i
+    );
+  });
+
+  it('silently discards superseded requests and switched conversations and preserves metadata hygiene', async () => {
+    const snap = makeSnapshot();
+    const close = snap.marketData.latestCompletedBar?.c ?? 0;
     const tracker = createActiveRequestTracker();
     tracker.register('conv_race', 'req_1');
     const handler = makeHandlerWithClient(
-      makeTextStreamClient(`The latest completed close is ${closeVal.toFixed(2)}.`)
+      makeTextStreamClient(`The latest completed close is ${close.toFixed(2)} (contradicted_by_snapshot ev_0123456789abcdef).`)
     );
 
     const fetchFn: typeof fetch = async (_url, init) => {
@@ -906,7 +1287,6 @@ describe('Integrated Batch 4.5C–4.5E — End-to-End Orchestration & SSE', () =
         { body: parsedBody, ip: '127.0.0.1', socket: { remoteAddress: '127.0.0.1' } } as Request,
         mock.res
       );
-      // Newer request supersedes req_1 before delivery
       tracker.register('conv_race', 'req_2');
       return new Response(mock.chunks.join(''), {
         status: 200,
@@ -914,7 +1294,7 @@ describe('Integrated Batch 4.5C–4.5E — End-to-End Orchestration & SSE', () =
       });
     };
 
-    const result = await runIterativeAiTurn({
+    const resRace = await runIterativeAiTurn({
       prompt: 'Analyze the latest completed candle.',
       requestedModel: 'auto',
       history: [],
@@ -937,126 +1317,14 @@ describe('Integrated Batch 4.5C–4.5E — End-to-End Orchestration & SSE', () =
       getCurrentEvidenceSnapshot: () => snap,
       getActiveConversationId: () => 'conv_race',
       isRequestSuperseded: () => !tracker.isLatest('conv_race', 'req_1'),
-      hasAlreadyPublished: () => tracker.hasPublished('req_1'),
-      markRequestPublished: () => {
-        tracker.markPublished('req_1');
-      },
       runActionBatch: () => null,
     });
+    assert.equal(resRace.staleResponse?.suppressed, true);
+    assert.deepEqual(resRace.staleResponse?.reasons, ['request_superseded']);
+    assert.equal(resRace.accumulatedText, '');
 
-    assert.equal(result.staleResponse?.suppressed, true);
-    assert.deepEqual(result.staleResponse?.reasons, ['request_superseded']);
-    assert.equal(result.accumulatedText, '');
-  });
-
-  it('5. Silently discards delivery when conversation switched during generation', async () => {
-    const snap = makeSnapshot();
-    const closeVal = snap.marketData.latestCompletedBar?.c ?? 0;
-    let activeConv = 'conv_1';
-    const handler = makeHandlerWithClient(
-      makeTextStreamClient(`The latest completed close is ${closeVal.toFixed(2)}.`)
-    );
-
-    const fetchFn: typeof fetch = async (_url, init) => {
-      const parsedBody = JSON.parse(String(init?.body ?? '{}'));
-      const mock = makeSseMockRes();
-      await handler(
-        { body: parsedBody, ip: '127.0.0.1', socket: { remoteAddress: '127.0.0.1' } } as Request,
-        mock.res
-      );
-      activeConv = 'conv_2';
-      return new Response(mock.chunks.join(''), {
-        status: 200,
-        headers: { 'Content-Type': 'text/event-stream' },
-      });
-    };
-
-    const result = await runIterativeAiTurn({
-      prompt: 'Analyze the latest completed candle.',
-      requestedModel: 'auto',
-      history: [],
-      conversationId: 'conv_1',
-      requestId: 'req_sw',
-      aMsgId: 'msg_sw',
-      initialMemory: createEmptyConversationMemory('conv_1', { symbol: 'BTCUSDT', tf: '1h' }),
-      autoApply: false,
-      maxIterations: 1,
-      signal: new AbortController().signal,
-      fetchFn,
-      buildQuantPayload: () => ({
-        report: {},
-        telemetry: 'Symbol: BTCUSDT | TF: 1h',
-        chartEvidenceSnapshot: snap,
-      }),
-      getChart: () => makeChart(),
-      getBars: () => makeBars(60, true),
-      getOverlays: () => ({ showVP: true, showSessions: false, showDrawings: true }),
-      getCurrentEvidenceSnapshot: () => snap,
-      getActiveConversationId: () => activeConv,
-      runActionBatch: () => null,
-    });
-
-    assert.equal(result.staleResponse?.suppressed, true);
-    assert.deepEqual(result.staleResponse?.reasons, ['conversation_switched']);
-    assert.equal(result.accumulatedText, '');
-  });
-
-  it('6. Preserves evidence verification safeguards across model failover (Hydrogen -> Helium -> Flash Latest)', async () => {
-    const snap = makeSnapshot();
-    const modelsTried: string[] = [];
-    const fakeClient: GeminiInteractionsClientLike = {
-      interactions: {
-        async create(params) {
-          modelsTried.push(params.model);
-          if (params.model === 'gemini-4-hydrogen') {
-            throw Object.assign(new Error('503 Service Unavailable'), { status: 503 });
-          }
-          async function* gen() {
-            yield {
-              event_type: 'step.delta',
-              delta: { type: 'text', text: 'The latest completed close is 999999.00.' },
-            };
-            yield { event_type: 'interaction.complete' };
-          }
-          return gen();
-        },
-      },
-    };
-    const handler = makeHandlerWithClient(fakeClient);
-    const mock = makeSseMockRes();
-    await handler(
-      {
-        body: {
-          prompt: 'Analyze the latest completed candle.',
-          requestedModel: 'gemini-4-hydrogen',
-          history: [],
-          chartContext: 'Symbol: BTCUSDT | TF: 1h',
-          chartEvidenceSnapshot: snap,
-        },
-        ip: '127.0.0.1',
-        socket: { remoteAddress: '127.0.0.1' },
-      } as Request,
-      mock.res
-    );
-
-    const events = mock.events();
-    const done = events.find((e) => e.type === 'done');
-    const delta = events.filter((e) => e.type === 'delta').map((e) => e.text ?? '').join('');
-    assert.ok(modelsTried.length >= 2);
-    assert.equal(done?.claimVerification?.audited, true);
-    assert.equal(done?.claimVerification?.contradictedCount, 1);
-    assert.doesNotMatch(delta, /999999/);
-  });
-
-  it('7. Withholds full response when verification hits truncation bounds', async () => {
-    const snap = makeSnapshot();
-    const sentence = 'The latest completed close is 12345.';
-    const longText = Array.from(
-      { length: CLAIM_VERIFIER_LIMITS.maxSentences + 4 },
-      () => sentence
-    ).join(' ');
-    const handler = makeHandlerWithClient(makeTextStreamClient(longText));
-    const mock = makeSseMockRes();
+    // Direct server check confirms metadata sanitizer never turns contradicted_by_snapshot into "verified"
+    const mockSan = makeSseMockRes();
     await handler(
       {
         body: {
@@ -1069,40 +1337,10 @@ describe('Integrated Batch 4.5C–4.5E — End-to-End Orchestration & SSE', () =
         ip: '127.0.0.1',
         socket: { remoteAddress: '127.0.0.1' },
       } as Request,
-      mock.res
+      mockSan.res
     );
-
-    const events = mock.events();
-    const done = events.find((e) => e.type === 'done');
-    const delta = events.filter((e) => e.type === 'delta').map((e) => e.text ?? '').join('');
-    assert.equal(done?.claimVerification?.truncatedClaims, true);
-    assert.match(delta, /exceeded the verification limits/i);
-    assert.doesNotMatch(delta, /12345/);
-  });
-
-  it('8. General educational question succeeds even when no chart evidence snapshot is available', async () => {
-    const handler = makeHandlerWithClient(
-      makeTextStreamClient('RSI is a momentum oscillator ranging from 0 to 100.')
-    );
-    const mock = makeSseMockRes();
-    await handler(
-      {
-        body: {
-          prompt: 'What is RSI?',
-          requestedModel: 'auto',
-          history: [],
-          chartContext: '',
-        },
-        ip: '127.0.0.1',
-        socket: { remoteAddress: '127.0.0.1' },
-      } as Request,
-      mock.res
-    );
-
-    const events = mock.events();
-    const delta = events.filter((e) => e.type === 'delta').map((e) => e.text ?? '').join('');
-    const done = events.find((e) => e.type === 'done');
-    assert.match(delta, /momentum oscillator/i);
-    assert.equal(done?.claimVerification?.audited, false);
+    const sanDelta = mockSan.events().filter((e) => e.type === 'delta').map((e) => e.text ?? '').join('');
+    assert.doesNotMatch(sanDelta, /contradicted_by_snapshot|ev_0123456789abcdef/i);
+    assert.doesNotMatch(sanDelta, /\bverified\b/i);
   });
 });

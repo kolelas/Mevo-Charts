@@ -1,0 +1,805 @@
+# MEVO CHARTS — UNIFIED BATCH 4.5C–4.5E CORRECTION RELEASE
+## Specialist Evidence Integrity + Stale Evidence Protection + Conversational Grounding
+
+**Repository:** https://github.com/kolelas/Mevo-Charts  
+**Branch:** `main`
+
+**REQUIRED STARTING HEAD:**
+`f0ca7785335c0be5cb37408b0bbc72071d8efeae`
+
+**Previous implementation commit:**
+https://github.com/kolelas/Mevo-Charts/commit/f0ca7785335c0be5cb37408b0bbc72071d8efeae
+
+**Previous CI:** Run 67  
+https://github.com/kolelas/Mevo-Charts/actions/runs/53035752071
+
+Previous CI results:
+- 616 tests passed, 0 failed.
+- TypeScript typecheck passed.
+- Biome lint passed, 0 errors.
+- Production Vite build passed.
+- 673 lint warnings, matching the previous recorded baseline.
+
+---
+
+# PART 1 — OBJECTIVE
+
+Perform one consolidated correction pass addressing the five independent source-review findings identified after the unified Batch 4.5C–4.5E implementation.
+
+This is a correction release, not a new feature expansion.
+
+The existing implementations must be hardened so that:
+
+1. Specialist findings cannot become supported through generic or unrelated evidence.
+2. Unsupported specialist findings are explicitly communicated to the model.
+3. Previous-chart comparisons work across separate conversation turns.
+4. Ambiguous follow-up clarification is integrated into the actual runtime.
+5. Metadata sanitization never changes the epistemic meaning of a response.
+
+Expand regression coverage to test the real integration paths, not only isolated helper functions.
+
+Keep all three batches pending final acceptance until the complete correction release passes review and remote CI.
+
+---
+
+# PART 2 — CRITICAL PRESERVATION REQUIREMENTS
+
+Preserve all completed Batch 4.5A and 4.5B functionality.
+
+Preserve the existing unified 4.5C–4.5E architecture and improve it rather than replacing it.
+
+Relevant files include:
+
+- `src/engine/ai/specialistEvidenceCoordinator.ts`
+- `src/engine/ai/staleEvidenceGuard.ts`
+- `src/engine/ai/conversationalGrounding.ts`
+- `src/engine/ai/iterativeOrchestrator.ts`
+- `src/components/MevoAiDrawer.tsx`
+- `server/aiChatHandler.ts`
+- `src/engine/ai/skills/collaboration.ts`
+- `src/engine/ai/skills/types.ts`
+- `tests/batch45CDECoordinatedEvidence.test.ts`
+
+Preserve:
+
+- Deterministic chart evidence snapshot generation and validation.
+- Batch 4.5B claim verification and response sanitization.
+- Specialist skill registry and existing deterministic analytical engines.
+- Existing chart rendering, calculations and market-data integrations.
+- Existing request cancellation, generation tracking and conversation isolation.
+- Existing approvals, HMAC grants, replay protection and action authorization.
+- Existing model failover and tool execution behavior.
+
+### AI model routing must remain completely unchanged
+
+- Gemini 4 Hydrogen.
+- Gemini 4 Helium.
+- Gemini Flash Latest fallback.
+
+No new model providers, API-key requirements, paid services, subscriptions or additional auditing calls.
+
+No changes to chart UI, design, layout, CSS or unrelated modules.
+
+Do not weaken any existing security or verification rule to make a test pass.
+
+---
+
+# PART 3 — CORRECTION A: SPECIALIST EVIDENCE INTEGRITY
+
+**Severity: Critical**
+
+File:
+`src/engine/ai/specialistEvidenceCoordinator.ts`
+
+Related file:
+`src/engine/ai/skills/collaboration.ts`
+
+## A1. Remove generic-source false support
+
+The existing coordinator can mark a finding as supported when `pkt.sourceEvidence.length > 0`.
+
+This is insufficient.
+
+The existing collaboration builder may populate `sourceEvidence` with generic information such as:
+
+`Active feed BTCUSDT (1h, provider=unknown).`
+
+That is contextual information. It does not verify a specific finding about RSI, a candle, market structure, a statistical result or an order-flow measurement.
+
+A generic feed description must NEVER qualify as direct evidence for a specific analytical claim.
+
+RAG knowledge references, provider labels, chart identity descriptions and other contextual strings must not be treated as proof of a factual chart observation.
+
+## A2. Require claim-specific evidence bindings
+
+Redesign the support decision around explicit, deterministic evidence mapping.
+
+Each finding that is eligible for a supported status must have a verifiable connection to the exact underlying evidence.
+
+Use typed evidence references where necessary.
+
+A valid evidence reference should identify:
+
+- The analytical finding it supports.
+- Its originating deterministic specialist or analytical engine.
+- The specific evidence category.
+- The relevant snapshot field or deterministic calculation.
+- The observed value or result where applicable.
+- The snapshot identity used.
+
+Validate the reference against the current snapshot or the authoritative deterministic report from which it originated.
+
+Do not trust arbitrary text strings as evidence references.
+
+Do not use category availability alone to support a finding.
+
+For example:
+
+- The presence of an RSI field does not prove that a particular RSI value was observed.
+- A loaded OHLCV dataset does not prove an asserted BOS or CHoCH occurred.
+- A valid provider identity does not prove a claim about volume delta.
+- A statistical engine being available does not prove statistical significance.
+- Strategy research output must not be presented as current chart evidence unless the relevant calculation and source are explicitly available.
+
+When exact evidence cannot be mapped, classify the finding as unsupported, unavailable or incomplete as appropriate.
+
+Do not guess.
+
+## A3. Correct specialist completion-state handling
+
+Inspect `SpecialistExecutionState` and `SpecialistValidationStatus` in `src/engine/ai/skills/types.ts`.
+
+The existing `isPacketCompleted()` logic must not treat these conditions as fully completed:
+
+- `awaiting_input`
+- `insufficient_data`
+- `configured_not_executed`
+- `executing`
+- `failed`
+- `unavailable`
+- `challenged`
+- `partially_completed`
+- `partial`
+
+Define an explicit, type-safe rule for completed execution and successful validation.
+
+A specialist with partial, insufficient, unavailable or challenged evidence must not be promoted to a fully supported finding.
+
+Record partial execution as incomplete coverage.
+
+Record unavailable evidence separately.
+
+Do not infer successful execution merely from the presence of a packet or finding string.
+
+## A4. Respect the deterministic claim verifier
+
+The Batch 4.5B verifier remains authoritative for the identifiable factual claim categories it covers.
+
+Requirements:
+
+- A contradicted claim must never be restored to supported by specialist agreement.
+- An unsupported claim must never be restored to supported by specialist agreement.
+- A claim-verification result must map to the exact relevant finding rather than indiscriminately downgrading unrelated findings sharing a broad evidence path.
+- Conflicts must remain visible.
+- Repeated/shared evidence must not be counted as independent confirmation.
+
+Retain deterministic precedence and stable output ordering.
+
+## A5. Strengthen real-world regression tests
+
+The existing tests include unsupported findings with empty `sourceEvidence`.
+
+That does not reproduce the real production failure.
+
+Add a regression where a specialist packet contains generic feed metadata in `sourceEvidence`, has a specific unsupported analytical claim, and must NOT be marked supported.
+
+Add fixtures covering:
+
+- Generic provider/feed description.
+- RAG knowledge reference without direct chart evidence.
+- Indicator claim without a matching value.
+- Structure claim without a matching structural event.
+- Statistical claim without a verified calculation result.
+- Valid exact claim-specific evidence.
+- Partial execution state.
+- Awaiting input.
+- Insufficient data.
+- Challenged and unavailable specialists.
+
+Prove that only genuinely mapped evidence can support a finding.
+
+---
+
+# PART 4 — CORRECTION B: INCLUDE UNSUPPORTED FINDINGS IN COORDINATION
+
+**Severity: High**
+
+File:
+`src/engine/ai/specialistEvidenceCoordinator.ts`
+
+Function:
+`formatCoordinatedEvidenceForPrompt()`
+
+The existing formatter communicates supported findings, contradictions, conflicts, incomplete coverage and unavailable evidence.
+
+However, it fails to include the actual `unsupportedFindings` list.
+
+## B1. Correct the coordinator prompt output
+
+Add a dedicated bounded section for unsupported findings.
+
+The model must be told explicitly:
+
+- Which types of findings were asserted without sufficient evidence.
+- That those findings must not be presented as confirmed observations.
+- That specialist repetition does not make an unsupported claim valid.
+- That unsupported statements should be omitted or clearly qualified when appropriate.
+
+Include only a compact, useful number of examples.
+
+Retain character limits and deterministic formatting.
+
+Do not expose:
+- Finding IDs.
+- Snapshot IDs.
+- Evidence paths.
+- Internal status enums.
+- Internal specialist coordination metadata.
+
+## B2. Add formatter regression tests
+
+Test:
+
+1. Unsupported findings appear in the formatted coordination brief.
+2. Unsupported findings do not appear under the supported section.
+3. Contradicted findings remain distinct from unsupported findings.
+4. Conflicting findings remain distinct.
+5. Missing specialists are identified as incomplete coverage.
+6. Output stays within its configured character bound.
+7. Internal identifiers and paths are not exposed.
+
+Add an integrated server-prompt test proving that unsupported findings actually reach the model's grounding instructions.
+
+---
+
+# PART 5 — CORRECTION C: COMPLETE CROSS-TURN CHART COMPARISON
+
+**Severity: High**
+
+Files:
+- `src/components/MevoAiDrawer.tsx`
+- `src/engine/ai/conversationalGrounding.ts`
+- `src/engine/ai/chartEvidenceSnapshot.ts`
+- `server/aiChatHandler.ts`
+
+## C1. Fix the unused previous-snapshot cache
+
+The existing client contains:
+
+`lastSnapshotByConvRef`
+
+It stores the latest snapshot by conversation, but the current implementation never reads it to perform a previous-chart comparison.
+
+Correct this.
+
+The previous snapshot must be retrieved before preparing the next request in the relevant conversation.
+
+Use the existing canonical snapshot comparison:
+
+`compareChartEvidenceSnapshots()`
+
+Do not create a duplicate hash or inconsistent chart identity mechanism.
+
+## C2. Implement safe previous-snapshot transport or an equivalent validated comparison
+
+Design the smallest reliable solution compatible with the current request architecture.
+
+The server must be able to distinguish:
+
+- Current validated chart evidence.
+- Previous validated chart evidence.
+- A derived comparison between the two.
+- No previous comparison available.
+
+Prefer reuse of existing snapshot validation and comparison functions.
+
+If previous snapshots are transported, validate their structure, schema, size and canonical integrity before using them for comparison.
+
+Previous snapshots are for historical comparison only.
+
+They must NEVER be used to substantiate current factual claims.
+
+A previous snapshot must not override the current snapshot.
+
+If transporting full snapshots is unnecessarily expensive, implement a compact, explicitly bounded comparison context using the existing canonical comparison function on the client and clearly distinguish it as historical context rather than authoritative evidence.
+
+Do not trust arbitrary client-supplied comparison labels as proof.
+
+## C3. Implement real cross-turn grounding
+
+The system must correctly handle:
+
+- "What changed since the last analysis?"
+- "Does that change the analysis?"
+- "Why did the previous reading change?"
+- "Compare the current and previous levels."
+- "What about the previous candle?"
+- "Is the previous conclusion still valid?"
+
+The comparison should cover relevant dimensions, including:
+
+- Symbol.
+- Timeframe.
+- Market and contract identity.
+- Historical bars.
+- Latest completed candle.
+- Forming candle.
+- Indicators and their settings.
+- Drawings and relevant structure.
+- Overlays when included in the evidence snapshot.
+- Volume and order-flow evidence.
+- Freshness and provenance.
+- Relevant data-quality changes.
+
+When a material dimension changes, the model must use the current chart as its source of current facts and clearly state that the previous reading may no longer apply.
+
+When no previous snapshot exists, communicate that a precise comparison cannot be established.
+
+Do not pretend that a comparison was performed.
+
+## C4. Test the real runtime integration
+
+Do not merely test `detectAndResolveFollowUp()` in isolation.
+
+Test:
+
+1. A completed chart analysis stores its snapshot.
+2. A follow-up in the same conversation retrieves the correct previous snapshot.
+3. A symbol change is recognized.
+4. A timeframe change is recognized.
+5. A bar update is recognized.
+6. An indicator change is recognized.
+7. An order-flow or volume change is recognized.
+8. A freshness/provenance change is recognized.
+9. An unchanged chart is correctly identified as unchanged.
+10. A conversation without previous evidence reports comparison unavailable.
+11. Previous evidence is never used as current supporting evidence.
+12. Different conversations never share previous snapshot context accidentally.
+
+Verify bounded cache behavior and correct eviction.
+
+---
+
+# PART 6 — CORRECTION D: INTEGRATE AMBIGUITY CLARIFICATION INTO THE LIVE RUNTIME
+
+**Severity: High**
+
+Files:
+- `src/engine/ai/conversationalGrounding.ts`
+- `server/aiChatHandler.ts`
+- `src/engine/ai/iterativeOrchestrator.ts`
+
+The existing helper:
+
+`detectAmbiguousReferenceNeedingClarification()`
+
+is currently defined but not integrated into the actual response-generation flow.
+
+## D1. Integrate the helper appropriately
+
+Call the ambiguity resolver at the correct point in the existing request lifecycle.
+
+It must operate using the actual conversation history and current conversational context.
+
+Examples requiring clarification when genuinely unresolvable:
+
+- "Why?"
+- "Explain that."
+- "Compare those levels."
+
+Examples that should resolve when meaningful prior context exists:
+
+- "Why?" following a chart explanation.
+- "Explain that" referring to a previous finding.
+- "Compare those levels" where two levels were previously identified.
+
+Do not ask unnecessary questions when the user has already provided the required context.
+
+## D2. Fix the unrelated-history bug
+
+The existing helper treats any non-empty previous message as sufficient context.
+
+That is too broad.
+
+An unrelated earlier exchange must not automatically satisfy a reference such as "Why?"
+
+Determine whether the recent history contains a relevant assistant observation, chart finding, concept or identified object that can resolve the reference.
+
+Use bounded history inspection.
+
+Do not introduce an additional Gemini call just to resolve references.
+
+## D3. Keep action and educational requests separate
+
+Do not apply this clarification behavior indiscriminately.
+
+Preserve the distinction between:
+
+- An ambiguous chart follow-up.
+- A clear chart-analysis request.
+- A general educational question.
+- A chart modification or tool-action request.
+- An existing pending clarification.
+
+Never let a conversational clarification bypass existing action authorization.
+
+Preserve existing clarification grants, replay protection and approval lifecycle.
+
+## D4. Add runtime integration tests
+
+Test the actual server/iterative conversation behavior:
+
+1. "Why?" with relevant preceding chart context.
+2. "Why?" with unrelated preceding context.
+3. "Why?" with no prior context.
+4. "Explain that" with a clear prior referent.
+5. "Compare those levels" with two identifiable levels.
+6. "Compare those levels" without identifiable levels.
+7. An ordinary educational question without chart data.
+8. A clear chart action that must not be converted into a clarification response.
+9. A pre-existing pending clarification.
+
+Verify both the actual user-facing answer and the SSE outcome.
+
+---
+
+# PART 7 — CORRECTION E: METADATA SANITIZATION MUST PRESERVE MEANING
+
+**Severity: Critical**
+
+File:
+`src/engine/ai/conversationalGrounding.ts`
+
+Function:
+`sanitizeUserFacingMetadata()`
+
+The current sanitizer maps different epistemic statuses to the same replacement:
+
+`verified chart status`
+
+This is incorrect because contradicted, unsupported and partially covered claims must not be made to sound verified.
+
+## E1. Correct status handling
+
+Handle these status tokens without changing their meaning:
+
+- `supported_by_snapshot`
+- `contradicted_by_snapshot`
+- `unsupported_by_snapshot`
+- `targeted_partial`
+
+Never replace an unsupported or contradicted status with the word "verified."
+
+Use one of these approaches:
+
+- Remove the internal token while preserving the surrounding natural sentence.
+- Replace it with a neutral phrase such as "internal evidence status."
+- Convert it to accurate ordinary language only when its precise meaning is known.
+
+Do not change the epistemic meaning of any statement.
+
+## E2. Review every sanitizer pattern
+
+Review all internal token rules, including:
+
+- `ev_*` evidence IDs.
+- `clm_*` claim IDs.
+- `csf_*` finding IDs.
+- `req_*_iter*` request IDs.
+- Internal evidence paths.
+- Internal field labels.
+- Raw verification statuses.
+- Internal snapshot metadata.
+
+Do not over-redact legitimate financial terminology, indicator names, ordinary numeric values or educational explanations.
+
+Preserve fenced source-code blocks verbatim as currently intended.
+
+If sanitization removes all meaningful prose, use a neutral fallback response rather than inventing an explanation.
+
+## E3. Add adversarial regression tests
+
+Test each status independently.
+
+For example:
+
+- A contradicted status must not become "verified."
+- An unsupported status must not become "verified."
+- Partial coverage must not become complete verification.
+- A supported status must not leak its internal enum.
+- Legitimate words such as "supported" in ordinary prose must remain intact.
+- Price values and indicator names must remain intact.
+- Fenced code blocks must remain unchanged.
+
+Add a server-level test proving that sanitizer output preserves the intended factual meaning after Batch 4.5B claim verification.
+
+---
+
+# PART 8 — EXPAND STALE-EVIDENCE REGRESSION COVERAGE
+
+File:
+`tests/batch45CDECoordinatedEvidence.test.ts`
+
+The current tests cover several important chart changes, but they do not yet explicitly verify every required evidence dimension.
+
+Use the exact `SnapshotDiffDimension` union from `chartEvidenceSnapshot.ts`.
+
+Build table-driven regression cases for all relevant dimensions, including at least:
+
+- Symbol.
+- Timeframe.
+- Market/contract identity.
+- Exchange identity where relevant.
+- Historical bars.
+- Completed candle.
+- Forming candle.
+- Indicators.
+- Drawings.
+- Structure.
+- Overlays.
+- Order flow.
+- Freshness.
+- Data quality.
+- Replay or mode changes where they materially affect evidence.
+
+Do not invent dimensions unsupported by the canonical snapshot type.
+
+Test the entire client delivery gate, not just the pure comparison helper.
+
+Verify:
+
+- The server buffers audited factual output.
+- The final client gate checks the current chart.
+- A stale response is not appended as a current chart answer.
+- Conversation switching silently discards the obsolete response.
+- Cancellation prevents late publication.
+- A superseded request cannot publish after a newer one.
+- Duplicate completion cannot publish twice.
+- Truncation still withholds the entire audited response.
+- Model failover preserves the same evidence safeguards.
+- No automatic Gemini retry occurs solely because a chart changed.
+
+Do not break normal streaming for educational responses or unrelated non-audited work.
+
+---
+
+# PART 9 — INTEGRATED END-TO-END REGRESSION SCENARIOS
+
+Expand the existing consolidated test file or add a clearly organized companion test file if necessary.
+
+The final test coverage must demonstrate all of the following:
+
+### Specialist evidence
+
+1. A finding with genuine claim-specific evidence can be supported.
+2. Generic feed metadata cannot support a specific finding.
+3. RAG knowledge text cannot prove a current chart observation.
+4. Unsupported claims repeated by several specialists remain unsupported.
+5. A contradicted claim cannot be restored by majority agreement.
+6. Partial, failed, challenged and unavailable specialists are not treated as clean completion.
+7. Shared evidence does not become independent support.
+8. Unsupported findings appear in the actual model grounding prompt.
+
+### Cross-turn context
+
+9. Previous snapshots are actually retrieved for the correct conversation.
+10. A material chart change is identified between completed conversation turns.
+11. Follow-up explanation refers to the correct earlier observation.
+12. Previous snapshot values never become current evidence.
+13. Missing historical evidence is honestly reported.
+
+### Conversational behavior
+
+14. A follow-up question resolves when its referent exists in relevant history.
+15. A follow-up asks for clarification when the referent is genuinely unavailable.
+16. Unrelated prior messages do not suppress clarification.
+17. General educational questions work without chart evidence.
+18. Clear chart actions retain the existing authorization lifecycle.
+
+### Metadata and output hygiene
+
+19. Contradicted and unsupported statuses never become wording that implies verification.
+20. Internal IDs and paths do not leak.
+21. Ordinary market terminology and numeric values are preserved.
+22. Fenced code content and indentation remain intact.
+
+### Stale delivery
+
+23. A symbol changes after server verification but before delivery.
+24. A forming candle updates during generation.
+25. Relevant structure or order-flow evidence changes during generation.
+26. The active conversation changes.
+27. A newer request supersedes an older request.
+28. Cancellation blocks late response publication.
+29. Model failover preserves audit behavior.
+30. A truncated audit withholds the entire audited response.
+
+Use deterministic fixtures and mocks.
+
+No live Gemini or exchange connection is required for these tests.
+
+---
+
+# PART 10 — PERFORMANCE AND COST CONTROL
+
+Preserve the existing cost-conscious architecture.
+
+Requirements:
+
+- No additional Gemini call for specialist coordination.
+- No extra Gemini call for claim auditing.
+- No separate AI call to detect conversational references.
+- No new AI provider.
+- No paid external service.
+- No unnecessary repeated chart calculations.
+- No duplicate snapshot hashing.
+- Bounded previous-snapshot cache.
+- Bounded prompt context.
+- Bounded test fixtures and deterministic aggregation.
+
+Reuse current snapshot and deterministic engine output wherever appropriate.
+
+Previous snapshots are comparison context only.
+
+The current validated snapshot remains authoritative for current chart claims.
+
+Do not automatically regenerate analysis when a stale chart is detected.
+
+---
+
+# PART 11 — PROGRESS TRACKER REPAIR
+
+File:
+`BATCH_4_5_PROGRESS.md`
+
+The current tracker still says the unified implementation is awaiting commit, push and remote CI.
+
+That statement is outdated.
+
+Correct the progress tracker as part of this correction release.
+
+Record:
+
+**Batch 4.5B**
+- Completed.
+- Final acceptance baseline: `91167a22fbbb6b20e29b3eaa6c11628cb1eb57ef`
+- CI Run 66: `53034544561`, success.
+
+**Unified Batch 4.5C–4.5E initial implementation**
+- Commit: `f0ca7785335c0be5cb37408b0bbc72071d8efeae`
+- CI Run 67: `53035752071`, success.
+- 616 tests passed, 0 failed.
+- Typecheck, lint and production build passed.
+
+Record the five correction findings and the results of the correction release.
+
+Keep 4.5C, 4.5D and 4.5E marked **Pending final acceptance** until the correction release passes the independent review.
+
+After all corrections are complete, record the exact new correction commit and its CI verification.
+
+Preserve the history of earlier implementation and correction commits.
+
+Do not delete historical records or rewrite the entire document.
+
+---
+
+# PART 12 — CONSOLIDATED VERIFICATION
+
+Perform the implementation corrections first, then run one complete verification cycle.
+
+Required:
+
+1. Targeted 4.5C–4.5E correction tests.
+2. Full project automated test suite.
+3. TypeScript typecheck.
+4. Biome lint.
+5. Production Vite build.
+6. Node 22 ESM server import/startup verification.
+7. Exact changed-file and diff review.
+8. Verify model routing is unchanged.
+9. Verify existing action authorization and approval lifecycle remain intact.
+10. Push the correction release to `main`.
+11. Verify GitHub Actions success for the exact new HEAD SHA.
+
+### Acceptance criteria
+
+- Zero test failures.
+- Zero type errors.
+- Zero lint errors.
+- No unexplained increase in lint warnings.
+- Successful production build.
+- Successful ESM check.
+- No missing test registration.
+- No new dependencies or paid services.
+- No modifications to AI routing or credentials.
+- No unsupported finding promoted to supported.
+- No stale chart response delivered.
+- No internal metadata leakage or meaning-changing sanitization.
+- Correct cross-turn evidence comparison.
+- Actual runtime clarification behavior.
+- Accurate progress tracker.
+
+Do not accept a result solely because unit tests pass.
+
+Inspect the actual server/client integration and relevant data flow.
+
+---
+
+# PART 13 — FINAL REPORT
+
+Return a complete report containing:
+
+### A. Correction summary
+Explain each of the five corrected findings and the exact files changed.
+
+### B. Specialist evidence integrity
+Explain the claim-specific evidence binding, completion-state handling and deterministic reconciliation.
+
+### C. Cross-turn context
+Explain how previous snapshots are retrieved, validated, compared and kept separate from current factual evidence.
+
+### D. Clarification integration
+Show how ambiguous follow-ups are resolved in the live runtime and how unrelated history is handled.
+
+### E. Output hygiene
+Demonstrate that the sanitizer removes internal metadata without changing factual or epistemic meaning.
+
+### F. Stale-response protection
+Summarize the tested chart-change dimensions and response-delivery safeguards.
+
+### G. Verification results
+Include:
+- Targeted test count.
+- Full test count.
+- Failed, skipped or cancelled counts.
+- Typecheck.
+- Biome errors and warnings.
+- Production build.
+- ESM verification.
+
+### H. GitHub release information
+Include:
+- Exact correction commit SHA.
+- Commit message.
+- Exact changed-file list.
+- Confirmation pushed to `main`.
+- GitHub Actions run number.
+- GitHub Actions URL.
+- Confirmation that CI used the exact correction commit SHA.
+
+### I. Roadmap status
+Report:
+
+- Batch 4.5A: Completed.
+- Batch 4.5B: Completed.
+- Batch 4.5C: Pending final independent acceptance.
+- Batch 4.5D: Pending final independent acceptance.
+- Batch 4.5E: Pending final independent acceptance.
+
+Only update the final status after the relevant independent review.
+
+---
+
+# FINAL INSTRUCTION
+
+This is ONE consolidated correction release for the unified Batch 4.5C–4.5E implementation.
+
+Fix all five findings, add the missing real integration tests, repair the progress tracker, and complete the full regression/CI cycle.
+
+Do not split this into separate prompts.
+
+Do not start another roadmap batch.
+
+Do not weaken the existing evidence, action, security or model-routing protections.
+
+Do not mark the work completed merely because CI is green. The final source-level acceptance review must also pass.

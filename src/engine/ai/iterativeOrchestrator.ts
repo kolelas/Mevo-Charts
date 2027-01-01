@@ -311,6 +311,7 @@ export interface RunIterativeAiTurnParams {
   getBars: () => Bar[];
   getOverlays: () => OverlayStateSnapshot;
   getCurrentEvidenceSnapshot?: () => ChartEvidenceSnapshot | null;
+  getPreviousEvidenceSnapshot?: () => ChartEvidenceSnapshot | null;
   getActiveConversationId?: () => string | null;
   isRequestSuperseded?: () => boolean;
   hasAlreadyPublished?: () => boolean;
@@ -783,6 +784,7 @@ export async function runIterativeAiTurn(
     currentIterRequestId = `${params.requestId}_iter${iteration}`;
 
     const { report, telemetry, chartEvidenceSnapshot } = params.buildQuantPayload(workingMemory);
+    const previousChartEvidenceSnapshot = params.getPreviousEvidenceSnapshot?.() ?? null;
     const response = await fetchImpl('/api/ai/chat', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -794,6 +796,7 @@ export async function runIterativeAiTurn(
         chartContext: telemetry,
         quantReport: report,
         ...(chartEvidenceSnapshot !== undefined ? { chartEvidenceSnapshot } : {}),
+        ...(previousChartEvidenceSnapshot ? { previousChartEvidenceSnapshot } : {}),
         attachmentText: params.attachmentText || '',
         conversationId: params.conversationId,
         requestId: currentIterRequestId,

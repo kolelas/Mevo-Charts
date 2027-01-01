@@ -77,6 +77,7 @@ import {
   reconcileClaimReportWithCoordination,
 } from '../src/engine/ai/specialistEvidenceCoordinator.ts';
 import {
+  detectAmbiguousReferenceNeedingClarification,
   detectAndResolveFollowUp,
   formatConversationalGroundingContract,
   sanitizeUserFacingMetadata,
@@ -366,6 +367,7 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
       attachmentText,
       quantReport,
       chartEvidenceSnapshot: rawChartEvidenceSnapshot,
+      previousChartEvidenceSnapshot: rawPreviousChartEvidenceSnapshot,
       conversationId,
       requestId,
       assistantMessageId,
@@ -389,6 +391,15 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
       : !snapshotValidation?.ok
         ? 'snapshot_invalid'
         : undefined;
+
+    // Previous snapshot is validated strictly for historical comparison — NEVER used as current evidence!
+    const hasRawPreviousSnapshot = rawPreviousChartEvidenceSnapshot !== undefined;
+    const previousSnapshotValidation = hasRawPreviousSnapshot
+      ? validateChartEvidenceSnapshot(rawPreviousChartEvidenceSnapshot)
+      : null;
+    const validatedPreviousSnapshot: ChartEvidenceSnapshot | null = previousSnapshotValidation?.ok
+      ? previousSnapshotValidation.snapshot
+      : null;
 
     const isContinuationTurn = Boolean(toolResults && toolResults.length > 0);
     const controller = new AbortController();
@@ -1204,6 +1215,7 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
         prompt,
         history,
         currentSnapshot: validatedSnapshot,
+        previousSnapshot: validatedPreviousSnapshot,
         previousChartMeta: {
           symbol: memSymbol || undefined,
           timeframe: memTf || undefined,
@@ -1321,6 +1333,72 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
           res.write(`data: ${JSON.stringify(payload)}\n\n`);
         }
       };
+
+      // Batch 4.5E runtime ambiguity clarification: resolve genuinely unresolvable follow-ups
+      // (zero extra Gemini call, zero tool exposure, never intercepts actions/continuations/educational/pending clarifications).
+      const hasExistingPendingClarification = Boolean(memTyped?.pendingClarification);
+      if (
+        !isActionRequest &&
+        !isContinuationTurn &&
+        !isStrategyResearchTurn &&
+        !isAttachmentOnlyResearch &&
+        !hasExistingPendingClarification &&
+        followUpResolution.kind !== 'general_educational'
+      ) {
+        const ambiguity = detectAmbiguousReferenceNeedingClarification({
+          prompt,
+          history,
+          hasPendingClarification: hasExistingPendingClarification,
+        });
+        if (ambiguity.needsClarification && ambiguity.question) {
+          sendEvent({
+            type: 'meta',
+            requestId,
+            conversationId,
+            requestedModel,
+            routedModelId: chosen.id,
+            routedModelLabel: chosen.label,
+            routedModelShort: chosen.shortLabel,
+            routeReason: 'ambiguous_followup_clarification',
+            intent: 'clarify',
+            semantic: {
+              ...semantic,
+              shouldClarify: true,
+              requiresChartMutation: false,
+              requiresToolCall: false,
+            },
+            interpreterSource,
+            usedStructuredInterpreter,
+            readOnlyToolsOnly: true,
+            clarificationOnlyTools: true,
+            evidenceAuditPending: false,
+            toolMode: 'none',
+            isContinuationTurn: false,
+            skillPlan: skillPlanSummary,
+            capabilityReadiness: capabilityReadinessMeta,
+            evidenceSupportLevel: specialistSynthesis.evidenceSupportLevel,
+            effectiveToolSet: [],
+            suppressedTools: effectiveToolRes.suppressedToolNames,
+            methodologyNote: specialistSynthesis.methodologyNote,
+            timings: stageTimings,
+          });
+          sendEvent({ type: 'delta', text: ambiguity.question });
+          sendEvent({
+            type: 'done',
+            requestId,
+            conversationId,
+            modelUsed: chosen.id,
+            claimVerification: summarizeClaimVerification(null, {
+              audited: false,
+              snapshotId: validatedSnapshot?.snapshotId ?? null,
+              skipReason: 'ambiguous_followup_clarification',
+            }),
+            timings: stageTimings,
+          });
+          res.end();
+          return;
+        }
+      }
 
       const useTools = true;
       const activeToolsList = filterToolsByEffectiveResolution(MEVO_CHART_TOOLS, effectiveToolRes);

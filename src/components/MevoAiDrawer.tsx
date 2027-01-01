@@ -84,6 +84,7 @@ import {
   type ChartEvidenceSnapshot,
 } from '../engine/ai/chartEvidenceSnapshot';
 import { createActiveRequestTracker } from '../engine/ai/staleEvidenceGuard';
+import { createBoundedSnapshotCache } from '../engine/ai/conversationalGrounding';
 import { runQuantAnalysis } from '../engine/quant/agents';
 import type {
   ActionLedgerEntry,
@@ -596,7 +597,7 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
   const liveBarsRef = useRef<Bar[]>(bars);
   const liveOverlaysRef = useRef<OverlayStateSnapshot>({ showVP, showSessions, showDrawings });
   const activeRequestTrackerRef = useRef(createActiveRequestTracker());
-  const lastSnapshotByConvRef = useRef<Map<string, ChartEvidenceSnapshot>>(new Map());
+  const lastSnapshotByConvRef = useRef(createBoundedSnapshotCache(12));
   const [listening, setListening] = useState(false);
 
   const [conversations, setConversations] = useState<AiConversation[]>(() => {
@@ -2155,6 +2156,7 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
     };
 
     let latestWorkingMemory: ConversationMemoryRecord = workingMemory;
+    const previousSnapshotForConv = lastSnapshotByConvRef.current.get(targetConvId);
 
     try {
       const turnResult = await runIterativeAiTurn({
@@ -2175,6 +2177,7 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
         getBars: () => liveBarsRef.current,
         getOverlays: () => liveOverlaysRef.current,
         getCurrentEvidenceSnapshot: buildCurrentEvidenceSnapshot,
+        getPreviousEvidenceSnapshot: () => previousSnapshotForConv,
         getActiveConversationId: () => activeConvIdRef.current,
         isRequestSuperseded: () =>
           !activeRequestTrackerRef.current.isLatest(targetConvId, requestId),
@@ -2428,10 +2431,6 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
         const latestSnapshot = buildCurrentEvidenceSnapshot();
         if (latestSnapshot) {
           lastSnapshotByConvRef.current.set(targetConvId, latestSnapshot);
-          if (lastSnapshotByConvRef.current.size > 12) {
-            const oldestKey = lastSnapshotByConvRef.current.keys().next().value;
-            if (oldestKey !== undefined) lastSnapshotByConvRef.current.delete(oldestKey);
-          }
         }
       }
       const refreshedAssistantMsg: AiMessage = {
