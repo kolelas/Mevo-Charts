@@ -215,7 +215,7 @@ describe('MEVO Batch 4 — Modular 11-Skill Registry & Schema Integrity', () => 
     assert.equal(audit.ok, true, `Registry audit failed: ${audit.errors.join('; ')}`);
     assert.equal(audit.totalSkills, 18);
     assert.equal(MEVO_AI_SKILLS.length, 18);
-    assert.equal(MEVO_SKILL_REGISTRY_VERSION, '4.4.0');
+    assert.equal(MEVO_SKILL_REGISTRY_VERSION, '4.7.1');
 
     for (const id of REQUIRED_SKILL_IDS) {
       const skill = getSkillById(id);

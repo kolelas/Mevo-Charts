@@ -136,4 +136,56 @@ export const TERMINAL_ARCHITECTURE_ENTRIES: KnowledgeEntry[] = [
     sourceIds: ['src_mevo_architecture', 'src_mdn_web_docs', 'src_react_docs', 'src_mevo_drawings'],
     lastUpdated: '2026-12-30',
   },
+  {
+    id: 'arch-replay-engine-and-no-lookahead',
+    domain: 'terminal_architecture',
+    specialistRoles: ['software_engineering_specialist', 'multi_timeframe_specialist'],
+    title: 'MEVO Historical Replay Engine, Bar-Aligned Seeking & Provenance Separation',
+    summary:
+      'Deterministic bar slicing (`<= cutoffMs`), binary bar-floor seeking, non-clamping bounds, DST-aware session boundaries, indicator warm-up tracking, and strict historical vs hypothetical marker separation.',
+    conceptExplanation:
+      'The replay engine in `src/engine/replay/engine.ts` slices loaded OHLCV bars strictly up to `currentTimestampMs` without synthesizing future candles. `computeReplayStartPosition` aligns UI launch and AI `control_replay(start)` identically. `seekReplayBarTimestamp` performs a binary floor search (`bar.t <= requestedTimestampMs`) and rejects timestamps before the first loaded bar or after the final loaded bar without silent clamping. `stepReplayDelta` reports exact bar displacement (`movedBars`, `partial`, `boundaryHit`) and refuses no-op movement at coverage edges. `findSessionJumpTimestamp` uses `Intl.DateTimeFormat` IANA timezone parts so DST transitions in equity/FX sessions map accurately and return `null` when no earlier or later session exists. `buildReplayInspectionSnapshot` separates `actualImportedTradesCount`, `manualHistoricalTradesCount`, `hypotheticalReplayTradesCount`, `replayAnnotationsCount`, `structureObservationsCount`, `historicalAlertsCount`, and `historicalEconomicEventsCount`.',
+    aliases: ['replay engine', 'bar seek', 'no look-ahead', 'session jump', 'replay warmup', 'replay gaps', 'replay markers'],
+    keywords: ['replay', 'sliceBarsAtReplayTimestamp', 'seekReplayBarTimestamp', 'stepReplayDelta', 'findSessionJumpTimestamp', 'computeReplayStartPosition', 'verifiedExchangeHistoryCount', 'hypotheticalReplayTradesCount'],
+    mevoImplementationNotes:
+      'When `replaySnapshot` is disconnected or null, `inspect_replay_state` returns `ok: false` with `status: "unavailable"` so `buildCapabilityReadinessSnapshot` and `buildRuntimeCapabilityReadinessSnapshot` mark readiness as `unavailable` rather than completed.',
+    competingConventions:
+      'Replay does not simulate live brokerage execution or fill orders; manual journal logs and `hypothetical_replay` trades must never be presented as verified exchange fills.',
+    commonMisinterpretations: [
+      'Clamping out-of-coverage seek timestamps to start/end bars instead of rejecting cleanly.',
+      'Counting manual journal trades or hypothetical replay entries as verified exchange history.',
+    ],
+    limitations: [
+      'Coverage is strictly limited to loaded chart bars; interval gaps are reported, never filled.',
+    ],
+    relatedEntryIds: ['arch-replay-ui-sessions-and-ai-controls', 'arch-mevo-subsystems-map'],
+    sourceIds: ['src_mevo_replay_engine', 'src_mevo_quant_strategy'],
+    lastUpdated: '2027-01-01',
+  },
+  {
+    id: 'arch-replay-ui-sessions-and-ai-controls',
+    domain: 'terminal_architecture',
+    specialistRoles: ['software_engineering_specialist'],
+    title: 'Replay Control Bar, Saved Sessions Storage & Conversational AI Controls',
+    summary:
+      'Full inventory of MEVO Replay UI controls (`ReplayControlBar`, `ReplaySessionsModal`), fingerprint-only `localStorage` persistence, and validated AI `control_replay` / `inspect_replay_state` / `open_module` workflows.',
+    conceptExplanation:
+      'Replay UI spans `ReplayControlBar.tsx` (Play/Pause `Space`, single step `<`|`>`, start/end `|<`|`>|`, session jump `<<`|`>>`, percentage scrubber slider, 6 speed presets `0.2x`..`10x` from `REPLAY_SPEED_OPTIONS`, warm-up dropdown, Multi-Chart Sync toggle, Markers toggle, Pin Note popover, Quick Log Hypothetical Trade popover, Save Session, Open Sessions modal, Exit) and `ReplaySessionsModal.tsx` (Saved Sessions & Compare tabs, search/symbol/marketType/TF/tag filters, inline rename, duplicate, delete, resume, update active session, JSON import/export via `storage.ts`). Conversational AI integrates exclusively via `inspect_replay_state` (read-only), `control_replay` (13 commands), and `open_module("replay" | "replay-sessions")`.',
+    aliases: ['replay ui', 'replay control bar', 'replay sessions modal', 'control_replay', 'inspect_replay_state', 'replay storage'],
+    keywords: ['ReplayControlBar', 'ReplaySessionsModal', 'REPLAY_SPEED_OPTIONS', 'control_replay', 'inspect_replay_state', 'onScrubToPercent', 'quick log', 'multiChartSync', 'exportReplaySessionsJson'],
+    mevoImplementationNotes:
+      'Replay sessions store configuration, annotations, and dataset provenance fingerprints only — raw OHLCV bar arrays are never duplicated into browser `localStorage`. All playback control mutations are guarded by skill routing, read-only prompt enforcement, explicit approval when required, and runtime confirmation.',
+    competingConventions:
+      'Read-only questions about timestamps, coverage, gaps, warm-up, or past candles must never invoke `control_replay`.',
+    commonMisinterpretations: [
+      'Assuming `inspect_replay_state` modifies replay position or creates saved sessions.',
+      'Assuming unsupported playback speeds (like 3x or arbitrary ms) outside `REPLAY_SPEED_OPTIONS` are silently accepted.',
+    ],
+    limitations: [
+      'Saved sessions reside in browser `localStorage` only without cloud sync; JSON export/import handles backup.',
+    ],
+    relatedEntryIds: ['arch-replay-engine-and-no-lookahead', 'arch-ai-security-and-tools'],
+    sourceIds: ['src_mevo_replay_ui_persistence', 'src_mevo_replay_ai_contracts', 'src_mevo_architecture'],
+    lastUpdated: '2027-01-01',
+  },
 ];

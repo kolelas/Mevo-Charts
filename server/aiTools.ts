@@ -1070,12 +1070,12 @@ export function classifyUserIntent(prompt: string, hasAttachment = false): AiReq
   // Conversational chart-inspection & read-only analysis phrases ("What's happening here?", "Can you show me where the previous move started?", "Compare that with the 4h chart.")
   if (
     (/\b(?:show\s+me\s+where\b|what(?:'s|\s+is)\s+happening\s+(?:here|on\s+(?:the\s+|this\s+)?chart)|where\s+(?:the\s+)?(?:previous|last|current)\s+(?:move|leg|swing|rally|drop|trend)\s+started)\b/i.test(ql) ||
-      /^(what(?:['’]?s|\s+is|\s+are|\s+does|\s+would|\s+happens|\s+would\s+happen)|explain|define|how\s+(?:does|do|to\s+read)|tell\s+me\s+about|describe|compare|why\s+(?:is|does|are|did|do)|would\b|should\s+i|could\s+you\s+(explain|recommend|suggest|compare)|can\s+you\s+(explain|recommend|suggest|compare|show\s+me\s+where)|is\s+.+\s+(useful|worth|good|different))\b/i.test(ql) ||
-      /\b(why is|why does|difference between|different reading|what do you see|what is happening|would you recommend|what would you recommend|what should i add|would .* be useful|good for this|useful here|looking weaker|looking stronger)\b/i.test(ql)) &&
+      /^(what(?:['’]?s|\s+is|\s+are|\s+was|\s+were|\s+does|\s+would|\s+happens|\s+would\s+happen)|explain|define|how\s+(?:does|do|to\s+read|much|many|far)|are\s+(?:any|there)\b|tell\s+me\s+about|describe|compare|why\s+(?:is|does|are|did|do)|would\b|should\s+i|could\s+you\s+(explain|recommend|suggest|compare)|can\s+you\s+(explain|recommend|suggest|compare|show\s+me\s+where)|is\s+.+\s+(useful|worth|good|different|active))\b/i.test(ql) ||
+      /\b(why is|why does|difference between|different reading|what do you see|what is happening|would you recommend|what would you recommend|what should i add|would .* be useful|good for this|useful here|looking weaker|looking stronger|still\s+warming\s+up|available\s+before\s+(?:this|the)\s+(?:candle|bar))\b/i.test(ql)) &&
     !/\b((?:and|then)\s+(add|put|remove|drop|draw|plot|show|hide|change|switch|mark|set)|please\s+(add|put|remove|draw|plot|change|switch))\b/i.test(ql) &&
     !/^(draw|add|put|remove|delete|drop|change|switch|set|hide|show|open)\b/i.test(ql)
   ) {
-    return /\b(here|this chart|current|regime|setup|trend|looking|price action|structure|move|4h|1h|15m|1d|1w|four-hour|daily|weekly|compare)\b/i.test(ql) ? 'analyze' : 'explain';
+    return /\b(here|this chart|current|regime|setup|trend|looking|price action|structure|move|4h|1h|15m|1d|1w|four-hour|daily|weekly|compare|replay|candle|bar|warming\s+up|coverage|gaps?|data\s+is\s+available)\b/i.test(ql) ? 'analyze' : 'explain';
   }
 
   // Explicit or conversational drawing commands
@@ -1090,6 +1090,24 @@ export function classifyUserIntent(prompt: string, hasAttachment = false): AiReq
   // so prompts like "Open workspace settings and check the chart" or "Open the alerts panel" route cleanly)
   if (isExplicitModuleNavigationRequest(ql)) {
     return 'open_module';
+  }
+
+  // Explicit replay controls (checked BEFORE generic indicator "make/change ... it" matcher so
+  // prompts like "Make it run twice as fast." or "Go back one." route to chart_action cleanly)
+  if (
+    !/\b(?:don'?t|do\s+not|without|never)\s+(?:start|stop|play|pause|resume|step|move|go|jump|seek|change|set)\b/i.test(ql) &&
+    !/^(?:what|how|why|explain|describe|are\s+there|are\s+any|is\s+replay|is\s+there|tell\s+me)\b/i.test(ql) &&
+    (/\b(?:start|stop|play|pause|resume|rewind|fast[\s-]*forward)\b.*\b(?:replay|playback)\b/i.test(ql) ||
+      /\b(?:step|move|go|advance|rewind)\s+(?:forward|back(?:ward)?)\s+(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|twenty|fifty)\s+(?:bars?|candles?)\b/i.test(ql) ||
+      /\b(?:step|move|go)\s+(?:forward|back(?:ward)?)\b.*\b(?:bar|candle|replay|playback|session|one\s+more)\b/i.test(ql) ||
+      /^(?:go|step|move)\s+(?:back|forward)\s+(?:one|1)(?:\s+(?:more|bar|candle))?[.!?]*$/i.test(ql) ||
+      /\b(?:jump|go|take\s+me|skip|seek|move)\s+(?:back\s+)?to\s+(?:the\s+)?(?:previous|prev|prior|yesterday(?:'s)?|next)\s+(?:trading\s+)?session\b/i.test(ql) ||
+      /\b(?:jump|go|take\s+me|seek|move)\s+(?:back\s+)?to\s+(?:the\s+)?(?:beginning|very\s+start|start|end|last\s+(?:bar|candle)|first\s+(?:bar|candle))(?:\s+of\s+(?:the\s+)?(?:loaded\s+)?(?:history|replay|bars?|candles?))?\b/i.test(ql) ||
+      /\b(?:seek|jump)\s+(?:replay\s+)?to\s+(?:\d{4}-\d{2}-\d{2}(?:[t\s]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?z?)?|\d{10,13}|(?:\d{1,2}\s+)?(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)(?:\s+\d{1,2})?(?:,?\s+\d{4})?(?:\s+(?:at\s+)?\d{1,2}:\d{2}(?::\d{2})?(?:\s*(?:am|pm|utc|gmt))?)?)\b/i.test(ql) ||
+      /\b(?:make|set|change)\s+(?:the\s+)?(?:replay(?:\s+speed)?|playback(?:\s+speed)?|it)\b.*\b(?:speed|twice\s+(?:the\s+speed|as\s+fast)|half\s+(?:the\s+speed|as\s+fast)|faster|slower|(?:0\.2|0\.5|1|2|5|10)\s*[x×])\b/i.test(ql) ||
+      /^(?:pause|play|resume|stop)\s+(?:it|replay)(?:\s+(?:there|now))?[.!?]*$/i.test(ql))
+  ) {
+    return 'chart_action';
   }
 
   // Explicit or conversational follow-up indicator modification ("actually make it 50", "change its period to 21", "make that one a little slower", "actually use 21 instead")
@@ -1133,25 +1151,9 @@ export function classifyUserIntent(prompt: string, hasAttachment = false): AiReq
     return 'chart_action';
   }
 
-  // Explicit replay controls (strictly guarded against negations and read-only questions)
-  if (
-    !/\b(?:don'?t|do\s+not|without|never)\s+(?:start|stop|play|pause|resume|step|move|go|jump|seek|change|set)\b/i.test(ql) &&
-    !/^(?:what|how|why|explain|describe|are\s+there|are\s+any|is\s+replay|is\s+there|tell\s+me)\b/i.test(ql) &&
-    (/\b(?:start|stop|play|pause|resume|rewind|fast[\s-]*forward)\b.*\b(?:replay|playback)\b/i.test(ql) ||
-      /\b(?:step|move|go|advance|rewind)\s+(?:forward|back(?:ward)?)\s+(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|twenty|fifty)\s+(?:bars?|candles?)\b/i.test(ql) ||
-      /\b(?:step|move|go)\s+(?:forward|back(?:ward)?)\b.*\b(?:bar|candle|replay|playback|session|one\s+more)\b/i.test(ql) ||
-      /\b(?:jump|go|take\s+me|skip|seek|move)\s+(?:back\s+)?to\s+(?:the\s+)?(?:previous|prev|next)\s+(?:trading\s+)?session\b/i.test(ql) ||
-      /\b(?:jump|go|take\s+me|seek|move)\s+(?:back\s+)?to\s+(?:the\s+)?(?:beginning|start|end)\s+of\s+(?:the\s+)?(?:loaded\s+)?(?:history|replay|bars?|candles?)\b/i.test(ql) ||
-      /\b(?:seek|jump)\s+(?:replay\s+)?to\s+(?:\d{4}-\d{2}-\d{2}(?:[t\s]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?z?)?|\d{10,13})\b/i.test(ql) ||
-      /\b(?:make|set|change)\s+(?:the\s+)?(?:replay(?:\s+speed)?|playback(?:\s+speed)?|it)\b.*\b(?:speed|twice\s+(?:the\s+speed|as\s+fast)|half\s+(?:the\s+speed|as\s+fast)|faster|slower|(?:0\.2|0\.5|1|2|5|10)\s*[x×])\b/i.test(ql) ||
-      /^(?:pause|play|resume|stop)\s+(?:it|replay)(?:\s+(?:there|now))?[.!?]*$/i.test(ql))
-  ) {
-    return 'chart_action';
-  }
-
   // Read-only replay state / coverage / gap / warm-up / timestamp / provenance questions
   if (
-    /\b(?:what\s+(?:timestamp|bar|date|time|speed|session|data\s+source)|how\s+much\s+(?:historical\s+)?coverage|are\s+any\s+indicators?\s+(?:still\s+)?warm(?:ing)?[\s-]*up|are\s+there\s+(?:any\s+)?(?:historical\s+)?(?:data\s+)?gaps?|is\s+replay\s+active)\b/i.test(ql)
+    /\b(?:what\s+(?:was|is|timestamp|bar|date|time|speed|session|data\s+source)|how\s+much\s+(?:historical\s+)?(?:coverage|data)|are\s+any\s+indicators?\s+(?:still\s+)?warm(?:ing)?[\s-]*up|are\s+there\s+(?:any\s+)?(?:historical\s+)?(?:data\s+)?gaps?|is\s+replay\s+active|(?:last\s+)?confirmed\s+(?:candle|bar)|available\s+before\s+(?:this|the)\s+(?:candle|bar))\b/i.test(ql)
   ) {
     return 'analyze';
   }

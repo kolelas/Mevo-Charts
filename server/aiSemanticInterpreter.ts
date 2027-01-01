@@ -691,12 +691,13 @@ export function interpretUserPromptDeterministic(ctx: InterpretHeuristicContext)
 
   // Follow-up parameter correction ("Actually, make it 50", "Actually, use 21 instead", "Make that one a little slower", "change it back")
   if (
-    /^(?:actually,?\s*)?(?:use\s+\d+(?:\s+instead)?|make\s+(?:it|that(?:\s+one)?)\s+(?:\d+|(?:a\s+little\s+|slightly\s+)?(?:slower|faster|quicker)))$/i.test(
+    !/\b(?:twice\s+as\s+fast|twice\s+the\s+speed|half\s+(?:as\s+fast|the\s+speed)|replay|playback)\b/i.test(ql) &&
+    (/^(?:actually,?\s*)?(?:use\s+\d+(?:\s+instead)?|make\s+(?:it|that(?:\s+one)?)\s+(?:\d+|(?:a\s+little\s+|slightly\s+)?(?:slower|faster|quicker)))$/i.test(
       ql.replace(/[.!?]+$/, '')
     ) ||
-    ((hasRecentIndicator || hasRecentDrawing) &&
-      (/^(actually|instead|nevermind that|oops|make\s+it|change\s+it|switch\s+it|back\s+to|use\s+\d+)\b/i.test(ql) ||
-        /\b(change|update|modify|set|make|revert)\s+(it|that|that\s+one|that\s+line|its\s+period|that\s+indicator)\b/i.test(ql)))
+      ((hasRecentIndicator || hasRecentDrawing) &&
+        (/^(actually|instead|nevermind that|oops|make\s+it|change\s+it|switch\s+it|back\s+to|use\s+\d+)\b/i.test(ql) ||
+          /\b(change|update|modify|set|make|revert)\s+(it|that|that\s+one|that\s+line|its\s+period|that\s+indicator)\b/i.test(ql))))
   ) {
     const isDrawingTarget = hasRecentDrawing && /\bline|trend|drawing\b/i.test(ql);
     const targetId = isDrawingTarget
@@ -748,11 +749,11 @@ export function interpretUserPromptDeterministic(ctx: InterpretHeuristicContext)
 
   // Pure discussion / advisory / comparative / educational questions
   const asksAdvisoryOrWhy =
-    (/^(why|would|should|could|what(?:['’]?s|\s+is|\s+are|\s+does|\s+would|\s+do|\s+happens|\s+would\s+happen)|how\s+(?:does|do|to\s+read|much|many|far)|are\s+(?:any|there)|is\s+replay\s+active|explain|compare|define|describe)\b/i.test(ql) ||
-      /\b(useful here|good here|help on this|would you recommend|what would you recommend|what should i add|would .* be useful|looking weaker|looking stronger|difference between|different reading|what do you see|still\s+warming\s+up|historical\s+data\s+gaps?|historical\s+coverage)\b/i.test(ql)) &&
+    (/^(why|would|should|could|what(?:['’]?s|\s+is|\s+are|\s+was|\s+were|\s+does|\s+would|\s+do|\s+happens|\s+would\s+happen)|how\s+(?:does|do|to\s+read|much|many|far)|are\s+(?:any|there)|is\s+replay\s+active|explain|compare|define|describe)\b/i.test(ql) ||
+      /\b(useful here|good here|help on this|would you recommend|what would you recommend|what should i add|would .* be useful|looking weaker|looking stronger|difference between|different reading|what do you see|still\s+warming\s+up|historical\s+data\s+gaps?|historical\s+coverage|confirmed\s+(?:candle|bar)|available\s+before\s+(?:this|the)\s+(?:candle|bar))\b/i.test(ql)) &&
     !/\b(add|put|throw\s+on|attach|apply|remove|drop|delete|draw|plot|mark|change|switch|set|hide|show|make|start|stop|play|pause|resume|step|jump|seek|rewind)\b/i.test(ql);
   if (asksAdvisoryOrWhy) {
-    const needsAnalysis = /\b(here|this chart|current|market|price|4h|1h|15m|1d|1w|trend|setup|looking|structure|price action|move|replay|timestamp|coverage|warm(?:ing)?[\s-]*up|gaps?)\b/i.test(ql);
+    const needsAnalysis = /\b(here|this chart|current|market|price|4h|1h|15m|1d|1w|trend|setup|looking|structure|price action|move|replay|timestamp|coverage|warm(?:ing)?[\s-]*up|gaps?|candle|bar|data\s+is\s+available)\b/i.test(ql);
     return {
       primaryIntent: needsAnalysis ? 'analyze' : 'explain',
       ...buildBaseExtras(needsAnalysis ? 'analyze' : 'explain', true),
@@ -824,7 +825,17 @@ export function interpretUserPromptDeterministic(ctx: InterpretHeuristicContext)
     if (ql.includes(obj) && !isTargetProtected(obj)) targetObjects.push(obj);
   }
 
+  const isExplicitReplayControlTurn =
+    baseIntent === 'chart_action' &&
+    /\b(replay|playback|pause\s+it|resume\s+it|make\s+it\s+run|twice\s+as\s+fast|half\s+(?:the\s+)?speed|step\s+(?:forward|back)|move\s+(?:forward|back)|go\s+back\s+(?:one|to\s+(?:yesterday|the\s+(?:beginning|last|previous)))|jump\s+to\s+(?:the\s+)?(?:beginning|start|end|next\s+session|previous\s+session)|last\s+candle|yesterday'?s\s+session|seek\s+(?:replay\s+)?to)\b/i.test(
+      ql
+    );
+  if (isExplicitReplayControlTurn && !targetObjects.includes('replay')) {
+    targetObjects.push('replay');
+  }
+
   const requestedOperations: string[] = [];
+  if (isExplicitReplayControlTurn) requestedOperations.push('control_replay');
   if (/\b(add|put|throw|attach|apply|enable|show)\b/i.test(ql)) requestedOperations.push('add');
   if (/\b(remove|delete|drop|get rid of|hide|disable|clean)\b/i.test(ql)) requestedOperations.push('remove');
   if (/\b(change|modify|update|set|adjust|make|use)\b/i.test(ql)) requestedOperations.push('modify');
@@ -842,6 +853,7 @@ export function interpretUserPromptDeterministic(ctx: InterpretHeuristicContext)
   else if (/\b(extra\s+indicators)\b/i.test(ql)) ambiguousReferences.push('extra indicators');
   else if (
     !isCompoundExplainAndDraw &&
+    !isExplicitReplayControlTurn &&
     targetObjects.length === 0 &&
     !/\bthis\s+(?:chart|setup|pattern|strategy|indicator|market|move|trend|level|approach)\b/i.test(
       ql
@@ -877,7 +889,8 @@ export function interpretUserPromptDeterministic(ctx: InterpretHeuristicContext)
     (ambiguousReferences.includes('that line') && !hasRecentDrawing) ||
     (ambiguousReferences.includes('same changes') && !hasAnyPriorActionOrParams);
 
-  const shouldClarify = isAmbiguousChartTarget && requiresMutation && !isCompoundExplainAndDraw;
+  const shouldClarify =
+    isAmbiguousChartTarget && requiresMutation && !isCompoundExplainAndDraw && !isExplicitReplayControlTurn;
 
   const explicitTargetAndOp =
     targetObjects.length > 0 && requestedOperations.length > 0 && ambiguousReferences.length === 0;

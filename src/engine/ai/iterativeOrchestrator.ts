@@ -1394,6 +1394,12 @@ export async function runIterativeAiTurn(
                   }
                 }
               }
+              const isUnavailableResult =
+                !out.ok &&
+                Boolean(out.data) &&
+                typeof out.data === 'object' &&
+                ((out.data as Record<string, unknown>).status === 'unavailable' ||
+                  (out.data as Record<string, unknown>).unavailable === true);
               pushRoundToolResultOnce({
                 callId: resId,
                 name: toolName,
@@ -1405,8 +1411,9 @@ export async function runIterativeAiTurn(
               runtimeToolObservations.push({
                 toolName,
                 kind: 'research',
-                status: out.ok ? 'inspected' : 'failed',
+                status: out.ok ? 'inspected' : isUnavailableResult ? 'unavailable' : 'failed',
                 ok: out.ok,
+                summary: out.summary,
                 timestampMs: Date.now(),
               });
               params.onProgressUpdate?.({

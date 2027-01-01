@@ -357,6 +357,7 @@ interface SkillToolAggregates {
   attempted: number;
   succeeded: number;
   failed: number;
+  unavailable: number;
   executing: number;
   awaitingApproval: number;
   awaitingClarification: number;
@@ -368,6 +369,7 @@ function createEmptyToolAggregates(): SkillToolAggregates {
     attempted: 0,
     succeeded: 0,
     failed: 0,
+    unavailable: 0,
     executing: 0,
     awaitingApproval: 0,
     awaitingClarification: 0,
@@ -417,6 +419,8 @@ function aggregateToolObservationsBySkill(
         agg.awaitingClarification += 1;
       } else if (obs.status === 'cancelled') {
         agg.cancelled += 1;
+      } else if (obs.status === 'unavailable') {
+        agg.unavailable += 1;
       } else if (obs.status === 'failed' || obs.status === 'rejected' || obs.ok === false) {
         agg.failed += 1;
       } else if (obs.status === 'applied' || obs.status === 'partially_applied' || obs.status === 'inspected' || obs.ok === true) {
@@ -635,13 +639,16 @@ export function buildCapabilityReadinessSnapshot(
           executionState = 'awaiting_input';
           validationStatus = 'not_executed';
         }
-      } else if (agg.executing > 0 && agg.succeeded === 0 && agg.failed === 0) {
+      } else if (agg.executing > 0 && agg.succeeded === 0 && agg.failed === 0 && agg.unavailable === 0) {
         if (!isProvenanceUnavailable) {
           executionState = 'executing';
         }
-      } else if (agg.succeeded > 0 && agg.failed > 0) {
+      } else if (agg.succeeded > 0 && (agg.failed > 0 || agg.unavailable > 0)) {
         executionState = 'partially_completed';
         validationStatus = 'partial';
+      } else if (agg.unavailable > 0 && agg.succeeded === 0 && agg.failed === 0 && !packet?.originatingSpecialistId) {
+        executionState = 'unavailable';
+        validationStatus = 'unavailable';
       } else if (agg.failed > 0 && agg.succeeded === 0 && !packet?.originatingSpecialistId) {
         executionState = isProvenanceUnavailable ? 'unavailable' : 'failed';
         validationStatus = isProvenanceUnavailable ? 'unavailable' : 'challenged';
@@ -813,16 +820,21 @@ export function buildRuntimeCapabilityReadinessSnapshot(
               ? 'Action staged cleanly and awaiting your explicit approval.'
               : 'Clarification requested; awaiting your selection.';
         }
-      } else if (agg.executing > 0 && agg.succeeded === 0 && agg.failed === 0) {
+      } else if (agg.executing > 0 && agg.succeeded === 0 && agg.failed === 0 && agg.unavailable === 0) {
         if (!isProvenanceUnavailable) {
           executionState = 'executing';
           evidenceBasis = 'Executing tool operation...';
         }
-      } else if (agg.succeeded > 0 && agg.failed > 0) {
+      } else if (agg.succeeded > 0 && (agg.failed > 0 || agg.unavailable > 0)) {
         executionState = 'partially_completed';
         validationStatus = 'partial';
         evidenceSupportLevel = capEvidenceSupportLevel('Partially supported', spec.evidenceSupportCeiling);
-        evidenceBasis = `Partial execution: ${agg.succeeded} tool call(s) succeeded and ${agg.failed} failed.`;
+        evidenceBasis = `Partial execution: ${agg.succeeded} tool call(s) succeeded and ${agg.failed + agg.unavailable} did not complete cleanly.`;
+      } else if (agg.unavailable > 0 && agg.succeeded === 0 && agg.failed === 0 && !prevEntry?.originatingSpecialistId) {
+        executionState = 'unavailable';
+        validationStatus = 'unavailable';
+        evidenceSupportLevel = 'Unsupported or unavailable';
+        evidenceBasis = `Runtime tool or state provider unavailable (${agg.unavailable} unavailable call(s)).`;
       } else if (agg.failed > 0 && agg.succeeded === 0 && !prevEntry?.originatingSpecialistId) {
         executionState = isProvenanceUnavailable ? 'unavailable' : 'failed';
         validationStatus = isProvenanceUnavailable ? 'unavailable' : 'challenged';

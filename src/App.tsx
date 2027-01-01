@@ -114,6 +114,7 @@ import {
   buildReplayEventMarkers,
   buildReplayInspectionSnapshot,
   computeIndicatorWarmupReport,
+  computeReplayStartPosition,
   detectHistoricalGaps,
   duplicateReplaySession,
   findSessionJumpTimestamp,
@@ -122,7 +123,9 @@ import {
   REPLAY_SCHEMA_VERSION,
   REPLAY_SPEED_OPTIONS,
   saveReplaySessions,
+  seekReplayBarTimestamp,
   sliceBarsAtReplayTimestamp,
+  stepReplayDelta,
   stepReplayTimestamp,
   upsertReplaySession,
   type ReplayAnnotation,
@@ -2327,7 +2330,11 @@ export default function App() {
           e.preventDefault();
           if (e.shiftKey) {
             const jmp = findSessionJumpTimestamp(activeFullBars, replay.currentTimestampMs, 'prev', replay.timezone, activeChart.marketType);
-            if (jmp) setReplay((prev) => ({ ...prev, playing: false, currentTimestampMs: jmp.timestampMs }));
+            if (jmp) {
+              setReplay((prev) => ({ ...prev, playing: false, currentTimestampMs: jmp.timestampMs }));
+            } else {
+              showToast('Already at earliest loaded session.');
+            }
           } else {
             const st = stepReplayTimestamp(activeFullBars, replay.currentTimestampMs, -1);
             if (st) setReplay((prev) => ({ ...prev, playing: false, currentTimestampMs: st.timestampMs }));
@@ -2338,7 +2345,11 @@ export default function App() {
           e.preventDefault();
           if (e.shiftKey) {
             const jmp = findSessionJumpTimestamp(activeFullBars, replay.currentTimestampMs, 'next', replay.timezone, activeChart.marketType);
-            if (jmp) setReplay((prev) => ({ ...prev, playing: false, currentTimestampMs: jmp.timestampMs }));
+            if (jmp) {
+              setReplay((prev) => ({ ...prev, playing: false, currentTimestampMs: jmp.timestampMs }));
+            } else {
+              showToast('Already at latest loaded session.');
+            }
           } else {
             const st = stepReplayTimestamp(activeFullBars, replay.currentTimestampMs, 1);
             if (st) setReplay((prev) => ({ ...prev, playing: false, currentTimestampMs: st.timestampMs }));
@@ -3354,15 +3365,17 @@ export default function App() {
       accent: '#34D399',
       onLaunch: () => {
         if (!replay.active) {
-          const initIdx = Math.max(0, Math.min(activeFullBars.length - 1, Math.floor(activeFullBars.length * 0.7)));
-          const initTs = activeFullBars.length ? activeFullBars[initIdx].t : Date.now();
-          const startTs = activeFullBars.length ? activeFullBars[0].t : initTs;
+          const pos = computeReplayStartPosition(activeFullBars);
+          if (!pos) {
+            showToast('No historical bars loaded for Market Replay');
+            return;
+          }
           setReplay((prev) => ({
             ...prev,
             active: true,
             playing: false,
-            currentTimestampMs: initTs,
-            startTimestampMs: startTs,
+            currentTimestampMs: pos.timestampMs,
+            startTimestampMs: pos.startTimestampMs,
             timezone: activeChart.timeAxisConfig?.timezone || 'UTC',
           }));
           showToast('Historical Replay active');
@@ -4075,6 +4088,12 @@ export default function App() {
                   if (jmp) {
                     setReplay((prev) => ({ ...prev, playing: false, currentTimestampMs: jmp.timestampMs }));
                     showToast(`Jumped to ${jmp.dateKey} session`);
+                  } else {
+                    showToast(
+                      direction === 'prev'
+                        ? 'No earlier session boundary in loaded history.'
+                        : 'No later session boundary in loaded history.'
+                    );
                   }
                 }}
                 onScrubToPercent={(pct) => {
@@ -4676,32 +4695,34 @@ export default function App() {
               onChangeChartType={handleTypeChange}
               onControlReplay={(command, opts) => {
                 if (command === 'start') {
-                  if (!activeFullBars.length) {
+                  const pos = computeReplayStartPosition(activeFullBars);
+                  if (!pos) {
                     return { ok: false, message: 'No historical bars are loaded on this chart to start replay.' };
                   }
-                  const idx = Math.max(0, activeFullBars.length - 50);
                   setReplay((prev) => ({
                     ...prev,
                     active: true,
                     playing: false,
-                    currentTimestampMs: activeFullBars[idx].t,
+                    currentTimestampMs: pos.timestampMs,
+                    startTimestampMs: pos.startTimestampMs,
                   }));
-                  return { ok: true, message: `Replay started at ${new Date(activeFullBars[idx].t).toISOString()}.` };
+                  return { ok: true, message: `Replay started at ${new Date(pos.timestampMs).toISOString()}.` };
                 }
                 if (command === 'stop') {
                   setReplay((prev) => ({ ...prev, active: false, playing: false }));
                   return { ok: true, message: 'Replay stopped and returned to live chart view.' };
                 }
                 if (command === 'play') {
-                  if (!activeFullBars.length) {
+                  const pos = computeReplayStartPosition(activeFullBars);
+                  if (!pos) {
                     return { ok: false, message: 'No historical bars are loaded for replay playback.' };
                   }
-                  const fallbackTs = activeFullBars[Math.max(0, activeFullBars.length - 50)].t;
                   setReplay((prev) => ({
                     ...prev,
                     active: true,
                     playing: true,
-                    currentTimestampMs: prev.currentTimestampMs ?? fallbackTs,
+                    currentTimestampMs: prev.currentTimestampMs ?? pos.timestampMs,
+                    startTimestampMs: prev.startTimestampMs ?? pos.startTimestampMs,
                   }));
                   return { ok: true, message: 'Replay playback started.' };
                 }
@@ -4714,15 +4735,19 @@ export default function App() {
                     return { ok: false, message: 'No historical bars are loaded to step replay.' };
                   }
                   const delta = command === 'step_forward' ? 1 : -1;
-                  const st = stepReplayTimestamp(activeFullBars, replay.currentTimestampMs, delta);
-                  if (!st) {
-                    return { ok: false, message: `Could not step replay ${delta > 0 ? 'forward' : 'back'}.` };
+                  const baseTs = replay.active
+                    ? replay.currentTimestampMs
+                    : computeReplayStartPosition(activeFullBars)?.timestampMs ?? null;
+                  const st = stepReplayDelta(activeFullBars, baseTs, delta);
+                  if (!st.ok) {
+                    return { ok: false, message: st.reason };
                   }
                   setReplay((prev) => ({
                     ...prev,
                     active: true,
                     playing: false,
                     currentTimestampMs: st.timestampMs,
+                    startTimestampMs: prev.startTimestampMs ?? activeFullBars[0].t,
                   }));
                   return { ok: true, message: `Replay stepped ${delta > 0 ? 'forward' : 'back'} to ${new Date(st.timestampMs).toISOString()}.` };
                 }
@@ -4734,19 +4759,29 @@ export default function App() {
                   if (typeof delta !== 'number' || !Number.isInteger(delta) || delta === 0) {
                     return { ok: false, message: 'step_multiple requires a non-zero integer stepBars.' };
                   }
-                  const st = stepReplayTimestamp(activeFullBars, replay.currentTimestampMs, delta);
-                  if (!st) {
-                    return { ok: false, message: `Could not step replay by ${delta} bar(s).` };
+                  const baseTs = replay.active
+                    ? replay.currentTimestampMs
+                    : computeReplayStartPosition(activeFullBars)?.timestampMs ?? null;
+                  const st = stepReplayDelta(activeFullBars, baseTs, delta);
+                  if (!st.ok) {
+                    return { ok: false, message: st.reason };
                   }
                   setReplay((prev) => ({
                     ...prev,
                     active: true,
                     playing: false,
                     currentTimestampMs: st.timestampMs,
+                    startTimestampMs: prev.startTimestampMs ?? activeFullBars[0].t,
                   }));
+                  if (st.partial) {
+                    return {
+                      ok: true,
+                      message: `Requested ${delta > 0 ? `+${delta}` : delta} bar(s), moved actual ${st.movedBars > 0 ? `+${st.movedBars}` : st.movedBars} bar(s) to the ${st.boundaryHit} coverage boundary (${new Date(st.timestampMs).toISOString()}).`,
+                    };
+                  }
                   return {
                     ok: true,
-                    message: `Replay stepped ${delta > 0 ? `+${delta}` : delta} bar(s) to ${new Date(st.timestampMs).toISOString()}.`,
+                    message: `Replay stepped ${st.movedBars > 0 ? `+${st.movedBars}` : st.movedBars} bar(s) to ${new Date(st.timestampMs).toISOString()}.`,
                   };
                 }
                 if (command === 'jump_start') {
@@ -4759,6 +4794,7 @@ export default function App() {
                     active: true,
                     playing: false,
                     currentTimestampMs: firstTs,
+                    startTimestampMs: prev.startTimestampMs ?? firstTs,
                   }));
                   return { ok: true, message: `Replay jumped to start of loaded history (${new Date(firstTs).toISOString()}).` };
                 }
@@ -4772,6 +4808,7 @@ export default function App() {
                     active: true,
                     playing: false,
                     currentTimestampMs: lastTs,
+                    startTimestampMs: prev.startTimestampMs ?? activeFullBars[0].t,
                   }));
                   return { ok: true, message: `Replay jumped to end of loaded history (${new Date(lastTs).toISOString()}).` };
                 }
@@ -4780,14 +4817,17 @@ export default function App() {
                     return { ok: false, message: 'No historical bars are loaded for session jump.' };
                   }
                   const dir = command === 'jump_previous_session' ? 'prev' : 'next';
+                  const baseTs = replay.active
+                    ? replay.currentTimestampMs
+                    : computeReplayStartPosition(activeFullBars)?.timestampMs ?? null;
                   const jmp = findSessionJumpTimestamp(
                     activeFullBars,
-                    replay.currentTimestampMs,
+                    baseTs,
                     dir,
                     replay.timezone,
                     activeChart.marketType
                   );
-                  if (jmp == null) {
+                  if (jmp == null || jmp.timestampMs === replay.currentTimestampMs) {
                     return {
                       ok: false,
                       message: `No ${dir === 'prev' ? 'previous' : 'next'} session boundary found within loaded history.`,
@@ -4798,37 +4838,34 @@ export default function App() {
                     active: true,
                     playing: false,
                     currentTimestampMs: jmp.timestampMs,
+                    startTimestampMs: prev.startTimestampMs ?? activeFullBars[0].t,
                   }));
                   return {
                     ok: true,
-                    message: `Replay jumped to ${dir === 'prev' ? 'previous' : 'next'} session (${new Date(jmp.timestampMs).toISOString()}).`,
+                    message: `Replay jumped to ${dir === 'prev' ? 'previous' : 'next'} session (${jmp.dateKey} · ${new Date(jmp.timestampMs).toISOString()}).`,
                   };
                 }
                 if (command === 'seek_timestamp') {
-                  if (!activeFullBars.length) {
-                    return { ok: false, message: 'No historical bars are loaded to seek.' };
-                  }
-                  const target = opts?.timestampMs;
-                  if (typeof target !== 'number' || !Number.isFinite(target)) {
-                    return { ok: false, message: 'seek_timestamp requires a finite timestampMs.' };
-                  }
-                  const minTs = activeFullBars[0].t;
-                  const maxTs = activeFullBars[activeFullBars.length - 1].t;
-                  if (target < minTs || target > maxTs) {
-                    return {
-                      ok: false,
-                      message: `Requested timestamp ${new Date(target).toISOString()} is outside loaded history coverage (${new Date(minTs).toISOString()} → ${new Date(maxTs).toISOString()}). Request rejected without clamping.`,
-                    };
+                  const seekRes = seekReplayBarTimestamp(activeFullBars, opts?.timestampMs as number);
+                  if (!seekRes.ok) {
+                    return { ok: false, message: seekRes.reason };
                   }
                   setReplay((prev) => ({
                     ...prev,
                     active: true,
                     playing: false,
-                    currentTimestampMs: target,
+                    currentTimestampMs: seekRes.resolvedTimestampMs,
+                    startTimestampMs: prev.startTimestampMs ?? activeFullBars[0].t,
                   }));
+                  if (seekRes.adjusted) {
+                    return {
+                      ok: true,
+                      message: `Requested ${new Date(seekRes.requestedTimestampMs).toISOString()} resolved to latest confirmed bar at or before target: ${new Date(seekRes.resolvedTimestampMs).toISOString()} (index ${seekRes.index}).`,
+                    };
+                  }
                   return {
                     ok: true,
-                    message: `Replay sought to ${new Date(target).toISOString()}.`,
+                    message: `Replay sought to exact bar ${new Date(seekRes.resolvedTimestampMs).toISOString()} (index ${seekRes.index}).`,
                   };
                 }
                 if (command === 'set_speed') {

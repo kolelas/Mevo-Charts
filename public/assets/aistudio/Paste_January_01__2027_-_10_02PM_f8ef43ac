@@ -1,0 +1,888 @@
+# MEVO CHARTS — BATCH 4.7A
+# CORRECTION PASS + UNIVERSAL FEATURE CAPABILITY, SKILL & LEARNING ARCHITECTURE
+
+Repository: https://github.com/kolelas/Mevo-Charts  
+Branch: `main`
+
+## EXACT STARTING BASELINE
+
+Current verified HEAD:
+
+`7e9358daa305c6807b82c69f6ee50bd6964d63b8`
+
+Previous implementation commit:
+
+https://github.com/kolelas/Mevo-Charts/commit/7e9358daa305c6807b82c69f6ee50bd6964d63b8
+
+Previous CI:
+
+https://github.com/kolelas/Mevo-Charts/actions/runs/53191169021
+
+Baseline CI results:
+- TypeScript typecheck passed.
+- Biome: 0 errors, 673 warnings, 65 infos.
+- 644 automated tests passed.
+- Production build passed.
+
+Do not assume a different starting commit. Inspect the current HEAD before modifying anything.
+
+## PRIMARY OBJECTIVE
+
+Complete Batch 4.7 and introduce a permanent architecture that guarantees that EVERY user-facing MEVO Charts feature has all the AI skills, learning, operational knowledge, tools, validation and competency coverage required to understand and use it.
+
+This is not a request to add another broad specialist skill and declare the job complete.
+
+The required architecture must work at the individual feature level.
+
+It must cover:
+
+- Every module.
+- Every modal.
+- Every settings section.
+- Every user-facing function.
+- Every control and operation.
+- Every feature-specific workflow.
+- Every supported integration.
+- Every user-facing application capability.
+
+The new Market Replay Intelligence skill is the first feature set to use this architecture.
+
+The architecture must be scalable to the entire terminal, not just Replay.
+
+---
+
+# PART A — UNIVERSAL FEATURE CAPABILITY ARCHITECTURE
+
+## 1. Create a centralized Feature Capability Registry
+
+Create a dedicated architecture, for example:
+
+`src/engine/ai/featureCapabilities/`
+
+Use a clean, maintainable structure. Do not scatter feature capability definitions throughout unrelated files.
+
+The registry must become the authoritative mapping between the actual application and MEVO AI's operational and learning capabilities.
+
+Suggested structure:
+
+- `types.ts`
+- `registry.ts`
+- `discovery.ts`
+- `validation.ts`
+- `coverage.ts`
+- `index.ts`
+- `features/` for modular feature definitions
+- `learning/` for feature-specific learning packages
+
+Use existing MEVO conventions where appropriate.
+
+Do not introduce a duplicate specialist skill registry or duplicate tool registry.
+
+The Feature Capability Registry must reference the existing canonical skill registry and actual application contracts.
+
+## 2. Every feature must have a capability specification
+
+Create a strict `FeatureCapabilityDefinition` or equivalent type.
+
+Each feature record must support:
+
+### Identity
+- Unique feature ID.
+- Feature name.
+- Description and purpose.
+- Capability version.
+- Parent module or parent feature.
+- Feature category.
+- User-facing surface type.
+
+Possible surface types:
+- `application_module`
+- `modal`
+- `panel`
+- `settings_section`
+- `tab`
+- `control`
+- `catalog_capability`
+- `operation`
+- `workflow`
+- `integration`
+
+### Actual implementation
+- Real component and source-file references.
+- Actual owning module.
+- Actual state owner.
+- Actual public handler or exported operation.
+- Relevant UI entry point.
+- Related action or tool names.
+- Dependencies.
+- State and data requirements.
+
+These references must resolve to real source files and exported capabilities.
+
+### AI intelligence
+- Primary specialist skill IDs.
+- Supporting specialist skill IDs.
+- Knowledge Centre domains.
+- Required learning resource IDs.
+- Required runtime context.
+- Supported natural-language intents.
+- Operational procedures.
+- Feature-specific reasoning requirements.
+
+### Operational knowledge
+- Valid input parameters.
+- Input constraints.
+- Expected outputs.
+- Preconditions.
+- State requirements.
+- Execution sequence.
+- Correct application handler.
+- Post-execution verification.
+- Permission requirements.
+- Approval requirements.
+- Cancellation behavior.
+- Duplicate-action protection.
+
+### Failure and safety knowledge
+- Validation rules.
+- Failure conditions.
+- Expected error outcomes.
+- Recovery procedures.
+- Unsupported operations.
+- Unavailable dependencies.
+- Known limitations.
+- Data provenance requirements.
+- Security constraints.
+
+### Competency
+- Feature-specific competency test IDs.
+- Expected successful behavior.
+- Negative and failure test IDs.
+- Runtime verification requirements.
+
+A feature is not fully covered simply because it has one skill ID and one learning resource.
+
+All required fields must be validated.
+
+## 3. Build a real feature discovery and inventory process
+
+The system must establish what actually exists in MEVO Charts.
+
+Inspect the current source tree and authoritative definitions before building the registry.
+
+Use the actual application structures, including:
+
+- `src/App.tsx` module and panel definitions.
+- Existing modal and module components.
+- Existing settings and preferences sections.
+- `ChatModuleTarget` and `VALID_MODULE_ENUM`.
+- `MEVO_CHART_TOOLS` and tool declarations.
+- `MevoChatAction` and its validated action variants.
+- Indicator catalogs.
+- Drawing-tool catalogs.
+- Chart-type catalogs.
+- Overlay and chart-configuration operations.
+- Replay operations.
+- Alerts and condition catalogs.
+- Scanner templates, filters and metrics.
+- Journal operations and analytics.
+- Calendar and fundamentals operations.
+- Workspace, template and docking operations.
+- Quant Lab and strategy-research operations.
+- Intelligence Hub and Knowledge Centre capabilities.
+- All other existing user-facing module functionality.
+
+Discover all current features from actual source.
+
+Do not rely on historical feature counts or previous descriptions as proof of the current inventory.
+
+### Discovery requirements
+
+Implement inventory adapters or equivalent discovery mechanisms for the authoritative application registries.
+
+Where a module lacks a declarative registry, introduce a maintainable manifest and cross-check it against its actual source components and handlers.
+
+Do not redesign the UI just to build discovery.
+
+Do not create hundreds of invented feature records.
+
+Do not count private implementation helpers as separate user-facing features. However, every publicly exposed user operation and every user-facing control that performs a meaningful function must have capability coverage.
+
+The inventory must distinguish:
+
+1. Discovered.
+2. Mapped.
+3. Partially covered.
+4. Missing learning.
+5. Missing skills.
+6. Missing operational integration.
+7. Missing validation.
+8. Fully covered.
+9. Unavailable or unsupported.
+
+Never mark a feature fully covered based on an unverified assumption.
+
+## 4. Build a Feature-to-Skill-to-Learning mapping
+
+Every feature must have all the specialist expertise required to use it.
+
+Example:
+
+**Replay module**
+
+Feature capabilities:
+- Replay activation.
+- Replay playback.
+- Replay pause.
+- Replay stepping.
+- Timestamp seeking.
+- Session navigation.
+- Playback speed.
+- Replay coverage inspection.
+- Historical gap inspection.
+- Indicator warm-up.
+- Historical markers.
+- Replay annotations.
+- Replay session storage.
+- Replay session import/export.
+
+Relevant skills:
+- Market Replay Intelligence.
+- Chart Intelligence.
+- Market Structure & Price Action.
+- Quantitative Mathematics.
+- Journal & Research Attribution.
+- Macro Calendar & Fundamentals.
+- Validation & Quality Auditor.
+
+Each individual feature must use only the skills it actually requires.
+
+Do not automatically load all related skills for every request.
+
+The registry must support one primary skill plus any required supporting skills, with dependency-aware selective activation.
+
+Apply the same granularity to all other terminal modules and features.
+
+For example, Alerts must not receive only a generic Alerts skill. Each supported operation and important condition capability must map to its operational knowledge, validation, dependencies and test coverage.
+
+An Indicator feature must know the actual MEVO indicator implementation, calculation formula, parameters, warm-up behavior and chart integration.
+
+A Workspace feature must know its actual workspace and docking behavior, settings dependencies and supported operations.
+
+A scanner feature must know its actual filters, metric definitions, ranking logic, templates and data limitations.
+
+The examples are illustrative. Discover the full current implementation and provide equivalent coverage to every user-facing feature.
+
+## 5. Complete feature-specific learning packages
+
+The AI must learn how to operate each feature, not just know its name.
+
+Each feature must have a learning package that covers the appropriate combination of:
+
+- Feature purpose and behavior.
+- Actual MEVO source implementation.
+- Internal calculation logic, where applicable.
+- UI behavior and state transitions.
+- Input and output contracts.
+- Normal operation procedures.
+- Dependencies and integrations.
+- Feature interactions.
+- Failure diagnosis.
+- Recovery procedures.
+- Safety and permission constraints.
+- Real limitations.
+- Examples and negative examples.
+
+Learning material must be grounded in the actual implementation.
+
+Use:
+- Internal MEVO technical documentation.
+- Verified source-code contracts.
+- Existing Knowledge Centre references.
+- Official technical documentation.
+- Domain-specific educational material.
+- Feature-specific operating procedures.
+- Deterministic examples.
+- Failure and edge-case examples.
+
+Every learning resource ID must resolve to a genuine resource.
+
+Never invent a source, documentation URL, API or implemented capability.
+
+Do not rely on a broad source such as `src_mevo_architecture` as the only learning material for every feature.
+
+Create dedicated feature-learning material where necessary.
+
+### Replay learning package
+
+At minimum, introduce source-backed learning covering:
+
+- `src/engine/replay/types.ts`
+- `src/engine/replay/engine.ts`
+- `src/engine/replay/storage.ts`
+- `src/components/replay/ReplayControlBar.tsx`
+- `src/components/replay/ReplaySessionsModal.tsx`
+- Replay integration in `src/App.tsx`
+- Replay AI tool and action execution contracts.
+
+Cover timestamp slicing, historical gaps, session navigation, speed behavior, indicator warm-up, annotations, event markers, persistence, import/export, provenance and no-look-ahead.
+
+Do not claim an external reference was consulted if it was not actually retrieved.
+
+## 6. Automated feature coverage and integrity validation
+
+Implement a deterministic feature coverage auditor.
+
+It must verify:
+
+- Every discovered application module is represented.
+- Every discovered modal and major panel is represented.
+- Every discovered settings section is represented.
+- Every supported user-facing operation is represented.
+- Every feature has the necessary specialist skill mapping.
+- Every referenced skill actually exists.
+- Every learning resource resolves.
+- Every required tool exists.
+- Every declared tool actually dispatches to a supported handler.
+- Every mutation has permission and approval definitions.
+- Every operation has preconditions and validation.
+- Every feature has failure and limitation documentation.
+- Every feature has competency tests.
+- Every source reference resolves.
+- Every catalog capability is accounted for.
+- No orphaned feature records or duplicate IDs exist.
+
+The coverage auditor must detect newly introduced UI features and supported operations that have not yet received capability specifications.
+
+Use deterministic tests and existing tooling.
+
+Do not introduce expensive dependencies merely to scan source.
+
+The TypeScript compiler API may be considered if the existing installed TypeScript package provides the required AST capabilities.
+
+### Coverage report
+
+Create a comprehensive report containing:
+
+- Total discovered modules.
+- Total discovered modals and panels.
+- Total discovered settings sections.
+- Total discovered feature capabilities.
+- Total discovered user-facing operations.
+- Fully covered features.
+- Partially covered features.
+- Missing skill mappings.
+- Missing learning resources.
+- Missing tool or handler mappings.
+- Missing procedures.
+- Missing competency tests.
+- Unavailable and unsupported features.
+
+Provide coverage by module and feature category.
+
+Do not manufacture a feature count.
+
+Do not claim 100% coverage unless the actual discovery and validation mechanisms establish that all relevant user-facing capabilities have been accounted for.
+
+If full coverage cannot be honestly achieved in this pass, provide the exact uncovered inventory and preserve it as outstanding mandatory work.
+
+---
+
+# PART B — CORRECT THE EXISTING BATCH 4.7 REPLAY IMPLEMENTATION
+
+Resolve every outstanding issue found in the independent audit.
+
+## 7. Fix timestamp seeking
+
+Current issue:
+
+`App.tsx` assigns the requested timestamp directly to `currentTimestampMs`.
+
+A request can fall between historical candle timestamps, causing the current replay timestamp and actual candle to disagree.
+
+Implement verified bar-based seeking.
+
+Requirements:
+
+- Reject timestamps outside loaded historical coverage.
+- Locate the greatest actual bar timestamp less than or equal to the requested timestamp.
+- Never resolve to a future candle.
+- Set the replay position to the actual resolved bar timestamp.
+- Stop playback while seeking.
+- Report both requested and resolved timestamps when they differ.
+- Preserve strict no-look-ahead behavior.
+- Handle exact candle timestamps correctly.
+- Handle requests between candles correctly.
+- Handle missing bars and coverage boundaries correctly.
+
+Reuse the existing replay engine and add a dedicated floor-search helper if needed.
+
+Do not use nearest-bar behavior that might resolve to a future candle.
+
+## 8. Fix session navigation boundaries
+
+Current issue:
+
+`findSessionJumpTimestamp()` can return the first or last available bar when no previous or next session exists.
+
+This can make the AI report a successful navigation action even though there is no actual previous or next session.
+
+Correct the semantics.
+
+- Return `null` when no actual previous session exists.
+- Return `null` when no actual next session exists.
+- Preserve exchange/timezone-aware date handling.
+- Handle DST and market-specific behavior correctly.
+- Keep existing UI controls safe.
+- Report boundaries clearly to the AI and the user.
+- Do not claim a jump occurred if the replay timestamp did not change.
+
+## 9. Fix replay stepping and false-success outcomes
+
+Current issue:
+
+`stepReplayTimestamp()` clamps to the first or last loaded bar.
+
+A command can return a nominal success even though the replay did not move.
+
+Correct the AI execution callback.
+
+Requirements:
+
+- Detect whether the replay timestamp changed.
+- Reject a command that makes no progress.
+- If a multi-bar step can only partially move within coverage, report the actual movement.
+- Never claim the requested full displacement occurred when it did not.
+- Stop playback before manual repositioning.
+- Report first-bar and last-bar boundaries honestly.
+- Preserve existing replay engine semantics for other consumers unless a shared, correctly tested correction is necessary.
+
+The actual execution result must reflect what occurred.
+
+## 10. Correct unavailable replay inspection and readiness
+
+Current issue:
+
+In `terminalToolExecutor.ts`, `inspect_replay_state` returns `ok: true` when the replay snapshot provider is disconnected.
+
+This can be counted as a successful tool observation by capability readiness.
+
+Correct it.
+
+Distinguish:
+
+- Successful inspection with replay active.
+- Successful inspection with replay inactive.
+- Successful inspection with no historical bars.
+- Unavailable runtime snapshot.
+- Failed inspection execution.
+
+An unavailable snapshot must not be reported as a successful verified inspection.
+
+Return an explicit unavailable/failure status and reason.
+
+Ensure readiness aggregation records unavailable or failed evidence accurately.
+
+A real `no_history` snapshot may remain a successful inspection because the actual runtime was inspected and it genuinely contains no loaded history.
+
+Do not treat missing runtime state as an empty but successful replay report.
+
+## 11. Improve historical record classification
+
+The current snapshot counts non-hypothetical trade records together under `actualHistoricalCount`.
+
+This can conflate:
+- `actual_imported`
+- `manual_historical`
+- `hypothetical_replay`
+
+Separate these categories.
+
+Where useful, distinguish replay annotations and structure observations from journal trades as well.
+
+Update the snapshot schema and user-facing summaries.
+
+Never label manually entered historical records as verified broker-imported transactions.
+
+Never label hypothetical replay records as actual trading history.
+
+Keep past-only timestamp filtering for every category.
+
+## 12. Unify replay start behavior
+
+Review the difference between:
+
+- AI `control_replay` start.
+- Existing Replay module launch.
+- Existing ReplayControlBar behavior.
+
+Ensure the AI and existing UI use consistent replay-start semantics.
+
+Use shared helpers for common start-position logic where practical.
+
+Do not introduce a duplicate replay system or duplicate playback timer.
+
+Do not alter unrelated chart behavior.
+
+## 13. Expand replay learning and resource traceability
+
+Update `MARKET_REPLAY_INTELLIGENCE_SKILL` in:
+
+`src/engine/ai/skills/replaySkill.ts`
+
+Replace its single broad learning resource dependency with real replay-specific learning references.
+
+Verify every learning resource in `KNOWLEDGE_SOURCE_MAP`.
+
+Add dedicated Knowledge Centre material where necessary.
+
+Learning coverage must explain the real current implementation and all supported Replay operations.
+
+## 14. Correct registry version reporting
+
+Current issue:
+
+`MEVO_SKILL_REGISTRY_VERSION` remains `4.4.0` despite the Batch 4.7 skill architecture.
+
+Update it consistently to an appropriate Batch 4.7 correction version, for example:
+
+`4.7.1`
+
+Update all version-sensitive tests, documentation and self-evaluation reporting.
+
+The same report must not claim an outdated registry version.
+
+Do not hardcode separate conflicting registry versions in other parts of the system.
+
+---
+
+# PART C — FEATURE-LEVEL REPLAY INTEGRATION
+
+## 15. Register Replay in the universal Feature Capability Registry
+
+Use the actual Replay module and component source.
+
+At minimum create individual feature specifications for:
+
+- Activate replay.
+- Stop replay.
+- Play.
+- Pause.
+- Single-bar forward.
+- Single-bar backward.
+- Multi-bar stepping.
+- Jump to first historical bar.
+- Jump to last historical bar.
+- Jump to previous session.
+- Jump to next session.
+- Timestamp seeking.
+- Playback speed changes.
+- Replay-state inspection.
+- Coverage inspection.
+- Historical gap inspection.
+- Indicator warm-up inspection.
+- Past-only historical event markers.
+- Replay annotations.
+- Quick hypothetical replay trade logging.
+- Replay session creation.
+- Replay session updating.
+- Replay session loading.
+- Replay session duplication.
+- Replay session comparison.
+- Replay session deletion.
+- Replay session import.
+- Replay session export.
+- Replay multi-chart synchronization.
+- Replay marker visibility.
+
+This list is a minimum inventory, not permission to ignore additional capabilities discovered in the actual Replay implementation.
+
+For every feature:
+- Specify its exact owning component and implementation.
+- Map the primary and supporting specialist skills.
+- Attach the correct learning bundle.
+- Document its real operation and handler.
+- Document permission and validation requirements.
+- Add relevant competency tests.
+
+Existing UI and functions must not be replaced merely to attach AI capability metadata.
+
+## 16. Conversational replay controls and skills
+
+Preserve the existing 18th skill:
+
+`market_replay_intelligence`
+
+Preserve the Knowledge Centre specialist:
+
+`historical_replay_specialist`
+
+Preserve all 13 validated replay commands and extend them only when genuine existing functionality supports it.
+
+The AI must understand natural variations such as:
+
+- "Move forward five candles."
+- "Go back one."
+- "Take me to yesterday's session."
+- "Jump to the beginning."
+- "Go to the last candle."
+- "Make it run twice as fast."
+- "Seek to 14 December at 10:30."
+- "What was the last confirmed candle?"
+- "Are any indicators still warming up?"
+- "How much data is available before this candle?"
+
+Natural-language interpretation must resolve actual supported parameters.
+
+Ambiguous requests must be clarified instead of guessed.
+
+Preserve contextual follow-ups and topic-switch detection.
+
+Read-only inspection requests must not expose playback mutations.
+
+Explicit replay control must not be classified as live trading or order execution.
+
+---
+
+# PART D — TESTING AND VERIFICATION
+
+## 17. Feature Capability Registry tests
+
+Create dedicated tests, for example:
+
+`tests/featureCapabilityRegistry.test.ts`
+
+Test:
+
+- Unique feature IDs.
+- Valid surface types.
+- Valid source references.
+- Valid primary and supporting skills.
+- Valid dependencies.
+- Valid learning resource IDs.
+- Valid tools and action handlers.
+- Valid input/output contracts.
+- Required operational procedures.
+- Permission and approval coverage.
+- Failure conditions.
+- Recovery guidance.
+- Competency test mappings.
+- Parent-child feature relationships.
+- No circular feature dependencies.
+- No orphaned features.
+- No unsupported operations represented as executable.
+
+Verify that every authoritative source inventory is reconciled with the feature registry.
+
+Test the discovery adapters against actual App modules, tools, actions, catalogs and other feature sources.
+
+Add negative fixtures proving that missing feature mappings, missing learning resources and missing handlers cause the coverage audit to fail.
+
+## 18. Replay regression tests
+
+Expand:
+
+`tests/batch47ReplaySkill.test.ts`
+
+Test all existing 13 commands.
+
+Mandatory regression cases:
+
+### Seek
+- Exact existing candle timestamp.
+- Timestamp between two candles.
+- Timestamp before first candle.
+- Timestamp after final candle.
+- Empty historical data.
+- Non-finite timestamp.
+- No future-candle resolution.
+
+### Session jumps
+- Previous session exists.
+- Next session exists.
+- No previous session.
+- No next session.
+- DST boundary.
+- Supported market-type behavior.
+
+### Stepping
+- Single forward.
+- Single backward.
+- Multi-step forward.
+- Multi-step backward.
+- Partial step at history boundary.
+- No movement at first/last bar.
+- Correct actual movement reporting.
+
+### Runtime readiness
+- Successful active replay snapshot.
+- Successful inactive snapshot.
+- No-history snapshot.
+- Missing snapshot provider.
+- Failed inspection.
+- Unavailable evidence never marked as successfully inspected.
+
+### Historical classification
+- Actual imported record.
+- Manually entered historical record.
+- Hypothetical replay record.
+- Replay annotation.
+- Historical event marker.
+- Future marker rejection.
+
+### Temporal integrity
+- No future candle leakage.
+- No future journal marker leakage.
+- No future alert or economic-event leakage.
+- No synthetic/demo data described as verified exchange history.
+
+### Skill and learning coverage
+- Replay feature maps to the expected specialist skills.
+- Every replay feature has resolvable learning material.
+- Every Replay operation maps to its actual handler.
+- Every declared replay competency ID is represented in tests.
+- Feature coverage audit detects deliberately incomplete Replay fixtures.
+
+Preserve all existing tests.
+
+## 19. Full regression and security verification
+
+Preserve and test:
+
+- Approval lifecycle.
+- HMAC execution scope.
+- Replay and duplicate-action protection.
+- Request cancellation.
+- Conversation isolation.
+- Read-only tool enforcement.
+- Action authorization.
+- Gemini failover.
+- Existing semantic interpreter behavior.
+- All 18 existing canonical skill registrations.
+
+No shortcut that weakens security is acceptable.
+
+---
+
+# PART E — PERMANENT ARCHITECTURAL RULE
+
+## 20. No new feature may be considered AI-ready without complete capability coverage
+
+Make this a permanent rule in the architecture and documentation.
+
+Every future MEVO feature implementation must include:
+
+1. Actual feature implementation.
+2. Feature Capability Registry entry.
+3. Required specialist skills.
+4. Feature-specific learning material.
+5. Real tool/handler integration where the feature is AI-operable.
+6. Input and output contracts.
+7. Dependencies and preconditions.
+8. Permission and approval rules.
+9. Failure and limitation documentation.
+10. Competency tests.
+11. Coverage-audit integration.
+
+Build the development process so missing capability definitions are detected before a feature is declared complete.
+
+The feature system must be reusable across future batches.
+
+Do not create a separate agent for every feature. Use shared specialists with feature-specific capability and learning packages.
+
+Do not load all feature learning material on every prompt. Retrieve only the relevant feature package and its required specialist knowledge.
+
+---
+
+# STRICT PRESERVATION RULES
+
+## A. Gemini model routing — DO NOT MODIFY
+
+Preserve the existing AI Studio-managed model configuration exactly:
+
+- Gemini 4 Hydrogen.
+- Gemini 4 Helium.
+- Gemini Flash Latest fallback.
+
+Do not modify:
+
+`server/aiModels.ts`
+
+Do not:
+- Add API keys.
+- Introduce new providers.
+- Add paid models.
+- Introduce unnecessary external API calls.
+- Introduce paid learning or embedding services.
+- Add extra Gemini calls just to perform deterministic tests.
+
+The existing free AI Studio-managed authentication and fallback behavior must remain intact.
+
+## B. Existing accepted functionality
+
+Preserve all Batch 4.1–4.6 work.
+
+Preserve the existing 18-skill architecture and all current specialist competencies.
+
+Preserve all existing chart functionality, chart settings, indicators, drawing tools, Replay UI, alerts, scanner, journal, calendar, fundamentals, workspaces, Quant Lab, Intelligence Hub and Knowledge Centre functionality.
+
+Do not rebuild functioning modules.
+
+Do not remove or rename public operations without verifying all dependencies and consumers.
+
+## C. Security and execution integrity
+
+Preserve HMAC action scope, approval lifecycle, duplicate prevention, cancellation, conversation isolation, tool permission enforcement and evidence verification.
+
+Never bypass user confirmation requirements.
+
+Never allow the feature-learning architecture to authorize an operation by itself. Learning describes capability; permissions independently govern execution.
+
+## D. Scope
+
+This is Batch 4.7A, a correction and foundational architecture pass.
+
+Do not start Batch 4.8.
+
+Do not claim all terminal features are fully covered unless the automated discovery and audit prove it.
+
+---
+
+# FINAL IMPLEMENTATION AND REPORTING REQUIREMENTS
+
+Implement the complete correction pass.
+
+Run the full offline test suite, typecheck, lint and production build.
+
+Update:
+
+`BATCH_4_PROGRESS.md`
+
+Preserve the original Batch 4.0–4.6 historical records.
+
+Record:
+- Batch 4.7 implementation.
+- Batch 4.7A correction results.
+- Feature Capability Registry architecture.
+- Discovered feature inventory.
+- Actual feature coverage metrics.
+- Replay learning packages.
+- Replay correctness corrections.
+- Remaining uncovered capabilities.
+- Automated test results.
+
+Keep Batch 4.7 pending acceptance until the independent review and exact-head CI verification succeed.
+
+After implementation:
+- Commit the changes.
+- Push to `main`.
+- Ensure GitHub Actions runs against the exact new HEAD.
+- Report the changed-file list.
+- Report the exact coverage figures.
+- Report all passing and failing tests.
+- Report outstanding feature-coverage gaps.
+- Provide the final commit SHA and CI run URL.
+
+Do not start Batch 4.8.
+
+Wait for independent review.

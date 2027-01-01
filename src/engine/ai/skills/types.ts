@@ -441,6 +441,7 @@ export interface RuntimeSkillToolObservation {
     | 'inspected'
     | 'awaiting_approval'
     | 'awaiting_clarification'
+    | 'unavailable'
     | 'failed'
     | 'rejected'
     | 'cancelled';

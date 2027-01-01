@@ -11,7 +11,7 @@ import type { MevoSkillDefinition } from './types.ts';
 export const MARKET_REPLAY_INTELLIGENCE_SKILL: MevoSkillDefinition = {
   skillId: 'market_replay_intelligence',
   name: 'Market Replay Intelligence Skill',
-  version: '4.7.0',
+  version: '4.7.1',
   category: 'research_operations',
   specialistId: 'replay_intelligence_engine',
   specialistAgentName: 'Historical Replay Specialist',
@@ -124,7 +124,13 @@ export const MARKET_REPLAY_INTELLIGENCE_SKILL: MevoSkillDefinition = {
     'macro_calendar_fundamentals',
     'validation_quality_auditor',
   ],
-  learningResourceIds: ['src_mevo_architecture'],
+  learningResourceIds: [
+    'src_mevo_replay_engine',
+    'src_mevo_replay_ui_persistence',
+    'src_mevo_replay_ai_contracts',
+    'src_mevo_quant_strategy',
+    'src_mevo_architecture',
+  ],
   executionPhase: 'context_acquisition',
   priorityOrder: 18,
   maxPromptChars: 420,

@@ -20,7 +20,7 @@ import {
   type SkillId,
 } from './types.ts';
 
-export const MEVO_SKILL_REGISTRY_VERSION = '4.4.0';
+export const MEVO_SKILL_REGISTRY_VERSION = '4.7.1';
 
 export const REQUIRED_SKILL_IDS: readonly SkillId[] = CANONICAL_SKILL_IDS;
 

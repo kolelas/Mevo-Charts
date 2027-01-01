@@ -1485,11 +1485,12 @@ export async function executeTerminalReadOnlyToolCall(params: {
         if (!snap) {
           return {
             toolName,
-            ok: true,
+            ok: false,
             summary:
-              'Replay runtime snapshot is unavailable in this context (no active replay state connected). No replay bars or timestamps were fabricated.',
+              'Replay runtime snapshot is unavailable in this context (replay snapshot provider is not connected). No replay bars or timestamps were verified or fabricated.',
             data: {
               status: 'unavailable',
+              unavailable: true,
               active: false,
               playing: false,
               currentTimestampMs: null,
@@ -1513,7 +1514,7 @@ export async function executeTerminalReadOnlyToolCall(params: {
             ? `Replay (${snap.chart.symbol} ${snap.chart.timeframe}): no historical bars loaded.`
             : snap.status === 'inactive'
               ? `Replay (${snap.chart.symbol} ${snap.chart.timeframe}): inactive. Loaded coverage: ${snap.coverage.totalBars} bars (${snap.coverage.coverageStartIso ?? '—'} → ${snap.coverage.coverageEndIso ?? '—'}), gaps=${snap.gaps.count}, speed=${snap.speedLabel}.`
-              : `Replay ACTIVE (${snap.playing ? 'PLAYING' : 'PAUSED'}) ${snap.chart.symbol} ${snap.chart.timeframe} @ ${snap.formattedTimestamp ?? snap.currentTimestampIso ?? '—'} | visible=${snap.coverage.visibleBars}/${snap.coverage.totalBars} (idx=${snap.coverage.currentIndex ?? '—'}) | speed=${snap.speedLabel} | gaps=${snap.gaps.count} | warmup=${pendingSummary} | markers(past-only)=${snap.markers.totalPastOnly} (actual=${snap.markers.actualHistoricalCount}, hypothetical=${snap.markers.hypotheticalReplayCount})${snap.coverage.outOfCoverage ? ' | OUT_OF_COVERAGE' : ''}.`;
+              : `Replay ACTIVE (${snap.playing ? 'PLAYING' : 'PAUSED'}) ${snap.chart.symbol} ${snap.chart.timeframe} @ ${snap.formattedTimestamp ?? snap.currentTimestampIso ?? '—'} | visible=${snap.coverage.visibleBars}/${snap.coverage.totalBars} (idx=${snap.coverage.currentIndex ?? '—'}) | speed=${snap.speedLabel} | gaps=${snap.gaps.count} | warmup=${pendingSummary} | markers(past-only)=${snap.markers.totalPastOnly} (verified_exchange_history=${snap.markers.verifiedExchangeHistoryCount}, manual_historical=${snap.markers.manualHistoricalTradesCount}, hypothetical_trades=${snap.markers.hypotheticalReplayTradesCount}, annotations=${snap.markers.replayAnnotationsCount})${snap.coverage.outOfCoverage ? ' | OUT_OF_COVERAGE' : ''}.`;
         return {
           toolName,
           ok: true,

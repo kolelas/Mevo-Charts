@@ -506,6 +506,45 @@ export const KNOWLEDGE_SOURCES: KnowledgeSource[] = [
       'Official Binance developer portal covering klines, taker volume, aggTrades, USD-M funding rates, and L2 order-book depth synchronization.',
     usagePolicyNote: 'Reference link only; external page content was not fetched in this session.',
   },
+  {
+    id: 'src_mevo_replay_engine',
+    title: 'MEVO Source Specification — Deterministic Replay Engine, Bar Seeking & No-Look-Ahead Controls',
+    publisherOrAuthor: 'MEVO Charts Repository',
+    sourceUrl: 'file:///src/engine/replay/engine.ts',
+    domainIds: ['terminal_architecture', 'multi_timeframe', 'strategy_research'],
+    category: 'mevo_codebase',
+    verificationStatus: 'verified_mevo_source',
+    lastVerifiedDate: '2027-01-01',
+    reliabilityNotes:
+      'Authoritative implementation of sliceBarsAtReplayTimestamp, computeReplayStartPosition, seekReplayBarTimestamp, stepReplayDelta, findSessionJumpTimestamp, detectHistoricalGaps, computeIndicatorWarmupReport, and buildReplayInspectionSnapshot.',
+    usagePolicyNote: 'Verified directly against src/engine/replay/engine.ts and src/engine/replay/types.ts.',
+  },
+  {
+    id: 'src_mevo_replay_ui_persistence',
+    title: 'MEVO Source Specification — Replay Control Bar, Sessions Modal & Storage Repository',
+    publisherOrAuthor: 'MEVO Charts Repository',
+    sourceUrl: 'file:///src/components/replay/ReplayControlBar.tsx',
+    domainIds: ['terminal_architecture'],
+    category: 'mevo_codebase',
+    verificationStatus: 'verified_mevo_source',
+    lastVerifiedDate: '2027-01-01',
+    reliabilityNotes:
+      'Authoritative UI and localStorage repository specification for ReplayControlBar, ReplaySessionsModal (Saved & Compare tabs, JSON import/export), Replay keyboard shortcuts, and fingerprint-only session persistence in src/engine/replay/storage.ts.',
+    usagePolicyNote: 'Verified directly against src/components/replay/*, src/engine/replay/storage.ts, and src/App.tsx.',
+  },
+  {
+    id: 'src_mevo_replay_ai_contracts',
+    title: 'MEVO Source Specification — Replay AI Tool Schemas, Readiness Propagation & Feature Capability Registry',
+    publisherOrAuthor: 'MEVO Charts Repository',
+    sourceUrl: 'file:///src/engine/ai/skills/replaySkill.ts',
+    domainIds: ['terminal_architecture', 'multi_timeframe'],
+    category: 'mevo_codebase',
+    verificationStatus: 'verified_mevo_source',
+    lastVerifiedDate: '2027-01-01',
+    reliabilityNotes:
+      'Authoritative AI contracts for inspect_replay_state, control_replay (13 commands + 6 speed presets), HMAC-scoped execution, unavailable provider reporting, and universal FeatureCapabilityRegistry coverage auditing.',
+    usagePolicyNote: 'Verified directly against server/aiTools.ts, src/engine/ai/terminalToolExecutor.ts, src/engine/ai/actionExecutor.ts, and src/engine/ai/featureCapabilities/*.',
+  },
 ];
 
 export const KNOWLEDGE_SOURCE_MAP: Record<string, KnowledgeSource> = Object.fromEntries(

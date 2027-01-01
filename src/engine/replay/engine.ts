@@ -138,6 +138,192 @@ export function sliceBarsAtReplayTimestamp(
 }
 
 /**
+ * Shared replay start position helper used consistently by UI launch & AI `control_replay`.
+ */
+export function computeReplayStartPosition(
+  fullBars: Bar[],
+  defaultLookbackBars = 50
+): { timestampMs: number; startTimestampMs: number; index: number } | null {
+  if (!fullBars.length) return null;
+  const lookback =
+    fullBars.length > defaultLookbackBars + 10
+      ? defaultLookbackBars
+      : Math.max(1, Math.floor(fullBars.length * 0.3));
+  const index = Math.max(0, Math.min(fullBars.length - 1, fullBars.length - lookback));
+  return {
+    timestampMs: fullBars[index].t,
+    startTimestampMs: fullBars[0].t,
+    index,
+  };
+}
+
+export type SeekReplayBarResult =
+  | {
+      ok: true;
+      requestedTimestampMs: number;
+      resolvedTimestampMs: number;
+      index: number;
+      adjusted: boolean;
+    }
+  | {
+      ok: false;
+      requestedTimestampMs: number;
+      outOfCoverage: boolean;
+      coverageStartMs: number | null;
+      coverageEndMs: number | null;
+      reason: string;
+    };
+
+/**
+ * Verified bar-based floor seek: locates the greatest actual bar timestamp `<= requestedTimestampMs`.
+ * Strictly rejects timestamps before first bar or after final bar without clamping,
+ * rejects empty/non-finite timestamps, and NEVER resolves to a future candle.
+ */
+export function seekReplayBarTimestamp(
+  fullBars: Bar[],
+  requestedTimestampMs: number
+): SeekReplayBarResult {
+  if (!fullBars.length) {
+    return {
+      ok: false,
+      requestedTimestampMs,
+      outOfCoverage: true,
+      coverageStartMs: null,
+      coverageEndMs: null,
+      reason: 'No historical bars are loaded to seek.',
+    };
+  }
+  if (typeof requestedTimestampMs !== 'number' || !Number.isFinite(requestedTimestampMs) || requestedTimestampMs <= 0) {
+    return {
+      ok: false,
+      requestedTimestampMs,
+      outOfCoverage: false,
+      coverageStartMs: fullBars[0].t,
+      coverageEndMs: fullBars[fullBars.length - 1].t,
+      reason: 'seek_timestamp requires a finite positive Unix timestampMs.',
+    };
+  }
+
+  const coverageStartMs = fullBars[0].t;
+  const coverageEndMs = fullBars[fullBars.length - 1].t;
+  if (requestedTimestampMs < coverageStartMs || requestedTimestampMs > coverageEndMs) {
+    return {
+      ok: false,
+      requestedTimestampMs,
+      outOfCoverage: true,
+      coverageStartMs,
+      coverageEndMs,
+      reason: `Requested timestamp ${new Date(requestedTimestampMs).toISOString()} is outside loaded history coverage (${new Date(coverageStartMs).toISOString()} → ${new Date(coverageEndMs).toISOString()}). Request rejected without clamping.`,
+    };
+  }
+
+  let lo = 0;
+  let hi = fullBars.length - 1;
+  let ans = 0;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (fullBars[mid].t <= requestedTimestampMs) {
+      ans = mid;
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
+    }
+  }
+
+  const resolvedTimestampMs = fullBars[ans].t;
+  return {
+    ok: true,
+    requestedTimestampMs,
+    resolvedTimestampMs,
+    index: ans,
+    adjusted: resolvedTimestampMs !== requestedTimestampMs,
+  };
+}
+
+export type StepReplayDeltaResult =
+  | {
+      ok: true;
+      startIndex: number;
+      resolvedIndex: number;
+      requestedDelta: number;
+      movedBars: number;
+      timestampMs: number;
+      partial: boolean;
+      boundaryHit: 'none' | 'start' | 'end';
+    }
+  | {
+      ok: false;
+      requestedDelta: number;
+      movedBars: 0;
+      boundaryHit: 'none' | 'start' | 'end';
+      reason: string;
+    };
+
+/**
+ * Reports exact bar displacement and detects boundary stagnation or partial movement.
+ */
+export function stepReplayDelta(
+  fullBars: Bar[],
+  currentTsMs: number | null,
+  requestedDelta: number
+): StepReplayDeltaResult {
+  if (!fullBars.length) {
+    return {
+      ok: false,
+      requestedDelta,
+      movedBars: 0,
+      boundaryHit: 'none',
+      reason: 'No historical bars are loaded to step replay.',
+    };
+  }
+  if (!Number.isInteger(requestedDelta) || requestedDelta === 0) {
+    return {
+      ok: false,
+      requestedDelta,
+      movedBars: 0,
+      boundaryHit: 'none',
+      reason: 'Step delta must be a non-zero integer.',
+    };
+  }
+  const startIndex =
+    currentTsMs == null
+      ? fullBars.length - 1
+      : (() => {
+          const slice = sliceBarsAtReplayTimestamp(fullBars, currentTsMs);
+          return slice.currentIndex < 0 ? 0 : slice.currentIndex;
+        })();
+  const rawTarget = startIndex + requestedDelta;
+  const resolvedIndex = Math.max(0, Math.min(fullBars.length - 1, rawTarget));
+  const movedBars = resolvedIndex - startIndex;
+  const boundaryHit: 'none' | 'start' | 'end' =
+    rawTarget < 0 ? 'start' : rawTarget > fullBars.length - 1 ? 'end' : 'none';
+
+  if (movedBars === 0) {
+    return {
+      ok: false,
+      requestedDelta,
+      movedBars: 0,
+      boundaryHit,
+      reason:
+        requestedDelta < 0
+          ? `Replay is already at the first loaded historical bar (${new Date(fullBars[startIndex].t).toISOString()}); no backward movement occurred.`
+          : `Replay is already at the last loaded historical bar (${new Date(fullBars[startIndex].t).toISOString()}); no forward movement occurred.`,
+    };
+  }
+
+  return {
+    ok: true,
+    startIndex,
+    resolvedIndex,
+    requestedDelta,
+    movedBars,
+    timestampMs: fullBars[resolvedIndex].t,
+    partial: movedBars !== requestedDelta,
+    boundaryHit,
+  };
+}
+
+/**
  * Steps replay backward or forward by `deltaBars` deterministically.
  */
 export function stepReplayTimestamp(
@@ -231,12 +417,7 @@ export function findSessionJumpTimestamp(
         return { timestampMs: fullBars[i].t, index: i, dateKey: k };
       }
     }
-    const last = fullBars.length - 1;
-    return {
-      timestampMs: fullBars[last].t,
-      index: last,
-      dateKey: getSessionDateKey(fullBars[last].t, tz),
-    };
+    return null;
   }
 
   // Previous session: step back to first bar of prior date key
@@ -256,8 +437,7 @@ export function findSessionJumpTimestamp(
     }
   }
   if (prevKey === null) {
-    // Already inside first session; jump to index 0
-    return { timestampMs: fullBars[0].t, index: 0, dateKey: curKey };
+    return null;
   }
   return { timestampMs: fullBars[targetIdx].t, index: targetIdx, dateKey: prevKey };
 }
@@ -560,19 +740,40 @@ export function buildReplayInspectionSnapshot(params: {
   const tradeClassById = new Map<string, JournalTradeRecord['classification']>();
   for (const t of journalTrades) tradeClassById.set(t.id, t.classification);
 
-  let actualHistoricalCount = 0;
-  let hypotheticalReplayCount = 0;
+  let actualImportedTradesCount = 0;
+  let manualHistoricalTradesCount = 0;
+  let hypotheticalReplayTradesCount = 0;
+  let replayAnnotationsCount = 0;
+  let structureObservationsCount = 0;
+  let historicalAlertsCount = 0;
+  let historicalEconomicEventsCount = 0;
+
   for (const m of pastMarkersAll) {
-    if (m.kind === 'annotation' || m.kind === 'structure_obs') {
-      hypotheticalReplayCount += 1;
-    } else if (m.kind === 'alert_event' || m.kind === 'economic_event') {
-      actualHistoricalCount += 1;
+    if (m.kind === 'annotation') {
+      replayAnnotationsCount += 1;
+    } else if (m.kind === 'structure_obs') {
+      structureObservationsCount += 1;
+    } else if (m.kind === 'alert_event') {
+      historicalAlertsCount += 1;
+    } else if (m.kind === 'economic_event') {
+      historicalEconomicEventsCount += 1;
     } else if (m.kind === 'trade_entry_long' || m.kind === 'trade_entry_short' || m.kind === 'trade_exit') {
       const cls = m.sourceId ? tradeClassById.get(m.sourceId) : undefined;
-      if (cls === 'hypothetical_replay') hypotheticalReplayCount += 1;
-      else actualHistoricalCount += 1;
+      if (cls === 'hypothetical_replay') {
+        hypotheticalReplayTradesCount += 1;
+      } else if (cls === 'actual_imported') {
+        actualImportedTradesCount += 1;
+      } else {
+        manualHistoricalTradesCount += 1;
+      }
     }
   }
+
+  const verifiedExchangeHistoryCount =
+    actualImportedTradesCount + historicalAlertsCount + historicalEconomicEventsCount;
+  const actualHistoricalCount = verifiedExchangeHistoryCount;
+  const hypotheticalReplayCount =
+    hypotheticalReplayTradesCount + replayAnnotationsCount + structureObservationsCount;
 
   const symUpper = chart.symbol.toUpperCase();
   const annotationsPastCount =
@@ -658,6 +859,14 @@ export function buildReplayInspectionSnapshot(params: {
       truncated: pastMarkersAll.length > MAX_INSPECT_MARKERS,
       actualHistoricalCount,
       hypotheticalReplayCount,
+      actualImportedTradesCount,
+      manualHistoricalTradesCount,
+      hypotheticalReplayTradesCount,
+      replayAnnotationsCount,
+      structureObservationsCount,
+      historicalAlertsCount,
+      historicalEconomicEventsCount,
+      verifiedExchangeHistoryCount,
       items: pastMarkersAll.slice(-MAX_INSPECT_MARKERS),
     },
     annotationsPastCount,

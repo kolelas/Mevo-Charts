@@ -86,6 +86,7 @@ import {
   issueClarificationIntentGrant,
   type ClarificationReplayStore,
 } from './clarificationGrant.ts';
+import { selectRelevantFeatureLearning } from '../src/engine/ai/featureCapabilities/learning/replayLearning.ts';
 
 export { validateCallResultPairing, formatPairingErrorSummary };
 export type { CallResultPairingReport, InteractionStepPayload };
@@ -1233,10 +1234,18 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
           })}`
         : '';
 
+      const featureLearning = selectRelevantFeatureLearning({
+        prompt,
+        primarySkillId: skillPlan.primarySkill.skillId,
+        supportingSkillIds: skillPlan.supportingSkills.map((s) => s.skillId),
+        maxChars: 520,
+      });
+
       const systemInstruction = isActionRequest
         ? [
             CONCISE_ACTION_SYSTEM_PROMPT,
             `\n${skillPlan.promptGuidanceBlock}`,
+            featureLearning.promptBlock ? `\n${featureLearning.promptBlock}` : '',
             blockerAuditorNote ? `\nAuditor Safeguards:\n${blockerAuditorNote}` : '',
             conversationalUnderstandingNote,
             compoundPlanNote,
@@ -1257,6 +1266,7 @@ export function createAiChatHandler(deps: AiChatHandlerDeps) {
         : [
             QUANT_SPECIALIST_SYSTEM_PROMPT.trim(),
             `\n${skillPlan.promptGuidanceBlock}`,
+            featureLearning.promptBlock ? `\n${featureLearning.promptBlock}` : '',
             blockerAuditorNote ? `\nAuditor Safeguards:\n${blockerAuditorNote}` : '',
             conversationalUnderstandingNote,
             compoundPlanNote,

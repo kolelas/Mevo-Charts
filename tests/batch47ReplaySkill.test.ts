@@ -26,6 +26,8 @@ import {
   MEVO_AI_SKILLS,
   REQUIRED_SKILL_IDS,
   SKILL_CAPABILITY_READINESS_SPECS,
+  buildCapabilityReadinessSnapshot,
+  buildRuntimeCapabilityReadinessSnapshot,
   canonicalizeActionScope,
   planSkillsForRequest,
   resolveEffectiveSkillTools,
@@ -39,7 +41,10 @@ import {
 import { SKILL_TO_SPECIALIST_ROLE_MAP, SPECIALIST_ROLE_MAP } from '../src/engine/knowledge/specialists.ts';
 import {
   buildReplayInspectionSnapshot,
+  computeReplayStartPosition,
   findSessionJumpTimestamp,
+  seekReplayBarTimestamp,
+  stepReplayDelta,
   stepReplayTimestamp,
 } from '../src/engine/replay/engine.ts';
 import { REPLAY_SPEED_OPTIONS, type ReplayAnnotation } from '../src/engine/replay/types.ts';
@@ -474,8 +479,8 @@ describe('Batch 4.7 — inspect_replay_state, Temporal Integrity & Provenance', 
     });
     assert.equal(toolRes.ok, true);
     assert.match(toolRes.summary, /Replay ACTIVE/i);
-    assert.match(toolRes.summary, /actual=/i);
-    assert.match(toolRes.summary, /hypothetical=/i);
+    assert.match(toolRes.summary, /verified_exchange_history=/i);
+    assert.match(toolRes.summary, /hypothetical_trades=/i);
   });
 
   it('reports inactive, no-history, and unavailable snapshot states truthfully without fabricating zeroes', async () => {
@@ -512,8 +517,9 @@ describe('Batch 4.7 — inspect_replay_state, Temporal Integrity & Provenance', 
       bars,
       replaySnapshot: null,
     });
-    assert.equal(unavailRes.ok, true);
+    assert.equal(unavailRes.ok, false);
     assert.equal((unavailRes.data as { status: string }).status, 'unavailable');
+    assert.equal((unavailRes.data as { unavailable: boolean }).unavailable, true);
     assert.equal((unavailRes.data as { currentTimestampMs: number | null }).currentTimestampMs, null);
   });
 });
@@ -643,3 +649,458 @@ describe('Batch 4.7 — Expanded control_replay Validation, HMAC Scope & Adapter
     assert.ok(nextSess != null && nextSess.timestampMs > bars[10].t);
   });
 });
+
+describe('Batch 4.7A — Bar-Floor Seek, Session/DST Boundaries, Step Deltas, Unified Start & Readiness', () => {
+  it('enforces exact bar-floor seek semantics and rejects out-of-coverage or invalid timestamps without clamping', () => {
+    const bars = makeTestBars(30);
+
+    // Exact bar match
+    const exact = seekReplayBarTimestamp(bars, bars[10].t);
+    assert.equal(exact.ok, true);
+    if (exact.ok) {
+      assert.equal(exact.resolvedTimestampMs, bars[10].t);
+      assert.equal(exact.index, 10);
+      assert.equal(exact.adjusted, false);
+    }
+
+    // Between bars[10] and bars[11] -> strictly resolves to floor bar[10], NEVER future bars[11]
+    const midTs = bars[10].t + 30 * 60_000;
+    const between = seekReplayBarTimestamp(bars, midTs);
+    assert.equal(between.ok, true);
+    if (between.ok) {
+      assert.equal(between.resolvedTimestampMs, bars[10].t);
+      assert.equal(between.index, 10);
+      assert.equal(between.adjusted, true);
+      assert.ok(between.resolvedTimestampMs <= midTs);
+    }
+
+    // Before first bar -> rejected without clamping
+    const before = seekReplayBarTimestamp(bars, bars[0].t - 1);
+    assert.equal(before.ok, false);
+    if (!before.ok) {
+      assert.equal(before.outOfCoverage, true);
+    }
+
+    // After final bar -> rejected without clamping
+    const after = seekReplayBarTimestamp(bars, bars[bars.length - 1].t + 1);
+    assert.equal(after.ok, false);
+    if (!after.ok) {
+      assert.equal(after.outOfCoverage, true);
+    }
+
+    // Empty history & non-finite / negative timestamps rejected
+    const emptyRes = seekReplayBarTimestamp([], BASE_TS);
+    assert.equal(emptyRes.ok, false);
+    assert.equal(seekReplayBarTimestamp(bars, Number.NaN).ok, false);
+    assert.equal(seekReplayBarTimestamp(bars, -500).ok, false);
+  });
+
+  it('handles session jumps across boundaries, missing sessions, DST transitions, and equity vs crypto sessions', () => {
+    const bars = makeTestBars(48); // 2 full days
+    // At earliest bar -> no previous session (null)
+    assert.equal(findSessionJumpTimestamp(bars, bars[0].t, 'prev', 'UTC', 'spot'), null);
+    // At latest session -> no next session (null)
+    assert.equal(findSessionJumpTimestamp(bars, bars[bars.length - 1].t, 'next', 'UTC', 'spot'), null);
+
+    // Middle -> both prev and next resolve cleanly
+    const prevMid = findSessionJumpTimestamp(bars, bars[30].t, 'prev', 'UTC', 'spot');
+    const nextMid = findSessionJumpTimestamp(bars, bars[10].t, 'next', 'UTC', 'spot');
+    assert.ok(prevMid && prevMid.timestampMs < bars[30].t);
+    assert.ok(nextMid && nextMid.timestampMs > bars[10].t);
+
+    // DST spring-forward boundary in America/New_York (2025-03-09 02:00 jumps to 03:00 EDT)
+    const dstStart = Date.UTC(2025, 2, 8, 12, 0, 0);
+    const dstBars: Bar[] = [];
+    for (let i = 0; i < 60; i++) {
+      const t = dstStart + i * HOUR_MS;
+      dstBars.push({
+        t,
+        o: 500 + i,
+        h: 505 + i,
+        l: 495 + i,
+        c: 502 + i,
+        v: 1000,
+        buyVol: 500,
+        sellVol: 500,
+        delta: 0,
+        isClosed: true,
+      });
+    }
+    const nySpringPrev = findSessionJumpTimestamp(dstBars, dstBars[45].t, 'prev', 'America/New_York', 'equity');
+    const nySpringNext = findSessionJumpTimestamp(dstBars, dstBars[5].t, 'next', 'America/New_York', 'equity');
+    assert.ok(nySpringPrev && nySpringPrev.timestampMs < dstBars[45].t);
+    assert.ok(nySpringNext && nySpringNext.timestampMs > dstBars[5].t);
+
+    // DST fall-back boundary in America/New_York (2025-11-02)
+    const fallStart = Date.UTC(2025, 10, 1, 12, 0, 0);
+    const fallBars: Bar[] = [];
+    for (let i = 0; i < 60; i++) {
+      const t = fallStart + i * HOUR_MS;
+      fallBars.push({
+        t,
+        o: 500 + i,
+        h: 505 + i,
+        l: 495 + i,
+        c: 502 + i,
+        v: 1000,
+        buyVol: 500,
+        sellVol: 500,
+        delta: 0,
+        isClosed: true,
+      });
+    }
+    const nyFallPrev = findSessionJumpTimestamp(fallBars, fallBars[45].t, 'prev', 'America/New_York', 'equity');
+    const nyFallNext = findSessionJumpTimestamp(fallBars, fallBars[5].t, 'next', 'America/New_York', 'equity');
+    assert.ok(nyFallPrev && nyFallPrev.timestampMs < fallBars[45].t);
+    assert.ok(nyFallNext && nyFallNext.timestampMs > fallBars[5].t);
+  });
+
+  it('tracks exact stepping displacement, partial boundary clamping, and zero-movement refusal', () => {
+    const bars = makeTestBars(20);
+
+    const f1 = stepReplayDelta(bars, bars[10].t, 1);
+    assert.equal(f1.ok, true);
+    if (f1.ok) {
+      assert.equal(f1.movedBars, 1);
+      assert.equal(f1.timestampMs, bars[11].t);
+      assert.equal(f1.partial, false);
+    }
+
+    const b1 = stepReplayDelta(bars, bars[10].t, -1);
+    assert.equal(b1.ok, true);
+    if (b1.ok) {
+      assert.equal(b1.movedBars, -1);
+      assert.equal(b1.timestampMs, bars[9].t);
+      assert.equal(b1.partial, false);
+    }
+
+    const m5 = stepReplayDelta(bars, bars[5].t, 5);
+    assert.equal(m5.ok, true);
+    if (m5.ok) {
+      assert.equal(m5.movedBars, 5);
+      assert.equal(m5.timestampMs, bars[10].t);
+    }
+
+    const bm5 = stepReplayDelta(bars, bars[10].t, -5);
+    assert.equal(bm5.ok, true);
+    if (bm5.ok) {
+      assert.equal(bm5.movedBars, -5);
+      assert.equal(bm5.timestampMs, bars[5].t);
+    }
+
+    // Partial forward step at boundary
+    const partialEnd = stepReplayDelta(bars, bars[17].t, 5);
+    assert.equal(partialEnd.ok, true);
+    if (partialEnd.ok) {
+      assert.equal(partialEnd.movedBars, 2);
+      assert.equal(partialEnd.partial, true);
+      assert.equal(partialEnd.boundaryHit, 'end');
+    }
+
+    // Partial backward step at boundary
+    const partialStart = stepReplayDelta(bars, bars[2].t, -5);
+    assert.equal(partialStart.ok, true);
+    if (partialStart.ok) {
+      assert.equal(partialStart.movedBars, -2);
+      assert.equal(partialStart.partial, true);
+      assert.equal(partialStart.boundaryHit, 'start');
+    }
+
+    // Zero movement at first/last bar -> must refuse (ok === false, movedBars === 0)
+    const stuckStart = stepReplayDelta(bars, bars[0].t, -1);
+    assert.equal(stuckStart.ok, false);
+    assert.equal(stuckStart.movedBars, 0);
+    assert.equal(stuckStart.boundaryHit, 'start');
+
+    const stuckEnd = stepReplayDelta(bars, bars[bars.length - 1].t, 1);
+    assert.equal(stuckEnd.ok, false);
+    assert.equal(stuckEnd.movedBars, 0);
+    assert.equal(stuckEnd.boundaryHit, 'end');
+  });
+
+  it('computes identical unified replay start position for UI launch and AI start', () => {
+    const bars80 = makeTestBars(80);
+    const start80 = computeReplayStartPosition(bars80);
+    assert.deepEqual(start80, {
+      index: 30,
+      timestampMs: bars80[30].t,
+      startTimestampMs: bars80[0].t,
+    });
+
+    const bars20 = makeTestBars(20);
+    const start20 = computeReplayStartPosition(bars20);
+    assert.deepEqual(start20, {
+      index: 14,
+      timestampMs: bars20[14].t,
+      startTimestampMs: bars20[0].t,
+    });
+
+    assert.equal(computeReplayStartPosition([]), null);
+  });
+
+  it('propagates unavailable vs verified vs failed runtime readiness states honestly without false completion', () => {
+    const plan = planSkillsForRequest({
+      prompt: 'Inspect current replay state.',
+      hasChartState: true,
+    });
+    assert.equal(plan.primarySkill.skillId, 'market_replay_intelligence');
+
+    // 1. Unavailable snapshot provider -> NEVER completed / verified
+    const unavailSnapshot = buildCapabilityReadinessSnapshot(plan, null, {
+      toolObservations: [
+        {
+          toolName: 'inspect_replay_state',
+          kind: 'research',
+          status: 'unavailable',
+          ok: false,
+        },
+      ],
+    });
+    const unavailEntry = unavailSnapshot.entries.find((e) => e.skillId === 'market_replay_intelligence')!;
+    assert.equal(unavailEntry.executionState, 'unavailable');
+    assert.equal(unavailEntry.validationStatus, 'unavailable');
+    assert.equal(unavailEntry.evidenceSupportLevel, 'Unsupported or unavailable');
+
+    const runtimeUnavail = buildRuntimeCapabilityReadinessSnapshot({
+      previousSnapshot: unavailSnapshot,
+      toolObservations: [
+        {
+          toolName: 'inspect_replay_state',
+          kind: 'research',
+          status: 'unavailable',
+          ok: false,
+        },
+      ],
+    });
+    assert.ok(runtimeUnavail);
+    const rtUnavailEntry = runtimeUnavail.entries.find((e) => e.skillId === 'market_replay_intelligence')!;
+    assert.equal(rtUnavailEntry.executionState, 'unavailable');
+    assert.equal(rtUnavailEntry.validationStatus, 'unavailable');
+    assert.equal(rtUnavailEntry.evidenceSupportLevel, 'Unsupported or unavailable');
+
+    // 2. Failed inspect_replay_state -> failed, never completed
+    const failedSnap = buildCapabilityReadinessSnapshot(plan, null, {
+      toolObservations: [
+        {
+          toolName: 'inspect_replay_state',
+          kind: 'research',
+          status: 'failed',
+          ok: false,
+        },
+      ],
+    });
+    const failedEntry = failedSnap.entries.find((e) => e.skillId === 'market_replay_intelligence')!;
+    assert.equal(failedEntry.executionState, 'failed');
+    assert.equal(failedEntry.evidenceSupportLevel, 'Not assessed');
+
+    // 3. Verified active/inactive/no_history inspection -> completed & Strongly supported
+    const okSnap = buildCapabilityReadinessSnapshot(plan, null, {
+      toolObservations: [
+        {
+          toolName: 'inspect_replay_state',
+          kind: 'research',
+          status: 'inspected',
+          ok: true,
+        },
+      ],
+    });
+    const okEntry = okSnap.entries.find((e) => e.skillId === 'market_replay_intelligence')!;
+    assert.equal(okEntry.executionState, 'completed');
+    assert.equal(okEntry.validationStatus, 'verified');
+    assert.equal(okEntry.evidenceSupportLevel, 'Strongly supported');
+  });
+
+  it('strictly separates manual_historical, actual_imported, hypothetical_replay, and annotations with no-lookahead', () => {
+    const bars = makeTestBars(30);
+    const cutoffTs = bars[15].t;
+    const futureTs = bars[25].t;
+    const chart = makeTestChart();
+
+    const trades: JournalTradeRecord[] = [
+      {
+        id: 't_imported',
+        symbol: 'BTCUSDT',
+        direction: 'long',
+        entryTimestampMs: bars[4].t,
+        entryPrice: bars[4].c,
+        outcome: 'open',
+        realizedPnl: 0,
+        positionSize: 1,
+        classification: 'actual_imported',
+      } as unknown as JournalTradeRecord,
+      {
+        id: 't_manual',
+        symbol: 'BTCUSDT',
+        direction: 'short',
+        entryTimestampMs: bars[6].t,
+        entryPrice: bars[6].c,
+        outcome: 'open',
+        realizedPnl: 0,
+        positionSize: 1,
+        classification: 'manual_historical',
+      } as unknown as JournalTradeRecord,
+      {
+        id: 't_hypo',
+        symbol: 'BTCUSDT',
+        direction: 'long',
+        entryTimestampMs: bars[8].t,
+        entryPrice: bars[8].c,
+        outcome: 'open',
+        realizedPnl: 0,
+        positionSize: 1,
+        classification: 'hypothetical_replay',
+      } as unknown as JournalTradeRecord,
+      {
+        id: 't_future_manual',
+        symbol: 'BTCUSDT',
+        direction: 'long',
+        entryTimestampMs: futureTs,
+        entryPrice: bars[25].c,
+        outcome: 'open',
+        realizedPnl: 0,
+        positionSize: 1,
+        classification: 'manual_historical',
+      } as unknown as JournalTradeRecord,
+    ];
+
+    const annotations: ReplayAnnotation[] = [
+      {
+        id: 'a_obs',
+        timestampMs: bars[10].t,
+        symbol: 'BTCUSDT',
+        timeframe: '1h',
+        category: 'observation',
+        title: 'Support bounce',
+        body: 'Note',
+        tags: [],
+        createdAt: new Date(bars[10].t).toISOString(),
+      },
+      {
+        id: 'a_struct',
+        timestampMs: bars[11].t,
+        symbol: 'BTCUSDT',
+        timeframe: '1h',
+        category: 'structure',
+        title: 'BOS level',
+        body: 'Structure note',
+        tags: [],
+        createdAt: new Date(bars[11].t).toISOString(),
+      },
+    ];
+
+    const snap = buildReplayInspectionSnapshot({
+      replay: {
+        active: true,
+        playing: false,
+        sessionId: null,
+        currentTimestampMs: cutoffTs,
+        speedMs: 420,
+        timezone: 'UTC',
+      },
+      chart,
+      meta: null,
+      fullBars: bars,
+      journalTrades: trades,
+      annotations,
+      alertHistory: [
+        {
+          id: 'al_1',
+          alertId: 'a1',
+          alertName: 'Breakout alert',
+          symbol: 'BTCUSDT',
+          barTimestampMs: bars[7].t,
+          triggeredAtMs: bars[7].t,
+          triggerPrice: bars[7].c,
+          summary: 'Hit',
+        } as unknown as AlertTriggerEvent,
+      ],
+      calendarEvents: [
+        {
+          id: 'cal_1',
+          timestampMs: bars[9].t,
+          impact: 'high',
+          currency: 'USD',
+          country: 'US',
+          title: 'PMI',
+          actual: '51.0',
+          forecast: '50.5',
+          previous: '50.2',
+        } as unknown as CalendarEvent,
+      ],
+    });
+
+    assert.equal(snap.markers.actualImportedTradesCount, 1);
+    assert.equal(snap.markers.manualHistoricalTradesCount, 1);
+    assert.equal(snap.markers.hypotheticalReplayTradesCount, 1);
+    assert.equal(snap.markers.replayAnnotationsCount, 1);
+    assert.equal(snap.markers.structureObservationsCount, 1);
+    assert.equal(snap.markers.historicalAlertsCount, 1);
+    assert.equal(snap.markers.historicalEconomicEventsCount, 1);
+    // manual_historical & hypothetical_replay MUST be excluded from verifiedExchangeHistoryCount
+    assert.equal(snap.markers.verifiedExchangeHistoryCount, 3);
+    assert.ok(snap.markers.items.every((m) => m.timestampMs <= cutoffTs));
+  });
+
+  it('routes natural-language replay prompts and read-only questions end-to-end without false tool leakage', () => {
+    const actionPrompts = [
+      'Start replay on this chart.',
+      'Pause it.',
+      'Go back one.',
+      'Move forward five candles.',
+      "Take me to yesterday's session.",
+      'Jump to the beginning.',
+      'Go to the last candle.',
+      'Make it run twice as fast.',
+      'Seek to 14 December at 10:30.',
+    ];
+    for (const p of actionPrompts) {
+      const res = runProdPipeline(p, {
+        activeTask: 'BTCUSDT historical replay review',
+        conversationContextTerms: ['replay', 'session'],
+      });
+      assert.equal(res.rawIntent, 'chart_action', `Expected chart_action for "${p}", got ${res.rawIntent}`);
+      assert.equal(res.isReadOnlyQuestion, false, `"${p}" must not become read-only`);
+      assert.equal(res.plan.primarySkill.skillId, 'market_replay_intelligence', `Skill mismatch for "${p}"`);
+      assert.equal(
+        res.effectiveTools.permittedExecutionToolNames.includes('control_replay'),
+        true,
+        `"${p}" must permit control_replay`
+      );
+    }
+
+    // Even when a user recently discussed an indicator, "Make it run twice as fast." must stay replay control
+    const speedWithRecentIndicator = interpretUserPromptDeterministic({
+      prompt: 'Make it run twice as fast.',
+      hasAttachment: false,
+      conversationMemory: {
+        chartReferences: {
+          lastIndicatorId: 'ema',
+        },
+      },
+    });
+    assert.notEqual(speedWithRecentIndicator.primaryIntent, 'modify_indicator');
+
+    const readOnlyPrompts = [
+      'What was the last confirmed candle?',
+      'How much data is available before this candle?',
+      'Are any indicators still warming up?',
+    ];
+    for (const p of readOnlyPrompts) {
+      const res = runProdPipeline(p);
+      assert.equal(res.isReadOnlyQuestion, true, `"${p}" must remain read-only`);
+      assert.equal(res.isActionRequest, false, `"${p}" must not trigger action mode`);
+      assert.equal(res.plan.primarySkill.skillId, 'market_replay_intelligence', `Skill mismatch for "${p}"`);
+      assert.equal(
+        res.effectiveTools.permittedExecutionToolNames.includes('inspect_replay_state'),
+        true,
+        `"${p}" must permit inspect_replay_state`
+      );
+      assert.equal(
+        res.effectiveTools.permittedExecutionToolNames.includes('control_replay'),
+        false,
+        `"${p}" must NOT permit control_replay`
+      );
+    }
+  });
+});
+

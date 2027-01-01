@@ -222,6 +222,14 @@ export interface ReplayInspectionSnapshot {
     truncated: boolean;
     actualHistoricalCount: number;
     hypotheticalReplayCount: number;
+    actualImportedTradesCount: number;
+    manualHistoricalTradesCount: number;
+    hypotheticalReplayTradesCount: number;
+    replayAnnotationsCount: number;
+    structureObservationsCount: number;
+    historicalAlertsCount: number;
+    historicalEconomicEventsCount: number;
+    verifiedExchangeHistoryCount: number;
     items: ReplayEventMarker[];
   };
   annotationsPastCount: number;
