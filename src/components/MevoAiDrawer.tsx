@@ -84,7 +84,10 @@ import {
   type ChartEvidenceSnapshot,
 } from '../engine/ai/chartEvidenceSnapshot';
 import { createActiveRequestTracker } from '../engine/ai/staleEvidenceGuard';
-import { createBoundedSnapshotCache } from '../engine/ai/conversationalGrounding';
+import {
+  createBoundedSnapshotCache,
+  recordAcceptedTurnSnapshot,
+} from '../engine/ai/conversationalGrounding';
 import { runQuantAnalysis } from '../engine/quant/agents';
 import type {
   ActionLedgerEntry,
@@ -2427,12 +2430,15 @@ export const MevoAiDrawer: React.FC<MevoAiDrawerProps> = ({
       });
 
       const isStaleTurn = Boolean(turnResult.staleResponse?.suppressed);
-      if (!isStaleTurn) {
-        const latestSnapshot = buildCurrentEvidenceSnapshot();
-        if (latestSnapshot) {
-          lastSnapshotByConvRef.current.set(targetConvId, latestSnapshot);
-        }
-      }
+      const isSupersededTurn = !activeRequestTrackerRef.current.isLatest(targetConvId, requestId);
+      recordAcceptedTurnSnapshot({
+        cache: lastSnapshotByConvRef.current,
+        conversationId: targetConvId,
+        snapshot: buildCurrentEvidenceSnapshot(),
+        staleSuppressed: isStaleTurn,
+        aborted: Boolean(turnResult.aborted || controller.signal.aborted),
+        superseded: isSupersededTurn,
+      });
       const refreshedAssistantMsg: AiMessage = {
         ...aMsg,
         streaming: false,

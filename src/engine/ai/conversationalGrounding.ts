@@ -83,6 +83,25 @@ export function createBoundedSnapshotCache(maxEntries = 12): BoundedSnapshotCach
   };
 }
 
+/**
+ * Persists a conversation's latest validated snapshot strictly after a non-stale,
+ * non-aborted, non-superseded turn completes. Returns `true` when written.
+ */
+export function recordAcceptedTurnSnapshot(params: {
+  cache: BoundedSnapshotCache;
+  conversationId: string;
+  snapshot: ChartEvidenceSnapshot | null;
+  staleSuppressed: boolean;
+  aborted: boolean;
+  superseded?: boolean;
+}): boolean {
+  if (params.staleSuppressed || params.aborted || params.superseded || !params.snapshot) {
+    return false;
+  }
+  params.cache.set(params.conversationId, params.snapshot);
+  return true;
+}
+
 const GENERAL_EDUCATIONAL_RE =
   /^\s*(?:what\s+(?:is|are|does)|how\s+(?:is|are|does|do)|explain\s+(?:the\s+concept\s+of|how|what)|define)\s+(?:an?\s+|the\s+)?(?:rsi|ema|sma|macd|vwap|atr|adx|bollinger|supertrend|stochastic|fvg|fair\s+value\s+gap|order\s+block|bos|choch|cvd|volume\s+profile|poc|vah|val|support|resistance|fibonacci|divergence|sharpe\s+ratio|drawdown|liquidity|market\s+structure|ichimoku|donchian)\b/i;
 
@@ -372,19 +391,19 @@ const INTERNAL_TOKEN_PATTERNS: ReadonlyArray<{ re: RegExp; replacement: string }
   { re: /\breq_[a-zA-Z0-9_-]+_iter\d+\b/gi, replacement: '' },
   {
     re: /\bsupported_by_snapshot\b/gi,
-    replacement: 'consistent with the available chart snapshot',
+    replacement: 'supported by the available chart evidence',
   },
   {
     re: /\bcontradicted_by_snapshot\b/gi,
-    replacement: 'conflicting with the chart snapshot',
+    replacement: 'contradicted by the chart evidence',
   },
   {
     re: /\bunsupported_by_snapshot\b/gi,
-    replacement: 'not substantiated by the chart snapshot',
+    replacement: 'unsupported by the chart evidence',
   },
   {
     re: /\btargeted_partial\b/gi,
-    replacement: 'partial check coverage',
+    replacement: 'partial verification coverage',
   },
   {
     re: /\b(?:marketData|orderFlow|dataQuality|structure|identity|overlays|drawings)\.[a-zA-Z0-9_.[\]=-]+\b/g,

@@ -6,9 +6,9 @@
 |---|---|---|
 | **Batch 4.5A** | Deterministic Structured Chart Evidence Snapshot (**4.5A.1** integrity hardening + **4.5A.2** HTF provenance, freshness identity & provider verification + **4.5A.3** trusted market-data provenance & volume verification + **4.5A.4** WebSocket provenance trust gap closure + **4.5A.5** complete WebSocket series & contract identity enforcement + **4.5A.6** active & HTF contract identity verification + **4.5A.7** bidirectional active identity validation, diff audit & progress correction + **4.5A.8** strict explicit provider-ID presence validation + **4.5A.9** strict rejection of explicitly `undefined` own `providerId` property) | **Completed** (4.5A.1–4.5A.9 passed source-level review and required CI verification) |
 | Batch 4.5B | Claim-to-Evidence Verification (**4.5B.1** snapshot transport & server validation + **4.5B.2** deterministic claim verifier + **4.5B.3** safe buffered response delivery & tool-round holding + **4.5B.4** validator, verifier & SSE integration tests + **Correction Pass** A–E) | **Completed** (passed independent final acceptance review; CI Run 66 `53034544561` succeeded) |
-| **Batch 4.5C** | Specialist Evidence Coordination (`src/engine/ai/specialistEvidenceCoordinator.ts`) | **Pending final acceptance** (initial commit `f0ca7785` verified in CI Run 67 `53035752071`; Correction Release A–B locally verified — remote commit/push/CI & final review pending) |
-| **Batch 4.5D** | Stale Evidence & Chart-Change Protection (`src/engine/ai/staleEvidenceGuard.ts`, `iterativeOrchestrator.ts`, `MevoAiDrawer.tsx`) | **Pending final acceptance** (initial commit `f0ca7785` verified in CI Run 67 `53035752071`; Correction Release C & 16-dimension stale-delivery suite locally verified — remote commit/push/CI & final review pending) |
-| **Batch 4.5E** | Conversational Grounding & Output Hygiene (`src/engine/ai/conversationalGrounding.ts`, `server/aiChatHandler.ts`) | **Pending final acceptance** (initial commit `f0ca7785` verified in CI Run 67 `53035752071`; Correction Release C–E locally verified — remote commit/push/CI & final review pending) |
+| **Batch 4.5C** | Specialist Evidence Coordination (`src/engine/ai/specialistEvidenceCoordinator.ts`) | **Pending final acceptance** (`f0ca7785` CI Run 67 & `096a3ffc` CI Run 68 `53184245983` succeeded; final semantic-exactness correction pass locally verified — remote commit/push/CI & final review pending) |
+| **Batch 4.5D** | Stale Evidence & Chart-Change Protection (`src/engine/ai/staleEvidenceGuard.ts`, `iterativeOrchestrator.ts`, `MevoAiDrawer.tsx`) | **Pending final acceptance** (`f0ca7785` CI Run 67 & `096a3ffc` CI Run 68 `53184245983` succeeded; final cache-wiring & asset cleanup pass locally verified — remote commit/push/CI & final review pending) |
+| **Batch 4.5E** | Conversational Grounding & Output Hygiene (`src/engine/ai/conversationalGrounding.ts`, `server/aiChatHandler.ts`) | **Pending final acceptance** (`f0ca7785` CI Run 67 & `096a3ffc` CI Run 68 `53184245983` succeeded; final epistemic-prose precision pass locally verified — remote commit/push/CI & final review pending) |
 
 ---
 
@@ -35,7 +35,9 @@
   - **GitHub Actions CI Run 66:** `53034544561` (`https://github.com/kolelas/Mevo-Charts/actions/runs/53034544561`) — status: **completed**, conclusion: **success** (TypeScript typecheck passed; Biome lint passed with 0 errors; 597 passed, 0 failed; production Vite build passed).
 - **Unified Batch 4.5C–4.5E initial implementation commit (`main`):** `f0ca7785335c0be5cb37408b0bbc72071d8efeae` (`https://github.com/kolelas/Mevo-Charts/commit/f0ca7785335c0be5cb37408b0bbc72071d8efeae`) — starting baseline for the Batch 4.5C–4.5E Correction Release.
   - **GitHub Actions CI Run 67:** `53035752071` (`https://github.com/kolelas/Mevo-Charts/actions/runs/53035752071`) — status: **completed**, conclusion: **success** (TypeScript typecheck passed; Biome lint passed with 0 errors, **673 warnings**, **65 infos**; 616 passed, 0 failed; production Vite build passed).
-- **Batch 4.5C–4.5E Correction Release Git notice:** This workspace (`/app/applet`) contains no `.git` directory, so the Correction Release (Corrections A–E) changes are verified locally only and must be committed, pushed, and verified in remote GitHub Actions CI from a Git checkout.
+- **Batch 4.5C–4.5E Correction Release commit (`main`):** `096a3ffcd0885289a384603c837477990ccecfda` (`https://github.com/kolelas/Mevo-Charts/commit/096a3ffcd0885289a384603c837477990ccecfda`) — starting baseline for the Final Correction Pass.
+  - **GitHub Actions CI Run 68:** `53184245983` (`https://github.com/kolelas/Mevo-Charts/actions/runs/53184245983`) — status: **completed**, conclusion: **success** (TypeScript typecheck passed; Biome lint passed with 0 errors; 617 passed, 0 failed; production Vite build passed).
+- **Batch 4.5C–4.5E Final Correction Pass Git notice:** This workspace (`/app/applet`) contains no `.git` directory, so the final correction pass changes are verified locally only and must be committed, pushed, and verified in remote GitHub Actions CI from a Git checkout.
 
 ---
 
@@ -178,7 +180,7 @@
 4. **Deterministic regression & integrated E2E tests (`tests/batch45CDECoordinatedEvidence.test.ts`, `package.json`):**
    - Added 19 deterministic tests across 4 suites (6 Batch 4.5C unit tests, 2 Batch 4.5D unit tests, 3 Batch 4.5E unit tests, and 8 integrated E2E orchestration/SSE tests including post-verification chart change, superseded request, conversation switch, Hydrogen failover safeguarding, truncation full withholding, and educational question pass-through). Registered in `package.json`.
 
-#### Batch 4.5C–4.5E Correction Release — Corrections A–E (Locally verified; remote commit/push/CI pending from Git checkout)
+#### Batch 4.5C–4.5E Correction Release — Corrections A–E (`096a3ffcd0885289a384603c837477990ccecfda`, CI Run 68 `53184245983`: success — 617 passed, 0 failed)
 - **Correction A (Critical — Specialist Evidence Integrity, `src/engine/ai/specialistEvidenceCoordinator.ts`, schema `'4.5c.2'`):**
   - Removed generic `sourceEvidence.length > 0` support completely; findings are marked `supported` only via validated claim-specific `SpecialistEvidenceReference` (`evidenceBinding: 'explicit_reference'`) or exact concrete snapshot value match (`evidenceBinding: 'snapshot_matched'`), rejecting unsafe keys (`__proto__`, `constructor`, `prototype`), mismatched snapshot IDs, and tampered values.
   - Hardened `isPacketCompleted()` to require `executionState` in `{'completed', 'validated_deterministic'}` AND `validationStatus === 'verified'`, rejecting partial, awaiting-input, insufficient-data, configured-not-executed, executing, failed, challenged, and unavailable packets.
@@ -195,6 +197,18 @@
   - Replaced raw status enum substitution so `contradicted_by_snapshot`, `unsupported_by_snapshot`, and `targeted_partial` never map to `"verified"` wording; preserved ordinary market terminology, numbers, indicators, and fenced code blocks verbatim; added neutral `EMPTY_SANITIZATION_FALLBACK` when all meaningful prose is stripped.
 - **Expanded Regression & E2E Tests (`tests/batch45CDECoordinatedEvidence.test.ts`):**
   - Replaced the initial 19-test suite with 20 comprehensive tests across 7 suites covering Corrections A–E, a table-driven stale-delivery suite exercising all 16 canonical `SnapshotDiffDimension` members (`symbol`, `timeframe`, `marketType`, `exchange`, `chartType`, `mode`, `replay`, `freshness`, `bars`, `completedBar`, `formingBar`, `indicators`, `drawings`, `overlays`, `orderFlow`, `dataQuality`), silent drops (cancel, duplicate, switch, superseded), and integrated E2E SSE checks.
+
+#### Batch 4.5C–4.5E Final Correction Pass (Locally verified; remote commit/push/CI pending from Git checkout)
+- **Semantic exactness (`src/engine/ai/specialistEvidenceCoordinator.ts`):**
+  - Bound candle claims strictly to their exact OHLC field (`o`/`h`/`l`/`c`) and exact candle slot (`latestCompletedBar`/`priorCompletedBar`/`incompleteBar`), rejecting cross-field matches, multi-candle ambiguity, and multi-number claims with any unbound number.
+  - Classified explicit `HTF`/`higher-timeframe` statements before `structure` and required verified `higherTimeframeConfluence.status` directional agreement (`BULLISH_TREND`/`BEARISH_TREND`) plus timeframe compatibility (rejecting missing/ambiguous status or conflicting direction).
+  - Hardened `validateExplicitEvidenceReference()` to enforce matching `evidenceCategory`, category/path compatibility, exact candle slot and OHLC field compatibility, order-flow metric path compatibility, directional HTF compatibility, explicit finite `observedValue` matching the asserted numeric claim, and rejection of single-reference multi-number claims.
+  - Tightened indicator, structure, order-flow, data-quality, and identity matchers to reject unbound or partially matched extra numeric assertions.
+- **Unintended public asset removed:** Deleted `public/assets/aistudio/Paste_January_01__2027_-_8_50PM_6fd19d5e`; confirmed all remaining 16 files in `public/assets/aistudio/` are legitimate JPEG/PNG images and screenshots, and confirmed absence from `dist/assets/aistudio/`.
+- **Cache-wiring helper & epistemic sanitizer precision (`src/engine/ai/conversationalGrounding.ts`, `src/components/MevoAiDrawer.tsx`):**
+  - Added `recordAcceptedTurnSnapshot()` and wired it in `MevoAiDrawer.tsx` so stale, aborted, and superseded turns never overwrite the last accepted per-conversation snapshot.
+  - Refined sanitizer replacements to exact epistemic wording (`contradicted by the chart evidence`, `unsupported by the chart evidence`, `supported by the available chart evidence`, `partial verification coverage`).
+- **Regression tests (`tests/batch45CDECoordinatedEvidence.test.ts`):** Expanded from 20 to **22** tests across 7 suites covering all 10 semantic negative/positive regression cases, accepted-turn cache lifecycle integration (including malformed previous-snapshot handling on server), and exact epistemic prose assertions.
 
 ---
 
@@ -352,14 +366,32 @@ The AI Studio-managed Gemini authentication compatibility layer (`server/geminiA
 - **Automated deterministic test suite:** **616 passed, 0 failed**
 - **Production Vite build:** **passed**
 
-### Batch 4.5C–4.5E Correction Release (Corrections A–E) — Local Verification Runs (Remote CI Pending from Git Checkout)
+### Batch 4.5C–4.5E Correction Release (Corrections A–E) — Verified Remote GitHub Actions CI (Run 68)
+- **Commit:** `096a3ffcd0885289a384603c837477990ccecfda` (`https://github.com/kolelas/Mevo-Charts/commit/096a3ffcd0885289a384603c837477990ccecfda`)
+- **CI Run:** Run `68`, ID `53184245983` (`https://github.com/kolelas/Mevo-Charts/actions/runs/53184245983`)
+- **Workflow status:** **completed**
+- **Workflow conclusion:** **success**
+- **TypeScript typecheck:** **passed**
+- **Biome lint:** **passed**, 0 errors
+- **Automated deterministic test suite:** **617 passed, 0 failed**
+- **Production Vite build:** **passed**
+
+### Batch 4.5C–4.5E Final Correction Pass — Local Verification Runs (Remote CI Pending from Git Checkout)
+- **Targeted suite (`npx tsx --test tests/batch45CDECoordinatedEvidence.test.ts`):** **22 / 22 passed** (7 suites, 0 failures, 0 cancelled, 0 skipped)
+- **Full test suite (`npm test`):** **619 / 619 passed** (157 suites, 0 failures, 0 cancelled, 0 skipped)
+- **TypeScript (`npm run typecheck`):** 0 errors (exit code 0)
+- **Native Node 22 ESM import check (`server/aiChatHandler.ts`):** `ESM_OK`
+- **Biome lint (`lint_applet`):** 0 errors, **673 warnings**, **65 infos** across 291 files (exact baseline preserved)
+- **Production build (`compile_applet` / `vite build`):** Succeeded; `Paste_January_01__2027_-_8_50PM_6fd19d5e` verified absent from `public/assets/aistudio/` (16 image/screenshot files retained) and `dist/assets/aistudio/`
+- **Remote GitHub Actions CI:** Not executed in `/app/applet` (no `.git` directory in workspace).
+
+### Batch 4.5C–4.5E Correction Release (Corrections A–E) — Historical Local Verification Record
 - **Targeted suite (`npx tsx --test tests/batch45CDECoordinatedEvidence.test.ts`):** **20 / 20 passed** (7 suites, 0 failures, 0 cancelled, 0 skipped)
 - **Full test suite (`npm test`):** **617 / 617 passed** (157 suites, 0 failures, 0 cancelled, 0 skipped)
 - **TypeScript (`npm run typecheck`):** 0 errors (exit code 0)
 - **Native Node 22 ESM import check (`server/aiChatHandler.ts`):** `ESM_OK`
 - **Biome lint (`lint_applet`):** 0 errors, **673 warnings**, **65 infos** across 291 files (exact baseline preserved)
 - **Production build (`compile_applet`):** Build succeeded
-- **Remote GitHub Actions CI:** Not executed in `/app/applet` (no `.git` directory in workspace).
 
 ### Unified Batch 4.5C–4.5E Initial Implementation — Historical Local Verification Record
 - **Targeted suite (`npx tsx --test tests/batch45CDECoordinatedEvidence.test.ts`):** **19 / 19 passed** (4 suites, 0 failures, 0 cancelled, 0 skipped)
@@ -431,7 +463,7 @@ The AI Studio-managed Gemini authentication compatibility layer (`server/geminiA
 - `package.json` — Registered `tests/batch45CDECoordinatedEvidence.test.ts` in the `test` script.
 - `BATCH_4_5_PROGRESS.md` — Marked Batch 4.5B **Completed** (`91167a22fbbb6b20e29b3eaa6c11628cb1eb57ef` / Run 66 `53034544561`) and recorded Unified Batch 4.5C–4.5E initial implementation.
 
-### Batch 4.5C–4.5E Correction Release — Corrections A–E (Local Workspace; No `.git` in `/app/applet`)
+### Batch 4.5C–4.5E Correction Release — Corrections A–E (`096a3ffcd0885289a384603c837477990ccecfda`, CI Run 68 `53184245983`: success)
 - `src/engine/ai/specialistEvidenceCoordinator.ts` — Corrections A & B (schema `'4.5c.2'`, removed generic `sourceEvidence.length > 0` support, added validated `SpecialistEvidenceReference` and strict snapshot value matching, hardened `isPacketCompleted()`, fixed explicit candle classification & canonical uppercase `BULLISH`/`BEARISH`/`BULLISH_TREND`/`BEARISH_TREND` matching, tightened `claimMatchesFindingPrecisely()`, added bounded ID-free `Unsupported findings` prompt section).
 - `src/engine/ai/conversationalGrounding.ts` — Corrections C, D & E (added `createBoundedSnapshotCache(12)`, expanded cross-turn comparison honesty & guidance, bounded 4-message analytical-context check for ambiguity clarification, meaning-preserving status enum sanitization, verbatim fenced code blocks, and empty-prose fallback).
 - `server/requestProtection.ts` — Correction C (forwarded optional `previousChartEvidenceSnapshot` in `validateAiChatRequest()`).
@@ -439,7 +471,15 @@ The AI Studio-managed Gemini authentication compatibility layer (`server/geminiA
 - `src/components/MevoAiDrawer.tsx` — Correction C (switched `lastSnapshotByConvRef` to `createBoundedSnapshotCache(12)` and passed prior snapshot strictly for historical comparison).
 - `server/aiChatHandler.ts` — Corrections C & D (validated `previousChartEvidenceSnapshot` strictly for historical comparison; wired zero-Gemini-call `detectAmbiguousReferenceNeedingClarification()` short-circuit guarded against actions, continuations, research, pending clarifications, and educational queries).
 - `tests/batch45CDECoordinatedEvidence.test.ts` — 20 tests across 7 suites covering Corrections A–E, all 16 canonical `SnapshotDiffDimension` members, silent drops, and integrated E2E SSE checks.
-- `BATCH_4_5_PROGRESS.md` — Recorded `f0ca7785335c0be5cb37408b0bbc72071d8efeae` / CI Run 67 `53035752071`, documented Corrections A–E and exact local verification results, kept Batch 4.5C–4.5E **Pending final acceptance**, and disclosed the absent `.git` directory.
+- `BATCH_4_5_PROGRESS.md` — Recorded `f0ca7785335c0be5cb37408b0bbc72071d8efeae` / CI Run 67 `53035752071`, documented Corrections A–E, and kept Batch 4.5C–4.5E **Pending final acceptance**.
+
+### Batch 4.5C–4.5E Final Correction Pass (Local Workspace; No `.git` in `/app/applet`)
+- `src/engine/ai/specialistEvidenceCoordinator.ts` — Exact OHLC field/slot binding, HTF classification priority and directional confluence verification, strict explicit evidence-reference category/path/field/observedValue/multi-number validation, and tightened indicator/structure/order-flow/data-quality/identity matchers.
+- `src/engine/ai/conversationalGrounding.ts` — Added `recordAcceptedTurnSnapshot()` helper and exact epistemic sanitizer wording (`contradicted by the chart evidence`, `unsupported by the chart evidence`, `supported by the available chart evidence`, `partial verification coverage`).
+- `src/components/MevoAiDrawer.tsx` — Routed accepted-turn snapshot caching through `recordAcceptedTurnSnapshot()` (guarding stale, aborted, and superseded turns).
+- `public/assets/aistudio/Paste_January_01__2027_-_8_50PM_6fd19d5e` — Deleted unintended pasted prompt asset (16 legitimate image/screenshot assets preserved).
+- `tests/batch45CDECoordinatedEvidence.test.ts` — Expanded to 22 tests across 7 suites covering all 10 semantic negative/positive regression cases, cache lifecycle integration, and exact epistemic prose assertions.
+- `BATCH_4_5_PROGRESS.md` — Recorded `096a3ffcd0885289a384603c837477990ccecfda` / CI Run 68 `53184245983`, removed stale unpushed wording for that commit, documented this Final Correction Pass, and kept Batch 4.5C–4.5E **Pending final acceptance**.
 
 ### Strictly Preserved
 

@@ -19,6 +19,7 @@ import {
   createBoundedSnapshotCache,
   detectAmbiguousReferenceNeedingClarification,
   detectAndResolveFollowUp,
+  recordAcceptedTurnSnapshot,
   sanitizeUserFacingMetadata,
 } from '../src/engine/ai/conversationalGrounding.ts';
 import { createEmptyConversationMemory } from '../src/engine/ai/conversationMemory.ts';
@@ -564,6 +565,269 @@ describe('Correction A — Specialist Evidence Integrity', () => {
     assert.equal(conflictRes.summary.conflictingCount, 2);
     assert.equal(conflictRes.summary.supportedCount, 0);
   });
+
+  it('enforces exact OHLC field binding, directional HTF confluence, strict explicit references, and multi-number completeness', () => {
+    const baseSnap = makeSnapshot();
+    const lcb = baseSnap.marketData.latestCompletedBar;
+    const pcb = baseSnap.marketData.priorCompletedBar;
+    assert.ok(lcb && pcb);
+    assert.notEqual(lcb.c, lcb.h);
+
+    const makeVerifiedHtfSnap = (
+      status: string | null,
+      timeframe: ChartEvidenceSnapshot['structure']['higherTimeframeConfluence']['timeframe'] = '4h'
+    ): ChartEvidenceSnapshot => ({
+      ...baseSnap,
+      structure: {
+        ...baseSnap.structure,
+        higherTimeframeConfluence: {
+          ...baseSnap.structure.higherTimeframeConfluence,
+          verified: true,
+          status,
+          timeframe,
+        },
+      },
+    });
+
+    // 1. Close-price claim CANNOT be supported by matching high when close differs
+    const closeUsesHigh = coordinateSpecialistEvidence({
+      snapshot: baseSnap,
+      synthesis: makeSynthesis([
+        makePacket({
+          skillId: 'chart_intelligence',
+          skillName: 'Chart Intelligence',
+          findings: [`Latest completed candle closed at ${lcb.h.toFixed(2)}.`],
+        }),
+      ]),
+    });
+    assert.equal(closeUsesHigh.summary.supportedCount, 0);
+    assert.equal(closeUsesHigh.summary.unsupportedCount, 1);
+
+    // 2. High claim CANNOT be supported by matching close when high differs
+    const highUsesClose = coordinateSpecialistEvidence({
+      snapshot: baseSnap,
+      synthesis: makeSynthesis([
+        makePacket({
+          skillId: 'chart_intelligence',
+          skillName: 'Chart Intelligence',
+          findings: [`Latest completed candle high was ${lcb.c.toFixed(2)}.`],
+        }),
+      ]),
+    });
+    assert.equal(highUsesClose.summary.supportedCount, 0);
+    assert.equal(highUsesClose.summary.unsupportedCount, 1);
+
+    // 3. Bearish HTF claim CANNOT be supported when verified HTF status is bullish
+    const bullHtfSnap = makeVerifiedHtfSnap('ALIGNED (BULLISH_TREND matches higher-TF BULLISH_TREND)', '4h');
+    const bearOnBullHtf = coordinateSpecialistEvidence({
+      snapshot: bullHtfSnap,
+      synthesis: makeSynthesis([
+        makePacket({
+          skillId: 'market_structure_price_action',
+          skillName: 'Structure Specialist',
+          findings: ['4h HTF structure is bearish.'],
+        }),
+      ]),
+    });
+    assert.equal(bearOnBullHtf.summary.supportedCount, 0);
+    assert.equal(bearOnBullHtf.summary.unsupportedCount, 1);
+    assert.equal(bearOnBullHtf.unsupportedFindings[0]?.evidenceCategory, 'htf');
+
+    // 4. Bullish HTF claim CANNOT be supported when verified HTF status is bearish
+    const bearHtfSnap = makeVerifiedHtfSnap('DIVERGENT (Chart=BULLISH_TREND vs Higher-TF=BEARISH_TREND)', '4h');
+    const bullOnBearHtf = coordinateSpecialistEvidence({
+      snapshot: bearHtfSnap,
+      synthesis: makeSynthesis([
+        makePacket({
+          skillId: 'market_structure_price_action',
+          skillName: 'Structure Specialist',
+          findings: ['4h HTF structure is bullish.'],
+        }),
+      ]),
+    });
+    assert.equal(bullOnBearHtf.summary.supportedCount, 0);
+    assert.equal(bullOnBearHtf.summary.unsupportedCount, 1);
+    assert.equal(bullOnBearHtf.unsupportedFindings[0]?.evidenceCategory, 'htf');
+
+    // 5. Verified timeframe with missing or ambiguous directional status CANNOT support directional claims
+    const missingHtfStatusSnap = makeVerifiedHtfSnap(null, '4h');
+    const ambiguousHtfSnap = makeVerifiedHtfSnap(
+      'DIVERGENT (Chart=BULLISH_TREND vs Higher-TF=CONSOLIDATION)',
+      '4h'
+    );
+    for (const s of [missingHtfStatusSnap, ambiguousHtfSnap]) {
+      const r = coordinateSpecialistEvidence({
+        snapshot: s,
+        synthesis: makeSynthesis([
+          makePacket({
+            skillId: 'market_structure_price_action',
+            skillName: 'Structure Specialist',
+            findings: ['4h HTF trend is bullish.'],
+          }),
+        ]),
+      });
+      assert.equal(r.summary.supportedCount, 0);
+      assert.equal(r.summary.unsupportedCount, 1);
+    }
+
+    // 6. Explicit evidence reference with mismatched category is rejected
+    const catMismatchStmt = 'Latest completed candle closed at the observed close.';
+    const catMismatch = coordinateSpecialistEvidence({
+      snapshot: baseSnap,
+      synthesis: makeSynthesis([
+        makePacket({
+          skillId: 'chart_intelligence',
+          skillName: 'Chart Intelligence',
+          specialistId: 'chart_intelligence_engine',
+          findings: [catMismatchStmt],
+        }),
+      ]),
+      evidenceReferences: [
+        {
+          findingText: catMismatchStmt,
+          originatingSpecialistId: 'chart_intelligence_engine',
+          evidenceCategory: 'indicator', // wrong category
+          snapshotPath: 'marketData.latestCompletedBar.c',
+          observedValue: lcb.c,
+          snapshotId: baseSnap.snapshotId,
+        },
+      ],
+    });
+    assert.equal(catMismatch.summary.supportedCount, 0);
+    assert.equal(catMismatch.summary.unsupportedCount, 1);
+
+    // 7. Explicit reference pointing to wrong snapshot OHLC field is rejected
+    const wrongFieldStmt = 'Latest completed candle closed at the observed level.';
+    const wrongField = coordinateSpecialistEvidence({
+      snapshot: baseSnap,
+      synthesis: makeSynthesis([
+        makePacket({
+          skillId: 'chart_intelligence',
+          skillName: 'Chart Intelligence',
+          specialistId: 'chart_intelligence_engine',
+          findings: [wrongFieldStmt],
+        }),
+      ]),
+      evidenceReferences: [
+        {
+          findingText: wrongFieldStmt,
+          originatingSpecialistId: 'chart_intelligence_engine',
+          evidenceCategory: 'candle',
+          snapshotPath: 'marketData.latestCompletedBar.h', // wrong OHLC field for close claim
+          observedValue: lcb.h,
+          snapshotId: baseSnap.snapshotId,
+        },
+      ],
+    });
+    assert.equal(wrongField.summary.supportedCount, 0);
+    assert.equal(wrongField.summary.unsupportedCount, 1);
+
+    // 8. Reference with missing or incorrect observedValue CANNOT support a numeric assertion
+    const numStmt = `Latest completed candle closed at ${lcb.c.toFixed(2)}.`;
+    const wrongValStmt = `Latest completed candle closed at ${(lcb.c + 500).toFixed(2)}.`;
+    const missingObserved = coordinateSpecialistEvidence({
+      snapshot: baseSnap,
+      synthesis: makeSynthesis([
+        makePacket({
+          skillId: 'chart_intelligence',
+          skillName: 'Chart Intelligence',
+          specialistId: 'chart_intelligence_engine',
+          findings: [wrongValStmt],
+        }),
+      ]),
+      evidenceReferences: [
+        {
+          findingText: wrongValStmt,
+          originatingSpecialistId: 'chart_intelligence_engine',
+          evidenceCategory: 'candle',
+          snapshotPath: 'marketData.latestCompletedBar.c',
+          // observedValue omitted deliberately
+          snapshotId: baseSnap.snapshotId,
+        },
+      ],
+    });
+    assert.equal(missingObserved.summary.supportedCount, 0);
+
+    const wrongObserved = coordinateSpecialistEvidence({
+      snapshot: baseSnap,
+      synthesis: makeSynthesis([
+        makePacket({
+          skillId: 'chart_intelligence',
+          skillName: 'Chart Intelligence',
+          specialistId: 'chart_intelligence_engine',
+          findings: [wrongValStmt],
+        }),
+      ]),
+      evidenceReferences: [
+        {
+          findingText: wrongValStmt,
+          originatingSpecialistId: 'chart_intelligence_engine',
+          evidenceCategory: 'candle',
+          snapshotPath: 'marketData.latestCompletedBar.c',
+          observedValue: lcb.c, // matches snapshot, NOT the claim's asserted price
+          snapshotId: baseSnap.snapshotId,
+        },
+      ],
+    });
+    assert.equal(wrongObserved.summary.supportedCount, 0);
+
+    // 9. Multiple numeric assertions are NOT supported merely because one number matches
+    const multiNumCandle = coordinateSpecialistEvidence({
+      snapshot: baseSnap,
+      synthesis: makeSynthesis([
+        makePacket({
+          skillId: 'chart_intelligence',
+          skillName: 'Chart Intelligence',
+          specialistId: 'chart_intelligence_engine',
+          findings: [
+            `Latest completed candle closed at ${lcb.c.toFixed(2)} and opened at 99999.00.`,
+            `Latest completed candle closed at ${lcb.c.toFixed(2)} and spiked to 99999.00.`,
+          ],
+        }),
+      ]),
+    });
+    assert.equal(multiNumCandle.summary.supportedCount, 0);
+    assert.equal(multiNumCandle.summary.unsupportedCount, 2);
+
+    // 10. Existing legitimate positive matches continue to pass (OHLC exact, prior candle, directional HTF, explicit numeric ref)
+    const positives = coordinateSpecialistEvidence({
+      snapshot: bullHtfSnap,
+      synthesis: makeSynthesis([
+        makePacket({
+          skillId: 'chart_intelligence',
+          skillName: 'Chart Intelligence',
+          specialistId: 'chart_intelligence_engine',
+          findings: [
+            numStmt,
+            `Latest completed candle opened at ${lcb.o.toFixed(2)} and closed at ${lcb.c.toFixed(2)}.`,
+            `Prior completed candle low printed at ${pcb.l.toFixed(2)}.`,
+          ],
+        }),
+        makePacket({
+          skillId: 'market_structure_price_action',
+          skillName: 'Structure Specialist',
+          specialistId: 'market_structure_engine',
+          findings: ['4h HTF structure is bullish.'],
+        }),
+      ]),
+      evidenceReferences: [
+        {
+          findingText: numStmt,
+          originatingSpecialistId: 'chart_intelligence_engine',
+          evidenceCategory: 'candle',
+          snapshotPath: 'marketData.latestCompletedBar.c',
+          observedValue: lcb.c,
+          snapshotId: bullHtfSnap.snapshotId,
+        },
+      ],
+    });
+    assert.equal(positives.summary.supportedCount, 4);
+    assert.equal(positives.summary.unsupportedCount, 0);
+    assert.equal(
+      positives.supportedFindings.find((f) => f.statement === numStmt)?.evidenceBinding,
+      'explicit_reference'
+    );
+  });
 });
 
 describe('Correction B — Unsupported Findings in Prompt Coordination Brief', () => {
@@ -781,6 +1045,132 @@ describe('Correction C — Cross-Turn Chart Comparison & Bounded Cache', () => {
     assert.equal(result.claimVerification?.contradictedCount, 1, 'Previous close must be contradicted against current snapshot');
     assert.doesNotMatch(result.accumulatedText, new RegExp(prevClose.toFixed(2)));
   });
+
+  it('persists only accepted non-stale non-cancelled non-superseded turn snapshots and isolates across conversations', async () => {
+    const cache = createBoundedSnapshotCache(12);
+    const snap1 = makeSnapshot({ bars: makeBars(60, true, 0) });
+    const snapStale = makeSnapshot({ bars: makeBars(60, true, 300) });
+    const snapCancelled = makeSnapshot({ bars: makeBars(60, true, 600) });
+    const snapSuperseded = makeSnapshot({ bars: makeBars(60, true, 900) });
+    const snap2 = makeSnapshot({ bars: makeBars(60, true, 1_200) });
+
+    // Turn 1 succeeds -> stored for conv_a
+    assert.equal(
+      recordAcceptedTurnSnapshot({
+        cache,
+        conversationId: 'conv_a',
+        snapshot: snap1,
+        staleSuppressed: false,
+        aborted: false,
+        superseded: false,
+      }),
+      true
+    );
+
+    // Stale, cancelled, and superseded turns must NOT overwrite snap1
+    assert.equal(
+      recordAcceptedTurnSnapshot({
+        cache,
+        conversationId: 'conv_a',
+        snapshot: snapStale,
+        staleSuppressed: true,
+        aborted: false,
+      }),
+      false
+    );
+    assert.equal(
+      recordAcceptedTurnSnapshot({
+        cache,
+        conversationId: 'conv_a',
+        snapshot: snapCancelled,
+        staleSuppressed: false,
+        aborted: true,
+      }),
+      false
+    );
+    assert.equal(
+      recordAcceptedTurnSnapshot({
+        cache,
+        conversationId: 'conv_a',
+        snapshot: snapSuperseded,
+        staleSuppressed: false,
+        aborted: false,
+        superseded: true,
+      }),
+      false
+    );
+    assert.equal(cache.get('conv_a')?.snapshotId, snap1.snapshotId);
+
+    // Different conversation NEVER receives conv_a's snapshot
+    assert.equal(cache.get('conv_b'), null);
+
+    // Next turn in conv_a retrieves snap1 and sends it; server validates malformed previous snapshots safely
+    const sentPrevIds: Array<string | undefined> = [];
+    const handler = makeHandlerWithClient(
+      makeTextStreamClient(`The latest completed close is ${(snap2.marketData.latestCompletedBar?.c ?? 0).toFixed(2)}.`)
+    );
+    const fetchFn: typeof fetch = async (_url, init) => {
+      const body = JSON.parse(String(init?.body ?? '{}')) as {
+        previousChartEvidenceSnapshot?: ChartEvidenceSnapshot;
+      };
+      sentPrevIds.push(body.previousChartEvidenceSnapshot?.snapshotId);
+      const mock = makeSseMockRes();
+      await handler(
+        { body, ip: '127.0.0.1', socket: { remoteAddress: '127.0.0.1' } } as Request,
+        mock.res
+      );
+      return new Response(mock.chunks.join(''), {
+        status: 200,
+        headers: { 'Content-Type': 'text/event-stream' },
+      });
+    };
+
+    const prevForA = cache.get('conv_a');
+    await runIterativeAiTurn({
+      prompt: 'What changed since the last analysis?',
+      requestedModel: 'auto',
+      history: [{ role: 'assistant', text: 'Previous BTCUSDT analysis completed.' }],
+      conversationId: 'conv_a',
+      requestId: 'req_a2',
+      aMsgId: 'msg_a2',
+      initialMemory: createEmptyConversationMemory('conv_a', { symbol: 'BTCUSDT', tf: '1h' }),
+      autoApply: false,
+      maxIterations: 1,
+      signal: new AbortController().signal,
+      fetchFn,
+      buildQuantPayload: () => ({
+        report: {},
+        telemetry: 'Symbol: BTCUSDT | TF: 1h',
+        chartEvidenceSnapshot: snap2,
+      }),
+      getChart: () => makeChart(),
+      getBars: () => makeBars(60, true, 1_200),
+      getOverlays: () => ({ showVP: true, showSessions: false, showDrawings: true }),
+      getCurrentEvidenceSnapshot: () => snap2,
+      getPreviousEvidenceSnapshot: () => prevForA,
+      runActionBatch: () => null,
+    });
+    assert.deepEqual(sentPrevIds, [snap1.snapshotId]);
+
+    // Malformed previous snapshot fails closed on server without crashing
+    const mockBadPrev = makeSseMockRes();
+    await handler(
+      {
+        body: {
+          prompt: 'What changed since the last analysis?',
+          requestedModel: 'auto',
+          history: [{ role: 'assistant', text: 'Previous BTCUSDT analysis.' }],
+          chartContext: 'Symbol: BTCUSDT | TF: 1h',
+          chartEvidenceSnapshot: snap2,
+          previousChartEvidenceSnapshot: { snapshotId: 'tampered', bad: true },
+        },
+        ip: '127.0.0.1',
+        socket: { remoteAddress: '127.0.0.1' },
+      } as Request,
+      mockBadPrev.res
+    );
+    assert.ok(mockBadPrev.events().some((e) => e.type === 'done'));
+  });
 });
 
 describe('Correction D — Live Runtime Ambiguity Clarification', () => {
@@ -912,21 +1302,26 @@ describe('Correction D — Live Runtime Ambiguity Clarification', () => {
 });
 
 describe('Correction E — Meaning-Preserving Metadata Sanitization', () => {
-  it('never turns contradicted, unsupported, or partial statuses into "verified" wording', () => {
+  it('preserves exact epistemic meaning without turning contradicted, unsupported, or partial statuses into verified claims', () => {
     const c = sanitizeUserFacingMetadata('That claim was contradicted_by_snapshot.');
     assert.doesNotMatch(c.text, /contradicted_by_snapshot/i);
     assert.doesNotMatch(c.text, /\bverified\b/i);
+    assert.equal(c.text, 'That claim was contradicted by the chart evidence.');
 
     const u = sanitizeUserFacingMetadata('That claim was unsupported_by_snapshot.');
     assert.doesNotMatch(u.text, /unsupported_by_snapshot/i);
     assert.doesNotMatch(u.text, /\bverified\b/i);
+    assert.equal(u.text, 'That claim was unsupported by the chart evidence.');
 
     const p = sanitizeUserFacingMetadata('Audit ran with targeted_partial mode.');
     assert.doesNotMatch(p.text, /targeted_partial/i);
-    assert.doesNotMatch(p.text, /\bverified\b/i);
+    assert.doesNotMatch(p.text, /\bfully\s+verified\b|\bverified\b/i);
+    assert.equal(p.text, 'Audit ran with partial verification coverage mode.');
 
     const s = sanitizeUserFacingMetadata('Reading is supported_by_snapshot.');
     assert.doesNotMatch(s.text, /supported_by_snapshot/i);
+    assert.doesNotMatch(s.text, /\bfully\s+verified\b|\bverified\b|\bproven\b/i);
+    assert.equal(s.text, 'Reading is supported by the available chart evidence.');
   });
 
   it('preserves ordinary market prose, numbers, indicators, and fenced code blocks verbatim, with empty-prose fallback', () => {
